@@ -254,10 +254,11 @@ impl Sessions {
             .await
             .map_err(failed)?;
         let worktree = &resolved;
-        let half = self.take_half_added(worktree, &removed.commit, removed.git_dir.as_deref());
+        let take_half_added = || self.take_half_added(worktree, commit, removed.git_dir.as_deref());
         // To read, what is there will do.
-        if let (Err(error), Restore::Turns) = (half.await, purpose) {
-            return Err(failed(error));
+        match (take_half_added().await, purpose) {
+            (Ok(()), _) | (Err(_), Restore::Reading) => {}
+            (Err(error), Restore::Turns) => return Err(failed(error)),
         }
         if crate::worktree::present(&worktree.path).map_err(failed)? {
             let removed = self.remove_checkout(record, worktree).await;
@@ -267,8 +268,17 @@ impl Sessions {
                 (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
             }
         }
-        let restore =
-            |checkout| crate::worktree::restore(worktree, commit, &record.workspace, checkout);
+        let workspace = &record.workspace;
+        let restore = async |checkout| {
+            let restored = crate::worktree::restore(worktree, commit, workspace, checkout).await;
+            if restored.is_err() {
+                // Git keeps one whose hook failed.
+                if let Err(error) = take_half_added().await {
+                    tracing::warn!(path = %worktree.path.display(), %error, "kept a worktree git did not finish");
+                }
+            }
+            restored
+        };
         let restored = match (restore(Checkout::Branch).await, purpose) {
             (Ok(()), _) => Ok(Checkout::Branch),
             (Err(error), Restore::Reading) => {

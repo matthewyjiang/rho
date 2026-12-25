@@ -44,6 +44,7 @@ impl Fixture {
         std::fs::create_dir(&repository).unwrap();
         let repository = crate::paths::canonicalize(&repository).unwrap();
         git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+        git(&repository, &["config", "core.autocrlf", "false"]);
         std::fs::write(repository.join(".gitignore"), "ignored.txt\n").unwrap();
         git(&repository, &["add", "."]);
         git(&repository, &["commit", "--quiet", "-m", "base"]);
@@ -341,6 +342,43 @@ async fn killed_adding_back(fixture: &Fixture) -> JobRecord {
     fixture.sessions.jobs.get(&fixture.owner.id).unwrap()
 }
 
+/// Goes on from [`killed_adding_back`] to where git is done, but rho had not
+/// unlocked it yet.
+fn all_files_there(fixture: &Fixture) {
+    git(&fixture.path, &["reset", "--quiet", "--hard"]);
+    let path = fixture.path.to_str().unwrap();
+    git(&fixture.repository, &["worktree", "unlock", path]);
+    let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
+    git(&fixture.repository, &lock);
+}
+
+// Covers: a half-added worktree with all its files is not swapped out under
+// another session that opened there since, which has no process in it.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[tokio::test]
+async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
+    let fixture = Fixture::new().await;
+    let mut owner = killed_adding_back(&fixture).await;
+    all_files_there(&fixture);
+    let before = std::fs::metadata(fixture.path.join(".git"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let opening = crate::worktree::opening(&fixture.path);
+
+    let sessions = &fixture.sessions;
+    let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+
+    let after = std::fs::metadata(fixture.path.join(".git"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!((opened.is_err(), after), (true, before));
+    drop(opening);
+    let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    assert_eq!(again.unwrap(), Restored::OnBranch);
+}
+
 // Covers: a half-added worktree someone moved, with a link in its place, stays
 // as it is: git may be at work behind the link, unseen. Moved back, it is made
 // again.
@@ -372,13 +410,27 @@ async fn a_half_added_worktree_behind_a_link_is_left_alone() {
 // Owner: daemon worktree cleanup (adding a session's worktree back).
 #[tokio::test]
 async fn a_worktree_git_was_killed_adding_back_comes_back() {
-    let cases: [(&str, Other, bool); 4] = [
+    let cases: [(&str, Other, bool); 6] = [
         ("killed", |_| {}, true),
+        (
+            "killed with all files there, before rho unlocked it",
+            all_files_there,
+            true,
+        ),
         (
             "killed, some files there",
             |fixture| {
                 let file = ".gitignore";
                 std::fs::copy(fixture.repository.join(file), fixture.path.join(file)).unwrap();
+            },
+            true,
+        ),
+        (
+            "killed before git noted whose the folder is",
+            |fixture| {
+                let kept = git(&fixture.path, &["rev-parse", "--absolute-git-dir"]);
+                std::fs::remove_file(Path::new(&kept).join("gitdir")).unwrap();
+                std::fs::remove_file(fixture.path.join(".git")).unwrap();
             },
             true,
         ),
@@ -416,5 +468,38 @@ async fn a_worktree_git_was_killed_adding_back_comes_back() {
         assert_eq!(git(&fixture.path, &["status", "--porcelain"]), "", "{case}");
         let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
         assert!(!listed.contains("locked"), "{case}: {listed}");
+    }
+}
+
+// Covers: a session's worktree whose hook fails as it is added back is taken
+// away again, so no lock of rho's stays; not when a file is there that isn't
+// the commit's.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_whose_hook_fails_as_it_is_added_back_leaves_no_lock() {
+    for (case, during, stays) in [
+        ("nothing", ":", false),
+        ("a file", "echo work > notes.txt", true),
+    ] {
+        let fixture = Fixture::new().await;
+        fixture.prune(Prune::Now).await;
+        let mut owner = fixture.sessions.jobs.get(&fixture.owner.id).unwrap();
+        let hook = fixture.repository.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{during}\nexit 1\n")).unwrap();
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&hook, runs).unwrap();
+
+        let sessions = &fixture.sessions;
+        let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+
+        assert!(opened.is_err(), "{case}");
+        let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            (fixture.path.exists(), listed.contains("locked")),
+            (stays, stays),
+            "{case}: {listed}"
+        );
     }
 }

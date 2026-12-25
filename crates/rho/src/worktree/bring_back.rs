@@ -9,9 +9,9 @@
 //! files as the commit has them, and git's record of it no work of its own.
 //! In doubt, or when git gives no answer, both stay.
 //!
-//! A worktree that is a folder by itself is added by a plain `git worktree
-//! add`. What is left of a killed one is taken away here by the same rule
-//! ([`ToBringBack::take_half_added`]).
+//! A worktree that is a folder by itself is added back by [`super::restore`],
+//! locked for the same reason, and what is left of a killed one is taken away
+//! here by the same rule ([`ToBringBack::take_half_added`]).
 
 use std::{
     ffi::OsString,
@@ -29,6 +29,9 @@ use super::{
 
 /// Why git keeps a worktree locked while rho adds it back.
 const ADDING: &str = "rho is adding it";
+
+/// How to add a worktree that git then keeps locked until it is unlocked.
+pub(super) const ADD_LOCKED: [&str; 5] = ["worktree", "add", "--lock", "--reason", ADDING];
 
 /// A worktree to add back.
 #[derive(Clone, Copy, Debug)]
@@ -106,22 +109,27 @@ impl ToBringBack<'_> {
         })
     }
 
-    /// Takes away what a plain `git worktree add` left there when it was
-    /// killed amid the files, as when the machine goes down. Git has it locked
-    /// until it wrote the index, so it could never be removed, or added again.
-    /// Refuses when that may lose work, and while git is still at it: what
-    /// writes the files works in the checkout.
+    /// Takes away what adding it back left there when that was killed, as when
+    /// the machine goes down: its lock would keep it from ever being removed,
+    /// or added again. Refuses when that may lose work, and while git is still
+    /// at it: what writes the files works in the checkout. A file git had
+    /// written half of can't be told from someone's, so it stays too.
     ///
-    /// A person's own lock on one without an index can't be told from git's,
-    /// whose reason is in the person's language.
+    /// Before rho locked it itself only git did, until the index was written,
+    /// for a reason in the person's language. A person's own lock on one
+    /// without an index can't be told from that.
     pub(crate) async fn take_half_added(
         self,
         left: &mut Vec<PathBuf>,
     ) -> Result<(), WorktreeError> {
         let Some(linked) = self.kept()? else {
+            // Git makes the folder before it notes whose it is.
+            self.refuse_links()?;
+            remove_empty_folders(&self.at());
             return Ok(());
         };
-        if !linked.locked() || present(&linked.admin.join("index"))? {
+        let by_git = linked.locked() && !present(&linked.admin.join("index"))?;
+        if !is_adding(&linked) && !by_git {
             return Ok(());
         }
         self.refuse_links()?;
@@ -146,11 +154,10 @@ impl ToBringBack<'_> {
             path: self.folder.to_owned(),
             error,
         })?;
-        let locked = ["worktree", "add", "--lock", "--reason", ADDING];
         let hooks = self.hooks().await?;
         let args = hooks
             .into_iter()
-            .chain(locked.map(OsString::from))
+            .chain(ADD_LOCKED.map(OsString::from))
             .chain(args);
         let args = in_git_dir(self.git_dir, args);
         // From the folder, where a later daemon sees it at work. Where rho

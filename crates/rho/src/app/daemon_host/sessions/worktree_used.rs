@@ -101,8 +101,7 @@ impl Sessions {
     /// ending.
     pub(super) async fn keeps_opened(&self, made: &Made) -> Option<WorktreeVerdict> {
         let path = &made.worktree.path;
-        // In this order: a session is loaded before it stops opening.
-        if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
+        if self.is_open_in(path) {
             return Some(WorktreeVerdict::InUse);
         }
         let surveyed = async {
@@ -141,6 +140,12 @@ impl Sessions {
         }
     }
 
+    /// Whether a session is open, or opens, in the folder at `path`.
+    pub(super) fn is_open_in(&self, path: &Path) -> bool {
+        // In this order: a session is loaded before it stops opening.
+        is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path)
+    }
+
     /// Takes away what is left at `worktree`, removed at `commit`, of adding it
     /// back when that was killed ([`ToBringBack::take_half_added`]).
     pub(super) async fn take_half_added(
@@ -149,6 +154,10 @@ impl Sessions {
         commit: &str,
         git_dir: Option<&Path>,
     ) -> Result<(), WorktreeError> {
+        if self.is_open_in(&worktree.path) {
+            // `Self::remove_checkout` says so.
+            return Ok(());
+        }
         let git_dir = match git_dir {
             Some(git_dir) => git_dir.to_owned(),
             None => git_dir_of(&worktree.origin).await?,

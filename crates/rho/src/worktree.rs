@@ -720,8 +720,11 @@ pub(crate) async fn restore(
         checkout,
     )
     .await?;
-    let args = ["worktree", "add"].map(OsString::from).into_iter();
+    let args = bring_back::ADD_LOCKED.map(OsString::from).into_iter();
     succeeded(origin, "worktree add", args.chain(add.args)).await?;
+    let unlock = ["worktree", "unlock"].map(OsStr::new).into_iter();
+    let unlock = unlock.chain([worktree.path.as_os_str()]);
+    succeeded(origin, "worktree unlock", unlock).await?;
     std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
         path: cwd.to_path_buf(),
         error,
