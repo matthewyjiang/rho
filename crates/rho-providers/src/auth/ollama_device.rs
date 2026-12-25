@@ -208,23 +208,22 @@ pub fn ollama_device_credentials_available(store: &dyn CredentialStore) -> bool 
 }
 
 fn parse_openssh_private_key(pem: &str) -> Result<PrivateKey, OllamaDeviceError> {
+    // Said without the parser's message, to keep the key out of it.
+    let damaged = || {
+        OllamaDeviceError::InvalidKey(
+            "the key file is damaged or not an OpenSSH private key; restore it, or move it away and sign in again"
+                .into(),
+        )
+    };
     let mut lines = pem.trim().lines();
     if lines.next() != Some(OPENSSH_PEM_BEGIN) || lines.next_back() != Some(OPENSSH_PEM_END) {
-        return Err(OllamaDeviceError::InvalidKey(
-            "expected an OpenSSH private key PEM".into(),
-        ));
+        return Err(damaged());
     }
 
     // Ollama's Go PEM encoder wraps at 64 columns, while `ssh-key`'s strict
     // PEM decoder expects its own 70-column wrapping. Decode the valid PEM
     // payload without tying device-key support to either wrapping choice.
     let payload = lines.collect::<String>();
-    // Said without the parser's message, to keep the key out of it.
-    let damaged = || {
-        OllamaDeviceError::InvalidKey(
-            "the key file is damaged; restore it, or move it away and sign in again".into(),
-        )
-    };
     let bytes = general_purpose::STANDARD
         .decode(payload)
         .map_err(|_| damaged())?;
