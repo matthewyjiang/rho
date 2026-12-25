@@ -13,6 +13,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{
         agent_binding::BoundAgent,
+        bot::{BotSession, ChannelSession},
         session_assembly::{
             assemble_session, ApprovalInputs, BuiltSession, HookStart, ModelOwner, SessionAssembly,
             SessionAssemblyOptions, SignIn,
@@ -88,6 +89,8 @@ pub(crate) struct HostCapabilities {
     /// idle turns the daemon starts; `None` leaves the session without the
     /// `trigger` tool, and no trigger runs in it.
     pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
+    /// The processes an earlier daemon's end took from the session.
+    pub(crate) lost_processes: Option<crate::app::lost_processes::LostInbox>,
     /// The session's way to the daemon's browser, for a session the daemon
     /// runs; `None` leaves the session without the browser tools.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
@@ -129,6 +132,8 @@ pub(crate) struct HostCapabilities {
     /// sent; `None` sends them at once. Every runtime the session builds
     /// keeps it.
     pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
+    /// The session as one of the machine's bot; `None` for any other.
+    pub(crate) bot: Option<BotSession>,
 }
 
 /// Whether a host runs a session or only reads what it saved.
@@ -146,6 +151,12 @@ pub(crate) enum SessionUse {
 }
 
 impl HostCapabilities {
+    /// What the session may do as one that answers in a channel of the
+    /// machine's bot, if it is one.
+    pub(super) fn channel(&self) -> Option<&ChannelSession> {
+        self.bot.as_ref()?.channel()
+    }
+
     /// A host nobody watches live (`rho run`, Rho subagents, workflow
     /// nodes): it asks nobody, the session decides its approvals with
     /// `approvals`, and its children run in this process on its own pool.
@@ -156,6 +167,7 @@ impl HostCapabilities {
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_processes: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,
@@ -170,6 +182,7 @@ impl HostCapabilities {
             tool_sources: ToolSourceLoad::Inline,
             cache_warming: CacheWarming::None,
             model_requests: None,
+            bot: None,
         }
     }
 }
@@ -450,9 +463,12 @@ pub(super) async fn build_session(
             SessionUse::Read => ToolSourceAttach::None,
         },
         tool_source_load: build.host.tool_sources,
-        hook_start: match build.host.session_use {
-            SessionUse::Run(_) => HookStart::Start,
-            SessionUse::Read => HookStart::Skip,
+        hook_start: match (build.host.session_use, build.host.channel()) {
+            (SessionUse::Run(_), None) => HookStart::Start,
+            // Other people's text starts no command of the user's, but what
+            // his hooks forbid stays forbidden.
+            (SessionUse::Run(_), Some(_)) => HookStart::Gate,
+            (SessionUse::Read, _) => HookStart::Skip,
         },
         sign_in: match build.host.session_use {
             SessionUse::Run(sign_in) => sign_in,
@@ -471,7 +487,18 @@ pub(super) async fn build_session(
         subagent_pool: build.host.subagent_pool.clone(),
         process_keep_warm: build.host.cache_warming.offer(),
         model_requests: build.host.model_requests.clone(),
+        channel: build.host.channel().cloned(),
         extend_tools: |mut tools: AppToolSet| {
+            match &build.host.bot {
+                Some(BotSession::Channel(channel)) => {
+                    tools.add_channel_tools(channel, config.max_output_bytes);
+                    return tools;
+                }
+                Some(BotSession::Chat(chat)) => {
+                    tools.add_bundle(crate::tools::message_channel::chat_bundle(chat.clone()));
+                }
+                None => {}
+            }
             if let Some(inbox) = &build.host.peer_sessions {
                 tools.bind_peer_sessions(inbox.for_agent(agent));
             }

@@ -22,7 +22,11 @@ In Auto, Allow edits, and Supervised, gitignored and untracked paths still ask, 
 
 These reads are allowed in every checked mode, including Plan: workspace-scoped reads, `~/.rho/AGENTS.md`, skill trees (`~/.rho/skills`, `~/.agents/skills`), and agent definitions (`~/.rho/agents`, `~/.agents/agents`). Auto, Allow edits, and Supervised do not prompt for them. Network access, skills, and instruction discovery do not prompt either. To read another directory without switching mode, add it to the session with [`--add-dir` or `/add-dir`](/tools-workspace#additional-workspace-directories). Added directories count as workspace for reads in every checked mode, and Auto and Allow edits allow writes to git-tracked files there. Supervised still asks before writing to them, and Plan still denies those writes.
 
+On Windows, the file tools refuse a network path, such as `\\server\share\notes.txt`, in every checked mode, for reads and writes, unless the workspace or an added directory holds it. Add the folder to the session, or use Bypass. The same goes for the folder of a new session or a trigger. WSL paths (`\\wsl.localhost\...`) and mapped drives follow the rules for any other path.
+
 *Session control* is acting on another agent session: starting it, prompting it, steering its turn, or cancelling it. Its approval names the action, the session, the text it would send, and the session's workspace. Allowing it for the session covers only that same request again. Watching another session needs no approval in any mode.
+
+Permission modes hold Rho's own tools. The tools of MCP servers and OpenAPI sources run in every mode: see [What holds these tools](/integrations/mcp#what-holds-these-tools).
 
 The status line shows **Bypass** in warning style. The other modes appear dim.
 

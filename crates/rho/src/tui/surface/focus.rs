@@ -126,6 +126,16 @@ pub(super) enum NavKey {
 }
 
 impl NavKey {
+    /// Whether this key would change the value of `control`, or start to.
+    pub(super) fn changes(self, control: &Control) -> bool {
+        match self {
+            Self::Activate => true,
+            Self::Type(_) => matches!(control, Control::Field { .. }),
+            Self::Left | Self::Right => matches!(control, Control::Slider { .. }),
+            Self::Next | Self::Previous | Self::Leave => false,
+        }
+    }
+
     /// The request `key` makes while the keyboard is on a control, or
     /// `None` for a key the surface leaves to the rest of the TUI.
     pub(super) fn of(key: KeyEvent) -> Option<Self> {

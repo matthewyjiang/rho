@@ -9,13 +9,13 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Method, SessionId, SessionPromptAnswer, SessionPromptParams, SESSION_PROMPT};
+use super::{SessionId, SessionPromptParams};
 
 /// Who wrote a user message, when the person did not. A message without
 /// one is the person's, or comes from a daemon that does not name
 /// [`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,
-/// and fields to each kind: build one with [`Self::session`] or
-/// [`Self::rho`], and match a kind with `..`.
+/// and fields to each kind: build one with [`Self::session`],
+/// [`Self::discord`] or [`Self::rho`], and match a kind with `..`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -45,6 +45,23 @@ pub enum MessageOrigin {
     /// Rho wrote it, for the reason `notice` names.
     #[non_exhaustive]
     Rho { notice: RhoNotice },
+    /// Someone wrote it on Discord, to the bot in a channel. The message's
+    /// text is what the model gets, with notes for it: show `messages`.
+    #[non_exhaustive]
+    Discord {
+        /// The account's id.
+        account: String,
+        /// The account's name as it was then, which another may share.
+        name: String,
+        /// The channel's name as it was then.
+        channel: String,
+        /// What was written there since the session last read it, the oldest
+        /// first and the account's own message last. For display alone.
+        messages: Vec<DiscordMessage>,
+        /// Whether older ones were left out, for being too much to read.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        older_left_out: bool,
+    },
     /// A kind a newer daemon sends that this crate does not know; daemons
     /// never send it. The person did not write the message: show it as not
     /// theirs, naming no sender.
@@ -75,9 +92,50 @@ impl MessageOrigin {
         }
     }
 
+    /// The Discord account `account`, named `name` then, wrote the message
+    /// in `channel`: the last of `messages`.
+    pub fn discord(
+        account: impl Into<String>,
+        name: impl Into<String>,
+        channel: impl Into<String>,
+        messages: Vec<DiscordMessage>,
+        older_left_out: bool,
+    ) -> Self {
+        Self::Discord {
+            account: account.into(),
+            name: name.into(),
+            channel: channel.into(),
+            messages,
+            older_left_out,
+        }
+    }
+
     /// Rho wrote the message, for the reason `notice` names.
     pub fn rho(notice: RhoNotice) -> Self {
         Self::Rho { notice }
+    }
+}
+
+/// A message someone wrote on Discord, as people see it there: it @s
+/// accounts by name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DiscordMessage {
+    /// The name of whoever wrote it, as it was then.
+    pub name: String,
+    pub text: String,
+    /// Whether a bot wrote it, or a webhook, which takes any name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
+}
+
+impl DiscordMessage {
+    pub fn new(name: impl Into<String>, text: impl Into<String>, bot: bool) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+            bot,
+        }
     }
 }
 
@@ -105,7 +163,7 @@ pub enum RhoNotice {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
 ///
 /// `SessionPromptParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -161,26 +219,11 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
-}
-
-/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
-/// and [`SessionPromptAnswer`], where [`super::SessionPromptAnswered`] sends its
-/// [`SessionPromptParams`] alone. The schema publishes the method once,
-/// under [`super::SessionPrompt`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
-///
-/// [`SessionPromptParams`] cannot gain fields in a minor, so the query that
-/// carries the sender travels under this marker until the major.
-pub struct SessionPromptQueried;
-
-impl Method for SessionPromptQueried {
-    const NAME: &'static str = SESSION_PROMPT;
-    type Params = SessionPromptQuery;
-    type Result = SessionPromptAnswer;
+    /// As [`super::SessionNewQuery::unattended`], for a session this prompt
+    /// reopens. One that is loaded runs as it is, and one another session
+    /// prompts follows that session instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
 }
 
 impl SessionPromptQuery {
@@ -207,6 +250,7 @@ impl SessionPromptQuery {
             from: None,
             from_address: None,
             queue: false,
+            unattended: false,
             frontend: false,
             role: None,
         }
@@ -218,6 +262,16 @@ impl SessionPromptQuery {
     pub fn queued(self) -> Self {
         Self {
             queue: true,
+            ..self
+        }
+    }
+
+    /// The prompt, from a client that shows no warning
+    /// ([`Self::unattended`]).
+    #[must_use]
+    pub fn unattended(self) -> Self {
+        Self {
+            unattended: true,
             ..self
         }
     }

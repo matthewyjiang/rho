@@ -175,7 +175,7 @@ impl Action {
         let (min_notches, max_notches) = (SCROLL_NOTCHES.start(), SCROLL_NOTCHES.end());
         match self {
             Self::Navigate => format!(
-                "Load an http or https URL in the browser, or move through history with \"back\", \"forward\" or \"reload\". A URL without a scheme is https. Opens a tab when none is open. Returns once the page loads or its network goes quiet, at most {} s.",
+                "Load an http or https URL in the browser, or move through history with \"back\", \"forward\" or \"reload\". A URL without a scheme is https. Opens a tab when none is open. Returns once the page loads or its network goes quiet, or on a page that keeps loading, some seconds after its text is there, and says what is still missing; at most {} s.",
                 NAVIGATION_LIMIT.as_secs(),
             ),
             Self::ReadPage => format!(
@@ -195,7 +195,7 @@ impl Action {
             ),
             Self::ScrollTo => "Scroll a referenced element into view.".to_owned(),
             Self::LeftClick => format!(
-                "Left-click a viewport coordinate or a referenced element. A referenced element is scrolled into view and clicked at its center, and the click fails if another element covers it there. modifiers is a chord held during the click, such as \"shift\" or \"ctrl+shift\". Returns once the page has acted on the click, or when it starts a navigation, once the next page loads, at most {} s.",
+                "Left-click a viewport coordinate or a referenced element. A referenced element is scrolled into view and clicked at its center, and the click fails if another element covers it there. modifiers is a chord held during the click, such as \"shift\" or \"ctrl+shift\". Returns once the page has acted on the click, or when it starts a navigation, once the next page loads or can be read, as navigate does, at most {} s.",
                 NAVIGATION_LIMIT.as_secs()
             ),
             Self::RightClick => "Right-click a coordinate or element, as left_click does.".to_owned(),
@@ -373,7 +373,7 @@ impl Action {
                         "enum": ["debug", "info", "warning", "error"],
                         "description": "Only this level and worse; all when omitted."
                     },
-                    "text": { "type": "string", "description": "Only entries containing this, in any case." },
+                    "text": { "type": "string", "description": "Only entries containing this, in any case, not counting \"in frame\" and the address after it." },
                     "after": { "type": "integer", "minimum": 0, "description": "Only what is new since an earlier read, which gave this number." },
                     "stacks": { "type": "boolean", "default": false },
                     "tab_id": tab_id,
@@ -385,7 +385,7 @@ impl Action {
                     "request_id": { "type": "integer", "description": "Read this one request in full. The other filters do not apply." },
                     "failed": { "type": "boolean", "default": false, "description": "Only requests that failed or got a status of 400 or more." },
                     "type": { "type": "string", "description": "Such as \"document\", \"script\", \"fetch\", \"xhr\" or \"websocket\"." },
-                    "text": { "type": "string", "description": "Only requests whose line contains this, in any case." },
+                    "text": { "type": "string", "description": "Only requests whose line contains this, in any case, not counting \"in frame\" and the address after it." },
                     "after": { "type": "integer", "minimum": 0, "description": "Only what is new or changed since an earlier read, which gave this number." },
                     "tab_id": tab_id,
                 }),

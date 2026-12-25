@@ -166,6 +166,18 @@ impl Reached<'_> {
         }
     }
 
+    /// [`Self::request`], for an `M` that only reads: it gives way to the
+    /// daemon's end ([`unless_ending`]).
+    pub(super) async fn read<M: Method>(
+        &self,
+        params: &M::Params,
+    ) -> Result<M::Result, ControlError> {
+        match self {
+            Self::Local(_) => self.request::<M>(params).await,
+            Self::Peer { .. } => unless_ending(self.request::<M>(params)).await,
+        }
+    }
+
     /// Sends `M`, waiting on a linked machine for as long as its link
     /// lives: for a `new` or a prompt, which may take longer than
     /// [`PEER_TIMEOUT`] and starts work a timeout would not stop. A link
@@ -259,6 +271,20 @@ pub(super) async fn within_timeout<T>(
         })
 }
 
+/// `reading`, from a linked machine, unless this daemon is asked to end
+/// first: it waits for the calls it took, and a machine that went quiet
+/// would hold it up. Never for what changes something there, which would
+/// leave unknown whether it did.
+pub(super) async fn unless_ending<T>(
+    reading: impl Future<Output = Result<T, ControlError>>,
+) -> Result<T, ControlError> {
+    tokio::select! {
+        biased;
+        read = reading => read,
+        () = crate::daemon::ending_here() => Err(ControlError::Stopping),
+    }
+}
+
 /// Why a call cannot go to the machine it names.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MachineError {
@@ -284,6 +310,8 @@ pub(crate) enum MachineError {
     NoStarter { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
+    #[error("{machine}'s rho is too old for this machine to search its history; update rho there")]
+    NoHistory { machine: String },
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
     TimedOut { machine: String, after: Duration },
     #[error("the link to {machine} dropped before it answered, so whether it {did} is unknown; once {machine} is back, `list` with `machine` {machine:?} shows its sessions")]

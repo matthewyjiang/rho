@@ -62,7 +62,6 @@ impl SessionsView {
     }
 
     pub(super) fn delete(&self, session: SessionId) {
-        let calls_recheck = self.calls_recheck.clone();
         self.request(|daemon| async move {
             let params = SessionDeleteParams {
                 session: session.clone(),
@@ -70,13 +69,7 @@ impl SessionsView {
                 work: DeleteWork::Refuse,
             };
             Some(match daemon.ask::<SessionDelete>(&params).await {
-                Ok(_) => {
-                    // It calls no more, also when the list closed meanwhile.
-                    if let Some(recheck) = calls_recheck {
-                        recheck.ask();
-                    }
-                    Update::Deleted(session)
-                }
+                Ok(_) => Update::Deleted(session),
                 Err(refused) => Update::Refused(format!("could not delete: {refused}")),
             })
         });

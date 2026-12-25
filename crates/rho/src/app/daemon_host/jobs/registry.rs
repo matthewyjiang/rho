@@ -13,8 +13,8 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, Removed, TurnEnd, TurnRecord,
+    unix_now, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
+    Removed, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -194,6 +194,11 @@ impl JobRegistry {
         };
         {
             let mut jobs = registry.lock();
+            for record in jobs.values() {
+                if let Some(made) = record.made_worktree() {
+                    made.remember();
+                }
+            }
             registry.interrupt_unfinished(&mut jobs);
             registry.forget_ended_runs(&mut jobs);
             for record in jobs.values_mut() {
@@ -258,14 +263,7 @@ impl JobRegistry {
             return;
         }
         for id in &beyond {
-            let stored = jobs
-                .remove(id)
-                .is_some_and(|record| record.keeping == Keeping::Stored);
-            if stored {
-                if let Err(error) = self.store.remove(id) {
-                    tracing::error!(job = %id, %error, "could not delete job record");
-                }
-            }
+            self.forget(jobs, id);
         }
         tracing::info!(
             forgotten = beyond.len(),
@@ -598,49 +596,6 @@ impl JobRegistry {
         self.lock().get(id).map(|record| record.grant.clone())
     }
 
-    /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
-    /// unless a turn is already under way. The job's record keeps the grant
-    /// from then on, held to the job's own depth and limit (#1796, see
-    /// [`JobRecord::held`]). Returns the state the
-    /// turn starts in, `queued` for a session another job started, whose
-    /// turns wait for capacity in the daemon-wide budget (#1714), `running`
-    /// otherwise, and the grant the turn got. Checked and
-    /// applied under one lock, so of two prompts that race only one starts
-    /// a turn.
-    pub(in crate::app::daemon_host) fn start_turn(
-        &self,
-        id: &JobId,
-        turn: TurnRecord,
-        grant: CallerContext,
-    ) -> Result<(Moved, CallerContext), StartTurnError> {
-        let mut jobs = self.lock();
-        if self.closed.load(Ordering::Relaxed) {
-            return Err(StartTurnError::Closed);
-        }
-        let event = match jobs.get(id).map(|record| record.admission) {
-            Some(Admission::SharedBudget) => JobEvent::TurnQueued,
-            Some(Admission::Immediate) | None => JobEvent::TurnStarted,
-        };
-        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
-        let was_in_progress = record.state.in_progress();
-        // A turn starts from every state but those of a turn under way.
-        self.transition(record, event)
-            .map_err(|_| StartTurnError::Busy)?;
-        // The outcome kept was the last turn's.
-        record.outcome = None;
-        record.turn = Some(turn);
-        prompted::turn_started(record);
-        // A session that owes its starter word is at work on it again: a
-        // stop it was about to be told of no longer holds (see
-        // `stop_unreported`, which this lock orders against).
-        if let Some(owed) = &mut record.word {
-            owed.word = Word::Working;
-        }
-        record.grant = record.held(grant);
-        let grant = record.grant.clone();
-        Ok((self.wrote(record, was_in_progress), grant))
-    }
-
     /// Applies `event` to job `id`, rewrites its record, and returns where
     /// it left the job.
     pub(in crate::app::daemon_host) fn record(
@@ -731,22 +686,15 @@ impl JobRegistry {
         Ok(record.moved())
     }
 
-    /// Forgets job `id` and deletes its record. A record that cannot be
-    /// deleted is logged, and a restarted daemon lists the job again.
-    pub(in crate::app::daemon_host) fn remove(&self, id: &JobId) {
-        // Deleted under the lock every write takes, so no write of the job
-        // races the delete and writes its record back.
-        let mut jobs = self.lock();
-        let Some(removed) = jobs.remove(id) else {
-            return;
-        };
-        self.changed.notify_waiters();
-        match removed.keeping {
-            Keeping::Stored => {}
-            Keeping::MemoryOnly | Keeping::OnceUsed => return,
-        }
-        if let Err(error) = self.store.remove(id) {
-            tracing::error!(job = %id, %error, "could not delete job record");
+    /// Drops job `id` from `jobs`, the registry's, and deletes its record. A
+    /// record that cannot be deleted is logged, and a restarted daemon lists
+    /// the job again.
+    fn forget(&self, jobs: &mut BTreeMap<JobId, JobRecord>, id: &JobId) {
+        let removed = jobs.remove(id);
+        if removed.is_some_and(|record| record.keeping == Keeping::Stored) {
+            if let Err(error) = self.store.remove(id) {
+                tracing::error!(job = %id, %error, "could not delete job record");
+            }
         }
     }
 
@@ -919,6 +867,10 @@ use keeping::{persist, save};
 #[path = "registry_questions.rs"]
 mod questions;
 pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
+#[path = "registry_gone.rs"]
+mod gone;
+pub(in crate::app::daemon_host) use gone::Presence;
 
 #[path = "registry_hops.rs"]
 mod hops;

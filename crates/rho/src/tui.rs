@@ -8,6 +8,7 @@ use std::{
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -25,7 +26,6 @@ pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
 mod background_view;
-mod cache_stats;
 mod cache_warm;
 mod card_selection;
 mod click_sequence;
@@ -175,10 +175,10 @@ mod media_attach;
 mod message_history;
 mod message_queue;
 mod message_render;
+mod missing_hooks;
 mod model_actions;
 mod model_cycle;
 mod model_names;
-mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
 mod model_switch;
@@ -299,6 +299,7 @@ mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
 mod unread_steers;
+mod unsent_answer;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -320,7 +321,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };
@@ -358,8 +359,6 @@ use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
-#[cfg(test)]
-use rho_providers::model::ModelUsage;
 use {
     crate::app::config_repository::ConfigRepository,
     crate::commands::{self, CommandId, CommandInvocation},
@@ -443,15 +442,6 @@ pub(crate) enum ReasoningChrome {
 }
 
 impl RuntimeModelView {
-    fn model_call_profile(&self) -> rho_sdk::ModelCallProfile {
-        rho_sdk::ModelCallProfile {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
-            reasoning: self.reasoning,
-            service_tier: self.service_tier,
-        }
-    }
-
     /// Exclusive reasoning display policy for the current session settings.
     pub(crate) fn reasoning_chrome(&self) -> ReasoningChrome {
         if self.zen_mode {
@@ -691,6 +681,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// Why the session's hooks did not reload, as the transcript last said.
     hooks_refusal_shown: Option<String>,
+    /// The hooks the session runs without, as last read.
+    missing_hooks: Vec<crate::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

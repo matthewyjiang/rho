@@ -104,9 +104,12 @@ impl Sessions {
         {
             session.require(SessionCapability::Attachments)?;
         }
+        session.check_bot_place()?;
         // Before anything of the session changes: its job, its feed, and
-        // the clients attached to it stay as they were.
-        if let Some(Brought { environment, hooks }) = &message.brought {
+        // the clients attached to it stay as they were. The bot's trusts no
+        // project, whoever prompts it.
+        let brought = message.brought.as_ref().filter(|_| session.bot.is_none());
+        if let Some(Brought { environment, hooks }) = brought {
             if let Some(mismatch) = session.environment.trust_mismatch(environment, *hooks) {
                 return Err(trust_mismatch(&mismatch));
             }

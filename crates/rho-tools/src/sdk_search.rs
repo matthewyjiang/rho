@@ -7,6 +7,8 @@
 //! adapters, these implement [`rho_sdk::tool::Tool::prepare`] only and need the
 //! published default [`rho_sdk::tool::Tool::call`] body.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use rho_sdk::{
@@ -19,6 +21,7 @@ use rho_sdk::{
 };
 
 use crate::{
+    file_limit::{self, FileLimit},
     glob::GlobSearch,
     grep::GrepSearch,
     sdk_support::{
@@ -27,6 +30,7 @@ use crate::{
     },
     search::WorkspaceSearch,
     tool::{compact_display_path, truncate},
+    workspace_walk::IgnoreRules,
 };
 
 /// SDK adapter for [`GrepSearch`].
@@ -37,22 +41,25 @@ pub(crate) type GlobTool = SearchTool<GlobSearch>;
 pub(crate) struct SearchTool<S> {
     max_output_bytes: usize,
     search: S,
+    limit: Option<Arc<dyn FileLimit>>,
 }
 
 impl SearchTool<GrepSearch> {
-    pub(crate) fn grep(max_output_bytes: usize) -> Self {
+    pub(crate) fn grep(max_output_bytes: usize, limit: Option<Arc<dyn FileLimit>>) -> Self {
         Self {
             max_output_bytes: max_output_bytes.max(1),
             search: GrepSearch,
+            limit,
         }
     }
 }
 
 impl SearchTool<GlobSearch> {
-    pub(crate) fn new(max_output_bytes: usize) -> Self {
+    pub(crate) fn new(max_output_bytes: usize, limit: Option<Arc<dyn FileLimit>>) -> Self {
         Self {
             max_output_bytes: max_output_bytes.max(1),
             search: GlobSearch,
+            limit,
         }
     }
 }
@@ -96,9 +103,12 @@ impl<S: WorkspaceSearch> Tool for SearchTool<S> {
             let request = S::parse(arguments).map_err(map_app_error)?;
             let workspace = preparation_workspace(&context)?.clone();
             let requested_root = S::root(&request).to_owned();
-            let resolved = workspace
-                .resolve_for_read(&requested_root)
-                .map_err(map_path_error)?;
+            let resolved =
+                file_limit::resolve(&workspace, &requested_root, self.limit.as_ref()).await?;
+            let rules = match self.limit {
+                Some(_) => IgnoreRules::Git,
+                None => IgnoreRules::Any,
+            };
             let capability = path_request(&resolved, PathCapability::Read, S::NAME);
             let accesses = [ToolResourceAccess::shared(ToolResource::directory_tree(
                 resolved.path(),
@@ -118,8 +128,9 @@ impl<S: WorkspaceSearch> Tool for SearchTool<S> {
                         let output = tokio::task::spawn_blocking({
                             let display = display.clone();
                             move || {
-                                search
-                                    .run(&root, &display, &request, &|| cancellation.is_cancelled())
+                                search.run(&root, &display, &request, rules, &|| {
+                                    cancellation.is_cancelled()
+                                })
                             }
                         })
                         .await

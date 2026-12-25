@@ -154,7 +154,16 @@ pub(super) fn open(
         true => tools.subagent_pool.child_observer(),
         false => None,
     };
-    turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
+    tools.environment.name_session(turns.id.as_str());
+    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent) {
+        Ok(tools) => tools,
+        Err(error) => {
+            if fresh {
+                turns.discard();
+            }
+            return Err(error.into());
+        }
+    };
     Ok(turns)
 }
 

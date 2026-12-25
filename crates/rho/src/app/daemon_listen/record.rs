@@ -9,6 +9,8 @@ use rho_protocol::{ClientEnvironment, NetworkService};
 use rho_providers::credentials::CredentialStoreBackend;
 use serde::{Deserialize, Deserializer};
 
+use crate::app::mcp_server::Settings;
+
 /// The record's file in the daemon's state directory
 /// ([`crate::daemon::DaemonPaths::state_dir`]).
 const FILE: &str = "network.json";
@@ -26,7 +28,17 @@ pub(super) struct ListenRecord {
     /// the daemon's own when absent.
     #[serde(default, deserialize_with = "backend")]
     pub(super) credential_store: Option<CredentialStoreBackend>,
+    /// What the MCP server is set to, whichever address a call comes to.
+    #[serde(default)]
+    pub(super) mcp: Settings,
     pub(super) addresses: Vec<ListenAddress>,
+}
+
+impl ListenRecord {
+    /// Whether an address serves what `service` says one does.
+    pub(super) fn serves(&self, service: fn(Serves) -> bool) -> bool {
+        self.addresses.iter().any(|entry| service(entry.serves))
+    }
 }
 
 /// One address, and what is served there.
@@ -41,11 +53,9 @@ pub(super) struct ListenAddress {
     /// Browser `Origin`s taken; a request with any other is refused.
     #[serde(default)]
     pub(super) allowed_origins: Vec<String>,
-    /// What the MCP server there calls itself.
-    #[serde(default)]
-    pub(super) mcp_server_name: Option<String>,
-    /// The environment its clients' sessions start from; the daemon's own
-    /// when absent.
+    /// The environment its clients' sessions start from; when absent, the
+    /// daemon's own, without what trusts projects' code or says which
+    /// session it is of.
     #[serde(default)]
     pub(super) environment: Option<ClientEnvironment>,
 }

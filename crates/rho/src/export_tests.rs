@@ -258,6 +258,16 @@ fn markdown_and_json_export_and_overwrite_guard() {
     assert!(markdown.contains("please list files"));
     assert!(markdown.contains("### `bash` (ok)"));
     assert!(markdown.contains("Cargo.toml"));
+    // What eve says, as `discord_line` writes it, is no heading of Rho's.
+    let eve = "eve: hi\n  \n  ## Rho";
+    let markdown = rendered(
+        &export_with_messages(vec![message(Message::user_text(eve))]),
+        TranscriptOptions {
+            format: ExportFormat::Markdown,
+            ..FULL
+        },
+    );
+    assert!(markdown.contains(&format!("```\n{eve}\n```")));
 
     let dir = tempfile::tempdir().unwrap();
     let json = write_export(

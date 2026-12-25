@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::{
     focus::{is_focus_chord, EditKey, NavKey},
+    pictures,
     store::SurfaceStore,
     tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target, MAX_NODES},
     unsent::TooLarge,
@@ -17,6 +18,9 @@ use super::{
 };
 use crate::drafts::DraftOwner;
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
+
+/// What a press on a control says while its answer is with the session.
+const ANSWER_SENT: &str = "answer already sent";
 
 impl App {
     /// Shows the surface a `ui` call carries. Every update of the call
@@ -210,6 +214,18 @@ impl App {
             .latest_first()
             .find(|surface| tree_of(surface).is_some_and(|tree| !tree.focusables.is_empty()))
             .map(str::to_owned);
+        let picker = self.image_picker.as_ref();
+        if picker.is_some() {
+            let cwd = &self.info.runtime.cwd;
+            let mut wanted = Vec::new();
+            for surface in store.latest_first() {
+                if let (Some(call), Some(tree)) = (store.drawn_under(surface), tree_of(surface)) {
+                    wanted.extend(pictures::wanted(surface, call, &tree, cwd));
+                }
+            }
+            self.surfaces.pictures.keep(wanted);
+        }
+        let pictures = &self.surfaces.pictures;
         let focus = &self.surfaces.focus;
         let mut view_of = |entry: &SurfaceEntry| {
             if store.drawn_under(&entry.surface) != Some(&entry.call) {
@@ -253,6 +269,7 @@ impl App {
                         .map(|control| store.stands_for(&entry.surface, control))
                         .unwrap_or_default(),
                 ),
+                pictures: picker.and_then(|picker| pictures.shown(&entry.surface, picker)),
                 tree,
                 keyboard,
             })
@@ -283,6 +300,21 @@ impl App {
             self.history.invalidate_from(index);
         }
         self.history.lines_mut().resplice_entries(redraw);
+    }
+
+    /// Reads the files that open `Image`s name, and draws those that arrived.
+    pub(in crate::tui) fn poll_surface_pictures(&mut self) -> bool {
+        let Some(picker) = &self.image_picker else {
+            return false;
+        };
+        let changed = self.surfaces.pictures.poll(picker);
+        if changed {
+            // The reader may have scrolled away since the item opened.
+            let reveal = self.surfaces.reveal;
+            self.sync_surfaces();
+            self.surfaces.reveal = reveal;
+        }
+        changed
     }
 
     /// Moves the keyboard from the composer to the latest surface that
@@ -398,8 +430,14 @@ impl App {
             self.edit_field(key, &stop.control)
         } else {
             match NavKey::of(key) {
+                Some(nav) if stop.locked && nav.changes(&stop.control) => {
+                    self.notify_status(ANSWER_SENT);
+                    true
+                }
                 Some(nav) => {
-                    let Focusable { target, control } = stop.clone();
+                    let Focusable {
+                        target, control, ..
+                    } = stop.clone();
                     self.navigate(nav, &surface, index, &target, control).await;
                     true
                 }
@@ -566,7 +604,7 @@ impl App {
                 self.notify_status("the button is disabled until its checks pass");
             }
             (NavKey::Activate, Control::Button(Button::Locked | Button::Sent)) => {
-                self.notify_status("answer already sent");
+                self.notify_status(ANSWER_SENT);
             }
             (NavKey::Activate, Control::Collapsible { open }) => {
                 self.surfaces.store.open_section(surface, target, !open);
@@ -703,6 +741,7 @@ impl App {
                     if accepted {
                         let store = &mut self.surfaces.store;
                         store.answered(surface, group.clone(), target.clone());
+                        store.lock_carried(surface, &target.scope, action);
                         store.sent(surface, target, action, &dispatched);
                         self.surfaces.focus = SurfaceFocus::Disarmed {
                             pressed: Some(Instant::now()),

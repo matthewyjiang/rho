@@ -16,15 +16,12 @@ use rho_protocol::{
 };
 
 use super::{
-    absolute, failed, gh_command, log_call, status::find, supervised_output,
+    absolute, failed, gh_command, log_call, serving::Login, supervised_output,
     supervised_output_with_input, within_deadline, Machine,
 };
 #[cfg(doc)]
 use crate::app::pull_requests::ForgeRegistry;
-use crate::{
-    app::pull_requests::{gh_failure, holds_sign_in, no_forge, PrId, RepoId, Runs},
-    config::ForgeProgram,
-};
+use crate::app::pull_requests::{gh_failure, PrId, Runs};
 
 /// Answers `rho/forge/act`: does the action through the forge that serves
 /// the pull request's host ([`ForgeRegistry::serving`]). Refuses what
@@ -51,35 +48,11 @@ pub(super) async fn act_by_host(
     };
     within_deadline(async {
         let host = pull_request.host.as_str();
-        let (environment, origin) = machine.login_environment_and_origin().await;
-        let locate = |program: ForgeProgram| async {
-            let shown = program.to_string();
-            let found = find(program, &environment, origin).await?;
-            found.map(|(gh, _)| gh).ok_or_else(|| {
-                failed(format!(
-                    "There's no {shown} on this machine to run for {host}."
-                ))
-            })
-        };
-        let signed_in = || async {
-            let gh = locate(ForgeProgram::gh()).await?;
-            let held = holds_sign_in(gh_command(&gh, &environment), host).await;
-            held.map_err(|error| failed(error.to_string()))
-        };
-        let served = machine.forges().serving(host, signed_in).await?;
-        let program = match served.ok_or_else(|| failed(no_forge(host)))?.runs {
+        let login = Login::of(machine).await;
+        let program = match login.serving(machine, host).await? {
             Runs::Gh(program) => program,
             Runs::Adapter(adapter) => {
-                let PullRequestId { owner, name, .. } = &pull_request;
-                let id = PrId {
-                    repo: RepoId {
-                        host: host.to_owned(),
-                        owner: owner.clone(),
-                        name: name.clone(),
-                    },
-                    number: pull_request.number,
-                };
-                let acted = adapter.act(&id, action, seen).await;
+                let acted = adapter.act(&PrId::from(&pull_request), action, seen).await;
                 return acted.map_err(|error| failed(error.message));
             }
         };
@@ -89,8 +62,8 @@ pub(super) async fn act_by_host(
                 format!("The forge for {host} offers no custom actions."),
             )
         })?;
-        let gh = locate(program).await?;
-        run(&gh, &environment, &pull_request, pr).await
+        let gh = login.locate(program, host).await?;
+        run(&gh, &login.environment, &pull_request, pr).await
     })
     .await?;
     Ok(ForgeActResponse::default())

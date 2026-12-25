@@ -22,9 +22,8 @@ use tokio::sync::mpsc;
 
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
-    daemon_requests::SessionCallsRecheck, listed_pull_requests::ListedPullRequests,
-    request_focus::KeyHold, session_states::SessionState, App, ComposerMode, DefaultTerminal,
-    PanelOverlay,
+    listed_pull_requests::ListedPullRequests, request_focus::KeyHold, session_states::SessionState,
+    App, ComposerMode, DefaultTerminal, PanelOverlay,
 };
 use crate::app::daemon_client::Daemon;
 
@@ -82,6 +81,8 @@ struct Scroll {
     /// selected row's ask.
     list_rows: Cell<usize>,
     ask_rows: Cell<usize>,
+    /// Whether that left some of the ask out.
+    ask_cut: Cell<bool>,
     /// The first line of a long ask that shows.
     ask_top: Cell<usize>,
 }
@@ -90,8 +91,6 @@ pub(super) struct SessionsView {
     scope: Scope,
     title: String,
     daemon: Arc<Daemon>,
-    /// Asked once a session was deleted: it may have called the person.
-    calls_recheck: Option<SessionCallsRecheck>,
     /// The session this TUI follows; none before its first prompt opened it.
     followed: Option<SessionId>,
     /// What this TUI opens its sessions with.
@@ -166,7 +165,6 @@ impl SessionsView {
     fn new(
         scope: Scope,
         daemon: Arc<Daemon>,
-        calls_recheck: Option<SessionCallsRecheck>,
         followed: Option<SessionId>,
         launch: DaemonLaunch,
         outlet: Outlet,
@@ -176,7 +174,6 @@ impl SessionsView {
             title: scope.title(),
             scope,
             daemon,
-            calls_recheck,
             followed,
             launch,
             jobs: Vec::new(),
@@ -669,7 +666,6 @@ impl App {
         let view = SessionsView::new(
             scope,
             daemon,
-            session.session_calls_recheck(),
             session.id().map(SessionId::new),
             session.launch().clone(),
             self.sessions_leftovers.outlet(),

@@ -1,9 +1,10 @@
-#[cfg(test)]
-use std::{fs, io::Write};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+#[cfg(test)]
+use std::{fs, io::Write};
 
 #[cfg(test)]
 use uuid::Uuid;
@@ -18,6 +19,7 @@ mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
 pub(crate) mod child_choice;
+pub(crate) mod clearing;
 mod delete;
 mod display_marks;
 mod display_rows;
@@ -29,11 +31,14 @@ mod index;
 mod instructions;
 mod layout;
 mod lease;
+mod left_on_disk;
 mod loaded_history;
 mod mark;
 mod persistence;
+mod person_facing;
 pub(crate) mod recall;
 pub(crate) mod search;
+mod search_dates;
 mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;
@@ -68,7 +73,7 @@ use append_cursor::AppendCursor;
 #[cfg(test)]
 use layout::encode_cwd;
 pub(crate) use layout::session_root_in;
-use persistence::{parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
+use persistence::{discord_text, parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
 #[cfg(test)]
 use persistence::{
     read_entries, session_dir_in_root, summarize_session_file, SessionEntry, MAX_SESSION_VERSION,
@@ -83,7 +88,7 @@ pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
-pub(crate) use persistence::NoSessionFound;
+pub(crate) use persistence::{discord_line, NoSessionFound};
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
 pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
@@ -172,10 +177,11 @@ impl SessionSummary {
             .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
     }
 
-    /// Whether person-facing listings show this session: its origin is
-    /// person-facing, or the file predates origins.
-    pub(crate) fn is_person_facing(&self) -> bool {
-        self.origin.is_none_or(SessionOrigin::is_person_facing)
+    /// The channel it answers in as the bot of `rho_home`, or did, by id.
+    /// While the bot is off, it is a session like any other.
+    pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
+        let channel = crate::paths::bot_channel(&self.cwd, rho_home);
+        channel.filter(|_| crate::app::bot::is_on())
     }
 }
 
@@ -345,6 +351,22 @@ impl Session {
         ids: &[String],
     ) -> Vec<anyhow::Result<Option<PathBuf>>> {
         SessionStore::workspaces_of(&layout::session_root_in(rho_home), ids)
+    }
+
+    /// The ids of the sessions `rho_home` has files of, for telling which are
+    /// gone: it fails rather than leave out one it could not look for.
+    pub(crate) fn ids_on_disk(rho_home: &Path) -> anyhow::Result<HashSet<String>> {
+        layout::ids_on_disk(&layout::session_root_in(rho_home))
+    }
+
+    /// The id and workspace of each session of `rho_home` that was written to
+    /// at `since` or later, in Unix seconds, by any rho: it fails rather than
+    /// leave out one it could not tell that of.
+    pub(crate) fn changed_since(
+        rho_home: &Path,
+        since: u64,
+    ) -> anyhow::Result<Vec<(String, PathBuf)>> {
+        layout::changed_since(&layout::session_root_in(rho_home), since)
     }
 
     /// Opens the session saved under exactly `id` in `cwd`'s workspace, with
@@ -520,7 +542,10 @@ impl Session {
                 .into_iter()
                 .map(|message| ExportedMessage {
                     timestamp: parse_timestamp(&message.timestamp),
-                    message: message.message,
+                    message: match discord_text(message.message_origin.as_ref()) {
+                        Some(said) => Message::user_text(said),
+                        None => message.message,
+                    },
                 })
                 .collect(),
         })
@@ -543,8 +568,7 @@ impl Session {
     }
 
     /// Lists the sessions a person picks from in workspace `cwd`, newest
-    /// first: those of person-facing origins (see
-    /// [`SessionOrigin::is_person_facing`]) and those older than origins.
+    /// first (see `person_facing.rs`).
     pub(crate) fn list(cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         Self::list_in_root(&session_root()?, cwd)
     }
@@ -697,7 +721,7 @@ impl Session {
 
     fn list_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = SessionStore::new(session_root, cwd).list()?;
-        sessions.retain(SessionSummary::is_person_facing);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 
@@ -731,7 +755,7 @@ impl Session {
 
     pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = index::list_all_sessions(session_root)?;
-        sessions.retain(SessionSummary::is_person_facing);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 

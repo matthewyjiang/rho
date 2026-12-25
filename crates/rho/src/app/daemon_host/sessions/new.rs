@@ -25,14 +25,16 @@ use super::{
         AgentModel, NewModel,
     },
     engine::Engine,
-    grant, mode_cap,
-    open::{bind_external, config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    grant::{self, OpenWith},
+    mode_cap,
+    open::{config_for_new, open_session, Opening, OpensOn, OpensUnder},
+    open_agent::bind_external,
     open_failed::{open_failed, ModeUnsupported},
     reopen,
     reopen::FirstTurn,
     started_agent::{Names, RuntimeFrom, StartRequest, StartersModel},
     store::store_blocking,
-    worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
+    worktree_repos, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
     agent::{AgentRuntime, SessionAge},
@@ -43,6 +45,7 @@ use crate::{
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,
+    paths::BotPlace,
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
@@ -183,6 +186,8 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
+    /// The machine's bot, for the session that talks in this place.
+    Bot(BotPlace),
 }
 
 impl Opener {
@@ -193,7 +198,11 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger | Self::Bot(BotPlace::Channel(_)) => {
+                Admission::SharedBudget
+            }
+            // Its owner waits for it, as in any session of theirs.
+            Self::Bot(BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -283,9 +292,10 @@ impl Sessions {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
-            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client | Opener::Trigger => {
-                (None, None)
-            }
+            Opener::LinkedMachine(RemoteStarter::Unnamed)
+            | Opener::Client
+            | Opener::Trigger
+            | Opener::Bot(_) => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -301,21 +311,35 @@ impl Sessions {
             runtime,
             runtime_options,
             permission_mode,
+            worktree_repos: repos,
+            unattended,
             ..
         } = query;
+        if !worktree && !repos.is_empty() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "`worktree_repos` names repositories to add worktrees of, but `worktree` is not set",
+            ));
+        }
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot(_)) => {
+                AskedMode::OpensIn(mode)
+            }
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
             AskedMode::OpensIn(mode) => Some(mode),
             AskedMode::Unasked | AskedMode::HeldTo(_) => None,
         };
+        // Until it is loaded and held to its cap.
+        let _open = self.begin_open();
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
+        self.check_bot_folder(workspace.path(), &opener)?;
+        self.refuse_half_back(workspace.path())?;
         // Before the open resolves them, so one gone already fails it.
         self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
@@ -348,6 +372,17 @@ impl Sessions {
         let mut with = OpenWith::under(opening, &environment, setup)?;
         if let Some(starter) = &choosing {
             self.limit_hooks_to(&starter.id, &mut with);
+        }
+        // Nobody sees a warning in a session a trigger or a linked machine
+        // starts, or in one its client, or the bot, says so of.
+        match (&opener, &choosing) {
+            (Opener::Trigger | Opener::LinkedMachine(_), _) => with = with.watched_like(None),
+            (Opener::Client, Some(starter)) => {
+                let starter = self.loaded().get(&starter.id).cloned();
+                with = with.watched_like(starter.as_deref());
+            }
+            (Opener::Client | Opener::Bot(_), _) if unattended => with = with.watched_like(None),
+            (Opener::Client | Opener::Bot(_), _) => {}
         }
         // Checked before anything opens, against the cap the session opens
         // under, as a prompt of a session running above it is refused; its
@@ -418,9 +453,9 @@ impl Sessions {
                 .transpose()?,
             (_, None, ..) => None,
         };
-        // Added last, once the request is otherwise sound, since a failed
-        // open leaves it behind.
-        let (workspace, worktree, opening_worktree) = match worktree {
+        // Added last, once the request is otherwise sound: a failed open
+        // removes it again, which takes as long.
+        let (workspace, made, opening_worktree) = match worktree {
             false => (workspace, None, None),
             true => {
                 if engine != AgentRuntime::Rho {
@@ -440,9 +475,17 @@ impl Sessions {
                     )?;
                 }
                 let start = crate::worktree::Start::of(&global);
-                let (workspace, added, opening) =
-                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
-                (workspace, Some(added), Some(opening))
+                let found = self
+                    .folder_repos()
+                    .look(self.forges(), workspace.path())
+                    .await;
+                let (root, named) = (&self.worktrees.root, &repos);
+                let stopping = &self.stopping;
+                let added = worktree_repos::add_for_session(
+                    root, &workspace, &found, named, start, stopping,
+                )
+                .await?;
+                (added.workspace, Some(added.made), Some(added.opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -474,7 +517,7 @@ impl Sessions {
             Some(_) => Some(self.choices.opening.read().await),
             None => None,
         };
-        let mut opened = open_session(
+        let opened = open_session(
             Opening::New {
                 workspace,
                 agent,
@@ -502,8 +545,11 @@ impl Sessions {
                 choice_refused(&choosing.id, "in the permission mode", &error.message)
             }
             _ => error,
-        })
-        .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+        });
+        let mut opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+        };
         let started = choosing.as_ref().map(|owner| &owner.id).zip(chosen);
         let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
         let set_up = match (started, &mut opened.engine) {
@@ -527,7 +573,9 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger, _) => Ok(()),
+                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot(_), _) => {
+                            Ok(())
+                        }
                     }
                 })
             }
@@ -535,7 +583,7 @@ impl Sessions {
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
-            return Err(worktree::kept(error, worktree.as_ref()));
+            return Err(worktree_repos::undo(error, made.as_ref()).await);
         }
         let persons_own =
             matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
@@ -543,7 +591,7 @@ impl Sessions {
             if persons_own
                 && with.hooks == HooksSaid::Nothing
                 && opened.global.trust_project_hooks.is_none()
-                && crate::hooks::project_defines_hooks(runtime.cwd())
+                && crate::hooks::project_may_have_hooks(runtime.cwd())
             {
                 runtime.card_with_next_turn(hooks_off_card());
             }
@@ -563,7 +611,11 @@ impl Sessions {
             // prompt widens it (#1796).
             grant_limit: (!with.grant.is_root()).then(|| with.grant.clone()),
             grant: with.grant,
-            worktree: worktree.clone(),
+            worktree: made.as_ref().map(|made| made.worktree.clone()),
+            worktree_repos: made
+                .as_ref()
+                .map(|made| made.repos().to_vec())
+                .unwrap_or_default(),
             ..JobRecord::new_session(
                 job.clone(),
                 opened.engine.workspace_root().to_path_buf(),
@@ -576,24 +628,32 @@ impl Sessions {
                 opened,
                 FirstTurn::Daemon,
             )
-            .await
-            .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+            .await;
+        let added = match added {
+            Ok(added) => added,
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+        };
         // The session's job names its workspace now.
-        drop((_opening_choice, opening_in, opening_worktree));
+        drop((_opening_choice, opening_in));
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),
             options: added.feed.options(),
-            worktree,
+            worktree: made.as_ref().map(|made| made.worktree.clone()),
         };
-        match (asked, cap) {
+        let held = match (asked, cap) {
             // Within the cap already, and a mode no more permissive than
             // the session opened in, so within it too.
-            (AskedMode::HeldTo(mode), _) => self.hold_to_asked(&mut opened, mode).await?,
+            (AskedMode::HeldTo(mode), _) => self.hold_to_asked(&mut opened, mode).await,
             (AskedMode::Unasked | AskedMode::OpensIn(_), Some(cap)) => {
-                self.hold_to_cap(&mut opened, cap).await?;
+                self.hold_to_cap(&mut opened, cap).await
             }
-            (AskedMode::Unasked | AskedMode::OpensIn(_), None) => {}
+            (AskedMode::Unasked | AskedMode::OpensIn(_), None) => Ok(()),
+        };
+        drop(opening_worktree);
+        if let Err(error) = held {
+            let undone = self.undo_opened(error, &opened, &job, made.as_ref());
+            return Err(undone.await);
         }
         Ok(opened)
     }
@@ -617,7 +677,7 @@ impl Sessions {
     /// under way, as the turn of a session that starts another is, else the
     /// latest job of its turns. `None` for a session no job of this daemon
     /// writes, such as one an in-process rho runs.
-    fn job_writing(&self, session: &SessionId) -> Option<JobId> {
+    pub(super) fn job_writing(&self, session: &SessionId) -> Option<JobId> {
         match self.jobs.session_job(session) {
             SessionJob::Busy(job) => Some(job),
             SessionJob::Last(record) => Some(record.id),

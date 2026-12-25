@@ -418,21 +418,11 @@ impl HistoryLineCache {
             let Some(placements) = &entry.image_placement else {
                 continue;
             };
-            for placement in placements.iter() {
-                let abs_start = range.start.saturating_add(placement.rows.start);
-                let abs_end = range.start.saturating_add(placement.rows.end);
-                let visible_start = abs_start.max(start);
-                let visible_end = abs_end.min(end);
-                if visible_start < visible_end {
-                    visible.push(super::feed_image::VisibleImagePlacement {
-                        image: placement.image.clone(),
-                        row: visible_start - start,
-                        height: visible_end - visible_start,
-                        total_height: abs_end - abs_start,
-                        skip_rows: visible_start - abs_start,
-                    });
-                }
-            }
+            visible.extend(
+                placements
+                    .iter()
+                    .filter_map(|placement| placement.visible(range.start, &(start..end))),
+            );
         }
         visible
     }
@@ -837,10 +827,14 @@ fn render_cache_entry(
     // is reserved. Unloaded markdown placeholders stay one row tall.
     let depends_on_image_height = match entry {
         Entry::Tool(tool) => tool.image.is_some(),
+        // A picture still being read has its box already.
+        Entry::Surface(surface) => surface
+            .view
+            .as_ref()
+            .is_some_and(super::surface::SurfaceView::has_pictures),
         Entry::User(_)
         | Entry::Assistant(_)
         | Entry::Reasoning(_)
-        | Entry::Surface(_)
         | Entry::Notice(_)
         | Entry::Alert(_)
         | Entry::Changelog(_)

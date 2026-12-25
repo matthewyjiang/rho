@@ -1,27 +1,28 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
 };
 
 use super::{
     folders,
     ids::{AccountId, ApplicationId},
     record::{self, Account},
-    service::{Bots, Live, State},
+    service::{Bots, Live, State, Why, HISTORY},
+    there::FolderThere,
 };
 use crate::control_chars::{escape_controls, LineBreaks};
 
-/// What the link asks for on a server: see channels, send messages, in
-/// threads too, attach files and read the history.
-const PERMISSIONS: u64 = 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
+/// What the link asks for on a server: add reactions, see channels, send
+/// messages, in threads too, attach files and read the history.
+const PERMISSIONS: u64 = 1 << 6 | 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
 
 /// The longest a name is shown and kept, in characters.
 //
 // Discord's own limit for a channel's or a server's; an account's is 32.
-const NAME_CHARS: usize = 100;
+pub(super) const NAME_CHARS: usize = 100;
 
-/// `name`, which someone on Discord chose, on one line and with nothing that
+/// `name`, which someone chose, on one line and with nothing that
 /// steers a terminal.
 pub(super) fn cleaned(name: &str) -> String {
     let name: String = name.trim().chars().take(NAME_CHARS).collect();
@@ -63,7 +64,8 @@ impl Bots {
         let on_discord = |discord| self.shown_discord(discord, live);
         BotState::new(record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
-            Bot::new(&bot.name, discord)
+            let chat = bot.chat.clone().map(SessionId::new);
+            Bot::new(&bot.name, bot.face, chat, discord)
         }))
     }
 
@@ -73,7 +75,7 @@ impl Bots {
             &discord.owner.name,
             invite(discord.application),
         );
-        shown.connection = live.connection.clone();
+        shown.connection = live.shown_connection(discord);
         shown.servers = live
             .servers
             .iter()
@@ -94,8 +96,15 @@ impl Bots {
                     .can_read
                     .iter()
                     .map(|path| self.shown_folder(path))
+                    .chain(channel.can_read_there.iter().map(FolderThere::shown))
                     .collect();
-                shown.missing = live.missing.contains(id);
+                match live.unreadable.get(id) {
+                    None => shown.lacks = live.unwritable.get(id).map(|&lacks| lacks.to_owned()),
+                    Some(Why::Missing) => shown.missing = true,
+                    Some(Why::NoHistory) => shown.lacks = Some(HISTORY.to_owned()),
+                }
+                let talk = channel.talk.as_ref();
+                shown.session = talk.map(|talk| SessionId::new(talk.session.clone()));
                 shown
             })
             .collect();
@@ -106,8 +115,12 @@ impl Bots {
     }
 
     fn shown_folder(&self, path: &std::path::Path) -> BotFolder {
-        let lead = folders::is_lead(path, &self.0.rho_home)
-            .then(|| (self.0.lead_name)(path).unwrap_or_else(|| crate::paths::dir_name(path)));
-        BotFolder::new(path.to_path_buf(), lead)
+        BotFolder::new(path.to_path_buf(), self.lead_of(path))
+    }
+
+    /// The name of the lead whose folder `path` is, if it is one's.
+    pub(super) fn lead_of(&self, path: &std::path::Path) -> Option<String> {
+        folders::is_lead(path, &self.0.rho_home)
+            .then(|| (self.0.lead_name)(path).unwrap_or_else(|| crate::paths::dir_name(path)))
     }
 }

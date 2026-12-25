@@ -101,11 +101,15 @@ impl Sessions {
     }
 
     /// Whether the person snoozed job `job`'s session, or marked it done and
-    /// nothing happened in it since. One whose mark cannot be read is not.
+    /// nothing happened in it since, or its files are not there. One whose
+    /// mark cannot be read is not.
     async fn put_away(&self, job: &JobId) -> bool {
         let Some(record) = self.jobs.get(job) else {
             return false;
         };
+        if !record.presence.is_there() {
+            return true;
+        }
         let Some(session) = record.subject.session().cloned() else {
             return false;
         };

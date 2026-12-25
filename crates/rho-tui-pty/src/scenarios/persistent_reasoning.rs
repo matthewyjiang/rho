@@ -7,6 +7,7 @@ use anyhow::Result;
 use super::{pickers::OPENAI_KEY_ENV, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
 use crate::{
     env::IsolatedHome,
+    harness::PtyHarness,
     keys::Key,
     scenario::{Scenario, Step},
 };
@@ -31,6 +32,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "persistent reasoning is on",
             timeout: SETTLE,
         },
+        Step::Custom(flips_from_its_config_row),
         Step::SubmitText("/new"),
         Step::WaitText {
             text: "gpt-6.3-astra · medium",
@@ -70,6 +72,22 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup)
 .with_env(OPENAI_KEY_ENV);
+
+/// Its own flips leave the row selected, for the next one.
+fn flips_from_its_config_row(harness: &mut PtyHarness) -> Result<()> {
+    harness.submit_text("/config")?;
+    harness.wait_for_text("Persistent reasoning (beta): on", SETTLE)?;
+    harness.type_into_field("persistent")?;
+    for row in [
+        "Persistent reasoning (beta): off",
+        "Persistent reasoning (beta): on",
+    ] {
+        harness.inject_key(&Key::Enter)?;
+        harness.wait_for_text(row, SETTLE)?;
+    }
+    harness.inject_key(&Key::Esc)?;
+    harness.wait_for_text_gone("Persistent reasoning (beta)", SETTLE)
+}
 
 fn setup(home: &IsolatedHome) -> Result<()> {
     std::fs::write(

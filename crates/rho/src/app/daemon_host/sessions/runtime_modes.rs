@@ -14,10 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{
-    super::settings::ConfigStore,
-    open::{bind_session_agent, config_for_new},
-};
+use super::{super::settings::ConfigStore, open::config_for_new, open_agent::bind_session_agent};
 use crate::{
     acp_runtime::person::Attendance,
     agent::AgentRuntime,

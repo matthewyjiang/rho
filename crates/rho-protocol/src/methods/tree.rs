@@ -253,7 +253,7 @@ pub struct TreePrompt {
     pub message: MessageId,
     /// The prompt's text, cut to its first 200 characters with a trailing
     /// `…` when longer; empty for a prompt with no text, such as an image
-    /// alone.
+    /// alone. Of one from Discord, what its asker wrote.
     pub text: String,
 }
 

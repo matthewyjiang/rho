@@ -12,17 +12,11 @@ const OWNER: AccountId = AccountId(1);
 const JOHN: AccountId = AccountId(2);
 
 fn bot() -> Discord {
-    let channel = Channel {
-        name: "agents".to_owned(),
-        server: Server {
-            id: ServerId(5),
-            name: "Lunar".to_owned(),
-        },
-        accounts: BTreeMap::new(),
-        can_read: Default::default(),
-        noticed: MessageId(100),
-        waiting: Vec::new(),
+    let server = Server {
+        id: ServerId(5),
+        name: "Lunar".to_owned(),
     };
+    let channel = Channel::new("agents".to_owned(), server, MessageId(100));
     Discord {
         application: ApplicationId(3),
         account: AccountId(4),
@@ -43,7 +37,7 @@ fn set(bot: &mut Discord, account: AccountId, level: Level) {
     let accounts = &mut bot.channels.get_mut(&CHANNEL).unwrap().accounts;
     match level {
         Level::None => accounts.remove(&account),
-        _ => accounts.insert(account, account_now),
+        Level::Ask | Level::Work => accounts.insert(account, account_now),
     };
 }
 
@@ -82,9 +76,8 @@ fn an_ask_is_taken_with_the_lower_of_its_two_levels() {
         let waits = bot.notice(CHANNEL, &at(101, Option::None, JOHN));
         assert_eq!(waits, then > None);
         set(&mut bot, JOHN, now);
-        let level = bot.take_ask(CHANNEL).map(|ask| ask.level);
+        let level = bot.next_ask(CHANNEL).map(|ask| ask.level);
         assert_eq!(level, taken, "{then:?} then, {now:?} now");
-        assert_eq!(bot.take_ask(CHANNEL), Option::None);
     }
 }
 
@@ -109,8 +102,8 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
     assert_eq!(
         channel.waiting,
         [
-            ask(104, None, JOHN, Level::Work),
-            ask(102, None, OWNER, Level::Work),
+            ask(104, /*thread*/ None, JOHN, Level::Work),
+            ask(102, /*thread*/ None, OWNER, Level::Work),
             ask(103, thread, JOHN, Level::Ask),
         ]
     );

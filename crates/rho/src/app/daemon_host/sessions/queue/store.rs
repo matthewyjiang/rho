@@ -16,6 +16,8 @@ use super::Message;
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
 const SUFFIX: &str = ".json";
+/// The extension of a file that did not read (see [`read_all`]).
+const ASIDE: &str = "unreadable";
 
 /// A queue as its file holds it.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -43,7 +45,7 @@ impl QueueFile {
 
     /// Replaces the file with `saved`, or deletes it when nothing waits.
     pub(super) fn write(&self, saved: &Saved) -> io::Result<()> {
-        let dir = self.0.parent().expect("a queue file sits in a directory");
+        let dir = self.dir();
         if saved.messages.is_empty() {
             return match fs::remove_file(&self.0) {
                 Ok(()) => crate::daemon::sync_dir(dir),
@@ -55,6 +57,26 @@ impl QueueFile {
         let contents = serde_json::to_vec(saved)?;
         write_bytes_atomically_with_durability(&self.0, &contents, WriteDurability::Durable)?;
         crate::daemon::sync_dir(dir)
+    }
+
+    fn dir(&self) -> &Path {
+        self.0.parent().expect("a queue file sits in a directory")
+    }
+
+    /// Deletes the file, and the one set aside for it.
+    pub(super) fn delete(&self) -> io::Result<()> {
+        let mut deleted = false;
+        for path in [&self.0, &self.0.with_extension(ASIDE)] {
+            match fs::remove_file(path) {
+                Ok(()) => deleted = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        match deleted {
+            true => crate::daemon::sync_dir(self.dir()),
+            false => Ok(()),
+        }
     }
 }
 
@@ -82,7 +104,7 @@ pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
         match saved {
             Ok(saved) => queues.push((session, saved)),
             Err(error) => {
-                let aside = path.with_extension("unreadable");
+                let aside = path.with_extension(ASIDE);
                 let kept = fs::rename(&path, &aside).is_ok();
                 tracing::error!(path = %path.display(), aside = %aside.display(), kept, %error, "could not read a session's queue");
             }

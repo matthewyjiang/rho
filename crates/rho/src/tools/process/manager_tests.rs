@@ -86,6 +86,33 @@ async fn terminal_poll_timeout_acknowledgement_survives_reservation_restore() {
     assert!(manager.take_notifications().is_empty());
 }
 
+// Covers: a poll counts output as read only from where polls left off, so what
+// a poll skipped is still unread for the stop that answers with it.
+// Owner: process manager poll bookkeeping.
+#[tokio::test]
+async fn a_poll_that_skips_output_leaves_it_unread() {
+    let (manager, record) = manager_with_record(State::Running);
+    {
+        let mut record = record.lock().unwrap();
+        for cursor in 0..3 {
+            record.chunks.push_back(RetainedChunk {
+                chunk: Chunk {
+                    cursor,
+                    stream: super::super::Stream::Stdout,
+                    text: "text".into(),
+                },
+                byte_cost: 4,
+            });
+        }
+        record.next = 3;
+    }
+    for (cursor, read_to) in [(1, 0), (50, 0), (0, 3), (3, 3)] {
+        let poll = manager.poll("fixture", Some(cursor), Duration::ZERO).await;
+        poll.unwrap();
+        assert_eq!(record.lock().unwrap().read_to, read_to, "{cursor}");
+    }
+}
+
 // Covers: failed spawn/ProcessTree attachment uses the same handoff gate as
 // supervisor exits, so an unseen startup failure remains queued after closing.
 // Owner: process terminal publication, independent of process exit polling.
@@ -167,12 +194,17 @@ fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
         bytes: 0,
         next: 0,
         exit_code: None,
+        signal: None,
         detail: None,
         stop: None,
         tree: None,
         notify: Arc::new(Notify::new()),
         observed: false,
         explicitly_observed: false,
+        told: false,
+        stop_asked: false,
+        exit_claims: 0,
+        read_to: 0,
         role: ProcessRole::Task {
             keep_warm: KeepWarm::Off,
         },

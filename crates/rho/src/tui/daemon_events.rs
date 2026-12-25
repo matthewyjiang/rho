@@ -23,7 +23,10 @@
 //! call's last card, which a call cut off shows as interrupted, and why a
 //! turn failed, which its job state leaves out.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use rho_protocol::{
     display::{Presentation, ToolCard},
@@ -33,8 +36,10 @@ use rho_protocol::{
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
+mod asked_stop;
 mod open_cards;
 
+use asked_stop::AskedStop;
 use open_cards::OpenCards;
 
 use super::{
@@ -48,6 +53,7 @@ use super::{
     model_switch::LaunchSwitch,
     sent_message::user_view,
     turn_end::{PastTurn, TurnEnd, TurnEnds},
+    unsent_answer::UnsentAnswer,
     StreamKind,
 };
 use crate::presentation::compaction::CompactionUiOutcome;
@@ -89,9 +95,10 @@ pub(super) enum DaemonView {
     InputsReset,
     /// A user message the person wrote, as the transcript shows it.
     User(String),
-    /// A user message another session sent or rho wrote, as the card that
-    /// names who wrote it ([`super::sent_message`]).
-    Sent(Box<rho_protocol::display::NotificationCard>),
+    /// A card that shows as its title until opened: a user message another
+    /// session sent or rho wrote ([`super::sent_message`]), or a card
+    /// that fits its title ([`Self::on_one_line`]).
+    LineCard(Box<rho_protocol::display::NotificationCard>),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to
@@ -170,6 +177,8 @@ pub(super) enum DaemonView {
     },
     /// The daemon's cumulative session spend, independent of context tokens.
     Spend(Option<u64>),
+    /// The tokens the session has used, over the same requests.
+    Tokens(rho_protocol::TokenUsage),
     /// The host's keep-warm: its ping counter while it warms the prompt
     /// cache, and what its pings have cost since the daemon loaded the
     /// session, which [`Self::Spend`] counts too.
@@ -197,6 +206,8 @@ pub(super) enum DaemonView {
         report: rho_protocol::SessionReport,
         result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
+    /// The hooks the session runs without, all of them.
+    MissingHooks(Vec<crate::hooks::MissingHookView>),
     /// The daemon answered `/hooks`' reload: `refused` says why the session
     /// keeps the hooks it had. The hooks report follows.
     HooksReloaded {
@@ -348,6 +359,9 @@ pub(super) enum Rest {
 #[derive(Default)]
 pub(super) struct DaemonEvents {
     pub(super) awaiting_persistent: bool,
+    /// The hooks the session runs without, as its attach answered, for once
+    /// the replay is over.
+    pub(super) missing_hooks: Vec<rho_protocol::MissingHook>,
     /// The message the last text chunk extended, and its kind.
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
@@ -372,14 +386,15 @@ pub(super) struct DaemonEvents {
     turn_under_way: bool,
     /// That turn, when the daemon named it.
     turn: Option<TurnId>,
-    /// The turn this terminal asked to stop, until one rests.
-    stopping: Option<TurnId>,
+    asked_stop: AskedStop,
     /// The live title a turn under way holds back. The daemon names a
     /// session seconds into its first turn; saying so then would put the
     /// notice amid the turn's rows, so it follows the turn's rest.
     held_title: Option<String>,
     inputs: OpenInputs,
     handoff_need: HandoffNeed,
+    /// What the turn sent, in the bot's private chat.
+    unsent: Option<UnsentAnswer>,
     /// The model the launch asked for, which waits for the replay to say
     /// whether switching to it hands conversation off.
     launch_switch: Option<LaunchSwitch>,
@@ -400,6 +415,14 @@ enum CompactTurn {
 }
 
 impl DaemonEvents {
+    /// Those of `session`, which works in `workspace`.
+    pub(super) fn of(session: &SessionId, workspace: &Path) -> Self {
+        Self {
+            unsent: UnsentAnswer::of(session, workspace),
+            ..Self::default()
+        }
+    }
+
     /// A reset starts over; a tail preserves rows and open cards, but
     /// rebuilds input prompts from the attachment and its replay.
     pub(super) fn replay(&mut self, replay: Replay) -> DaemonView {
@@ -411,7 +434,8 @@ impl DaemonEvents {
                 *self = Self {
                     reset: true,
                     turn: self.turn.take(),
-                    stopping: self.stopping.take(),
+                    asked_stop: std::mem::take(&mut self.asked_stop),
+                    unsent: self.unsent.is_some().then(UnsentAnswer::default),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
@@ -452,18 +476,7 @@ impl DaemonEvents {
 
     /// This terminal asked `turn` to stop, or no longer waits for one to.
     pub(super) fn stopping(&mut self, turn: Option<TurnId>) {
-        self.stopping = turn;
-    }
-
-    /// Whether the job's `state` rests `turn` because this terminal asked it
-    /// to: not another turn, which followed the one asked unseen.
-    fn stopped_here(&mut self, state: JobState, turn: Option<&TurnId>) -> Option<DaemonView> {
-        if state.in_progress() {
-            return None;
-        }
-        let stopping = self.stopping.take()?;
-        (matches!(state, JobState::Cancelled | JobState::Interrupted) && turn == Some(&stopping))
-            .then_some(DaemonView::StoppedHere)
+        self.asked_stop = AskedStop::of(turn);
     }
 
     /// The replay is over, ending where the attach said: whether a turn
@@ -474,6 +487,12 @@ impl DaemonEvents {
         views.extend(self.end_replay());
         if unavailable {
             views.push(DaemonView::PersistentReasoning(None));
+        }
+        // None is left to the hooks report: an earlier daemon says nothing.
+        let missing = std::mem::take(&mut self.missing_hooks);
+        if !missing.is_empty() {
+            let missing = missing.iter().map(Into::into).collect();
+            views.push(DaemonView::MissingHooks(missing));
         }
         views
     }
@@ -498,7 +517,7 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                let stopped_here = self.stopped_here(state, turn.as_ref());
+                let stopped_here = self.asked_stop.rested(state, turn.as_ref());
                 past.into_iter()
                     .chain([rest])
                     .chain(over)
@@ -558,6 +577,10 @@ impl DaemonEvents {
     fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
         self.handoff_need.observe(&event);
+        let unsent = self.unsent.as_mut();
+        let unsent = unsent
+            .is_some_and(|turn| turn.ends_unsent(&event))
+            .then(|| DaemonView::Notice("not sent to you as a message".into()));
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -601,6 +624,7 @@ impl DaemonEvents {
                 },
                 DaemonView::Spend(cost_usd_micros),
             ],
+            SessionEvent::TokenUsage(tokens) => vec![DaemonView::Tokens(tokens)],
             SessionEvent::Compaction { id, status } => {
                 let views = self
                     .compactions
@@ -662,6 +686,7 @@ impl DaemonEvents {
                     .map(|error| DaemonView::Error(error.message))
                     .into_iter()
                     .chain(row.map(DaemonView::PastTurnEnd))
+                    .chain(unsent)
                     .collect()
             }
             SessionEvent::TurnEnded { turn, outcome } => {
@@ -674,6 +699,7 @@ impl DaemonEvents {
                 // The saved turns' own ends told their reasons.
                 views.retain(|view| !(told && matches!(view, DaemonView::Error(_))));
                 views.extend(past.map(DaemonView::PastTurnEnd));
+                views.extend(unsent.filter(|_| !told));
                 self.end_messages();
                 views
             }
@@ -727,7 +753,7 @@ impl DaemonEvents {
                     views.extend(self.held_title.take().as_deref().map(title_notice));
                 }
                 if shown {
-                    views.extend(self.stopped_here(state, turn.as_ref()));
+                    views.extend(self.asked_stop.rested(state, turn.as_ref()));
                 }
                 views
             }

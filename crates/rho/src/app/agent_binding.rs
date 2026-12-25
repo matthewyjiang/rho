@@ -162,7 +162,7 @@ impl BoundAgent {
 
     /// This agent with `prompt` as its instructions; its tools, model and
     /// runtime stay as they were bound.
-    pub(super) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
+    pub(in crate::app) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
         let definition = AgentDefinition {
             prompt,
             ..(*self.definition).clone()

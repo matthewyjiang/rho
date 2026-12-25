@@ -1,4 +1,5 @@
-//! Full-list task checklists backed by host-owned session state.
+//! Task checklists backed by host-owned session state. A call replaces the
+//! whole list or changes single items of it.
 
 use std::sync::Arc;
 
@@ -8,8 +9,12 @@ use rho_sdk::tool::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "todo_change.rs"]
+mod change;
 #[path = "todo_state.rs"]
 mod state;
+use change::TodoChange;
+pub(crate) use change::UpdateStatus;
 pub(crate) use state::{is_restatement, TodoCheckpoint, TodoState};
 
 // Product tripwire: five times the default ten-row collapsed card budget, not a
@@ -31,26 +36,35 @@ impl Tool for TodoTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
             name: TOOL_NAME.into(),
-            description: "Track a short task checklist shown to the user. Replace the whole list on every call; include all items you want to keep. Use for multi-step work with three or more steps, and skip trivial single-step tasks. Mark each item you are actively working on in_progress (several may run in parallel), and update the list as soon as a step finishes. Mark finished items completed.".into(),
+            description: "Track a short task checklist shown to the user. `todos` replaces the whole list; `update` and `add` change single items and keep the rest. Use for multi-step work with three or more steps, and skip trivial single-step tasks. Mark each item you are actively working on in_progress (several may run in parallel), and update the list as soon as a step finishes. Mark finished items completed; in a long list, remove old ones.".into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "todos": {
                         "type": "array",
-                        "description": "Complete replacement checklist, at most 50 items; use an empty list to clear it",
+                        "description": "Complete replacement checklist, at most 50 items; use an empty list to clear it. Not with update or add",
                         "maxItems": MAX_TODOS,
+                        "items": item_schema(),
+                    },
+                    "update": {
+                        "type": "array",
+                        "description": "Items to give a new status",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "content": {"type": "string", "minLength": 1},
-                                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                                "item": {"type": "string", "minLength": 1, "description": "The item's content, or a beginning of it that no other item has"},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "removed"]}
                             },
-                            "required": ["content", "status"],
+                            "required": ["item", "status"],
                             "additionalProperties": false
                         }
+                    },
+                    "add": {
+                        "type": "array",
+                        "description": "New items for the end of the list",
+                        "items": item_schema(),
                     }
                 },
-                "required": ["todos"],
                 "additionalProperties": false
             }),
         }
@@ -60,18 +74,55 @@ impl Tool for TodoTool {
         ToolSecurity::built_in([])
     }
 
+    /// The whole list after a change of single items. A call that replaces the
+    /// list returns text only: its caller has the list.
+    fn output_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {"todos": {"type": "array", "items": item_schema()}},
+            "required": ["todos"],
+            "additionalProperties": false
+        }))
+    }
+
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let list = TodoList::parse(invocation.into_arguments())?;
-            let output = ToolOutput::text(list.summary())
-                .metadata(ToolMetadata::new().operation(OperationKind::Other("todo".into())));
-            self.state.replace(Some(list));
-            Ok(output)
+            let change = TodoChange::parse(invocation.into_arguments()).map_err(invalid)?;
+            let output = self.state.apply(change).map_err(invalid)?;
+            Ok(output.metadata(ToolMetadata::new().operation(operation())))
         })
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+fn invalid(message: String) -> ToolError {
+    ToolError::new(ToolErrorKind::InvalidArguments, message)
+}
+
+fn operation() -> OperationKind {
+    OperationKind::Other(TOOL_NAME.into())
+}
+
+/// The whole list after a call that changed single items of it, as
+/// `{"todos": [...]}`, from the call's `output`. A call that replaced the
+/// list has it in its arguments.
+pub(crate) fn changed_list(output: &ToolOutput) -> Option<&serde_json::Value> {
+    let of_todo = output.presentation().operation_kind() == Some(&operation());
+    output.structured_content().filter(|_| of_todo)
+}
+
+fn item_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "content": {"type": "string", "minLength": 1},
+            "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+        },
+        "required": ["content", "status"],
+        "additionalProperties": false
+    })
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TodoList {
     pub(crate) todos: Vec<TodoItem>,
@@ -93,25 +144,15 @@ pub(crate) enum TodoStatus {
 }
 
 impl TodoList {
-    pub(crate) fn parse(arguments: serde_json::Value) -> Result<Self, ToolError> {
-        let invalid = |message| ToolError::new(ToolErrorKind::InvalidArguments, message);
-        let list: Self = serde_json::from_value(arguments)
-            .map_err(|error| invalid(format!("invalid todo arguments: {error}")))?;
-        if list.todos.len() > MAX_TODOS {
-            return Err(invalid(format!(
+    /// The list, if it has at most [`MAX_TODOS`] items.
+    fn within_limit(self) -> Result<Self, String> {
+        if self.todos.len() > MAX_TODOS {
+            return Err(format!(
                 "todo list has {} items, limit {MAX_TODOS}",
-                list.todos.len()
-            )));
+                self.todos.len()
+            ));
         }
-        for (index, todo) in list.todos.iter().enumerate() {
-            if todo.content.trim().is_empty() {
-                return Err(invalid(format!(
-                    "todo item {} content must not be empty",
-                    index + 1
-                )));
-            }
-        }
-        Ok(list)
+        Ok(self)
     }
 
     pub(crate) fn summary(&self) -> String {

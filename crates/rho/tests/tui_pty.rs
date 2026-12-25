@@ -347,6 +347,16 @@ fn remember_appends_instructions_without_model_turn() {
     assert_pass("remember_instruction");
 }
 
+// Covers: in a folder of worktrees made for another folder, whose AGENTS.md
+// applies there, `/remember` says so and writes none; `/remember global`
+// still works. Otherwise it reports an instruction as saved that no later
+// session reads, in a file that keeps the folder from cleanup.
+// Owner: interactive TUI command lifecycle and filesystem effects.
+#[test]
+fn remember_refuses_where_another_folders_instructions_apply() {
+    assert_pass("remember_refused");
+}
+
 // Covers: model-scoped prompt switches are visible and invalid files do not
 // interrupt the interactive session. Owner: interactive TUI lifecycle.
 #[test]
@@ -867,6 +877,16 @@ fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
 }
 
+// Covers: a wrong entry that blocks tools is said before the first prompt,
+// with a warning that stays after a turn and goes once `/hooks` loads the
+// corrected file.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn a_missing_hook_is_warned_of_until_it_loads() {
+    assert_pass("missing_hook");
+}
+
 // Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
 // runs their commands outside the sandbox, only with the answer that says
 // so: no paste and no number of Enters gives it. A session opened after that
@@ -1380,6 +1400,16 @@ fn surface_board_keeps_the_users_place_when_an_item_goes() {
 #[test]
 fn surface_keeps_what_was_entered_and_not_sent() {
     assert_pass("surface_unsent");
+}
+
+// Covers: a choice the user sent must not change or be taken back while the
+// turn that took it runs, or the board shows an answer the agent never got. A
+// question left open can still be answered, and the sent one again once the
+// turn ends.
+// Owner: interactive TUI
+#[test]
+fn surface_choice_is_locked_from_send_until_the_turn_ends() {
+    assert_pass("surface_sent_choice");
 }
 
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops

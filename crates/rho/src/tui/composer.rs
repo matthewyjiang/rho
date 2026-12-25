@@ -173,7 +173,13 @@ impl App {
         if prompt.is_empty() {
             return;
         }
-        if self.input_ui.push_history_if_new(prompt) && !self.info.session.no_save {
+        // What the person tells the bot stays in its own session.
+        let to_bot = || {
+            crate::paths::rho_dir()
+                .is_ok_and(|home| crate::paths::bot_place(&self.info.runtime.cwd, &home).is_some())
+        };
+        let kept = !self.info.session.no_save && !to_bot();
+        if self.input_ui.push_history_if_new(prompt) && kept {
             self.prompt_history.push(prompt);
         }
     }

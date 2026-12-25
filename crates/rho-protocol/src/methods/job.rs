@@ -312,6 +312,11 @@ pub struct JobSummary {
     /// where [`Self::agent`] says a daemon does not know or send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The Discord channel the session of a [`JobKind::Session`] job answers
+    /// in as the machine's bot, by id ([`super::BotChannel::id`]), also once
+    /// another session has taken its place; absent for any other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
 /// What waits for a person on a session's surfaces, as
@@ -505,9 +510,8 @@ pub struct JobUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_tokens: Option<u64>,
     /// The session's whole spend so far in millionths of a US dollar.
-    /// Absent while no request has a price, for a subagent run, whose
-    /// spend its parent session's counts, and for a session the daemon
-    /// reopened, until its next turn reports usage.
+    /// Absent while no request has a price, and for a subagent run, whose
+    /// spend its parent session's counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd_micros: Option<u64>,
 }

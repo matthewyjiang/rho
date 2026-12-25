@@ -34,14 +34,17 @@ use super::{
     },
     machine_fs::{canonical, check_name, make_root, modified_ns, project_root},
 };
-use crate::git::{host_command as git_command, output_within, NoOutput};
+use crate::{
+    app::pull_requests::checkout::CutShort,
+    git::{host_command as git_command, output_within, NoOutput},
+};
 
 mod clone;
 mod diff;
 mod dot_git;
 mod folder_repos;
 
-pub(super) use folder_repos::{FolderRepos, Found};
+pub(super) use folder_repos::{FolderRepos, Found, SEARCH_LIMIT};
 
 /// The most folders `repos` asks git about at once.
 //
@@ -99,7 +102,8 @@ impl GitService for Machine {
                     .filter_map(|repo| repo.folder.to_str())
                     .map(|folder| GitFolderRepo::new(HostPath::new(folder)))
                     .collect();
-                looked.repos_cut_short = cut_short.is_some();
+                // One git did not read is listed all the same.
+                looked.repos_cut_short = matches!(cut_short, Some(CutShort::Walking));
             }
             looked
         }))

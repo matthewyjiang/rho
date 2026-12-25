@@ -100,3 +100,53 @@ fn a_header_cut_to_nothing_keeps_its_name() {
     assert_eq!(lines[1..3], ["accept: */*", "x-trace:"]);
     assert!(lines[3].starts_with("[cut: 20000 bytes"), "{text}");
 }
+
+// Covers: a search of the log finds the same entries whether a frame runs in a
+// process of its own or not. Only then does a line name it, so a search for its
+// address would find all it logged.
+// Owner: browser capture tools
+#[test]
+fn a_search_leaves_out_the_frame_a_line_names() {
+    let address = "https://frame.test/a";
+    let origins = [
+        Origin::Page,
+        Origin::Frame(address.to_owned()),
+        Origin::Worker("https://worker.test/w.js".to_owned()),
+    ];
+    let entries = origins.into_iter().zip(1..).map(|(origin, number)| Entry {
+        number,
+        document: 0,
+        origin,
+        level: Level::Info,
+        source: Source::Console,
+        text: format!("said {number}"),
+        at: None,
+        time: 0.0,
+    });
+    let console = Console {
+        entries: entries.collect(),
+        documents: vec![Document {
+            number: 0,
+            url: "https://page.test/".to_owned(),
+        }],
+        dropped: 0,
+        lost: Lost::default(),
+        next: 3,
+    };
+    for (text, expected) in [
+        (address, vec![]),
+        ("SAID 2", vec![2]),
+        ("worker.test", vec![3]),
+        ("said", vec![1, 2, 3]),
+    ] {
+        let filter = ConsoleFilter {
+            level: Level::Debug,
+            text: Some(text.to_owned()),
+            after: 0,
+            stacks: false,
+        };
+        let read = console_text(&console, &filter, /*limit*/ 10_000);
+        let found = (1..=3).filter(|number| read.contains(&format!("said {number}")));
+        assert_eq!(found.collect::<Vec<_>>(), expected, "{text}: {read}");
+    }
+}

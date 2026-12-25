@@ -82,6 +82,30 @@ impl LinkedService for Named {
     ) -> impl Future<Output = Result<SessionAnswerQuestionByAgentResponse, RpcError>> + Send {
         named(SESSION_ANSWER_QUESTION_BY_AGENT)
     }
+
+    fn session_evidence(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionEvidenceParams,
+    ) -> impl Future<Output = Result<SessionEvidenceResponse, RpcError>> + Send {
+        named(SESSION_EVIDENCE)
+    }
+
+    fn bot_folder(
+        &self,
+        _: &DaemonIdentity,
+        _: BotLinkedFolderParams,
+    ) -> impl Future<Output = Result<BotLinkedFolderResponse, RpcError>> + Send {
+        named(BOT_LINKED_FOLDER)
+    }
+
+    fn bot_read(
+        &self,
+        _: &DaemonIdentity,
+        _: BotLinkedReadParams,
+    ) -> impl Future<Output = Result<BotLinkedReadResponse, RpcError>> + Send {
+        named(BOT_LINKED_READ)
+    }
 }
 
 /// Where a linked machine's call went.
@@ -98,7 +122,8 @@ enum Went {
 // Covers: each call that starts or drives a session from a linked machine
 // runs through `LinkedService`, its reads run as any connection's, and any
 // other call is refused even when an allowlist lets it through, as
-// `rho/session/configure`, which raises a session's mode, would be.
+// `rho/session/configure`, which raises a session's mode, would be. A call on
+// a session that isn't there for linked machines finds none.
 // Owner: protocol linked-machine routing.
 #[tokio::test]
 async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
@@ -107,7 +132,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 12] = [
+    let calls: [(&str, Value, Went); 16] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -147,6 +172,26 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             SESSION_ANSWER_QUESTION_BY_AGENT,
             json!({"session": "s", "request": 1, "answer": answer}),
             Went::Linked(SESSION_ANSWER_QUESTION_BY_AGENT.to_owned()),
+        ),
+        (
+            SESSION_EVIDENCE,
+            json!({"arguments": {}}),
+            Went::Linked(SESSION_EVIDENCE.to_owned()),
+        ),
+        (
+            BOT_LINKED_FOLDER,
+            json!({"folder": "~/shop"}),
+            Went::Linked(BOT_LINKED_FOLDER.to_owned()),
+        ),
+        (
+            BOT_LINKED_READ,
+            json!({"folder": "/shop", "tool": "glob", "max_bytes": 1}),
+            Went::Linked(BOT_LINKED_READ.to_owned()),
+        ),
+        (
+            BOT_CHANNEL_CAN_READ,
+            json!({"channel": "1", "path": "/shop", "allowed": true}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (SESSION_LIST, json!({}), Went::Read),
         (

@@ -39,7 +39,7 @@ use super::{
     tool::McpToolSlot,
     validate, McpSessionOptions,
 };
-use crate::session_environment::Ambient;
+use crate::{caller_context::SESSION_ID_ENV, session_environment::Ambient};
 
 mod access;
 
@@ -763,7 +763,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
 
 /// Gives a stdio server the base set from `environment`, which says where the
 /// session's daemon is (`rho_home`, see [`crate::child_env::apply_base`]), and
-/// the session's caller context, then its config's `env`, then its
+/// the session's caller context and id, then its config's `env`, then its
 /// `env_from_env` read from `environment`, then `secrets`, the values of its
 /// `env_from_secret` by name.
 fn apply_stdio_environment(
@@ -777,8 +777,10 @@ fn apply_stdio_environment(
     environment.apply_base(command, rho_home);
     // A `rho mcp serve` registered as a session's server starts from the
     // session's depth and scope, so its caps hold across hops (#1672). Each
-    // call then carries the session's current ones (#1765).
-    for name in crate::caller_context::ENV_NAMES {
+    // call then carries the session's current ones (#1765). A server that
+    // runs commands for the agent says whose they are, as its shell does.
+    let context = crate::caller_context::ENV_NAMES;
+    for name in context.into_iter().chain([SESSION_ID_ENV]) {
         if let Some(value) = environment.read_os(name) {
             command.env(name, value);
         }

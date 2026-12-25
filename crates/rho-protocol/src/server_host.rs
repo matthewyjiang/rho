@@ -503,6 +503,19 @@ pub trait HostService: Send + Sync {
         unsupported(GUEST_REVOKE)
     }
 
+    /// Answers [`GUEST_INSTALL`] for a person's frontend, once the pack is
+    /// there and readable, or could not be installed
+    /// ([`ErrorCode::HostCallFailed`]). Requires
+    /// [`DaemonFeature::GuestPackInstall`].
+    fn guest_install(
+        &self,
+        caller: Caller,
+        params: GuestInstallParams,
+    ) -> impl Future<Output = Result<GuestInstallResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_INSTALL)
+    }
+
     /// What answers `rho/mcp/get`: see [`crate::McpStatusService`]. A host
     /// that keeps this answers it with [`ErrorCode::MethodNotFound`].
     fn mcp_status(&self) -> &impl McpStatusService {
@@ -574,6 +587,7 @@ pub(crate) enum HostCall {
     GuestCreate(GuestCreateParams),
     GuestStatus(GuestStatusParams),
     GuestRevoke(GuestRevokeParams),
+    GuestInstall(GuestInstallParams),
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
@@ -633,6 +647,7 @@ impl HostCall {
             | Self::GuestCreate(_)
             | Self::GuestStatus(_)
             | Self::GuestRevoke(_)
+            | Self::GuestInstall(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
@@ -652,6 +667,7 @@ impl HostCall {
             GUEST_CREATE => decode_params::<GuestCreate>(params).map(Self::GuestCreate),
             GUEST_STATUS => decode_params::<GuestStatus>(params).map(Self::GuestStatus),
             GUEST_REVOKE => decode_params::<GuestRevoke>(params).map(Self::GuestRevoke),
+            GUEST_INSTALL => decode_params::<GuestInstall>(params).map(Self::GuestInstall),
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
@@ -726,6 +742,9 @@ impl HostCall {
             }
             Self::GuestRevoke(params) => {
                 encode_result::<GuestRevoke>(&host.guest_revoke(caller, params).await?)
+            }
+            Self::GuestInstall(params) => {
+                encode_result::<GuestInstall>(&host.guest_install(caller, params).await?)
             }
             Self::Info(params) => {
                 let call = caller.clone();

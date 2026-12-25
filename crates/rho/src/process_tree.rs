@@ -97,6 +97,36 @@ pub(crate) async fn supervised_output_with_input(
     run_supervised(command, Some(input)).await
 }
 
+/// [`supervised_output`] of a command that may print much: `take` gets its
+/// standard output as it comes, and the answer holds none of it.
+pub(crate) async fn supervised_feed(
+    command: &mut Command,
+    mut take: impl FnMut(&[u8]),
+) -> io::Result<Output> {
+    SupervisedTree::prepare(command);
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let _tree = SupervisedTree::attach(&child)?;
+    let stdout = child.stdout.take();
+    let feed = async move {
+        if let Some(mut stdout) = stdout {
+            let mut read = Vec::with_capacity(FEED_BYTES);
+            while stdout.read_buf(&mut read).await? > 0 {
+                take(&read);
+                read.clear();
+            }
+        }
+        Ok(())
+    };
+    let ((), output) = tokio::try_join!(feed, child.wait_with_output())?;
+    Ok(output)
+}
+
+/// How much [`supervised_feed`] reads at once: what a pipe holds on Linux.
+const FEED_BYTES: usize = 64 << 10;
+
 /// How long after a command ended [`supervised_output_capped`] still reads.
 /// What it printed is in the pipe by then and takes milliseconds to read;
 /// only a process that left its tree keeps the pipe open longer.

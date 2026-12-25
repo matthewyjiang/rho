@@ -1,9 +1,10 @@
 //! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
 
 use rho_protocol::{
-    BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams, BotChannelParams,
-    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
-    BotGetParams, BotRemoveParams, BotService, BotState, BotWatch, RpcError,
+    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams,
+    BotChannelOpenResponse, BotChannelParams, BotChannelWritersResponse, BotChannelsParams,
+    BotChannelsResponse, BotDiscordAddParams, BotGetParams, BotOpenParams, BotOpenResponse,
+    BotRemoveParams, BotService, BotSetParams, BotSetResponse, BotState, BotWatch, RpcError,
 };
 
 use super::machine::Machine;
@@ -14,12 +15,29 @@ impl BotService for Machine {
         Ok(BotWatch::new(self.sessions()?.bot()?.follow()?))
     }
 
+    async fn add(&self, params: BotAddParams) -> Result<BotState, RpcError> {
+        Ok(self.sessions()?.bot()?.add(&params.name, params.face)?)
+    }
+
+    async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
+        let sessions = self.sessions()?;
+        sessions.bot()?.set(params.name.as_deref(), params.face)?;
+        sessions.name_bot_chat().await;
+        Ok(BotSetResponse::default())
+    }
+
+    async fn open(&self, _: BotOpenParams) -> Result<BotOpenResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let session = sessions.open_bot_chat().await?;
+        Ok(BotOpenResponse::new(session, sessions.bot()?.chat_folder()))
+    }
+
     async fn add_discord(&self, params: BotDiscordAddParams) -> Result<BotState, RpcError> {
-        Ok(self.sessions()?.bot()?.add(&params.token).await?)
+        Ok(self.sessions()?.bot()?.add_discord(&params.token).await?)
     }
 
     async fn remove(&self, _: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
-        self.sessions()?.bot()?.remove().await?;
+        self.sessions()?.remove_bot().await?;
         Ok(BotChangeResponse::default())
     }
 
@@ -44,6 +62,16 @@ impl BotService for Machine {
             .bot()?
             .remove_channel(id(&params.channel)?)?;
         Ok(BotChangeResponse::default())
+    }
+
+    async fn open_channel(
+        &self,
+        params: BotChannelParams,
+    ) -> Result<BotChannelOpenResponse, RpcError> {
+        let sessions = self.sessions()?;
+        sessions.bot()?;
+        let session = sessions.open_bot_channel(id(&params.channel)?).await?;
+        Ok(BotChannelOpenResponse::new(session))
     }
 
     async fn writers(
@@ -74,7 +102,15 @@ impl BotService for Machine {
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         let bot = sessions.bot()?;
-        bot.set_can_read(id(&params.channel)?, &params.path, params.allowed)?;
+        let channel = id(&params.channel)?;
+        match &params.machine {
+            None => bot.set_can_read(channel, &params.path, params.allowed)?,
+            Some(machine) => {
+                let setting =
+                    bot.set_can_read_there(channel, machine, &params.path, params.allowed);
+                setting.await?;
+            }
+        }
         Ok(BotChangeResponse::default())
     }
 }

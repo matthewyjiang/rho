@@ -18,15 +18,17 @@ use super::{
         Hosts,
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
-    record::{Ask, Record},
+    record::{Channel, Discord, Record},
+    reminder::Tallies,
+    shown::NAME_CHARS,
 };
-use crate::app::mesh::state_file;
+use crate::{app::mesh::state_file, paths::BotPlace};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "bot.json";
 
-/// The rho home's folder that holds one for each channel, by its id.
-const FOLDERS: &str = "bot";
+/// What Discord calls the permission to read what was written before.
+pub(super) const HISTORY: &str = "Read Message History";
 
 /// Tells the name of the lead whose folder this is.
 pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
@@ -34,8 +36,14 @@ pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 /// Why a request about the bot was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Refused {
-    #[error("this Rho has no bot; add one with `rho bot add discord`")]
+    #[error("this Rho has no bot; add one with `rho bot add`")]
     NoBot,
+    #[error("a bot needs a name")]
+    NoName,
+    #[error("a bot's name can have {NAME_CHARS} characters; this one has {0}")]
+    LongName(usize),
+    #[error("this Rho does not know that face")]
+    UnknownFace,
     #[error("the bot is not on Discord; add it there with `rho bot add discord`")]
     NotOnDiscord,
     #[error("that is not a token; copy it from the Bot page of your app")]
@@ -54,14 +62,18 @@ pub(crate) enum Refused {
     Id(String),
     #[error("that is not a text channel of a server the bot is on")]
     NotAChannel,
+    #[error("the bot needs the permission {HISTORY} there")]
+    NoHistory,
     #[error("that channel is not added")]
     NotAdded,
-    #[error("the bot is yours, so you can always start work")]
+    #[error("the bot is yours, so you always have access")]
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
+    #[error("that account can't start work there")]
+    MayNotStart,
     #[error("the bot can't read that folder anyway")]
     NotReadable,
     #[error("this Rho does not know that level")]
@@ -77,6 +89,16 @@ pub(crate) enum Refused {
     /// The state file, and why it can't be read.
     #[error("{0}")]
     Unreadable(String),
+}
+
+impl Refused {
+    /// Whether Discord would answer the same request so again.
+    pub(crate) fn is_lasting(&self) -> bool {
+        matches!(
+            self,
+            Self::Discord(ApiError::NotShown | ApiError::NotAllowed | ApiError::Refused(_))
+        )
+    }
 }
 
 impl From<ApiError> for Refused {
@@ -99,6 +121,37 @@ impl From<Refused> for RpcError {
         };
         Self::new(code, refused.to_string())
     }
+}
+
+/// What is saved of the bot of `rho_home`: nothing where that is gone or
+/// can't be read.
+fn saved(rho_home: &Path) -> Record {
+    let file = crate::daemon::state_dir(rho_home).join(FILE);
+    state_file::read(&file, "a bot's record").unwrap_or_default()
+}
+
+/// Whether `session`, which works in `workspace`, is the private chat of this
+/// machine's bot. A subagent of the chat works there too and is not.
+pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
+    let Ok(rho_home) = crate::paths::rho_dir() else {
+        return false;
+    };
+    // The folder first, which spares other sessions the read.
+    crate::paths::bot_place(workspace, &rho_home) == Some(BotPlace::Chat)
+        && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
+}
+
+/// The sessions of the bot of `rho_home`, its private chat's and each that
+/// answers in a channel, as its record names them now: none without one, so
+/// that a list which leaves them out hides none for good.
+pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
+    let record = saved(rho_home);
+    let channels = record.discord().ok().into_iter();
+    let channels = channels.flat_map(|discord| discord.channels.values());
+    let talks = channels.filter_map(|channel| channel.talk.as_ref());
+    let talks = talks.map(|talk| talk.session.clone());
+    let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
+    talks.chain(chat).collect()
 }
 
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
@@ -125,10 +178,12 @@ pub(super) struct Shared {
     pub(super) signed_in: Notify,
     /// Told when a server is to be looked at or a channel's history read.
     pub(super) behind: Notify,
-    /// Told when an @ starts to wait, and when those that wait can be taken
-    /// again.
-    asked: Notify,
+    /// Told when an @ starts to wait, or the record changes otherwise.
+    changed: Notify,
+    /// Held while a channel's session is found or started.
+    pub(super) opening: tokio::sync::Mutex<()>,
     shown: watch::Sender<Arc<BotState>>,
+    pub(super) reminded: Tallies,
 }
 
 pub(super) struct State {
@@ -148,10 +203,22 @@ pub(super) struct Live {
     /// How each added channel is read; the history of one not here is still
     /// to be asked for.
     pub(super) reading: HashMap<ChannelId, Reading>,
-    /// The added channels Discord doesn't show to the bot.
-    pub(super) missing: HashSet<ChannelId>,
+    /// The added channels the bot can't read, whose @s wait until it can.
+    pub(super) unreadable: HashMap<ChannelId, Why>,
+    /// The permission to write that the bot lacks in an added channel or its
+    /// threads, as Discord calls it.
+    pub(super) unwritable: HashMap<ChannelId, &'static str>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+}
+
+/// Why the bot can't read a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// Discord doesn't show it the channel, which may be gone.
+    Missing,
+    /// It sees only what is written while it is connected.
+    NoHistory,
 }
 
 pub(super) struct LiveServer {
@@ -164,10 +231,8 @@ pub(super) struct LiveServer {
 /// the connection brings them.
 pub(super) struct Reading {
     /// The @s the connection brought since the history was asked for, which
-    /// come after those in it; `None` once it is read.
-    //
-    // Three ids for each, and only of accounts with a level: nothing to
-    // bound.
+    /// come after those in it, as [`At::replaces`] says; `None` once it is
+    /// read.
     pub(super) heard: Option<Vec<At>>,
     /// The messages the history had, which the connection may bring too.
     pub(super) read: HashSet<MessageId>,
@@ -181,11 +246,43 @@ pub(super) struct At {
     pub(super) asker: AccountId,
 }
 
+impl At {
+    /// Whether it takes the place of `earlier`: only the latest @ of an
+    /// account waits in each place, so nobody makes a list long.
+    pub(super) fn replaces(&self, earlier: &Self) -> bool {
+        (self.asker, self.thread) == (earlier.asker, earlier.thread)
+    }
+}
+
 impl Default for Reading {
     fn default() -> Self {
         Self {
             heard: Some(Vec::new()),
             read: HashSet::new(),
+        }
+    }
+}
+
+impl Live {
+    pub(super) fn is_connected(&self) -> bool {
+        self.connection == BotConnection::Connected
+    }
+
+    /// Whether the bot can read `channel` now, as far as Rho knows.
+    pub(super) fn can_read(&self, channel: ChannelId) -> bool {
+        self.is_connected() && !self.unreadable.contains_key(&channel)
+    }
+
+    /// The connection as clients are told of it. The servers come one by one
+    /// after it stands, and no level can be raised in a channel before its
+    /// server is there, so it is `connecting` until each came.
+    pub(super) fn shown_connection(&self, discord: &Discord) -> BotConnection {
+        let is_there = |(id, channel): (&ChannelId, &Channel)| {
+            self.unreadable.contains_key(id) || self.servers.contains_key(&channel.server.id)
+        };
+        match self.is_connected() && !discord.channels.iter().all(is_there) {
+            true => BotConnection::Connecting,
+            false => self.connection.clone(),
         }
     }
 }
@@ -198,7 +295,8 @@ impl Default for Live {
             servers: BTreeMap::new(),
             threads: HashMap::new(),
             reading: HashMap::new(),
-            missing: HashSet::new(),
+            unreadable: HashMap::new(),
+            unwritable: HashMap::new(),
             changed: BTreeSet::new(),
         }
     }
@@ -251,8 +349,10 @@ impl Bots {
             reading: tokio::sync::Mutex::default(),
             signed_in: Notify::new(),
             behind: Notify::new(),
-            asked: Notify::new(),
+            changed: Notify::new(),
+            opening: tokio::sync::Mutex::default(),
             shown: watch::Sender::default(),
+            reminded: Tallies::default(),
         }))
     }
 
@@ -282,6 +382,7 @@ impl Bots {
         let before = record.clone();
         let changed = change(record, live).and_then(|answer| {
             if *record != before {
+                self.tell_changed();
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
             }
@@ -315,32 +416,22 @@ impl Bots {
         }
     }
 
-    pub(super) fn tell_asked(&self) {
-        self.0.asked.notify_waiters();
+    pub(super) fn tell_changed(&self) {
+        self.0.changed.notify_waiters();
     }
 
-    /// Resolves once an @ starts to wait or the bot is connected from now
-    /// on, subscribed when called.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the bot's turns take them"))]
-    pub(crate) fn asked(&self) -> impl Future<Output = ()> + '_ {
-        self.0.asked.notified()
+    /// Resolves once an @ starts to wait or the record changes otherwise
+    /// from now on, subscribed when called.
+    pub(crate) fn changed(&self) -> impl Future<Output = ()> + '_ {
+        self.0.changed.notified()
     }
 
-    /// Takes the first @ that waits in `channel`, with what its asker may
-    /// do: the lower of his levels when he wrote it and now. It waits no
-    /// more, even after a restart. None while the bot isn't connected, as
-    /// its app may have another owner by then.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the bot's turns take them"))]
-    pub(crate) fn take_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
-        self.change(|record, live| {
-            let connected = live.connection == BotConnection::Connected;
-            let discord = record.discord_mut().ok().filter(|_| connected);
-            Ok(discord.and_then(|discord| discord.take_ask(channel)))
-        })
-    }
-
-    pub(super) fn folder(&self, channel: ChannelId) -> PathBuf {
-        self.0.rho_home.join(FOLDERS).join(channel.to_string())
+    /// The folder of `channel`'s session.
+    pub(crate) fn folder(&self, channel: ChannelId) -> PathBuf {
+        self.0
+            .rho_home
+            .join(crate::paths::BOT)
+            .join(channel.to_string())
     }
 
     /// The bot as it stands, and each later change.

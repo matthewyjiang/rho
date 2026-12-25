@@ -9,6 +9,7 @@ mod recorder;
 pub(crate) mod report;
 mod sdk;
 mod session_cost;
+pub(crate) mod session_tokens;
 mod sqlite;
 
 pub(crate) use compaction::{save_compaction, save_compaction_and_wait};
@@ -17,7 +18,7 @@ pub(crate) use model_request::{
     send_recorded_with, RecordedRequest, CONTENT_FILTERED,
 };
 pub(crate) use sdk::default_recording;
-pub(crate) use session_cost::session_valuation;
+pub(crate) use session_cost::session_usage;
 
 pub use event::{RequestOutcome, UsageEvent};
 pub use recorder::{RecordOutcome, UsageRecorder};

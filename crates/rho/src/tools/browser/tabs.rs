@@ -6,6 +6,7 @@
 //! close under it, and lets go when it returns, so an idle session leaves
 //! the browser free to close.
 
+mod holding;
 mod sizing;
 
 use super::documents::ANSWER_LIMIT;
@@ -16,9 +17,9 @@ use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::view::ViewTab;
 use crate::browser::{SessionBrowser, VIEWPORT};
+use holding::Holding;
 use rho_browser::capture::{Capture, TabCapture};
 use rho_browser::cdp::dom::ScrollIntoViewIfNeeded;
-use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::Command;
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
@@ -80,8 +81,6 @@ pub(super) struct Tabs {
     /// The capture of the browser's tabs, unless it could not start.
     capture: Option<Capture>,
     current: Option<String>,
-    /// The mouse button a person driving the browser holds down.
-    pub(super) person_button: super::person::HeldButton,
     opened: usize,
     /// The tab list the model was last shown, so a call shows it again only
     /// when it changed.
@@ -104,6 +103,8 @@ pub(super) struct OpenTab {
     size: Viewport,
     /// Where the agent's keys may go besides the page.
     pub(super) acted_in: ActedIn,
+    /// What a person driving the tab holds down in it.
+    holding: Holding,
     /// What its pages log and request, once found. Kept, so that it can
     /// still be read when a page closed the tab.
     capture: Option<TabCapture>,
@@ -318,6 +319,7 @@ impl SessionTabs {
         // with the browser that closed, or with the context the session
         // released.
         let lost_tabs = tabs.follow(context.id());
+        tabs.let_go(&self.browser).await;
         // Before the context's first tab opens, so that a tab is captured
         // from its start, and so is one a page opens.
         tabs.capture = match answer(Capture::of(context.connection(), redact::text)).await {
@@ -526,12 +528,8 @@ impl Tabs {
     pub(super) async fn close(&mut self, id: &str, downloads: &Downloads) -> Result<(), ToolError> {
         let closing = self.get(Some(id))?;
         let mut frames = vec![closing.tab.frame().clone()];
-        // Of a tab that cannot say in time, only its main frame's.
         if downloads.is_running() {
-            let tree = closing.tab.page().call(&GetFrameTree {});
-            if let Ok(Ok(tree)) = tokio::time::timeout(FRAMES_LIMIT, tree).await {
-                frames = tree.frame_tree.0.into_iter().map(|it| it.id).collect();
-            }
+            frames = closing.tab.frame_ids(FRAMES_LIMIT).await;
         }
         let index = self
             .open
@@ -606,6 +604,7 @@ impl OpenTab {
             loads: Arc::default(),
             size,
             acted_in: ActedIn::default(),
+            holding: Holding::default(),
             capture: None,
         }
     }

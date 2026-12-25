@@ -21,6 +21,10 @@
 //! chooses, are what the session's providers and tools read for as long as
 //! it is open (see [`SessionEnvironment::credentials`]). A later prompt's
 //! environment changes neither.
+//!
+//! The daemon names each session it runs in its environment
+//! ([`SessionEnvironment::name_session`]), so a command says which session's
+//! it is. No client can: the variable it sent is dropped.
 
 use std::{
     ffi::OsString,
@@ -33,12 +37,15 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
+    caller_context::SESSION_ID_ENV,
     client_variables::{self, ClientVariables},
     config::Config,
     credential_store::{AppCredentialStore, ClientCredentialStore},
     daemon::DaemonPaths,
+    hooks::{Presence, Watch},
     session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
+    tools::mcp::McpAuthorizationMode,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_HOOKS_ENV},
 };
 
@@ -97,6 +104,17 @@ impl Ambient {
             }
             (Some(_), _) | (None, None) => self,
         }
+    }
+
+    /// This environment naming `session`, or none, whatever it named.
+    fn naming(self, session: Option<&str>) -> Self {
+        if session.is_none() && self.read_os(SESSION_ID_ENV).is_none() {
+            return self;
+        }
+        self.edited(|variables| match session {
+            Some(session) => variables.insert(SESSION_ID_ENV.into(), session.to_owned()),
+            None => variables.remove(SESSION_ID_ENV),
+        })
     }
 
     /// Clears `command`'s environment and installs the sanitized base set of
@@ -306,6 +324,9 @@ impl CommandDirs {
 #[derive(Clone)]
 pub(crate) struct SessionEnvironment {
     ambient: Arc<RwLock<Ambient>>,
+    /// The session's id, once the daemon named it, which every `ambient`
+    /// carries.
+    session: Arc<OnceLock<String>>,
     /// `ambient`'s process environment, the handle process tools snapshot.
     process: rho_tools::SharedProcessEnvironment,
     /// Shared by clones and snapshots across prompt replacements.
@@ -313,6 +334,12 @@ pub(crate) struct SessionEnvironment {
     /// The trust the opening [`Ambient`] granted, which [`Self::replace`]
     /// keeps.
     project_trust: ProjectTrusts,
+    /// Whether Rho withheld the session's trust in its project's hooks
+    /// ([`HooksSaid::Withheld`]), so a client that still grants it may
+    /// prompt the session, which goes on without.
+    hooks_withheld: bool,
+    /// Who sees what hooks the session misses.
+    watch: Watch,
     /// The [`Ambient`] the session opened with, whose credentials it keeps
     /// through every [`Self::replace`].
     opened_with: Ambient,
@@ -324,12 +351,18 @@ pub(crate) struct SessionEnvironment {
 
 impl SessionEnvironment {
     /// A session's environment, starting as `ambient`, with the project
-    /// trust `ambient` grants for as long as the session is open.
+    /// trust `ambient` grants for as long as the session is open, and nobody
+    /// there until [`Self::watched`] says otherwise.
     pub(crate) fn new(ambient: Ambient) -> Self {
+        // Whatever a client sent: only the daemon names it.
+        let ambient = ambient.naming(/*session*/ None);
         Self {
+            session: Arc::default(),
             process: ambient.process_environment(None, Vec::new()).into(),
             dirs: Arc::default(),
             project_trust: ambient.project_trusts(),
+            hooks_withheld: false,
+            watch: Watch::new(Presence::NobodyThere),
             opened_with: ambient.clone(),
             ambient: Arc::new(RwLock::new(ambient)),
             secrets: SessionSecrets::default(),
@@ -338,17 +371,58 @@ impl SessionEnvironment {
 
     /// This process's environment, for a session a terminal command such as
     /// `rho run` runs itself, whose hooks `config` decides unless the
-    /// command's environment does.
+    /// command's environment does. A person is there when it runs in a
+    /// terminal, not in CI or a script.
     pub(crate) fn of_terminal(config: &Config) -> Self {
         let said = HooksSaid::of(&ClientEnvironment::of_this_process().knowing_hooks_setting());
-        Self::default().with_hooks_trust(said.decide(ProjectTrust::of_hooks_setting(config)))
+        let presence = match McpAuthorizationMode::from_process() {
+            McpAuthorizationMode::Interactive => Presence::PersonThere,
+            McpAuthorizationMode::NonInteractive => Presence::NobodyThere,
+        };
+        Self::default()
+            .with_hooks(said, ProjectTrust::of_hooks_setting(config))
+            .watched(Watch::new(presence))
+    }
+
+    /// This environment, just opened, watched as `watch` says.
+    pub(crate) fn watched(self, watch: Watch) -> Self {
+        Self { watch, ..self }
+    }
+
+    /// This environment for a subagent or a workflow this session runs, whose
+    /// missing hooks are listed for as long as it runs ([`Watch::of_started`]).
+    pub(crate) fn of_started(&self) -> Self {
+        self.clone().watched(self.watch.of_started())
+    }
+
+    pub(crate) fn watch(&self) -> &Watch {
+        &self.watch
     }
 
     /// This environment, just opened, with its project's hooks trusted as
-    /// `hooks` says, whatever its variables grant.
-    pub(crate) fn with_hooks_trust(mut self, hooks: ProjectTrust) -> Self {
-        self.project_trust.hooks = hooks;
+    /// `said`, or else the setting's word `setting`, whatever its variables
+    /// grant.
+    pub(crate) fn with_hooks(mut self, said: HooksSaid, setting: ProjectTrust) -> Self {
+        self.project_trust.hooks = said.decide(setting);
+        self.hooks_withheld = said == HooksSaid::Withheld;
         self
+    }
+
+    /// What opens the session again with the trust in its project's hooks it
+    /// has now.
+    pub(crate) fn hooks_said(&self) -> HooksSaid {
+        match self.hooks_withheld {
+            true => HooksSaid::Withheld,
+            false => HooksSaid::Trust(self.project_trust.hooks),
+        }
+    }
+
+    /// It, trusting no project whatever `RHO_TRUST_PROJECT_*` it has.
+    pub(crate) fn trusting_no_project(self) -> Self {
+        Self {
+            project_trust: ProjectTrusts::UNTRUSTED,
+            ..self
+        }
     }
 
     /// This environment as it is now, on a handle of its own that no later
@@ -359,14 +433,28 @@ impl SessionEnvironment {
     pub(crate) fn snapshot(&self) -> Self {
         let current = self.current();
         Self {
+            session: Arc::clone(&self.session),
             process: self
                 .process_environment_of(&current, /*secrets*/ Vec::new())
                 .into(),
             dirs: Arc::clone(&self.dirs),
             project_trust: self.project_trust,
+            hooks_withheld: self.hooks_withheld,
+            watch: self.watch.clone(),
             opened_with: self.opened_with.clone(),
             ambient: Arc::new(RwLock::new(current)),
             secrets: SessionSecrets::default(),
+        }
+    }
+
+    /// Names session `id` to every child it starts from now on, as
+    /// [`SESSION_ID_ENV`], through every later [`Self::replace`]. The first
+    /// name stays.
+    pub(crate) fn name_session(&self, id: &str) {
+        let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        if self.session.set(id.to_owned()).is_ok() {
+            *current = current.clone().naming(Some(id));
+            self.process.replace(self.process_environment_now(&current));
         }
     }
 
@@ -507,7 +595,8 @@ impl SessionEnvironment {
 
     /// How the project trust `ambient` grants, with `hooks` said of the
     /// project's hooks, differs from the session's, or `None` when they
-    /// agree, as they do on hooks nothing was said of. A host asks before a client's prompt
+    /// agree, as they do on hooks nothing was said of, and on trust in them
+    /// that Rho withheld. A host asks before a client's prompt
     /// replaces the environment, and refuses the prompt on a difference: the
     /// session cannot change its trust while it is open, and would otherwise
     /// run the prompt with trust that client did not grant, or without
@@ -517,6 +606,10 @@ impl SessionEnvironment {
         ambient: &Ambient,
         hooks: HooksSaid,
     ) -> Option<TrustMismatch> {
+        let hooks = match hooks {
+            HooksSaid::Trust(ProjectTrust::Trusted) if self.hooks_withheld => HooksSaid::Withheld,
+            said => said,
+        };
         let theirs = ProjectTrusts {
             hooks: hooks.decide(self.project_trust.hooks),
             ..ambient.project_trusts()
@@ -533,10 +626,15 @@ impl SessionEnvironment {
     /// One that says nothing of the project's hooks keeps the
     /// `RHO_TRUST_PROJECT_HOOKS` the session opened with, if any, so the
     /// session's children are told what its client said. It never says that
-    /// the setting trusted them, which may be off by the time a child starts.
-    pub(crate) fn replace(&self, ambient: Ambient) {
+    /// the setting trusted them, which may be off by the time a child starts,
+    /// nor passes on trust that Rho withheld.
+    pub(crate) fn replace(&self, mut ambient: Ambient) {
+        if self.hooks_withheld {
+            ambient = ambient.edited(|variables| self.project_trust.set_in(variables));
+        }
         let ambient = ambient.keeping_hooks_variable_of(&self.opened_with);
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        let ambient = ambient.naming(self.session.get().map(String::as_str));
         self.process.replace(self.process_environment_now(&ambient));
         *current = ambient;
     }

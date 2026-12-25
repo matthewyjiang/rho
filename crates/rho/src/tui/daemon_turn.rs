@@ -253,6 +253,7 @@ impl App {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.poll_taken().await;
             needs_redraw |= self.reconcile_overlays().await?;
+            needs_redraw |= self.poll_surface_pictures();
             needs_redraw |= self.finish_completed_inline_shells().await?;
             if self.poll_command_refresh(terminal).await? {
                 // It may have submitted what waited for it.

@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
+use super::super::cost::Spend;
 use super::{Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
 use crate::{
     app::{
@@ -964,7 +965,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
 }
 
 // Covers: the job list's usage starts as what a reopened session was
-// seeded with, and a turn's usage, which holds the session's cost, replaces
+// seeded with, its cost so far included, and a turn's usage, which holds the session's cost, replaces
 // it.
 // Owner: daemon session feed.
 #[test]
@@ -984,13 +985,17 @@ fn the_listed_usage_is_the_seeded_one_until_a_turn_reports_it() {
     let feed = idle_feed();
     let new = feed.live().usage;
     feed.seed_usage(&usage(10, None));
+    feed.seed_spend(Spend {
+        cost_usd_micros: Some(3),
+        ..Spend::default()
+    });
     let reopened = feed.live().usage;
     feed.publish([usage(20, Some(5))]);
     let live = feed.live().usage;
 
     assert_eq!(
         (new, reopened, live, feed.buffered_for_tests().len()),
-        (None, listed(10, None), listed(20, Some(5)), 1)
+        (None, listed(10, Some(3)), listed(20, Some(5)), 1)
     );
 }
 
@@ -1007,29 +1012,48 @@ fn a_reset_replays_the_usage_as_of_the_last_save() {
         window_tokens: Some(1_000),
         cost_usd_micros: Some(5),
     };
+    let used = |output_tokens| {
+        let mut tokens = wire::TokenUsage::default();
+        tokens.output_tokens = Some(output_tokens);
+        tokens
+    };
+    let tokens = |output_tokens| wire::SessionEvent::TokenUsage(used(output_tokens));
     let reopened = idle_feed();
     reopened.seed_usage(&usage(10));
+    reopened.seed_spend(Spend {
+        cost_usd_micros: Some(5),
+        tokens: used(1),
+    });
     reopened.end_turn(saved(&["saved prompt"]));
     let loaded = idle_feed();
-    loaded.publish([notice("prompt"), usage(10), notice("reply"), usage(20)]);
+    loaded.publish([
+        notice("prompt"),
+        usage(10),
+        tokens(1),
+        notice("reply"),
+        usage(20),
+        tokens(2),
+    ]);
     loaded.end_turn(saved(&["saved prompt", "saved reply"]));
-    loaded.publish([notice("next prompt"), usage(30)]);
+    loaded.publish([notice("next prompt"), usage(30), tokens(3)]);
 
     assert_eq!(
         (replay(&reopened, None), replay(&loaded, None)),
         (
             (
                 Replay::Reset,
-                vec![(0, shown("saved prompt")), (0, usage(10))]
+                vec![(0, shown("saved prompt")), (0, usage(10)), (0, tokens(1))]
             ),
             (
                 Replay::Reset,
                 vec![
                     (0, shown("saved prompt")),
                     (0, shown("saved reply")),
-                    (4, usage(20)),
-                    (5, notice("next prompt")),
-                    (6, usage(30)),
+                    (0, usage(20)),
+                    (6, tokens(2)),
+                    (7, notice("next prompt")),
+                    (8, usage(30)),
+                    (9, tokens(3)),
                 ]
             ),
         ),

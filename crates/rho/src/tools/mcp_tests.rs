@@ -319,6 +319,7 @@ fn remote_and_tool_policy_is_deterministic() {
     let filter = McpToolFilter {
         allow: vec!["read".into(), "write".into()],
         deny: vec!["write".into()],
+        ..McpToolFilter::default()
     };
     assert_eq!(
         ["read", "write", "other"].map(|name| filter.includes(name)),

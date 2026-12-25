@@ -9,7 +9,7 @@ use super::HistoryMessage;
 fn checklist_restatement_is_not_user_input() {
     let todo = crate::tools::todo::TodoState::default();
     todo.replace(Some(
-        crate::tools::todo::TodoList::parse(serde_json::json!({
+        serde_json::from_value::<crate::tools::todo::TodoList>(serde_json::json!({
             "todos": [{"content": "ship the fix", "status": "pending"}]
         }))
         .unwrap(),

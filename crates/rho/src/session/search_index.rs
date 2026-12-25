@@ -1,31 +1,36 @@
 //! Rebuildable derived index. Source transcripts are only ever opened for read.
 //! Bootstrap and explicit reconciliation discover files. Normal calls consume
 //! catalog invalidations and only stat/reparse changed files. Each file is
-//! indexed in its own transaction, so a long bootstrap shows what it has
-//! read so far, and a failed or cancelled refresh never a half-read file.
+//! read before its own transaction, which writes the rows that differ, so a
+//! long bootstrap shows what it has read so far, and a failed or cancelled
+//! refresh never a half-read file.
 
 use std::{
     collections::BTreeSet,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::{Mutex, MutexGuard, TryLockError},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use rho_protocol::SearchLocation;
 use rho_sdk::CancellationToken;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use serde::Serialize;
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
+use crate::{
+    paths::BotPlace,
+    sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy, BUSY_TIMEOUT},
+};
 
 use super::{
     folder_check::{self, Presence},
     index::RootSpelling,
     layout::{self, SessionUnit},
     loaded_history::active_display_from_tree,
-    search_evidence,
+    search_evidence::{self, Evidence},
     tree::{ProjectedMessage, SessionTree},
     workspace_scope::Workspace,
     SessionOrigin,
@@ -41,7 +46,7 @@ pub(crate) type Locate = fn(&[ProjectedMessage]) -> Vec<Option<SearchLocation>>;
 #[path = "search_index_tests.rs"]
 mod tests;
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Debug, Serialize, Deserialize)]
 pub(crate) struct Refresh {
     pub reconciled: bool,
     pub files_checked: usize,
@@ -49,13 +54,139 @@ pub(crate) struct Refresh {
     pub bytes_read: u64,
     pub skipped_files: usize,
     pub omitted_records: usize,
+    /// Another refresh kept the index busy, so what it holds may be behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_miss_recent: bool,
+    /// The index has not read every transcript yet, so a search may miss
+    /// matches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub indexing: bool,
 }
 
-/// Opens session root `root`'s search index, creating or rebuilding it
-/// when it has no tables of this build's schema.
+pub(super) fn database_path(root: &Path) -> PathBuf {
+    root.join("search.sqlite3")
+}
+
+/// Session root `root`'s search index, or `None` before the first search.
+pub(super) fn open_existing(root: &Path) -> anyhow::Result<Option<Connection>> {
+    match database_path(root).try_exists()? {
+        true => open(root).map(Some),
+        false => Ok(None),
+    }
+}
+
+/// Drops the transcript at `path` with its text, if it `is_gone` still when
+/// nothing else can write; whether it did. Its words stay in the full-text
+/// index until [`merge_words`].
+pub(super) fn forget(
+    connection: &mut Connection,
+    path: &str,
+    is_gone: impl FnOnce() -> bool,
+) -> rusqlite::Result<bool> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !is_gone() {
+        return Ok(false);
+    }
+    transaction.execute("delete from pending where path=?1", [path])?;
+    transaction.execute("delete from files where path=?1", [path])?;
+    transaction.commit()?;
+    Ok(true)
+}
+
+/// How many pages one step of [`merge_words`] writes. On an index of 4.1 GB
+/// a step took 0.3 s at the most.
+pub(super) const MERGE_PAGES: i64 = 500;
+
+/// Merges the full-text index into one segment, which holds no word of a
+/// deleted row, a step of `pages` at a time. Calls `between_steps` after
+/// each, which others can write in, and ends when it fails; the next call
+/// then goes on. An index of no more pages than a step is written anew
+/// instead, which leaves no such word either.
+pub(super) fn merge_words(
+    connection: &Connection,
+    pages: i64,
+    mut between_steps: impl FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let start = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    // From how many segments on a step merges a level. With the default of 4,
+    // 2 or 3 that others wrote meanwhile hide the unfinished merge, and a step
+    // finds nothing to do.
+    configure(&start, "usermerge", 2)?;
+    // Or others would go on with the merge as they write, many steps at once.
+    configure(&start, "automerge", 0)?;
+    // FTS5 marks a deleted word by writing it again. It drops the marks only
+    // in a merge into the topmost level of segments. A merge of all goes to a
+    // new topmost level if segments are on two levels; from one it goes to
+    // the next, which may be below that. So move some up, and write new ones
+    // below them.
+    write_nothing(&start)?;
+    merge_step(&start, /*pages*/ 1)?;
+    // A small index can't be brought there, as FTS5 moves small segments back
+    // to one level. Only now: that step may have made it small. FTS5 keeps
+    // each page of the index as a row of this table of its own.
+    let is_small = start.query_row(
+        "select not exists(select 1 from evidence_fts_data limit 1 offset ?1)",
+        [pages],
+        |row| row.get(0),
+    )?;
+    if is_small {
+        start.execute(
+            "insert into evidence_fts(evidence_fts) values('rebuild')",
+            [],
+        )?;
+        configure(&start, "automerge", AUTOMERGE)?;
+        return Ok(start.commit()?);
+    }
+    write_nothing(&start)?;
+    // Negative takes every segment into the merge.
+    merge_step(&start, -pages)?;
+    start.commit()?;
+    loop {
+        between_steps()?;
+        match merge_step(connection, pages) {
+            Ok(true) => {}
+            Ok(false) => return Ok(configure(connection, "automerge", AUTOMERGE)?),
+            // Goes on where it is: a new merge would write it all again.
+            Err(error) if is_lock_contention(&error) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// From how many segments of a level on a write merges them: FTS5's default.
+const AUTOMERGE: i64 = 4;
+
+/// Sets `option` of the full-text index, which the database keeps, or gives
+/// it the command of that name.
+fn configure(connection: &Connection, option: &str, value: i64) -> rusqlite::Result<()> {
+    connection.execute(
+        "insert into evidence_fts(evidence_fts,rank) values(?1,?2)",
+        params![option, value],
+    )?;
+    Ok(())
+}
+
+/// Writes new segments to the full-text index that add nothing to it.
+fn write_nothing(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(
+        "insert into evidence_fts(rowid,text) values(0,'x');
+         insert into evidence_fts(evidence_fts,rowid,text) values('delete',0,'x');",
+    )
+}
+
+/// Has the full-text index merge up to `pages`; whether it found any to.
+fn merge_step(connection: &Connection, pages: i64) -> rusqlite::Result<bool> {
+    let before = connection.total_changes();
+    configure(connection, "merge", pages)?;
+    // How FTS5 says so.
+    Ok(connection.total_changes() - before >= 2)
+}
+
+/// Opens session root `root`'s search index, creating, upgrading or
+/// rebuilding it when it has no tables of this build's schema.
 pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
-    let path = root.join("search.sqlite3");
-    for database in [&path, &root.join("index.sqlite3")] {
+    let path = database_path(root);
+    for database in [&path, &super::index::database_path(root)] {
         anyhow::ensure!(
             !fs::symlink_metadata(database).is_ok_and(|meta| meta.file_type().is_symlink()),
             "refusing a symlinked sessions index"
@@ -67,7 +198,7 @@ pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     Ok(database.into_connection())
 }
 
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, thiserror::Error)]
 enum OpenError {
@@ -82,8 +213,7 @@ enum OpenError {
 fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
     connection.pragma_update(None, "foreign_keys", true)?;
     // Versions only rise, so a current one needs no lock: an opener must not
-    // wait on a refresh's write, which may hold it while a large transcript
-    // loads.
+    // wait on a refresh's write.
     let version: u32 = connection.query_row("pragma user_version", [], |row| row.get(0))?;
     if version == SCHEMA_VERSION {
         return Ok(());
@@ -97,6 +227,21 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
         return Err(OpenError::UnsupportedSchema(version));
     }
     if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    if (version, SCHEMA_VERSION) == (7, 8) {
+        // Version 7 lacks `bot` alone, but may hold a bot's session as a
+        // person's. By its folder's name, which others may have too, no search
+        // finds such a one until the next refresh has read it again: an empty
+        // stamp matches no file.
+        transaction.execute_batch(
+            r"alter table files add column bot text;
+              update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bot[/\]*';
+              insert or replace into pending(path,attempts)
+                  select path,0 from files where stamp='';",
+        )?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.commit()?;
         return Ok(());
     }
     if version > 0 {
@@ -124,7 +269,7 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
              key text primary key, path text not null, id text not null,
              cwd text not null, worktree text not null, repo text not null,
              size integer not null, stamp text not null, omitted integer not null,
-             person_facing integer not null);
+             person_facing integer not null, bot text);
          create index files_repo on files(repo);
          create unique index files_path on files(path);
          create index files_worktree on files(worktree);
@@ -150,7 +295,7 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
     Ok(())
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct Stamp {
     size: u64,
     modified: String,
@@ -180,40 +325,64 @@ struct IndexedFile {
     workspace: Workspace,
 }
 
+impl IndexedFile {
+    fn find(connection: &Connection, path: &str) -> rusqlite::Result<Option<Self>> {
+        connection
+            .query_row(
+                "select size,stamp,cwd,worktree,repo from files where path=?1",
+                [path],
+                |row| {
+                    Ok(Self {
+                        stamp: Stamp {
+                            size: row.get(0)?,
+                            modified: row.get(1)?,
+                        },
+                        cwd: PathBuf::from(row.get::<_, String>(2)?),
+                        workspace: Workspace {
+                            worktree: PathBuf::from(row.get::<_, String>(3)?),
+                            repo: PathBuf::from(row.get::<_, String>(4)?),
+                        },
+                    })
+                },
+            )
+            .optional()
+    }
+}
+
+/// The scope of a session, and whether its folder's disk answered. One that
+/// didn't leaves a guess, to resolve again on the next refresh.
+struct Scope {
+    workspace: Workspace,
+    answered: bool,
+}
+
 /// Retain known scope when the original cwd cannot be resolved. Walking its
 /// surviving ancestors could otherwise assign a deleted worktree to another repo.
 /// So is that of one whose disk doesn't answer; with no known scope it is its
-/// own until then. Either way the transcript at `path` stays `pending`, so
-/// the next refresh resolves it again, though not counted as missing, since
-/// its messages are read. The look is bounded, as a refresh holds the
-/// index's write lock here.
-fn resolve_workspace(
-    connection: &Connection,
-    path: &str,
-    cwd: &Path,
-    indexed: Option<&IndexedFile>,
-) -> rusqlite::Result<Workspace> {
+/// own until then. The look is bounded, as other searches wait for this
+/// refresh's turn.
+fn resolve_scope(cwd: &Path, indexed: Option<&IndexedFile>) -> Scope {
     let presence = folder_check::look([cwd]).presence(cwd);
-    if presence == Presence::Here {
-        return Ok(Workspace::resolve(cwd));
-    }
-    if presence == Presence::Unknown {
-        connection.execute(
-            "insert or replace into pending(path,attempts) values(?1,?2)",
-            params![path, MAX_COUNTED_ATTEMPTS],
-        )?;
-    }
-    if let Some(indexed) = indexed.filter(|indexed| indexed.cwd == cwd) {
-        return Ok(indexed.workspace.clone());
-    }
-    Ok(match presence {
-        Presence::Here | Presence::Gone => Workspace::resolve(cwd),
-        Presence::Unknown => Workspace {
+    let known = indexed.filter(|indexed| indexed.cwd == cwd);
+    let workspace = match (presence, known) {
+        (Presence::Here, _) | (Presence::Gone, None) => Workspace::resolve(cwd),
+        (Presence::Gone | Presence::Unknown, Some(indexed)) => indexed.workspace.clone(),
+        (Presence::Unknown, None) => Workspace {
             worktree: cwd.to_path_buf(),
             repo: cwd.to_path_buf(),
         },
-    })
+    };
+    Scope {
+        workspace,
+        answered: presence != Presence::Unknown,
+    }
 }
+
+/// The first and last indexed paths, which stand for all of them: a path
+/// between two under the root is under it too.
+const PATH_ENDS_SQL: &str = "select (select min(path) from files),(select max(path) from files)";
+
+const OMITTED_SQL: &str = "select coalesce(sum(omitted),0) from files where omitted>0";
 
 /// Brings the index up to date with the session catalog's journal, or with
 /// every transcript on disk when `reconcile` or when the index has never
@@ -247,7 +416,9 @@ pub(crate) fn refresh(
             .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
             .collect::<rusqlite::Result<BTreeSet<_>>>()
     };
-    let cached = named("files")?;
+    let ends: [Option<String>; 2] =
+        connection.query_row(PATH_ENDS_SQL, [], |row| Ok([row.get(0)?, row.get(1)?]))?;
+    let ends: Vec<_> = ends.into_iter().flatten().map(PathBuf::from).collect();
     let mut paths: BTreeSet<PathBuf> = changes.paths.into_iter().collect();
     paths.extend(named("pending")?);
     // A path under another name of the root, which an older Rho wrote, is
@@ -256,14 +427,14 @@ pub(crate) fn refresh(
     let root_text = root.to_string_lossy().into_owned();
     let is_outside = |path: &PathBuf| !path.starts_with(&root_text);
     let reconcile = reconcile
-        || cached.iter().chain(&paths).any(is_outside)
+        || ends.iter().chain(&paths).any(is_outside)
         || cursor
             .as_ref()
             .is_none_or(|(identity, seq)| identity != &changes.identity || *seq > changes.through);
     if reconcile {
         paths.extend(discover(root)?);
         // Include absent cached paths so out-of-band deletes are reconciled too.
-        paths.extend(cached);
+        paths.extend(named("files")?);
     }
     // Those outside go last: an interrupted refresh leaves them, so the next
     // one reconciles again.
@@ -272,22 +443,13 @@ pub(crate) fn refresh(
         reconciled: reconcile,
         ..Refresh::default()
     };
+    let mut patience = BUSY_TIMEOUT;
     for path in inside.into_iter().chain(outside) {
-        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-        let transaction =
-            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        refresh_file(&transaction, root, &path, locate, cancellation, &mut report)?;
-        // A cancel during a long load rolls that file back; the files
-        // committed before it stay.
-        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-        transaction.commit()?;
+        let _turn = take_turn(&mut patience, cancellation)?;
+        refresh_file(connection, root, &path, locate, cancellation, &mut report)?;
     }
-    let transaction =
-        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    report.omitted_records =
-        transaction.query_row("select coalesce(sum(omitted),0) from files", [], |row| {
-            row.get(0)
-        })?;
+    let turn = take_turn(&mut patience, cancellation)?;
+    let transaction = begin(connection)?;
     // Refreshes run side by side (the daemon's build, an agent's `sessions`
     // tool), so one that read the journal earlier must not move the
     // cursor back past what a faster one covered.
@@ -304,7 +466,15 @@ pub(crate) fn refresh(
             params![changes.identity, changes.through],
         )?;
     }
+    // Added to an index an earlier Rho built too, without a new schema
+    // version, which would rebuild it.
+    transaction.execute_batch(
+        "create index if not exists files_id on files(id,key);
+         create index if not exists files_omitted on files(omitted) where omitted>0;",
+    )?;
     transaction.commit()?;
+    drop(turn);
+    report.omitted_records = connection.query_row(OMITTED_SQL, [], |row| row.get(0))?;
     if let Err(error) = vacuum_if_bloated(connection, VACUUM_MIN_FREE_BYTES) {
         // Compaction is an optimization; the committed index is still valid.
         tracing::warn!(%error, "could not vacuum the sessions search index");
@@ -340,12 +510,56 @@ pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
+/// Held by this process's refresh that is on a file. Searches at once
+/// refresh the same files: in turn, the first reads a file and the rest find
+/// it indexed. Otherwise each would hold the whole parsed transcript in
+/// memory, then queue on SQLite's lock, which times out.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Waits for [`TURN`] for as long as `patience` lasts, which it uses up, then
+/// fails as SQLite does on a lock it cannot get ([`is_lock_contention`]).
+///
+/// [`is_lock_contention`]: crate::sqlite_support::is_lock_contention
+fn take_turn(
+    patience: &mut Duration,
+    cancellation: &CancellationToken,
+) -> anyhow::Result<MutexGuard<'static, ()>> {
+    const POLL: Duration = Duration::from_millis(10);
+    loop {
+        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
+        match TURN.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(TryLockError::Poisoned(turn)) => return Ok(turn.into_inner()),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        if patience.is_zero() {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                Some("another search is still refreshing the index".into()),
+            )
+            .into());
+        }
+        let waiting = Instant::now();
+        std::thread::sleep(POLL.min(*patience));
+        *patience = patience.saturating_sub(waiting.elapsed());
+    }
+}
+
+/// Starts a write, waiting for another refresh's.
+fn begin(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}
+
 /// Brings one transcript's evidence up to date, or drops it when the file is
-/// gone or outside `root`. A file whose read failed, or that changed while it
-/// was read, is left out and retried next refresh (`pending`); a path that is
-/// no session transcript is left out for good.
+/// gone or outside `root`. One whose read failed is left out, and one that
+/// changed while it was read keeps the evidence it had; both are read again
+/// next refresh (`pending`). A path that is no session transcript is left
+/// out for good.
+///
+/// Another process may index the file, or it may change, until the write
+/// lock is held, so what was read before is checked against the disk under it.
 fn refresh_file(
-    transaction: &Transaction<'_>,
+    connection: &mut Connection,
     root: &Path,
     path: &Path,
     locate: Locate,
@@ -353,114 +567,106 @@ fn refresh_file(
     report: &mut Refresh,
 ) -> anyhow::Result<()> {
     let path_string = path.to_string_lossy();
-    let attempts: u32 = transaction
-        .query_row(
-            "select attempts from pending where path=?1",
-            [&path_string],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(0);
-    transaction.execute("delete from pending where path=?1", [&path_string])?;
     report.files_checked += 1;
     // One under another name of the root, as an older Rho wrote it, would list
     // its session twice.
-    if !path.starts_with(root) || !path.try_exists()? {
+    let listed = path.starts_with(root);
+    let mut scope = None;
+    let mut read = Err(ChangedWhileRead.into());
+    if listed && path.try_exists()? {
+        let indexed = IndexedFile::find(connection, &path_string)?;
+        let stamp = Stamp::read(path);
+        match (&stamp, &indexed) {
+            // Git metadata can change independently of the transcript. Refresh
+            // scope from the cached cwd without rebuilding evidence or anchors.
+            (Ok(stamp), Some(indexed)) if *stamp == indexed.stamp => {
+                scope = Some(resolve_scope(&indexed.cwd, Some(indexed)));
+            }
+            _ => {
+                read = stamp
+                    .and_then(|stamp| Reading::of(root, path, stamp, indexed.as_ref(), locate));
+            }
+        }
+    }
+    // A cancel during a long read writes nothing of that file; the files
+    // committed before it stay.
+    anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
+
+    let transaction = begin(connection)?;
+    let clear_pending = || transaction.execute("delete from pending where path=?1", [&path_string]);
+    // Not counted as missing: its messages are read.
+    let await_scope = || {
+        transaction.execute(
+            "insert or replace into pending(path,attempts) values(?1,?2)",
+            params![path_string, MAX_COUNTED_ATTEMPTS],
+        )
+    };
+    if !listed || !path.try_exists()? {
+        clear_pending()?;
         transaction.execute("delete from files where path=?1", [&path_string])?;
+        transaction.commit()?;
         return Ok(());
     }
-    let indexed = transaction
-        .query_row(
-            "select size,stamp,cwd,worktree,repo from files where path=?1",
-            [&path_string],
-            |row| {
-                Ok(IndexedFile {
-                    stamp: Stamp {
-                        size: row.get(0)?,
-                        modified: row.get(1)?,
-                    },
-                    cwd: PathBuf::from(row.get::<_, String>(2)?),
-                    workspace: Workspace {
-                        worktree: PathBuf::from(row.get::<_, String>(3)?),
-                        repo: PathBuf::from(row.get::<_, String>(4)?),
-                    },
-                })
-            },
-        )
-        .optional()?;
-    let stamp = Stamp::read(path);
-    if stamp.as_ref().is_ok_and(|stamp| {
-        indexed.as_ref().is_some_and(|indexed| {
-            indexed.stamp.size == stamp.size && indexed.stamp.modified == stamp.modified
-        })
-    }) {
-        // Git metadata can change independently of the transcript. Refresh
-        // scope from the cached cwd without rebuilding evidence or anchors.
-        if let Some(indexed) = &indexed {
-            let workspace =
-                resolve_workspace(transaction, &path_string, &indexed.cwd, Some(indexed))?;
-            transaction.execute(
-                "update files set worktree=?1,repo=?2 where path=?3",
-                params![
-                    workspace.worktree.to_string_lossy(),
-                    workspace.repo.to_string_lossy(),
-                    path_string,
-                ],
-            )?;
-        }
-        return Ok(());
-    }
-    transaction.execute("delete from files where path=?1", [&path_string])?;
-    let result = (|| {
-        // Reject symlinks in the whole session-relative path, including
-        // journal entries written by a different process.
-        let relative = path.strip_prefix(root)?;
-        let mut checked = root.to_path_buf();
-        for component in relative.components() {
-            anyhow::ensure!(
-                matches!(component, std::path::Component::Normal(_)),
-                "invalid session path"
-            );
-            checked.push(component);
-            anyhow::ensure!(
-                !fs::symlink_metadata(&checked)?.file_type().is_symlink(),
-                "symlinked session path"
-            );
-        }
-        let id = SessionUnit::from_path(path)
-            .and_then(|unit| unit.id())
-            .ok_or_else(|| anyhow::anyhow!("invalid session unit"))?;
-        index_file(
-            transaction,
-            root,
-            path,
-            &id,
-            &stamp?,
-            indexed.as_ref(),
-            locate,
-        )
-    })();
-    match result {
-        Ok(bytes) => {
+    let on_disk = Stamp::read(path).ok();
+    let stored = IndexedFile::find(&transaction, &path_string)?.map(|indexed| indexed.stamp);
+    match read {
+        Ok(read) if Some(&read.stamp) == on_disk.as_ref() => {
+            clear_pending()?;
+            read.write(&transaction, &path_string)?;
+            if !read.scope.answered {
+                await_scope()?;
+            }
             report.files_updated += 1;
-            report.bytes_read += bytes;
+            report.bytes_read += read.stamp.size;
         }
-        Err(error) => {
-            anyhow::ensure!(!cancellation.is_cancelled(), "{error}");
-            transaction.execute("delete from files where path=?1", [&path_string])?;
-            if transient(&error) {
-                // One read before waited for its scope alone.
-                let failed = if indexed.is_some() { 0 } else { attempts };
+        _ if stored.is_some() && stored == on_disk => match scope {
+            Some(Scope {
+                workspace,
+                answered,
+            }) => {
+                clear_pending()?;
+                let (worktree, repo) = (&workspace.worktree, &workspace.repo);
                 transaction.execute(
-                    "insert or replace into pending(path,attempts) values(?1,?2)",
-                    params![path_string, failed.saturating_add(1)],
+                    "update files set worktree=?1,repo=?2
+                     where path=?3 and (worktree,repo)<>(?1,?2)",
+                    params![
+                        worktree.to_string_lossy(),
+                        repo.to_string_lossy(),
+                        path_string
+                    ],
+                )?;
+                if !answered {
+                    await_scope()?;
+                }
+            }
+            // Another process read it, and may have left its scope to resolve.
+            None => {
+                transaction.execute(
+                    "delete from pending where path=?1 and attempts<>?2",
+                    params![path_string, MAX_COUNTED_ATTEMPTS],
+                )?;
+            }
+        },
+        read => {
+            let error = read.err().unwrap_or_else(|| ChangedWhileRead.into());
+            if !error.is::<ChangedWhileRead>() {
+                transaction.execute("delete from files where path=?1", [&path_string])?;
+            }
+            if transient(&error) {
+                // One already indexed may have waited for its scope alone.
+                transaction.execute(
+                    "insert into pending(path,attempts) values(?1,1)
+                     on conflict(path) do update set attempts=iif(?2,1,attempts+1)",
+                    params![path_string, stored.is_some()],
                 )?;
             } else {
+                clear_pending()?;
                 tracing::debug!(%error, path = %path.display(), "not a session transcript; not indexed");
             }
             report.skipped_files += 1;
         }
     }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -537,70 +743,99 @@ fn discover(root: &Path) -> anyhow::Result<BTreeSet<PathBuf>> {
     Ok(paths)
 }
 
-/// Indexes the transcript at `path`, as a load of it shows it: the display
-/// rows along its active branch, each with where `locate` says replay shows
-/// it. A transcript that does not load is not indexed, as it does not open:
-/// its stamp is kept with no evidence, reported omitted, so it is not read
-/// again until it changes. A read that fails is an error, which the caller
-/// retries.
-fn index_file(
-    connection: &Connection,
-    root: &Path,
-    path: &Path,
-    id: &str,
-    stamp: &Stamp,
-    indexed: Option<&IndexedFile>,
-    locate: Locate,
-) -> anyhow::Result<u64> {
-    let transcript = match Transcript::load(root, path, id, stamp) {
-        Ok(transcript) => transcript,
-        Err(error) if transient(&error) => return Err(error),
-        Err(error) => {
-            tracing::debug!(%error, path = %path.display(), "session does not load; not indexed");
-            Transcript::unloadable()
+/// What the index keeps of a transcript, read before the write lock is taken.
+struct Reading {
+    id: String,
+    stamp: Stamp,
+    cwd: PathBuf,
+    scope: Scope,
+    person_facing: bool,
+    bot: Option<BotPlace>,
+    omitted: usize,
+    /// In transcript order.
+    evidence: Vec<Evidence>,
+}
+
+impl Reading {
+    /// Reads the transcript at `path`, as a load of it shows it: the display
+    /// rows along its active branch, each with where `locate` says replay
+    /// shows it. One that does not load has no evidence and is reported
+    /// omitted, as it does not open: its stamp is kept, so it is not read
+    /// again until it changes. A read that fails is an error, which the
+    /// caller retries.
+    fn of(
+        root: &Path,
+        path: &Path,
+        stamp: Stamp,
+        indexed: Option<&IndexedFile>,
+        locate: Locate,
+    ) -> anyhow::Result<Self> {
+        // Reject symlinks in the whole session-relative path, including
+        // journal entries written by a different process.
+        let relative = path.strip_prefix(root)?;
+        let mut checked = root.to_path_buf();
+        for component in relative.components() {
+            anyhow::ensure!(
+                matches!(component, std::path::Component::Normal(_)),
+                "invalid session path"
+            );
+            checked.push(component);
+            anyhow::ensure!(
+                !fs::symlink_metadata(&checked)?.file_type().is_symlink(),
+                "symlinked session path"
+            );
         }
-    };
-    let path_string = path.to_string_lossy();
-    let workspace = if transcript.cwd.as_os_str().is_empty() {
-        Workspace {
-            worktree: PathBuf::new(),
-            repo: PathBuf::new(),
-        }
-    } else {
-        resolve_workspace(connection, &path_string, &transcript.cwd, indexed)?
-    };
-    let key = hex::encode(Sha256::digest(path_string.as_bytes()));
-    connection.execute(
-        "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![key, path_string, id, transcript.cwd.to_string_lossy(), workspace.worktree.to_string_lossy(), workspace.repo.to_string_lossy(), stamp.size, stamp.modified, transcript.omitted, transcript.person_facing],
-    )?;
-    let mut insert = connection.prepare(
-        "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
-         values(?1,?2,?3,?4,?5,?6,?7,?8)",
-    )?;
-    let locations = locate(&transcript.rows);
-    for evidence in search_evidence::extract(&transcript.rows, locations) {
-        let (at_kind, at_id) = match &evidence.at {
-            Some(SearchLocation::Message { id }) => (Some("message"), Some(id.as_str())),
-            Some(SearchLocation::ToolCall { id }) => (Some("tool_call"), Some(id.as_str())),
-            Some(_) | None => (None, None),
+        let id = SessionUnit::from_path(path)
+            .and_then(|unit| unit.id())
+            .ok_or_else(|| anyhow::anyhow!("invalid session unit"))?;
+        let transcript = match Transcript::load(root, path, &id, &stamp) {
+            Ok(transcript) => transcript,
+            Err(error) if transient(&error) => return Err(error),
+            Err(error) => {
+                tracing::debug!(%error, path = %path.display(), "session does not load; not indexed");
+                Transcript::unloadable()
+            }
         };
-        insert.execute(params![
-            key,
-            evidence.anchor,
-            evidence.role,
-            evidence.text,
-            evidence.omitted_blocks,
-            at_kind,
-            at_id,
-            evidence.saved_at,
-        ])?;
+        let scope = if transcript.cwd.as_os_str().is_empty() {
+            Scope {
+                workspace: Workspace {
+                    worktree: PathBuf::new(),
+                    repo: PathBuf::new(),
+                },
+                answered: true,
+            }
+        } else {
+            resolve_scope(&transcript.cwd, indexed)
+        };
+        let locations = locate(&transcript.rows);
+        let evidence = search_evidence::extract(&transcript.rows, locations);
+        Ok(Self {
+            id,
+            stamp,
+            cwd: transcript.cwd,
+            scope,
+            person_facing: transcript.person_facing,
+            bot: transcript.bot,
+            omitted: transcript.omitted,
+            evidence,
+        })
     }
-    let after = Stamp::read(path)?;
-    if after.size != stamp.size || after.modified != stamp.modified {
-        return Err(ChangedWhileRead.into());
+
+    /// Makes this what the index holds of the transcript at `path`.
+    fn write(&self, transaction: &Transaction<'_>, path: &str) -> rusqlite::Result<()> {
+        let key = hex::encode(Sha256::digest(path.as_bytes()));
+        // Not `insert or replace`, whose delete cascades to the evidence.
+        transaction.execute(
+            "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing,bot) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             on conflict(key) do update set
+                 id=excluded.id, cwd=excluded.cwd, worktree=excluded.worktree,
+                 repo=excluded.repo, size=excluded.size, stamp=excluded.stamp,
+                 omitted=excluded.omitted, person_facing=excluded.person_facing,
+                 bot=excluded.bot",
+            params![key, path, self.id, self.cwd.to_string_lossy(), self.scope.workspace.worktree.to_string_lossy(), self.scope.workspace.repo.to_string_lossy(), self.stamp.size, self.stamp.modified, self.omitted, self.person_facing, self.bot.map(in_index)],
+        )?;
+        search_evidence::write(transaction, &key, &self.evidence)
     }
-    Ok(stamp.size)
 }
 
 /// A transcript as the index reads it.
@@ -608,11 +843,22 @@ struct Transcript {
     /// The workspace its header names; empty for one that does not load.
     cwd: PathBuf,
     person_facing: bool,
+    /// The place of the machine's bot whose folder it works in, whether the
+    /// bot is on or off: a search asks that.
+    bot: Option<BotPlace>,
     /// Its display rows along the active branch.
     rows: Vec<ProjectedMessage>,
     /// Records left out: a last one still being written, or the whole
     /// transcript when it does not load.
     omitted: usize,
+}
+
+/// `place` as the index names it.
+fn in_index(place: BotPlace) -> &'static str {
+    match place {
+        BotPlace::Chat => "chat",
+        BotPlace::Channel(_) => "channel",
+    }
 }
 
 impl Transcript {
@@ -645,6 +891,9 @@ impl Transcript {
         );
         // A header without an origin predates them, so its evidence stays in
         // person-facing scopes, like an unreadable one's.
+        let bot = root
+            .parent()
+            .and_then(|rho_home| crate::paths::bot_folder(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);
@@ -655,6 +904,7 @@ impl Transcript {
         Ok(Self {
             cwd,
             person_facing,
+            bot,
             rows,
             omitted: usize::from(torn),
         })
@@ -665,6 +915,7 @@ impl Transcript {
         Self {
             cwd: PathBuf::new(),
             person_facing: false,
+            bot: None,
             rows: Vec::new(),
             omitted: 1,
         }

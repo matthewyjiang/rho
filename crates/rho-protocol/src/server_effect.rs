@@ -55,6 +55,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::GetCliProxyApi(_)
@@ -176,9 +177,15 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
-            Self::DiscordAdd(_)
+            Self::LinkedFolder(_) | Self::LinkedRead(_) => Effect::Reads,
+            Self::Add(_)
+            | Self::Set(_)
+            | Self::Open(_)
+            | Self::DiscordAdd(_)
+            | Self::DiscordRemove(_)
             | Self::Remove(_)
             | Self::ChannelAdd(_)
+            | Self::ChannelOpen(_)
             | Self::ChannelRemove(_)
             | Self::ChannelLevel(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
@@ -293,6 +300,7 @@ impl HostCall {
             | Self::GuestCreate(_)
             | Self::GuestStatus(_)
             | Self::GuestRevoke(_)
+            | Self::GuestInstall(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::InstallRuntime(_)
@@ -333,7 +341,7 @@ impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
             // They run `gh` or a forge adapter, which may refresh a sign-in.
-            Self::List(_) | Self::Status(_) => Effect::Changes,
+            Self::List(_) | Self::Status(_) | Self::Diff(_) => Effect::Changes,
             Self::ActByHost(_) | Self::Act(_) | Self::Fetch(_) => Effect::Changes,
         }
     }
@@ -359,14 +367,14 @@ impl StreamRequest {
     pub(crate) fn effect(&self) -> Effect {
         match self {
             Self::Watch(WatchRequest::Config(_) | WatchRequest::Models(_))
-            | Self::Jobs(_)
+            | Self::Jobs(..)
             | Self::Triggers(_)
             | Self::Bot(_) => Effect::Reads,
             // `SharedStore::get` may save recovered state and write
             // `config.toml`.
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
-            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_))
+            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

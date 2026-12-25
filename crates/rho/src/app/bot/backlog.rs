@@ -1,0 +1,301 @@
+//! What a turn reads: the messages written since its session last read
+//! there, then the one that @s the bot. All of it is someone else's text, so
+//! each is one JSON object on a line, which says who wrote it, in a fence that
+//! outgrows any in it. Only what is outside of the fence is Rho's.
+
+use chrono::{DateTime, Local, SecondsFormat};
+use rho_protocol::{DiscordMessage, MessageOrigin};
+use serde::Serialize;
+
+use super::{
+    discord::{
+        api::{Api, ApiError, PAGE},
+        wire::{Attachment, Message},
+    },
+    history::PAGES,
+    ids::{AccountId, ChannelId, MessageId, RoleId},
+    shown::cleaned,
+};
+use crate::app::prompt_content::fence_context;
+
+/// The most one turn reads of what people wrote and attached, in bytes, the
+/// newest first. The same as an outside event's to a trigger.
+pub(super) const MOST: usize = 64_000;
+
+/// A message as a turn sees it.
+#[derive(Serialize)]
+struct Line {
+    id: MessageId,
+    at: String,
+    by: By,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<MessageId>,
+    text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<File>,
+}
+
+impl Line {
+    fn new(message: &Message, me: AccountId) -> Self {
+        Self {
+            id: message.id,
+            at: written_at(message.id),
+            by: By {
+                id: message.author.id,
+                name: cleaned(&message.author.username),
+                bot: message.author.bot || message.webhook_id.is_some(),
+                you: message.author.id == me,
+            },
+            reply_to: message.referenced_message.as_ref().map(|to| to.id),
+            text: message.content.clone(),
+            files: files(&message.attachments),
+        }
+    }
+
+    /// Written out with the texts of the files of `message`, which this is, as
+    /// far as they fit in [`MOST`] after `already` bytes.
+    async fn with_files(mut self, api: &Api, message: &Message, already: usize) -> String {
+        for (at, attachment) in message.attachments.iter().enumerate() {
+            let room = MOST.saturating_sub(already + json(&self).len());
+            self.files[at].read(api, attachment, room).await;
+        }
+        json(&self)
+    }
+}
+
+/// Who wrote it, by account.
+#[derive(Serialize)]
+struct By {
+    id: AccountId,
+    name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    bot: bool,
+    /// The bot that reads this itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    you: bool,
+}
+
+#[derive(Serialize)]
+struct File {
+    name: String,
+    bytes: u64,
+    /// Only a text file's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+impl File {
+    /// Takes in the text of `attachment`, which this names, if with it this
+    /// takes `room` bytes or fewer.
+    async fn read(&mut self, api: &Api, attachment: &Attachment, room: usize) {
+        self.text = api.text_of(attachment, room).await;
+        // Escaped, it can be longer than it is.
+        if json(self).len() > room {
+            self.text = None;
+        }
+    }
+}
+
+/// What others wrote before an @, as far as it fits.
+#[derive(Default)]
+pub(super) struct Backlog {
+    /// The newest first, for the model and for people.
+    lines: Vec<(String, DiscordMessage)>,
+    bytes: usize,
+    left_out: bool,
+}
+
+/// Which messages a turn reads.
+pub(super) struct Span {
+    /// The channel, or the thread the @ is in.
+    pub(super) place: ChannelId,
+    /// Read before, up to this one.
+    pub(super) after: MessageId,
+    /// The @ itself, which comes last.
+    pub(super) ask: MessageId,
+}
+
+impl Backlog {
+    /// Reads `span` back from its @, the newest first, as the messages stand
+    /// now. `me` is the bot. `already` counts towards [`MOST`].
+    pub(super) async fn read(
+        api: &Api,
+        span: &Span,
+        me: AccountId,
+        already: usize,
+    ) -> Result<Self, ApiError> {
+        let mut backlog = Self {
+            bytes: already,
+            ..Self::default()
+        };
+        let mut before = span.ask;
+        for _ in 0..PAGES {
+            let page = api.messages(span.place, Some(before)).await?;
+            let is_last = page.len() < PAGE;
+            for message in page {
+                if message.id <= span.after {
+                    return Ok(backlog);
+                }
+                before = message.id;
+                if !backlog.add(api, &message, me).await {
+                    return Ok(backlog);
+                }
+            }
+            if is_last {
+                return Ok(backlog);
+            }
+        }
+        // Posts with no text take no room, however many there are.
+        backlog.left_out = true;
+        Ok(backlog)
+    }
+
+    /// Puts `message`, older than those before it, in front. Returns whether
+    /// it still fit.
+    pub(super) async fn add(&mut self, api: &Api, message: &Message, me: AccountId) -> bool {
+        // Discord's own notices, as of a new member.
+        if message.content.is_empty() && message.attachments.is_empty() {
+            return true;
+        }
+        let line = Line::new(message, me);
+        if self.bytes + json(&line).len() > MOST {
+            self.left_out = true;
+            return false;
+        }
+        let written = line.with_files(api, message, self.bytes).await;
+        self.bytes += written.len();
+        let shown = shown(message);
+        self.lines.push((written, shown));
+        true
+    }
+
+    /// Whether `message` is in it.
+    fn has(&self, message: MessageId) -> bool {
+        let id = format!("{{\"id\":\"{message}\",");
+        self.lines.iter().any(|(line, _)| line.starts_with(&id))
+    }
+
+    /// Puts what the asker replied to, or started the thread from, first,
+    /// unless it is in it anyway.
+    pub(super) async fn add_unless_there(&mut self, api: &Api, message: &Message, me: AccountId) {
+        if !self.has(message.id) {
+            self.add(api, message, me).await;
+        }
+    }
+
+    /// Who asked, in `channel`, and what the turn read, as people see it.
+    /// `role` is the bot's own there, which has its `name`.
+    pub(super) fn origin(
+        self,
+        asked: Asked,
+        channel: String,
+        role: Option<RoleId>,
+        name: &str,
+    ) -> MessageOrigin {
+        let lines = self.lines.into_iter().rev().map(|(_, shown)| shown);
+        let named = |mut shown: DiscordMessage| {
+            if let Some(role) = role {
+                shown.text = shown
+                    .text
+                    .replace(&format!("<@&{role}>"), &format!("@{name}"));
+            }
+            shown
+        };
+        let messages = lines.chain([asked.shown]).map(named).collect();
+        let asker = asked.asker.to_string();
+        MessageOrigin::discord(asker, asked.name, channel, messages, self.left_out)
+    }
+
+    /// The prompt of `asked`'s turn.
+    pub(super) fn prompt(&self, asked: &Asked) -> String {
+        let mut prompt = String::new();
+        if self.left_out {
+            prompt += &format!(
+                "Older messages were left out: a turn reads the newest {MOST} bytes of the last {} messages.\n\n",
+                PAGES * PAGE,
+            );
+        }
+        let lines = self.lines.iter().rev().map(|(line, _)| &**line);
+        let lines: Vec<&str> = lines.chain([&*asked.line]).collect();
+        let place = match asked.in_thread {
+            true => "a thread of the channel",
+            false => "the channel",
+        };
+        let header = format!(
+            "messages in {place}, oldest first; the last one @s you; by.id is who wrote one, as a name can be anyone's"
+        );
+        prompt + &fence_context("discord", &header, &lines.join("\n"))
+    }
+}
+
+/// The @ a turn answers.
+pub(super) struct Asked {
+    asker: AccountId,
+    name: String,
+    in_thread: bool,
+    shown: DiscordMessage,
+    line: String,
+}
+
+impl Asked {
+    /// `message` with its text files, as far as they fit. `me` is the bot.
+    pub(super) async fn read(api: &Api, message: &Message, me: AccountId, in_thread: bool) -> Self {
+        let line = Line::new(message, me);
+        let line = line.with_files(api, message, /*already*/ 0).await;
+        Self {
+            asker: message.author.id,
+            name: cleaned(&message.author.username),
+            in_thread,
+            shown: shown(message),
+            line,
+        }
+    }
+
+    /// How much of [`MOST`] it takes.
+    pub(super) fn bytes(&self) -> usize {
+        self.line.len()
+    }
+}
+
+/// `message` as people see it on Discord, as far as it is text.
+fn shown(message: &Message) -> DiscordMessage {
+    let mut text = message.content.clone();
+    for someone in &message.mentions {
+        let name = format!("@{}", cleaned(&someone.username));
+        for typed in [format!("<@{}>", someone.id), format!("<@!{}>", someone.id)] {
+            text = text.replace(&typed, &name);
+        }
+    }
+    for file in &message.attachments {
+        text += &format!("\n[{}]", cleaned(&file.filename));
+    }
+    let bot = message.author.bot || message.webhook_id.is_some();
+    DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot)
+}
+
+fn files(attachments: &[Attachment]) -> Vec<File> {
+    let file = |attachment: &Attachment| File {
+        name: cleaned(&attachment.filename),
+        bytes: attachment.size,
+        text: None,
+    };
+    attachments.iter().map(file).collect()
+}
+
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("only strings, numbers and flags")
+}
+
+/// When `message` was written, as the clock here shows it.
+fn written_at(message: MessageId) -> String {
+    DateTime::from_timestamp_millis(message.at_ms())
+        .map(|at| {
+            at.with_timezone(&Local)
+                .to_rfc3339_opts(SecondsFormat::Secs, /*use_z*/ false)
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+#[path = "backlog_tests.rs"]
+mod tests;

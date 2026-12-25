@@ -13,7 +13,8 @@ use std::{
 };
 
 use rho_protocol as wire;
-use rho_sdk::{CancellationToken, UserInput};
+use rho_sdk::CancellationToken;
+use tokio::task::JoinHandle;
 
 use super::{
     super::{
@@ -28,6 +29,7 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    pull_request_wake::AtTurnEnd,
     queue::Message,
     start::StartedTurn,
     suggestion::PersonTurn,
@@ -35,18 +37,17 @@ use super::{
 };
 use crate::{
     app::{
+        bot::Asker,
         prompt_content::Prompt,
-        pull_requests::{unix_ms, PullRequests},
+        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
-        session_events::{outcome, CompactionEnd},
+        session_events::outcome,
         session_runtime::{
-            model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
-            PromptScope, SavedCompaction, SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome,
-            TurnStart, UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
+            model_scoped_config, turn_error, CancelCause, SessionRuntime, TitleJob, Turn,
+            TurnOutcome, TurnStart, UnsavedCompaction, REASONING_DEADLINE_REACHED,
         },
-        workflow_cli::discover::WorkflowLaunch,
     },
     config::Config,
     session::tree::MessageKey,
@@ -100,6 +101,8 @@ pub(super) enum TurnInput {
         /// The message's content, read.
         input: Prompt,
         admitted: PersistentReasoningTurn,
+        /// Who asked, for a session that answers in a channel.
+        asker: Asker,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -146,20 +149,27 @@ pub(super) struct TurnTask {
     /// The daemon's pull request service, which the turn's end reads the
     /// session's links from (see [`marks::turn_ended`]), whether or not its
     /// tools hold an inbox.
-    pub(super) pull_requests: PullRequests,
+    pub(super) pull_requests: AtTurnEnd,
 }
 
 impl TurnTask {
-    /// Runs the turn of `message`, whose content reads as `input`, in a
-    /// daemon task, which tells [`StartedTurn::start`] how the turn began.
-    pub(super) fn spawn(self, input: Prompt, message: Arc<Message>) {
+    /// Runs the turn of `message`, whose content reads as `input` and which
+    /// `asker` asked for, in a daemon task, which tells
+    /// [`StartedTurn::start`] how the turn began.
+    pub(super) fn spawn(
+        self,
+        input: Prompt,
+        message: Arc<Message>,
+        asker: Asker,
+    ) -> JoinHandle<TurnEnd> {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             admitted: PersistentReasoningTurn::start(),
             message,
             input,
+            asker,
             user_key,
-        }));
+        }))
     }
 
     /// Runs `turn`, which the daemon started on its own, in a daemon task.
@@ -167,7 +177,8 @@ impl TurnTask {
         tokio::spawn(self.run(TurnInput::Daemon(turn)));
     }
 
-    async fn run(self, input: TurnInput) {
+    /// Returns how it ended, once the job says so too.
+    async fn run(self, input: TurnInput) -> TurnEnd {
         let Self {
             session,
             turn:
@@ -344,6 +355,7 @@ impl TurnTask {
                                     message,
                                     input,
                                     user_key,
+                                    asker,
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
@@ -353,6 +365,7 @@ impl TurnTask {
                                         input,
                                         author: message.author,
                                         written_by: message.written_by.clone(),
+                                        asker,
                                         user_key,
                                     };
                                     run_turn(
@@ -423,7 +436,7 @@ impl TurnTask {
             _ => None,
         };
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
-        view.end(outcome, end);
+        view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
@@ -436,6 +449,7 @@ impl TurnTask {
                 () = stopping.cancelled() => {}
             }
         }
+        end
     }
 }
 
@@ -629,6 +643,8 @@ struct PromptTurn {
     author: wire::PromptAuthor,
     /// Who wrote it, when the person did not.
     written_by: Option<wire::MessageOrigin>,
+    /// Who asked, for a session that answers in a channel.
+    asker: Asker,
     /// The key its user message is saved under, if any.
     user_key: Option<MessageKey>,
 }
@@ -652,6 +668,7 @@ async fn run_turn(
         input: prompt,
         author,
         written_by,
+        asker,
         user_key,
     }: PromptTurn,
     config: &Config,
@@ -664,6 +681,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -695,13 +713,19 @@ async fn run_turn(
         WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
     };
     let home = crate::paths::home_dir();
-    let command = {
+    let command = if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
+        // What people write there is no command.
+        Ok(PromptCommand::Turn {
+            input: input.clone(),
+            calls: Vec::new(),
+        })
+    } else {
         let commands = CommandScope::of(runtime, home.as_deref(), config);
         // Expansion can wait on an MCP server, so a cancel drops it.
         tokio::select! {
             biased;
             () = scope.cancellation().cancelled() => return Ok(Ran::Cancelled),
-            command = session_commands::resolve(input.clone(), &commands, DAEMON_COMMANDS) => command,
+            command = session_commands::resolve(input.clone(), &commands, view.session.commands()) => command,
         }
     };
     let command = command?;
@@ -768,7 +792,10 @@ async fn run_turn(
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
-        TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),
+        TurnOutcome::Completed(run) => {
+            view.session.channel_turn_stopped(run.stop_reason());
+            Ran::Completed(outcome::finished(&run))
+        }
         TurnOutcome::Cancelled => Ran::Cancelled,
     })
 }
@@ -782,6 +809,7 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
+    view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {
@@ -811,132 +839,6 @@ async fn run_daemon_turn(
     })
 }
 
-/// Runs `/compact` within `scope`, with optional `instructions` on what to
-/// keep. Clients see the command, `display`, then the compaction as a model
-/// turn's automatic compaction shows (the runtime's compaction reports no
-/// run events), then what it did as an agent message, which the turn
-/// answers with too. Neither message is saved: the runtime saves the
-/// compacted context alone, which a reload replays as its own row.
-async fn compact(
-    runtime: &mut SessionRuntime,
-    view: &mut DaemonView,
-    scope: &PromptScope,
-    display: &UserInput,
-    instructions: Option<String>,
-) -> anyhow::Result<Ran> {
-    let started = {
-        let mut live = view.session.live();
-        let mut shown = vec![live.shown_prompt(display, &InsertedMessage::Unreplayed)];
-        shown.extend(live.compaction_started(wire::CompactionTrigger::Command));
-        shown
-    };
-    view.inserted(&started);
-    view.session.feed.publish(started);
-    // Nothing rejects the command from here on; the prompt's request need
-    // not wait for the compaction.
-    view.began();
-    let compacted = runtime.compact(scope, instructions).await;
-    // A compaction that was cancelled or failed left the prefix as it was.
-    if let (Ok(Some(_)), Some(keep)) = (&compacted, &view.session.cache_warm) {
-        keep.prefix_rewritten();
-    }
-    if compacted.as_ref().is_ok_and(|saved| {
-        saved
-            .as_ref()
-            .is_some_and(|saved| crate::compaction::outcome_reduced_context(&saved.outcome))
-    }) {
-        let mut turn = view.session.turn();
-        turn.compacted_prompt = Some(turn.prompts);
-    }
-    let end = match &compacted {
-        Ok(Some(saved)) => CompactionEnd::Completed(&saved.outcome),
-        Ok(None) => CompactionEnd::Cancelled,
-        Err(error) => CompactionEnd::Failed(client_error(&view.session, runtime, error).message),
-    };
-    let saved = compacted.as_ref().ok().and_then(Option::as_ref);
-    let summary = saved.map(|saved| crate::compaction::outcome_summary(&saved.outcome));
-    let ended = {
-        let mut live = view.session.live();
-        let mut ended = live.compaction_ended(end);
-        ended.extend(saved.and_then(SavedCompaction::notice));
-        ended.extend(
-            summary
-                .clone()
-                .map(|text| live.shown_reply(&InsertedMessage::Unreplayed, text)),
-        );
-        ended
-    };
-    let ended = cost::priced(ended, &view.session.id).await;
-    view.session.feed.publish(ended);
-    // A failure's error reaches clients again, redacted, in the turn's end.
-    compacted?;
-    Ok(match summary {
-        Some(text) => Ran::Completed(wire::TurnOutcome::Answered {
-            text,
-            stop: wire::AnswerStop::Command,
-        }),
-        None => Ran::Cancelled,
-    })
-}
-
-/// The refusal of a prompt from the client that does not start a workflow:
-/// only a workflow start runs without the person's message, and any other
-/// would reach the model, or show as the person's, without them sending it.
-fn client_rejected() -> CommandRejected {
-    CommandRejected("only a workflow start may come from the client".into())
-}
-
-/// Starts `launch`'s workflow run within `scope`, without a model turn. The
-/// runtime saves the start's notice, after the prompt, `display`, when the
-/// person sent it; clients see what was saved as a reload replays it, and
-/// the turn answers with the notice. A start the client sent on the
-/// person's behalf, as a workflow hub's, has no user message, as in
-/// process.
-async fn start_workflow(
-    runtime: &mut SessionRuntime,
-    view: &mut DaemonView,
-    scope: &PromptScope,
-    display: UserInput,
-    author: wire::PromptAuthor,
-    launch: WorkflowLaunch,
-    config: &Config,
-) -> anyhow::Result<Ran> {
-    let by = match author {
-        wire::PromptAuthor::Person => StartedBy::Person { display: &display },
-        // `prompt` refuses an author it does not know.
-        _ => StartedBy::Host,
-    };
-    let (notice, inserted, reply) = match runtime
-        .start_workflow(scope, by, launch, config, || view.runs_from_now())
-        .await
-        // The command was refused, or failed as it started: either way no
-        // model ran, and sending it again is the person's call.
-        .map_err(|error| CommandRejected(format!("{error:#}")))?
-    {
-        WorkflowStart::Started {
-            notice,
-            inserted,
-            reply,
-        } => (notice, inserted, reply),
-        WorkflowStart::Cancelled => return Ok(Ran::Cancelled),
-    };
-    let shown = {
-        let mut live = view.session.live();
-        let prompt = inserted.map(|inserted| live.shown_prompt(&display, &inserted));
-        prompt
-            .into_iter()
-            .chain([live.shown_reply(&reply, notice.clone())])
-            .collect::<Vec<_>>()
-    };
-    view.inserted(&shown);
-    view.session.feed.publish(shown);
-    view.began();
-    Ok(Ran::Completed(wire::TurnOutcome::Answered {
-        text: notice,
-        stop: wire::AnswerStop::Command,
-    }))
-}
-
 /// The outcome of a turn that failed with `error`, and the end its job
 /// records: failed, with the error's message.
 fn failed(error: wire::TurnError) -> (wire::TurnOutcome, TurnEnd) {
@@ -954,6 +856,10 @@ pub(super) const UNSAVED_COMPACTION: &str =
     "could not continue session: its compacted context was not saved; \
 detach every client and wait for the daemon to unload the idle session, so the next prompt or \
 attach reopens it from its file";
+
+#[path = "turn_commands.rs"]
+mod commands;
+use commands::{client_rejected, compact, start_workflow};
 
 #[path = "turn_limit.rs"]
 mod limit;

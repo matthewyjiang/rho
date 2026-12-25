@@ -177,6 +177,7 @@ impl App {
                 || self.exclusive.wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
                 || self.history.images().has_pending()
+                || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
                 || self.input_ui.request_awaits_keys()
@@ -265,6 +266,7 @@ impl App {
             needs_redraw |= self.poll_taken().await;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
+            needs_redraw |= self.poll_surface_pictures();
             let shell_changed = self.finish_completed_inline_shells().await?;
             if !self.is_ui_busy() {
                 needs_redraw |= self.start_deferred_info_tree();
@@ -280,7 +282,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.observe_focus(&event);
+        self.notifier.observe_focus(&event);
         self.give_up_wanted(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
@@ -434,7 +436,7 @@ impl App {
 
     /// Notifies of the open session, unless the daemon says which sessions
     /// call, this one among them (`session_calls.rs`).
-    fn send_notification(&self, notification: Notification) {
+    pub(super) fn send_notification(&self, notification: Notification) {
         if !self.session_calls.followed() && self.notifies() {
             self.write_notification(notification, &self.session_name());
         }
@@ -620,19 +622,21 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
-            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
-                ActivityPhase::WaitingForInput
+        let (phase, retry) = match self.input_ui.request_or_composer() {
+            // The turn goes on beside one that waits there.
+            ComposerMode::Approval(approval) if !approval.waits_beside() => {
+                (ActivityPhase::WaitingForApproval, None)
             }
-            _ if self.turn.is_queued() => ActivityPhase::Queued,
-            _ => self.turn.activity_phase(),
-        };
-        let retry = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_)
-            | ComposerMode::Questionnaire(_)
-            | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry_at(Instant::now()),
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                (ActivityPhase::WaitingForInput, None)
+            }
+            _ => {
+                let phase = match self.turn.is_queued() {
+                    true => ActivityPhase::Queued,
+                    false => self.turn.activity_phase(),
+                };
+                (phase, self.turn.provider_retry_at(Instant::now()))
+            }
         };
         ActivityStatus::from_parent_and_background(
             self.loading_active()
@@ -702,15 +706,10 @@ impl App {
     }
 
     pub(super) fn reset_usage(&mut self) {
-        self.usage.cumulative_usage = None;
-        self.usage.usage_cost_tracker.reset();
-        self.usage.usage_before_current_run = None;
-        self.usage.run_usage.clear();
+        self.usage.main_cost_usd_micros = None;
         self.usage.extra = Default::default();
         self.usage.daemon_spend = None;
-        self.usage.latest_usage = None;
-        self.usage.model_performance.clear();
-        self.usage.cache_stats.reset();
+        self.usage.tokens = None;
         self.usage.daemon_cache_warm = None;
     }
 }

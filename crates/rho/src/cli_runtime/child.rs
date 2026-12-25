@@ -56,7 +56,8 @@ impl OwnedChild {
     }
 
     pub(crate) async fn terminate(&mut self) {
-        self.tree
+        let _ = self
+            .tree
             .terminate(&mut self.child, TERMINATION_GRACE_PERIOD)
             .await;
     }

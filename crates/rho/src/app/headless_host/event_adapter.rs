@@ -234,11 +234,10 @@ impl SdkEventAdapter {
             RunEvent::UsageUpdated { usage } => {
                 vec![ViewEvent::Update(ViewModelEvent::Usage(usage))]
             }
-            RunEvent::ModelCallCompleted { profile, metrics } => {
-                vec![ViewEvent::Update(ViewModelEvent::ModelCallCompleted {
-                    profile,
+            RunEvent::ModelCallCompleted { metrics, .. } => {
+                vec![ViewEvent::Update(ViewModelEvent::ModelCallCompleted(
                     metrics,
-                })]
+                ))]
             }
             RunEvent::WebSearch { detail } => {
                 vec![provider_native_activity_finished("web_search", &detail)]

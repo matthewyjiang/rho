@@ -7,7 +7,10 @@ use anyhow::Context as _;
 
 use crate::{
     app::daemon_client,
-    tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange},
+    tui::{
+        daemon_requests::{SettingsWords, SyncChange},
+        missing_hooks::MissingHooksOf,
+    },
 };
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
@@ -90,6 +93,14 @@ impl DaemonSession {
             .reload_mcp()
     }
 
+    /// Ask which hooks the session runs without, or would once it opens;
+    /// they arrive as `DaemonView::MissingHooks`.
+    pub(in crate::tui) fn read_missing_hooks(&self, of: MissingHooksOf) {
+        if let Some(requests) = &self.requests {
+            requests.read_missing_hooks(of);
+        }
+    }
+
     /// Ask for a report on the session, which arrives as
     /// `DaemonView::Report`; the daemon refuses during a turn.
     pub(in crate::tui) fn inspect(
@@ -120,20 +131,6 @@ impl DaemonSession {
     pub(in crate::tui) fn request_jobs(&self) -> anyhow::Result<()> {
         let requests = self.requests.as_ref().context(LOST)?;
         requests.request_jobs()
-    }
-
-    /// Look again whether the sessions that call the person are still there.
-    pub(in crate::tui) fn recheck_session_calls(&self) {
-        if let Some(recheck) = self.session_calls_recheck() {
-            recheck.ask();
-        }
-    }
-
-    /// What asks for that later, such as once a delete was answered.
-    pub(in crate::tui) fn session_calls_recheck(&self) -> Option<SessionCallsRecheck> {
-        self.requests
-            .as_ref()
-            .map(DaemonRequests::session_calls_recheck)
     }
 
     /// Ask for the session's processes, and one's output from a cursor on,

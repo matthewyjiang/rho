@@ -28,7 +28,7 @@ the model with the `codemode` result.
 | `find` | Up to 20 elements matching a plain description, such as "search field", in `read_page`'s format |
 | `get_page_text` | The page's visible text: its main or article element's, else the whole page's |
 | `screenshot` | An image of the viewport |
-| `zoom` | A cropped, upscaled image of a region of the viewport |
+| `zoom` | A cropped, upscaled image of a region of the viewport. A frame that Chrome runs in a process of its own comes out blurry |
 | `scroll` | Scroll at a viewport position, by 1 to 10 wheel notches of 100 px |
 | `scroll_to` | Scroll a referenced element into view |
 | `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | Click a referenced element or a viewport coordinate, optionally holding keys such as `shift` |
@@ -131,8 +131,8 @@ that knows it. Without `stacks`, rho found no way for a page to tell, in some
 failure, type, size, time and URL. `failed`, `type`, `text` and `after` narrow
 it. With `request_id` it shows that request's headers and bodies, or a
 WebSocket's messages. The browser keeps the bodies, not rho, and lets go of
-them when the page navigates or newer ones fill its buffer; the reply then
-says so. Binary bodies are described, not shown.
+them when the page or the frame that made the request navigates, or when newer
+ones fill its buffer; the reply then says so. Binary bodies are described, not shown.
 
 Not recorded: exceptions in a window that another page writes into with
 `document.write`, unhandled rejections in workers, and what service workers and
@@ -192,7 +192,8 @@ the field as it was.
 Each action returns once the page, and the frame that got it, has acted on it;
 a frame that no longer shows is waited for up to 1 second. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
-next page loads, at most 30 seconds. A navigation the page starts later, from
+next page loads, or can be read while it goes on
+[loading](#the-browser), at most 30 seconds. A navigation the page starts later, from
 a timer, is not waited for; use `wait` or read the page again.
 
 ### Frames
@@ -273,15 +274,27 @@ you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.
 
+A mouse button or a key you still hold down then is released, before the agent's
+next input or that of a person who takes over from you. rho cancels a drag and
+drop, and releases the button outside the page, so that it clicks nothing. A page
+that handles drags itself, such as a map or a slider, sees your drag end there.
+
 While you drive, the tabs render at the size of the view you watch them in,
 when your client reports it, from 320 by 256 up to 4096 by 4096 CSS pixels,
 and follow it as you resize it. Once you hand the browser back they return to the agent's 1280 by 800,
 which the panel shows scaled to fit.
 
 Each session may have 10 tabs open. A tab a page opens past that is closed,
-and the reply says so. A load gives up after 30 seconds and
-stops loading, so the tab shows what had loaded by then. Any other call to
-the browser gives up after 10 seconds.
+and the reply says so.
+
+A page that keeps loading, such as for a picture whose server never answers,
+does not hold up the agent once its text is there: when it shows 1,000
+characters outside links, menus, banners and frames and got no longer for 3
+seconds, or when only pictures, media, fonts, stylesheets and beacons are
+missing and its text got no longer for 5. The page goes on loading, and the
+reply counts what is still missing and names up to two hosts it is from. Any
+other load gives up after 30 seconds and stops, so the tab shows what had
+loaded by then. Any other call to the browser gives up after 10 seconds.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
@@ -328,8 +341,7 @@ included, say how far it is and where it was saved.
   goes unreported.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
-  A frame that is gone from the page by then, or that a full Chrome runs apart
-  from it because it is another site's, isn't counted as the tab's, so its
+  A frame that is gone from the page by then isn't counted as the tab's, so its
   download goes on within the limits and is reported. A download that a frame in
   the page starts, and that fails before the browser has made its file, goes
   unreported. What a crashed daemon left is deleted when the next one opens its

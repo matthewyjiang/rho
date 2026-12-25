@@ -1,5 +1,6 @@
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
+use crossterm::style::Colored;
 use image::{
     error::{DecodingError, ImageFormatHint},
     DynamicImage, ImageError,
@@ -16,7 +17,7 @@ use ratatui_image::{
 };
 use rho_sdk::tool::ToolAsset;
 
-use super::handled_panic;
+use super::{handled_panic, render::TRANSCRIPT_LEADING_GUTTER};
 
 /// Compact-terminal floor so reserved images stay paintable in short panes.
 pub(super) const COMPACT_IMAGE_HEIGHT: u16 = 12;
@@ -30,6 +31,10 @@ pub(super) const DEFAULT_IMAGE_HEIGHT: u16 = 24;
 pub(super) const TALL_IMAGE_HEIGHT: u16 = 32;
 /// Max rows for an image preview above the composer text.
 pub(super) const COMPOSER_IMAGE_HEIGHT: u16 = 6;
+
+/// Sizes of one image kept ready to draw: a surface can show a file small and
+/// large in one frame, and making either anew sends its pixels again.
+const MAX_SIZES_KEPT: usize = 4;
 
 /// Terminal-height floors and the feed-image band each floor unlocks.
 ///
@@ -133,7 +138,9 @@ pub(super) struct FeedImage {
 struct FeedImageState {
     source: DynamicImage,
     picker: Picker,
-    protocol: RefCell<Option<SlicedRenderState>>,
+    /// One for each size it is drawn at, the last drawn last. At most
+    /// [`MAX_SIZES_KEPT`].
+    protocols: RefCell<Vec<SlicedRenderState>>,
 }
 
 struct SlicedRenderState {
@@ -145,6 +152,13 @@ struct SlicedRenderState {
 /// terminal-specific render state is created on the UI thread.
 pub(super) struct DecodedFeedImage {
     image: DynamicImage,
+}
+
+/// The same render state, not an equal picture.
+impl PartialEq for FeedImage {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
 }
 
 impl fmt::Debug for FeedImage {
@@ -191,6 +205,15 @@ impl FeedImage {
             .flatten()
     }
 
+    pub(super) fn estimated_bytes(&self) -> usize {
+        self.inner.source.as_bytes().len()
+    }
+
+    /// Whether it is the picture `decoded` holds.
+    pub(super) fn shows(&self, decoded: &DecodedFeedImage) -> bool {
+        self.inner.source == decoded.image
+    }
+
     pub(super) fn height_for_width(&self, width: usize, max_height: u16) -> usize {
         usize::from(self.size_for(width, max_height).height.max(1))
     }
@@ -217,8 +240,11 @@ impl FeedImage {
     ) {
         let full_height = u16::try_from(full_height).unwrap_or(u16::MAX).max(1);
         let size = self.size_for(usize::from(area.width), full_height);
-        let mut cached = self.inner.protocol.borrow_mut();
-        if cached.as_ref().is_none_or(|cached| cached.size != size) {
+        let mut kept = self.inner.protocols.borrow_mut();
+        if let Some(index) = kept.iter().position(|kept| kept.size == size) {
+            let last = kept.remove(index);
+            kept.push(last);
+        } else {
             let Ok(protocol) = SlicedProtocol::new_with_resize(
                 &self.inner.picker,
                 self.inner.source.clone(),
@@ -227,10 +253,13 @@ impl FeedImage {
             ) else {
                 return;
             };
-            *cached = Some(SlicedRenderState { size, protocol });
+            if kept.len() == MAX_SIZES_KEPT {
+                kept.remove(0);
+            }
+            kept.push(SlicedRenderState { size, protocol });
         }
 
-        let Some(cached) = cached.as_ref() else {
+        let Some(cached) = kept.last() else {
             return;
         };
         let skip_rows = i16::try_from(skip_rows)
@@ -253,7 +282,7 @@ impl DecodedFeedImage {
             inner: Rc::new(FeedImageState {
                 source: self.image.clone(),
                 picker: picker.clone(),
-                protocol: RefCell::new(None),
+                protocols: RefCell::default(),
             }),
         }
     }
@@ -279,6 +308,10 @@ impl RenderedImagePlacements {
         }
     }
 
+    pub(super) fn new(placements: Vec<RenderedImagePlacement>) -> Option<Self> {
+        (!placements.is_empty()).then_some(Self { placements })
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &RenderedImagePlacement> {
         self.placements.iter()
     }
@@ -288,6 +321,41 @@ impl RenderedImagePlacements {
 pub(super) struct RenderedImagePlacement {
     pub(super) image: FeedImage,
     pub(super) rows: Range<usize>,
+    pub(super) columns: Range<usize>,
+}
+
+impl RenderedImagePlacement {
+    /// The placement in lines that start `rows` further up and `columns`
+    /// further left.
+    pub(super) fn moved(mut self, rows: usize, columns: usize) -> Self {
+        self.rows = self.rows.start + rows..self.rows.end + rows;
+        self.columns = self.columns.start + columns..self.columns.end + columns;
+        self
+    }
+
+    /// The part of it in `window`, where `top` is the row its lines start at.
+    pub(super) fn visible(
+        &self,
+        top: usize,
+        window: &Range<usize>,
+    ) -> Option<VisibleImagePlacement> {
+        let rows = top + self.rows.start..top + self.rows.end;
+        let start = rows.start.max(window.start);
+        let end = rows.end.min(window.end);
+        (start < end).then(|| VisibleImagePlacement {
+            image: self.image.clone(),
+            columns: self.columns.clone(),
+            row: start - window.start,
+            height: end - start,
+            total_height: rows.len(),
+            skip_rows: start - rows.start,
+        })
+    }
+}
+
+/// The columns of an image as wide as a padded transcript row's content.
+fn content_columns(width: usize) -> Range<usize> {
+    TRANSCRIPT_LEADING_GUTTER..TRANSCRIPT_LEADING_GUTTER + width
 }
 
 pub(super) fn reserve_image_rows(
@@ -302,6 +370,7 @@ pub(super) fn reserve_image_rows(
     RenderedImagePlacement {
         image: image.clone(),
         rows: start..start + height,
+        columns: content_columns(width),
     }
 }
 
@@ -338,10 +407,11 @@ pub(super) fn reserve_markdown_image_rows(
         placements.push(RenderedImagePlacement {
             image: image.clone(),
             rows: start..start + 1 + extra_rows,
+            columns: content_columns(width),
         });
         offset += extra_rows;
     }
-    (!placements.is_empty()).then_some(RenderedImagePlacements { placements })
+    RenderedImagePlacements::new(placements)
 }
 
 pub(super) fn reserve_entry_image_rows(
@@ -362,6 +432,7 @@ pub(super) fn reserve_entry_image_rows(
 #[derive(Clone, Debug)]
 pub(super) struct VisibleImagePlacement {
     pub(super) image: FeedImage,
+    pub(super) columns: Range<usize>,
     pub(super) row: usize,
     /// Number of image rows inside the current viewport.
     pub(super) height: usize,
@@ -441,13 +512,14 @@ impl super::App {
             if visible_height == 0 {
                 continue;
             }
-            // History lines are padded by one column on each side.
+            let columns = &placement.columns;
             let image_area = Rect::new(
-                history_area.x.saturating_add(1),
+                history_area.x.saturating_add(columns.start as u16),
                 image_y,
-                history_area.width.saturating_sub(2),
+                columns.len() as u16,
                 visible_height,
-            );
+            )
+            .intersection(history_area);
             placement.image.render_partial(
                 frame,
                 image_area,
@@ -465,7 +537,13 @@ impl super::App {
 /// Under Herdr, Ghostty/Kitty variables describe the outer host terminal.
 /// Herdr renders standard Kitty graphics from pane PTYs natively and reports
 /// pixel sizes through the pane winsize, so it takes the same path.
+///
+/// Kitty graphics name the picture in a cell's color, which `NO_COLOR` leaves
+/// out, so there are none under it.
 pub(super) fn picker_from_environment() -> Option<Picker> {
+    if Colored::ansi_color_disabled_memoized() {
+        return None;
+    }
     let in_tmux = std::env::var_os("TMUX").is_some()
         || std::env::var("TERM_PROGRAM").is_ok_and(|value| value.eq_ignore_ascii_case("tmux"));
     let host_supports_kitty = kitty_graphics_environment(

@@ -2,10 +2,23 @@
 //! ([`rho_protocol::SessionPromptQuery::from`],
 //! [`rho_protocol::SessionSteerQuery::from`]).
 
+use std::sync::Arc;
+
 use rho_protocol::MessageOrigin;
 
-use super::{limit::SessionLimit, reopen::parse_session, Sessions};
-use crate::app::mesh::addressed::Addressed;
+use super::{limit::SessionLimit, reopen::parse_session, LoadedSession, Sessions};
+use crate::app::{mesh::addressed::Addressed, triggers::By};
+
+/// Who speaks to a session with a message, as its triggers count it: the
+/// agent of this daemon's session `from`, or else a person if one sent it.
+/// `None` for another agent, whose message neither ends nor brings what a
+/// trigger's run began.
+pub(super) fn speaker(from: Option<&rho_protocol::SessionId>, by_person: bool) -> Option<By<'_>> {
+    match from {
+        Some(from) => Some(By::Agent(from)),
+        None => by_person.then_some(By::Person),
+    }
+}
 
 impl Sessions {
     /// The session that sends a message: a linked machine's, which its
@@ -22,6 +35,14 @@ impl Sessions {
             Some(limit) => limit.sender.clone(),
             None => parse_session(&from?).ok().map(Addressed::Here),
         }
+    }
+
+    /// The loaded session whose turn `prompter` runs in: itself, or the one
+    /// that owns it, for a subagent or a workflow node.
+    pub(super) fn loaded_above(&self, prompter: &Addressed) -> Option<Arc<LoadedSession>> {
+        let job = self.job_writing(prompter.local()?)?;
+        let above = self.jobs.runs_under(&job)?;
+        self.loaded().get(&above.session).cloned()
     }
 
     /// Who wrote a message `prompter` sent: this daemon's session, with its

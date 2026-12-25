@@ -1,21 +1,34 @@
-use rho_sdk::{CapabilityRequest, PolicyDecision, WorkspacePolicy};
+use rho_sdk::{
+    CapabilityOperation, CapabilityRequest, CapabilitySource, PolicyDecision, WorkspacePolicy,
+};
+use rho_tools::FileLimit as _;
 
+use crate::app::bot::ChannelSession;
 use crate::permission::{ModePolicy, PermissionMode, SessionWriteLog};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) enum AppPolicy {
     Allow,
     Mode(ModePolicy),
+    /// A bot channel's session, in whatever mode: it reads what its channel
+    /// may and its own conversation, writes the bot's `MEMORY.md`, and asks nobody
+    /// for more.
+    Channel(ChannelSession),
 }
 
 impl AppPolicy {
     /// The policy of `mode` for a session whose commands find executables
-    /// on `search_path` (see [`PermissionMode::workspace_policy`]).
+    /// on `search_path` (see [`PermissionMode::workspace_policy`]), or of a
+    /// bot channel's, if it is one.
     pub(crate) fn for_mode(
         mode: PermissionMode,
         writes: SessionWriteLog,
         search_path: Option<std::ffi::OsString>,
+        channel: Option<&ChannelSession>,
     ) -> Self {
+        if let Some(channel) = channel {
+            return Self::Channel(channel.clone());
+        }
         match mode.workspace_policy(writes, search_path) {
             Some(policy) => Self::Mode(policy),
             None => Self::Allow,
@@ -28,6 +41,26 @@ impl WorkspacePolicy for AppPolicy {
         match self {
             Self::Allow => PolicyDecision::Allow,
             Self::Mode(policy) => policy.evaluate(request),
+            Self::Channel(session) => {
+                let allowed = match request.operation() {
+                    // The `sessions` tool of such a session reads only its own
+                    // conversation, which is kept with all others.
+                    CapabilityOperation::ReadPath { .. }
+                        if *request.source() == CapabilitySource::built_in_tool("sessions") =>
+                    {
+                        true
+                    }
+                    CapabilityOperation::ReadPath { path, .. } => session.allows(path),
+                    CapabilityOperation::WritePath { path, .. } => session.allows_write(path),
+                    _ => false,
+                };
+                match allowed {
+                    true => PolicyDecision::Allow,
+                    false => PolicyDecision::Deny {
+                        reason: "This session can only read what its channel may, and write the bot's MEMORY.md.".to_owned(),
+                    },
+                }
+            }
         }
     }
 }

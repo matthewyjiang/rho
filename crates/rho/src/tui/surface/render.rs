@@ -12,6 +12,7 @@ mod field;
 mod icons;
 mod ink;
 mod layout;
+mod media;
 mod tabs;
 
 pub(super) use icons::icon_glyph;
@@ -19,10 +20,11 @@ use ink::{accent, danger, secondary, warning};
 use layout::{block_width, frame_inner, Titled, MARGIN, MIN_FRAMED};
 
 use super::{
-    tree::{Align, Button, ButtonVariant, Control, FieldKind, MediaKind, Node, TextRole},
+    tree::{Align, Button, ButtonVariant, Control, FieldKind, Node, TextRole},
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
+    feed_image::RenderedImagePlacement,
     markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
@@ -31,28 +33,36 @@ use crate::tui::{
 /// Cells before every leaf, which hold the keyboard's marker.
 const GUTTER: usize = 2;
 
+/// The keys on a control whose answer was sent.
+const SENT_KEYS: &str = "Answer sent  Tab move  Esc leave";
+
 /// The widest a surface draws, so a form stays readable on a wide terminal.
 pub(super) const MAX_WIDTH: usize = 80;
 
-/// The lines of `view`, each at most `width` columns wide: the surface in a
-/// frame, then the keys that apply to it.
-pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Line<'static>> {
-    surface_layout(view, width).lines
-}
-
-/// A block carries the rows to keep visible with its keyboard stop.
+/// A block carries the rows to keep visible with its keyboard stop, and the
+/// cells of its lines that its pictures are drawn over.
 #[derive(Default)]
-pub(super) struct Block {
-    pub(super) lines: Vec<Line<'static>>,
+pub(in crate::tui) struct Block {
+    pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
+    pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
 }
 
-pub(super) fn surface_layout(view: &SurfaceView, width: usize) -> Block {
+/// Lays out `view`, at most `width` columns wide: the surface in a frame, then
+/// the keys that apply to it. `max_image_height` is the most rows a picture in
+/// a reply may take. One on a surface takes two thirds of them, which leaves
+/// room for the question above it and the buttons below.
+pub(in crate::tui) fn surface_layout(
+    view: &SurfaceView,
+    width: usize,
+    max_image_height: u16,
+) -> Block {
     let width = width.clamp(1, MAX_WIDTH);
     let margin = if width < MIN_FRAMED { 0 } else { MARGIN };
     let painter = Painter {
         inside_card: false,
         margin,
+        picture_rows: (usize::from(max_image_height) * 2 / 3).max(1),
         view,
         focused: match &view.keyboard {
             Keyboard::On { index, .. } => Some(*index),
@@ -96,6 +106,8 @@ struct Painter<'a> {
     /// none for a node that isn't at the frame. A list of Collapsibles uses
     /// them, so that its actions end at the frame.
     margin: usize,
+    /// The most rows a picture takes.
+    picture_rows: usize,
     view: &'a SurfaceView,
     /// The control the keyboard is on.
     focused: Option<usize>,
@@ -104,6 +116,13 @@ struct Painter<'a> {
 impl Painter<'_> {
     fn is_focused(&self, focus: Option<usize>) -> bool {
         focus.is_some() && focus == self.focused
+    }
+
+    /// Whether the control's value was sent and takes no change yet.
+    fn is_locked(&self, focus: Option<usize>) -> bool {
+        focus
+            .and_then(|focus| self.view.tree.focusables.get(focus))
+            .is_some_and(|stop| stop.locked)
     }
 
     fn label(&self, focus: Option<usize>, style: Style) -> Style {
@@ -135,12 +154,19 @@ impl Painter<'_> {
         }
     }
 
+    /// Puts the gutter before `lines` of the control `focus`, whose marker
+    /// stands on line `at`. A control whose value was sent is dimmed.
     fn lead(
         &self,
         mut lines: Vec<Line<'static>>,
         focus: Option<usize>,
         at: usize,
     ) -> Vec<Line<'static>> {
+        if self.is_locked(focus) {
+            for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
+                span.style = ink::sent(span.style);
+            }
+        }
         for (i, line) in lines.iter_mut().enumerate() {
             line.spans.insert(0, self.marker(focus.filter(|_| i == at)));
         }
@@ -164,6 +190,7 @@ impl Painter<'_> {
             Keyboard::On {
                 editing: Some(_), ..
             } => Some("Enter/Esc done"),
+            Keyboard::On { index, .. } if self.is_locked(Some(*index)) => Some(SENT_KEYS),
             Keyboard::On { index, .. } => {
                 Some(match self.view.tree.focusables.get(*index)?.control {
                     Control::Field { .. } => "Tab move  Enter edit  Esc leave",
@@ -172,9 +199,7 @@ impl Painter<'_> {
                     }
                     Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
                     Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
-                    Control::Button(Button::Sent | Button::Locked) => {
-                        "Answer sent  Tab move  Esc leave"
-                    }
+                    Control::Button(Button::Sent | Button::Locked) => SENT_KEYS,
                     Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }
@@ -253,21 +278,7 @@ impl Painter<'_> {
                 kind,
                 description,
                 url,
-            } => {
-                let kind = match kind {
-                    MediaKind::Image => "Image",
-                    MediaKind::Audio => "Audio",
-                    MediaKind::Video => "Video",
-                };
-                let title = if description.is_empty() {
-                    kind.to_string()
-                } else {
-                    format!("{kind}  {description}")
-                };
-                let mut lines = wrapped(&title, width, Theme::text());
-                lines.extend(wrapped(url, width, secondary()));
-                lines
-            }
+            } => return self.media(*kind, description, url, width),
             // A vertical one stands between the cells of a row; `row` draws that.
             Node::Divider | Node::VerticalRule => {
                 vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))]

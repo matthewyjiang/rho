@@ -1,10 +1,29 @@
-//! Stopping a session ([`super::SESSION_CANCEL`]), by the turn it is meant
-//! for where the client names one.
+//! Stopping a session ([`SESSION_CANCEL`]), by the turn it is meant for
+//! where the client names one.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Method, SessionCancelParams, SessionCancelResponse, TurnId, SESSION_CANCEL};
+use super::{Method, SessionId, TurnId};
+
+/// Cancel a session's turn in progress, if any.
+pub const SESSION_CANCEL: &str = "rho/session/cancel";
+
+/// Params of [`SESSION_CANCEL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionCancelParams {
+    pub session: SessionId,
+}
+
+/// Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been
+/// asked to stop. The turn saves what it did and ends
+/// [`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when
+/// the daemon is stopping; one already past its
+/// [`super::SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].
+/// A cancel that arrives before a prompted turn begins still cancels it,
+/// and that prompt answers [`crate::ErrorCode::TurnEnded`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionCancelResponse {}
 
 /// What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,
 /// and what that struct cannot take in a protocol minor.

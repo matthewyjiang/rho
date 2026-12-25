@@ -35,6 +35,7 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

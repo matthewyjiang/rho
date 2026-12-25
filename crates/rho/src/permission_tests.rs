@@ -6,13 +6,36 @@ use tempfile::TempDir;
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
     CapabilityRequest, CapabilitySource, NetworkTarget, PathScope, PolicyDecision,
-    ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits, WorkspacePolicy,
+    ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits, Workspace,
+    WorkspacePolicy,
 };
 
 use super::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog, WriteAuthority};
 
 fn source(name: &str) -> CapabilitySource {
     CapabilitySource::built_in_tool(name)
+}
+
+// Covers: Bypass refusing a network path, or a mode that checks taking one.
+// Owner: permission modes.
+#[test]
+fn every_mode_but_bypass_refuses_network_paths() {
+    let dir = TempDir::new().unwrap();
+    let workspace = Workspace::new(dir.path()).unwrap();
+    for (mode, refuses) in [
+        (PermissionMode::Bypass, false),
+        (PermissionMode::Auto, true),
+        (PermissionMode::AllowEdits, true),
+        (PermissionMode::Plan, true),
+        (PermissionMode::Supervised, true),
+    ] {
+        let expected = if refuses {
+            workspace.clone().without_network_paths()
+        } else {
+            workspace.clone()
+        };
+        assert_eq!(mode.tool_workspace(workspace.clone()), expected, "{mode:?}");
+    }
 }
 
 fn process_request(command: &str) -> CapabilityRequest {

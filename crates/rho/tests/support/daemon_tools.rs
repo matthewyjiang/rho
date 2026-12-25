@@ -13,13 +13,13 @@ use rho_protocol::{
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
     McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
-    SessionBackgroundStopParams, SessionCancelParams, SessionDeleteParams, SessionMcpParams,
-    SessionMcpStatus, SessionSetup,
+    SessionBackgroundStopParams, SessionCancelParams, SessionDeleteParams, SessionEvent,
+    SessionMcpParams, SessionMcpStatus, SessionSetup, TurnOutcome,
 };
 use serde_json::json;
 
 use super::{
-    sessions::{settled_job, through_codemode, Sandbox, UNLOAD_SOON},
+    sessions::{settled_job, through_codemode, Follower, Sandbox, UNLOAD_SOON},
     upgrade::{fifo, open_gate},
 };
 
@@ -161,11 +161,8 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
 // Owner: daemon session catalog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_delete_that_stops_the_sessions_work_cancels_its_turn_and_ends_its_processes() {
-    // (the tool whose sleeper is the work, and how the job ends)
-    let cases = [
-        ("process", JobState::Completed),
-        ("bash", JobState::Cancelled),
-    ];
+    // (the tool whose sleeper is the work, and whether its turn is cancelled)
+    let cases = [("process", false), ("bash", true)];
     let (mut outcomes, mut logs) = (Vec::new(), String::new());
     for (tool, _) in cases {
         let sandbox = Sandbox::new();
@@ -182,6 +179,7 @@ async fn a_delete_that_stops_the_sessions_work_cancels_its_turn_and_ends_its_pro
             _ => json!({"command": sleeper("work.pid")}),
         };
         let call = json!({"id": "work", "name": tool, "arguments": arguments});
+        let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
         sandbox.prompt_tool_call(&client, &session, &call).await;
         let pid = sandbox
             .poll_until("the sleeper to start", async || {
@@ -209,18 +207,30 @@ async fn a_delete_that_stops_the_sessions_work_cancels_its_turn_and_ends_its_pro
         sandbox
             .poll_until("the sleeper to end", async || (!running(pid)).then_some(()))
             .await;
-        let ended = settled_job(&sandbox, &client, &session).await.state;
-        outcomes.push((refused, stopped, ended));
+        follower
+            .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+            .await;
+        let cancelled = matches!(
+            follower.events.last(),
+            Some((
+                _,
+                SessionEvent::TurnEnded {
+                    outcome: TurnOutcome::Cancelled,
+                    ..
+                }
+            ))
+        );
+        outcomes.push((refused, stopped, cancelled));
         logs += &format!("{tool} log:\n{}\n", sandbox.isolated.daemon_log());
     }
 
     let expected: Vec<_> = cases
         .iter()
-        .map(|&(_, ended)| {
+        .map(|&(_, cancelled)| {
             (
                 Err(Some(ErrorCode::SessionBusy)),
                 Ok(Default::default()),
-                ended,
+                cancelled,
             )
         })
         .collect();
@@ -371,8 +381,9 @@ async fn the_daemons_stop_ends_the_processes_its_sessions_started() {
 // Covers: a daemon session's tool processes, the shell tool's and the
 // `process` tool's, run with the prompting client's environment: its `PATH`
 // leading after login init, without its provider credentials, and with none
-// of the daemon's own; the next prompt's replaces it; neither the session
-// file nor the daemon log holds its values (#1659).
+// of the daemon's own; the next prompt's replaces it, but for the session's
+// id, which is always its own; neither the session file nor the daemon log
+// holds its values (#1659).
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
@@ -388,7 +399,7 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
     )
     .unwrap();
     // The daemon has the fixture's mode set; no client sends it.
-    let record = "printf '%s|%s|%s|%s' \"${PATH%%:*}\" \"$PROBE\" \"${XAI_API_KEY-unset}\" \"${RHO_AUTOMATION_TEST_MODE-unset}\" > env.txt";
+    let record = "printf '%s|%s|%s|%s|%s' \"${PATH%%:*}\" \"$PROBE\" \"${XAI_API_KEY-unset}\" \"${RHO_AUTOMATION_TEST_MODE-unset}\" \"${RHO_SESSION_ID-unset}\" > env.txt";
     let calls = [
         (
             "probe-1659-bash",
@@ -413,6 +424,8 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
                 ("PATH".to_owned(), path),
                 ("PROBE".to_owned(), probe.to_owned()),
                 ("XAI_API_KEY".to_owned(), "key-1659".to_owned()),
+                // As a client in another session's shell sends it.
+                ("RHO_SESSION_ID".to_owned(), "another".to_owned()),
             ])
             .collect();
         sandbox
@@ -428,8 +441,8 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
     assert_eq!(
         seen,
         [
-            "/rho-client-1659|probe-1659-bash|unset|unset",
-            "/rho-client-1659|probe-1659-process|unset|unset"
+            format!("/rho-client-1659|probe-1659-bash|unset|unset|{session}"),
+            format!("/rho-client-1659|probe-1659-process|unset|unset|{session}")
         ],
         "log:\n{log}"
     );

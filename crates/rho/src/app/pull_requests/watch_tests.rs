@@ -651,6 +651,7 @@ fn remarks_by_others_are_told_once() {
         id: "t1".into(),
         path: "src/lib.rs".into(),
         line: Some(4),
+        side: None,
         state: ThreadState::Open,
         comments: vec![
             post("l1", "carol", START_S + 30),

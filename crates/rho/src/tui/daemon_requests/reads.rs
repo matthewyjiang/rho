@@ -18,7 +18,10 @@ use super::{
 };
 use crate::{
     app::{daemon_client::Daemon, machines_sync::View},
-    tui::{daemon_background::BackgroundUpdate, daemon_events::DaemonView, sync_state::SyncUpdate},
+    tui::{
+        daemon_background::BackgroundUpdate, daemon_events::DaemonView,
+        missing_hooks::MissingHooksOf, sync_state::SyncUpdate,
+    },
 };
 
 /// A control request that only reads; its answer arrives as a view.
@@ -27,13 +30,14 @@ pub(super) enum Read {
     ChildSessions(crate::tui::child_sessions::Lookup),
     Mcp,
     Jobs,
-    /// Which sessions still call the person; answered only if that changed.
-    SessionCalls,
     /// The session's processes, and the output named, if any.
     Processes(Option<ProcessOutputParams>),
     /// The session's ended background work.
     BackgroundEnded,
     Inspect(SessionReport),
+    /// The hooks the session runs without; unanswered while the daemon does
+    /// not say.
+    MissingHooks(MissingHooksOf),
     /// What this machine syncs.
     Sync,
 }
@@ -76,7 +80,6 @@ impl Read {
                 })
             }
             Self::Jobs => jobs.read(target, daemon, views).await,
-            Self::SessionCalls => return jobs.recheck_calls().await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();
@@ -115,6 +118,10 @@ impl Read {
                     None => Err(LOST.to_owned()),
                 },
             )),
+            Self::MissingHooks(of) => match of.read(&mut target, daemon).await {
+                Some(missing) => DaemonView::MissingHooks(missing),
+                None => return,
+            },
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
                     link.ask::<SessionInspect>(&SessionInspectParams { session, report })

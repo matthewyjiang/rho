@@ -7,7 +7,7 @@ use rho_sdk::hooks::HookEventKind;
 
 use super::{
     config::{
-        parse_hooks_file, ConfiguredHookEvent, HookConfigError, HookDefinition,
+        parse_hooks_file, ConfiguredHookEvent, HookConfigError, HookDefinition, ParsedHooks,
         WorkflowHookEventKind,
     },
     matcher::ToolMatcher,
@@ -40,37 +40,41 @@ pub struct HookCatalog {
     off: Vec<HookDefinition>,
     files: Vec<PathBuf>,
     skipped_untrusted: Option<SkippedProjectHooks>,
+    blocking_only: bool,
+    /// What is wrong with the files that load, in load order.
+    problems: Vec<HookConfigError>,
 }
 
 impl HookCatalog {
     /// Loads user hooks, then project hooks when the workspace is trusted.
     ///
     /// User hooks are always eligible because they are the user's own files.
-    /// A malformed *trusted* file is an error: silently running with half a
-    /// policy is worse than refusing to start.
+    /// What is wrong in one file, or in one entry, costs no other: it is kept
+    /// in [`Self::problems`], for the host to tell.
     pub fn discover(
         rho_home: Option<&Path>,
         project_root: Option<&Path>,
         trust: ProjectTrust,
-    ) -> Result<Self, HookConfigError> {
+    ) -> Self {
         let mut catalog = Self::default();
         if let Some(home) = rho_home {
-            catalog.add(HooksFileRead::user(home))?;
+            catalog.add(HooksFileRead::user(home));
         }
         if let Some(root) = project_root {
-            catalog.add(HooksFileRead::project(root, trust))?;
+            catalog.add(HooksFileRead::project(root, trust));
         }
-        Ok(catalog)
+        catalog
     }
 
-    fn add(&mut self, file: HooksFileRead) -> Result<(), HookConfigError> {
+    fn add(&mut self, file: HooksFileRead) {
         match file.outcome {
             HooksFileOutcome::Absent => {}
-            HooksFileOutcome::Loaded(hooks) => {
+            HooksFileOutcome::Loaded(ParsedHooks { hooks, wrong }) => {
                 self.files.push(file.path);
                 let (on, off): (Vec<_>, Vec<_>) = hooks.into_iter().partition(|hook| hook.enabled);
                 self.hooks.extend(on);
                 self.off.extend(off);
+                self.problems.extend(wrong);
             }
             HooksFileOutcome::Untrusted { definitions, error } => {
                 self.skipped_untrusted = Some(SkippedProjectHooks {
@@ -79,9 +83,19 @@ impl HookCatalog {
                     error,
                 });
             }
-            HooksFileOutcome::Invalid(error) => return Err(error),
+            HooksFileOutcome::Invalid(error) => self.problems.push(error),
         }
-        Ok(())
+    }
+
+    /// What is wrong with the files that load: a file that cannot be read,
+    /// or an entry that is skipped.
+    pub fn problems(&self) -> &[HookConfigError] {
+        &self.problems
+    }
+
+    /// The first problem that may cost the session a blocking hook.
+    pub fn may_miss_a_block(&self) -> Option<&HookConfigError> {
+        self.problems.iter().find(|problem| problem.may_block())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -96,6 +110,14 @@ impl HookCatalog {
     /// gate hears of.
     pub(crate) fn retain_blocking(&mut self) {
         self.hooks.retain(|hook| hook.event().is_blocking());
+        self.off.retain(|hook| hook.event().is_blocking());
+        self.problems.retain(HookConfigError::may_block);
+        self.blocking_only = true;
+    }
+
+    /// Whether [`Self::retain_blocking`] dropped the observational hooks.
+    pub(super) fn is_blocking_only(&self) -> bool {
+        self.blocking_only
     }
 
     /// Whether any blocking `before_tool_use` hook is configured.
@@ -187,16 +209,16 @@ pub(super) struct HooksFileRead {
 pub(super) enum HooksFileOutcome {
     /// No file is there.
     Absent,
-    /// A session loads its hooks.
-    Loaded(Vec<HookDefinition>),
-    /// The project's file, skipped for lack of trust: its hooks, or why it
-    /// could not be read or parsed.
+    /// A session loads its hooks, but for the wrong entries.
+    Loaded(ParsedHooks),
+    /// The project's file, skipped for lack of trust: its hooks, and why it
+    /// could not be read or parsed, or else its first wrong entry.
     Untrusted {
         definitions: Vec<HookDefinition>,
         error: Option<HookConfigError>,
     },
-    /// A file a session would load could not be read or parsed, which stops
-    /// it loading any hooks.
+    /// A file a session would load could not be read or parsed, so none of
+    /// its hooks load.
     Invalid(HookConfigError),
 }
 
@@ -233,9 +255,9 @@ impl HooksFileRead {
         ) {
             (Ok(None), _) => HooksFileOutcome::Absent,
             (Ok(Some(hooks)), true) => HooksFileOutcome::Loaded(hooks),
-            (Ok(Some(definitions)), false) => HooksFileOutcome::Untrusted {
-                definitions,
-                error: None,
+            (Ok(Some(ParsedHooks { hooks, wrong })), false) => HooksFileOutcome::Untrusted {
+                definitions: hooks,
+                error: wrong.into_iter().next(),
             },
             (Err(error), true) => HooksFileOutcome::Invalid(error),
             (Err(error), false) => HooksFileOutcome::Untrusted {
@@ -287,7 +309,7 @@ pub(crate) fn project_hooks_path(root: &Path) -> PathBuf {
 /// `path`, before `rho/hooks/file/set` or `rho/hooks/config/set` writes it
 /// there.
 pub(crate) fn check_user_hooks(path: &Path, text: &str) -> Result<(), HookConfigError> {
-    parse_hooks_file(path, text, HookSource::User, None, canonical_tool_names()).map(drop)
+    parse_hooks_file(path, text, HookSource::User, None, canonical_tool_names()).and_then(all_right)
 }
 
 /// Checks `text` as a session that trusts the project at `root` would load
@@ -301,14 +323,19 @@ pub(crate) fn check_project_hooks(root: &Path, text: &str) -> Result<(), HookCon
         Some(root),
         canonical_tool_names(),
     )
-    .map(drop)
+    .and_then(all_right)
+}
+
+/// Refuses a file with a wrong entry: Rho writes none.
+fn all_right(parsed: ParsedHooks) -> Result<(), HookConfigError> {
+    parsed.wrong.into_iter().next().map_or(Ok(()), Err)
 }
 
 fn read_definitions(
     path: &Path,
     source: HookSource,
     project_root: Option<&Path>,
-) -> Result<Option<Vec<HookDefinition>>, HookConfigError> {
+) -> Result<Option<ParsedHooks>, HookConfigError> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

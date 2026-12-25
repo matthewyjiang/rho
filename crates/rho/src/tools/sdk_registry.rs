@@ -653,6 +653,28 @@ impl AppToolSet {
         self.bundles.push(Box::new(bundle));
     }
 
+    /// Adds the tools of a session that answers in `channel`, to a set with
+    /// no others: what they reach is `channel`'s to say.
+    pub(crate) fn add_channel_tools(
+        &mut self,
+        channel: &crate::app::bot::ChannelSession,
+        max_output_bytes: usize,
+    ) {
+        let recall = crate::session::recall::RecallStore::default();
+        self.recall = Some(recall.clone());
+        self.add_bundle(super::channel_reads::bundle(
+            channel,
+            max_output_bytes,
+            self.seen_files.clone(),
+        ));
+        self.add_bundle(super::sessions::own_bundle(
+            self.session_search.clone(),
+            recall,
+            max_output_bytes,
+        ));
+        self.add_bundle(super::message_channel::bundle(channel.clone()));
+    }
+
     pub(crate) fn bind_session_search(&self, id: &str) {
         self.session_search.bind(id);
     }
@@ -688,6 +710,11 @@ impl AppToolSet {
                 crate::session::seen_files::keep(&seen, session);
             }
         }
+    }
+
+    /// What the agent saw of files.
+    pub(crate) fn seen_files(&self) -> &rho_tools::SeenFiles {
+        &self.seen_files
     }
 
     /// Gives a fork what `parent`'s agent saw of files.

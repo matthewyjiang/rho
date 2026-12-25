@@ -507,11 +507,21 @@ impl SessionRuntime {
         }
     }
 
+    /// The session as one of the machine's bot, if it is one.
+    pub(crate) fn bot(&self) -> Option<&crate::app::bot::BotSession> {
+        self.build.host.bot.as_ref()
+    }
+
     /// Whether running background work holds a prompt open, or the host
     /// wakes the idle session once it finishes, as the session's host says
     /// (see [`BackgroundWait::of`]).
     pub(crate) fn background_wait(&self) -> BackgroundWait {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+    }
+
+    /// The processes an earlier daemon's end took from the session.
+    pub(crate) fn lost_processes(&self) -> Option<&crate::app::lost_processes::LostInbox> {
+        self.build.host.lost_processes.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

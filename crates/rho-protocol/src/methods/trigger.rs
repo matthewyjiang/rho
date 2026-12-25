@@ -47,10 +47,18 @@ pub struct Trigger {
     pub target: TriggerTarget,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The most it runs in 24 hours, from 1 to 1440; absent for the normal
+    /// 50. Only a person sets it: a save that names a
+    /// [`TriggersSaveParams::session`] and this is refused, and one without
+    /// this puts the trigger back to the normal limit. A daemon that does
+    /// not name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_limit: Option<u32>,
 }
 
 impl Trigger {
-    /// A trigger that runs only by hand, with no check, until those are set.
+    /// A trigger that runs only by hand, with no check and the normal limit,
+    /// until those are set.
     pub fn new(name: impl Into<String>, prompt: impl Into<String>, target: TriggerTarget) -> Self {
         Self {
             name: name.into(),
@@ -59,6 +67,7 @@ impl Trigger {
             check: None,
             target,
             paused: false,
+            daily_limit: None,
         }
     }
 }
@@ -108,10 +117,23 @@ pub struct ListedTrigger {
     /// What keeps it from running, or kept its last run from a session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<TriggerHold>,
+    /// The session whose agent added it; absent for a person's, and for one
+    /// a daemon before this field lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<SessionId>,
+    /// The last run whose turn failed, for a day, also when a later one went
+    /// well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<TriggerFailure>,
 }
 
 impl ListedTrigger {
-    /// Builds it from each of its fields.
+    /// Builds a person's, none of whose runs failed, from each of its other
+    /// fields.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `added_by` and `last_failure` in ListedTrigger::new and remove ListedTrigger::added_by and ListedTrigger::last_failure.
     pub fn new(
         trigger: Trigger,
         next_run: Option<u64>,
@@ -123,7 +145,45 @@ impl ListedTrigger {
             next_run,
             last_run,
             held,
+            added_by: None,
+            last_failure: None,
         }
+    }
+
+    /// This, added by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn added_by(self, session: Option<SessionId>) -> Self {
+        Self {
+            added_by: session,
+            ..self
+        }
+    }
+
+    /// This, with the last run whose turn failed, if one did.
+    #[must_use]
+    pub fn last_failure(self, failure: Option<TriggerFailure>) -> Self {
+        Self {
+            last_failure: failure,
+            ..self
+        }
+    }
+}
+
+/// A run of a trigger whose turn did not finish: it failed, ran past its
+/// limit, or Rho stopped during it. One that Rho continues after a restart ends
+/// as the continuation does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TriggerFailure {
+    /// When the run started, in Unix seconds, as in [`TriggerRun::at`].
+    pub at: u64,
+    pub session: SessionId,
+}
+
+impl TriggerFailure {
+    /// Builds it from each of its fields.
+    pub fn new(at: u64, session: SessionId) -> Self {
+        Self { at, session }
     }
 }
 
@@ -165,7 +225,7 @@ pub enum TriggerHold {
     Waiting,
     /// Its check failed, so it sent nothing. It runs again when next due.
     CheckFailed { message: String },
-    /// It ran as often as one trigger may in a day.
+    /// It reached its limit of runs in 24 hours.
     Limit {
         /// When it may run again, in Unix seconds.
         until: u64,
@@ -203,12 +263,31 @@ impl TriggerList {
 #[non_exhaustive]
 pub struct TriggersSaveParams {
     pub trigger: Trigger,
+    /// The session whose agent asks, as the `RHO_SESSION_ID` its commands
+    /// run with names it: the daemon holds the request to what that agent
+    /// may do, and refuses a session it does not know. Absent, a person
+    /// asks. An earlier daemon ignores it and takes a person to ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl TriggersSaveParams {
-    /// Builds it from each of its fields.
+    /// A person's request.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersSaveParams::new and remove TriggersSaveParams::asked_by.
     pub fn new(trigger: Trigger) -> Self {
-        Self { trigger }
+        Self {
+            trigger,
+            session: None,
+        }
+    }
+
+    /// This, asked by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn asked_by(self, session: Option<SessionId>) -> Self {
+        Self { session, ..self }
     }
 }
 
@@ -254,15 +333,29 @@ pub struct TriggersPauseParams {
     pub name: String,
     /// Whether it is paused from now on.
     pub paused: bool,
+    /// The session whose agent asks, as [`TriggersSaveParams::session`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl TriggersPauseParams {
-    /// Builds it from each of its fields.
+    /// A person's request.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersPauseParams::new and remove TriggersPauseParams::asked_by.
     pub fn new(name: impl Into<String>, paused: bool) -> Self {
         Self {
             name: name.into(),
             paused,
+            session: None,
         }
+    }
+
+    /// This, asked by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn asked_by(self, session: Option<SessionId>) -> Self {
+        Self { session, ..self }
     }
 }
 

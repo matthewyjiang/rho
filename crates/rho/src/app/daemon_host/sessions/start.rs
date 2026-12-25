@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    ErrorCode, IdleWake, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError,
+    ErrorCode, IdleWake, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError, SessionId,
     SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse, SessionPromptSentParams,
     SessionPromptSentResponse, SessionSetup, TurnId,
 };
@@ -35,6 +35,7 @@ use super::{
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     queue::{busy, Brought, Message, Owner},
     reopen::parse_session,
+    sent_by::speaker,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
@@ -43,6 +44,7 @@ use crate::{
         mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
         session_runtime::CancelCause,
     },
+    caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
     session_environment::TrustMismatch,
 };
@@ -166,6 +168,7 @@ impl Sessions {
         let kept = query.queue;
         let from_person = query.from_person();
         let from = query.from;
+        let unattended = query.unattended;
         let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
@@ -215,14 +218,26 @@ impl Sessions {
         }
         let written_by = match &owner {
             Owner::Session(session) => self.written_by(session, limit),
-            Owner::Person | Owner::Machine(_) | Owner::Agent => None,
+            Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
         };
         // An agent's connection, such as `rho mcp serve`'s, is no person's,
         // though it names no session.
-        if owner != Owner::Person {
+        let prompted_by = match owner {
+            Owner::Person => PromptedBy::Person,
+            Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
+        };
+        self.check_channel_sender(&params.session, prompted_by)?;
+        if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
+            let prompting = match &owner {
+                Owner::Session(prompter) => self.loaded_above(prompter),
+                Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
+            };
+            with = with.watched_like(prompting.as_deref());
+        } else if unattended {
+            with = with.watched_like(None);
         }
-        let message = Arc::new(Message {
+        let mut message = Message {
             turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
             earlier: Vec::new(),
             key: match &key {
@@ -232,6 +247,8 @@ impl Sessions {
             content: params.content,
             author: params.author,
             owner,
+            shell_of: with.environment.read(SESSION_ID_ENV).map(SessionId::new),
+            triggered: false,
             written_by,
             grant: with.grant.clone(),
             timeout_ms: params.timeout_ms,
@@ -243,14 +260,34 @@ impl Sessions {
                 hooks: with.hooks,
             }),
             claim: key,
-        });
+        };
+        let agent = message.agent();
+        message.triggered = agent.is_some_and(|agent| self.triggers.is_triggered(&agent));
+        let message = Arc::new(message);
         let (sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(
                     &params.session,
                     &with,
                     FirstTurn::Prompt,
-                    |session, turn| self.take_prompt(session, turn, &message, limit),
+                    |session, turn| {
+                        let entered = self.take_prompt(session, turn, &message, limit)?;
+                        // As it is first sent: one that waited may run, and a
+                        // client may send one again, after a crash with
+                        // nobody there.
+                        let new = matches!(
+                            entered,
+                            Entered::Started(_)
+                                | Entered::Queued {
+                                    sent_again: false,
+                                    ..
+                                }
+                        );
+                        if new && prompted_by == PromptedBy::Person {
+                            self.background_history.prompted(&session.id);
+                        }
+                        Ok(entered)
+                    },
                 )
                 .await?;
             match entered {
@@ -264,9 +301,9 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(prompt, message);
+                    .spawn(prompt, message.clone(), message.asker());
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {
@@ -390,12 +427,12 @@ impl Sessions {
         )?;
         if let Entered::Started(started) = &entered {
             session.queue_turn_started(message);
-            if message.prompted_by() == PromptedBy::Person {
-                self.triggers
-                    .person_spoke(&session_to_wire(session.id.clone()));
-                if message.answers && message.author == PromptAuthor::Person {
-                    session.feed.person_prompt(&message.content);
-                }
+            self.message_spoke(session, message);
+            if message.prompted_by() == PromptedBy::Person
+                && message.answers
+                && message.author == PromptAuthor::Person
+            {
+                session.feed.person_prompt(&message.content);
             }
             session.show_until_titled(&message.content);
             tally.record(&self.jobs, session, &started.id);
@@ -406,6 +443,20 @@ impl Sessions {
             }
         }
         Ok(entered)
+    }
+
+    /// `session` reads `message` now, as its triggers count it (see
+    /// [`speaker`]).
+    fn message_spoke(&self, session: &LoadedSession, message: &Message) {
+        let id = session_to_wire(session.id.clone());
+        if message.triggered {
+            self.triggers.reads_triggered(&id);
+            return;
+        }
+        let agent = message.agent();
+        if let Some(by) = speaker(agent.as_ref(), message.prompted_by() == PromptedBy::Person) {
+            self.triggers.spoke(by, &id);
+        }
     }
 
     /// Starts a turn of `message`, or one the daemon starts without any,
@@ -425,6 +476,9 @@ impl Sessions {
         // The turn queues on the runtime behind the changes, so they apply
         // first, the prompt waiting for them; not behind a switch under way.
         Hold::admits_turn(turn.hold)?;
+        // Before anything of the session changes: its job, its feed, and
+        // the clients attached to it stay as they were.
+        session.check_bot_place()?;
         // A restart continues the turn, once it began, with one the daemon
         // starts, under no limit (see `restart_resume`): only for a client
         // that takes such turns, and only for a turn that had no limit to
@@ -432,8 +486,10 @@ impl Sessions {
         // asked, as one that reports to its starter, has no client to attach
         // and continue it, so its starter is told it was interrupted instead
         // (see `peer_wake`). So does one a prompt reopened with the setup of
-        // a client that closed it, unless a client follows it by now.
+        // a client that closed it, unless a client follows it by now. A
+        // channel's asker is told so too (see `bot_turns`).
         let client_takes_turns = session.setup.idle_wake == IdleWake::Turn
+            && session.channel().is_none()
             && (!session.reopened_by_prompt || session.feed.followed());
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()
@@ -511,9 +567,12 @@ impl Sessions {
         // project trust is the session's, carrying the grant the job gave
         // the turn: less than the prompt asked for when the job holds a
         // limit.
-        session
-            .environment
-            .replace(grant::carrying(&grant, &with.environment));
+        // A channel's session keeps its own, which grants no trust.
+        if session.channel().is_none() {
+            session
+                .environment
+                .replace(grant::carrying(&grant, &with.environment));
+        }
         turn.active = Some(id.clone());
         turn.cancel = CancellationToken::new();
         turn.stopped = false;

@@ -3,7 +3,7 @@
 //! handler that answers it. [`crate::server`] decodes each and runs it in
 //! its own task.
 
-use std::{future::Future, ops::ControlFlow, pin::Pin};
+use std::{future::Future, pin::Pin};
 
 use serde_json::Value;
 
@@ -12,14 +12,13 @@ use crate::{
     server::Service,
     server_bot::BotCall,
     server_browser::BrowserCall,
-    server_codec::{decode_params, encode_result},
+    server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService as _,
     server_global_files::GlobalFilesCall,
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
     server_queue::{QueueCall, QueueService as _},
-    server_read::Schedule,
     server_skills::SkillsCall,
     server_sync::SyncCall,
     server_triggers::TriggerCall,
@@ -111,6 +110,7 @@ pub(crate) enum ServiceCall {
     ListSessionsDetailed(SessionListParams),
     ListOwnedSessions(SessionOwnedParams),
     SearchSessions(SessionSearchParams),
+    SessionEvidence(SessionEvidenceParams),
     RenameSession(SessionRenameParams),
     MarkSession(SessionMarkParams),
     SeeSession(SessionSeenParams),
@@ -166,7 +166,7 @@ pub(crate) enum ServiceCall {
     Skills(SkillsCall),
     SharedStart(SharedStartParams),
     SharedStop(SharedStopParams),
-    SharedSet(SharedSetParams),
+    SharedSet(SharedSetQuery),
     SharedOnlyHere(SharedOnlyHereParams),
     SharedFollow(SharedFollowParams),
     Sync(SyncCall),
@@ -191,7 +191,7 @@ impl ServiceCall {
             }
             SHARED_START => decode_params::<SharedStart>(params).map(Self::SharedStart),
             SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
-            SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
+            SHARED_SET => decode_params::<SharedSetQueried>(params).map(Self::SharedSet),
             SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
             SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(QueueCall::PREFIX) => {
@@ -313,6 +313,9 @@ impl ServiceCall {
             }
             SESSION_OWNED => decode_params::<SessionOwned>(params).map(Self::ListOwnedSessions),
             SESSION_SEARCH => decode_params::<SessionSearch>(params).map(Self::SearchSessions),
+            SESSION_EVIDENCE => {
+                decode_params::<SessionEvidenceRead>(params).map(Self::SessionEvidence)
+            }
             SESSION_RENAME => decode_params::<SessionRename>(params).map(Self::RenameSession),
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
             SESSION_SEEN => decode_params::<SessionSeenMethod>(params).map(Self::SeeSession),
@@ -389,7 +392,8 @@ impl ServiceCall {
     }
 
     /// The session the call is about, whose events published before its
-    /// answer the connection sends first.
+    /// answer the connection sends first, and which a linked machine that
+    /// calls has to be shown ([`crate::LinkedService::shows`]).
     pub(crate) fn session(&self) -> Option<&SessionId> {
         match self {
             Self::PromptSession(SessionPromptQuery {
@@ -457,6 +461,7 @@ impl ServiceCall {
             // from the store, not from the session's events.
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::DeleteSession(_)
             | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
@@ -522,158 +527,26 @@ impl ServiceCall {
         }
     }
 
-    /// How the connection runs the call: in the ordered lane, lined up on
-    /// the session it takes in turn, or at once in a task of its own.
-    pub(crate) fn schedule(&self) -> Schedule {
-        match self {
-            // Driving a browser for a person: each input after the last.
-            Self::Browser(call) if call.drives() => Schedule::Lane,
-            Self::Browser(_) => Schedule::OwnTask,
-            // Keep child settings in request order without waiting for a turn.
-            Self::InheritStartedSessions(_) => Schedule::Lane,
-            Self::ConfigureSession(params) if params.change.for_started_sessions() => Schedule::Lane,
-            // Behind the changes and turns read before it
-            // ([`crate::SessionOrder`]).
-            Self::PromptSession(SessionPromptQuery {
-                params: SessionPromptParams { session, .. },
-                ..
-            })
-            | Self::ConfigureSession(SessionConfigureParams { session, .. })
-            | Self::RewindSession(SessionRewindParams { session, .. }) => {
-                Schedule::InTurn(session.clone())
-            }
-            Self::Status
-            | Self::Stop
-            | Self::Restart
-            | Self::Replace(_)
-            | Self::NewSession(_)
-            | Self::ForkSession(_)
-            // Starts nothing: it reads what an earlier prompt started.
-            | Self::PromptSent(_)
-            | Self::CancelSession(_)
-            // Joins the running turn, not the session's queue.
-            | Self::SteerSession(_)
-            | Self::UnsteerSession(_)
-            | Self::AnswerSession(_)
-            | Self::AnswerQuestion(_)
-            | Self::AnswerQuestionByAgent(_)
-            // Runs a whole action, which may wait on a session's turn.
-            | Self::ControlAct(_)
-            // Holds input timeouts; queues nothing on the runtime.
-            | Self::HoldSession(_)
-            | Self::SurfaceAction(_)
-            | Self::SessionMcp(_)
-            | Self::SessionMcpCatalog(_)
-            | Self::SessionMcpResource(_)
-            | Self::SessionMcpComplete(_)
-            | Self::SessionMcpReload(_)
-            | Self::SessionProcesses(_)
-            | Self::ListSessionBackground
-            | Self::SessionBackgroundStop(_)
-            | Self::SessionBackgroundHold(_)
-            | Self::SessionBackgroundEnded(_)
-            | Self::ListSessionPullRequests(_)
-            | Self::ShowSessionPullRequest(_)
-            | Self::LinkSessionPullRequest(_)
-            | Self::UnlinkSessionPullRequest(_)
-            | Self::InspectSession(_)
-            | Self::ReportSession(_)
-            | Self::SessionTree(_)
-            | Self::SessionHistory(_)
-            | Self::SessionToolOutput(_)
-            // Reads the tree between turns; changes nothing.
-            | Self::PreviewSessionRewind(_)
-            | Self::ReloadSessionHooks(_)
-            // Answers mid-turn, so a prompt can wait on it.
-            | Self::RefreshSessionCommands(_)
-            | Self::ListSessions(_)
-            | Self::ListSessionsDetailed(_)
-            | Self::ListOwnedSessions(_)
-            | Self::SearchSessions(_)
-            | Self::RenameSession(_)
-            | Self::MarkSession(_)
-            | Self::SeeSession(_)
-            | Self::DeleteSession(_)
-            | Self::PruneWorktrees(_)
-            | Self::ListWorktrees(_)
-            | Self::DeleteWorktrees(_)
-            | Self::ListRuntimes(_)
-            | Self::ReadLimits(..)
-            | Self::ReadUsageHistory(_)
-            | Self::ListProviders(_)
-            | Self::MonitorGet(_)
-            | Self::MonitorValidate(_)
-            | Self::MonitorEnable(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
-            | Self::SaveAuthKey(_)
-            | Self::LogoutAuth(_)
-            | Self::ListAuths(_)
-            | Self::ListMcpServers(_)
-            | Self::GetMcpStatus(_)
-            | Self::GetMcpConfig(_)
-            | Self::SetMcpConfig(_)
-            | Self::SetMcpSecret(_)
-            | Self::DeleteMcpSecret(_)
-            | Self::ProbeMcpServer(_)
-            | Self::ListHooks(_)
-            | Self::ReadHooksFile(_)
-            | Self::WriteHooksFile(_)
-            | Self::GetHooksConfig(_)
-            | Self::SetHooksConfig(_)
-            | Self::SetHooksTrust(_)
-            | Self::ListAgents(_)
-            | Self::SetAgentModel(_)
-            | Self::ReadAgentFile(_)
-            | Self::WriteAgentFile(_)
-            | Self::DeleteAgentFile(_)
-            | Self::ListPlugins(_)
-            | Self::InstallPlugin(_)
-            | Self::UpdatePlugins(_)
-            | Self::SetPluginEnabled(_)
-            | Self::RemovePlugin(_)
-            | Self::CancelLogin(_)
-            | Self::CompleteMcpLogin(_)
-            | Self::ChooseStore(_)
-            | Self::ConfigSchema
-            | Self::RegisterConfig(_)
-            | Self::SetConfig(_)
-            | Self::GetConfigTable(_)
-            | Self::SetConfigTable(_)
-            | Self::RefreshModels(_)
-            | Self::GlobalFiles(_)
-            | Self::Skills(_)
-            | Self::SharedStart(_)
-            | Self::SharedStop(_)
-            | Self::SharedSet(_)
-            | Self::SharedOnlyHere(_)
-            | Self::SharedFollow(_)
-            | Self::Sync(_)
-            | Self::Queue(_)
-            | Self::Triggers(_)
-            | Self::Bot(_)
-            | Self::Mesh(_) => Schedule::OwnTask,
-            Self::Host(call) if call.in_place() => Schedule::InPlace,
-            Self::Host(_) => Schedule::OwnTask,
-        }
-    }
-
     /// The [`Answer`] to the call, which `caller` made. Its handler runs once
     /// that is polled.
     ///
     /// Not an `async fn`: in a debug build, one that awaited every handler
     /// would keep room on the stack for all of them under whichever one runs.
     pub(crate) fn run<'a, Svc: Service>(self, service: &'a Svc, caller: &'a Caller) -> Answer<'a> {
-        // A linked machine's call runs as `LinkedService` decides, or is
-        // refused, unless it only reads.
-        let call = match caller.bridge_peer() {
-            Some(peer) => match self.run_linked(service.host().linked(), peer) {
-                ControlFlow::Break(answer) => return answer,
-                ControlFlow::Continue(read) => read,
-            },
-            None => self,
-        };
-        match call {
+        match caller.bridge_peer() {
+            Some(peer) => self.run_for_linked(service, caller, peer),
+            None => self.run_here(service, caller),
+        }
+    }
+
+    /// [`Self::run`], for a call no linked machine made, or one it may make
+    /// as any connection does.
+    pub(crate) fn run_here<'a, Svc: Service>(
+        self,
+        service: &'a Svc,
+        caller: &'a Caller,
+    ) -> Answer<'a> {
+        match self {
             Self::Status => answer::<StatusAnswered, _>(|| async move {
                 let mut answer = service.answer_status().await;
                 answer.identity = answer.identity.or_else(|| service.identity());
@@ -816,6 +689,10 @@ impl ServiceCall {
             }
             Self::SearchSessions(params) => {
                 answer::<SessionSearch, _>(|| service.search_sessions(params))
+            }
+            // A linked machine's goes to `LinkedService` instead.
+            Self::SessionEvidence(_) => {
+                answer::<SessionEvidenceRead, _>(|| unsupported(SESSION_EVIDENCE))
             }
             Self::RenameSession(params) => {
                 answer::<SessionRename, _>(|| service.rename_session(params))
@@ -967,7 +844,7 @@ impl ServiceCall {
             Self::Skills(call) => call.run(service),
             Self::SharedStart(params) => answer::<SharedStart, _>(|| service.shared_start(params)),
             Self::SharedStop(params) => answer::<SharedStop, _>(|| service.shared_stop(params)),
-            Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
+            Self::SharedSet(query) => answer::<SharedSet, _>(|| service.shared_set_query(query)),
             Self::SharedOnlyHere(params) => {
                 answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
             }
@@ -984,7 +861,3 @@ impl ServiceCall {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "server_calls_tests.rs"]
-mod tests;

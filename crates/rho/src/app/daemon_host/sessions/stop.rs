@@ -8,7 +8,7 @@ use std::time::Duration;
 use rho_protocol::{DetachReason, RpcError};
 use tokio::time::Instant;
 
-use super::{dropped_folder::Dropped, errors::stopping, Sessions};
+use super::{errors::stopping, Sessions};
 use crate::daemon::Ending;
 
 /// How long the daemon's stop waits for its turns to save once it was
@@ -45,6 +45,7 @@ impl Sessions {
         // added after this with its feed open.
         let loaded = self.loaded();
         let told = *self.stop_told.get_or_init(|| told);
+        self.background_history.begin_stop();
         self.stopping.cancel();
         for session in loaded.values() {
             // A client that follows an unsaved session may open another in
@@ -64,10 +65,10 @@ impl Sessions {
     /// turns to save and the runtimes to tear down, the idle unload's
     /// included, until [`DRAIN_TIMEOUT`] after `stop_requested`, or for a
     /// restart until [`RESTART_DRAIN_TIMEOUT`] from now, and records every
-    /// job still under way as interrupted. The empty folders the daemon made
-    /// for sessions that saved nothing go too. Returns whether every turn
-    /// saved and every runtime was torn down in time. Call once the daemon
-    /// stopped serving.
+    /// job still under way as interrupted. The sessions that saved nothing are
+    /// forgotten, and the empty folders the daemon made for them go too.
+    /// Returns whether every turn saved and every runtime was torn down in
+    /// time. Call once the daemon stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
         &self,
         ending: Ending,
@@ -90,7 +91,7 @@ impl Sessions {
             // what a later daemon resumes (#1661).
             session.handle.close();
         }
-        let teardowns = sessions.iter().map(|session| async {
+        let teardowns = sessions.iter().map(|session| async move {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
@@ -109,8 +110,12 @@ impl Sessions {
                     ),
                     Err(_) => false,
                 };
+                // What the teardown ends, a later daemon tells the agent;
+                // recorded before it too, should it overrun the deadline.
+                session.background.record();
                 engine.shutdown().await;
-                return (retired, (!saved).then(|| Dropped::of(session)));
+                session.background.record();
+                return (retired, (!saved).then_some(session));
             }
             (true, None)
         });
@@ -136,10 +141,16 @@ impl Sessions {
         if !matches!(pending, Ok(true)) || retired.contains(&false) {
             tracing::warn!("could not retire discarded session uploads at shutdown");
         }
+        // Nothing on disk could reopen them.
+        let dropped: Vec<_> = dropped.into_iter().flatten().collect();
+        for session in &dropped {
+            self.forget_session(&session.id);
+        }
         // Only once every session is torn down: one cut off by the deadline
         // may still work in a folder.
         if drained {
-            let removed = self.remove_dropped_folders(dropped.into_iter().flatten().collect());
+            let folders = dropped.iter().map(|session| session.workspace.clone());
+            let removed = self.remove_dropped_folders(folders.collect());
             if tokio::time::timeout_at(deadline, removed).await.is_err() {
                 tracing::warn!("could not remove the folders of unsaved sessions in time");
             }

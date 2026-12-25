@@ -194,8 +194,16 @@ impl App {
             history_count,
             &live_history.lines,
         );
-        let visible_images =
+        let mut visible_images =
             self.visible_history_image_placements(width, settings, history_start, history_count);
+        let live_start = self.history_static_len(width, settings);
+        let window = history_start..history_start + history_count;
+        visible_images.extend(
+            live_history
+                .pictures
+                .iter()
+                .filter_map(|picture| picture.visible(live_start, &window)),
+        );
         let selection = self.history.text_selection().map(|selection| {
             let gutters: Vec<_> = history_visible
                 .iter()
@@ -848,7 +856,8 @@ impl App {
                     });
                 });
         }
-        self.surfaces.append_live(&mut live, width);
+        self.surfaces
+            .append_live(&mut live, width, max_image_height);
         if let Some(kind) = self
             .streams
             .live_stream_preview
@@ -942,24 +951,18 @@ impl App {
             self.model_names()
                 .name(&self.info.runtime.provider, &self.info.runtime.model),
         );
-        let display_usage = super::usage_cost::display_usage_with_live(
-            self.usage.cumulative_usage.as_ref(),
+        let main_cost = super::usage_cost::main_cost_with_live(
+            self.usage.main_cost_usd_micros,
             &self.usage.live_stream,
             self.model_metadata.as_ref(),
         );
         self.statusline.update_usage(
-            display_usage.as_ref(),
+            main_cost,
             self.usage.current_context.as_ref(),
             self.usage.extra_cost_usd_micros(),
         );
         self.statusline
             .update_cache_warm(self.usage.daemon_cache_warm);
-        let performance = self
-            .usage
-            .model_performance
-            .summary(&self.info.runtime.model_call_profile());
-        self.statusline
-            .update_average_generation_rate(performance.rounded_generation_rate());
         self.statusline
             .update_model_metadata(self.model_metadata.as_ref());
     }

@@ -115,6 +115,8 @@ mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
+mod server_answers;
+mod server_backlog;
 mod server_bot;
 mod server_browser;
 mod server_calls;
@@ -139,6 +141,7 @@ mod server_outbox;
 mod server_queue;
 mod server_read;
 mod server_route;
+mod server_schedule;
 mod server_session_order;
 mod server_settings;
 mod server_skills;
@@ -179,8 +182,9 @@ pub use jsonrpc::{
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use methods::{
-    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestRevokeParams,
-    GuestRevokeResponse, GuestStatusParams, GuestStatusResponse,
+    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestInstallParams,
+    GuestInstallResponse, GuestRevokeParams, GuestRevokeResponse, GuestStatusParams,
+    GuestStatusResponse,
 };
 pub use pairing::{
     AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,

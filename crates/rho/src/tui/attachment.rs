@@ -5,6 +5,7 @@
 
 mod app;
 mod chrome;
+mod generation_rate;
 mod tool_toggle;
 
 pub(crate) use app::{AttachInput, AttachmentApp, AttachmentDisplaySettings};

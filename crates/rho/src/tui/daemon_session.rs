@@ -60,6 +60,7 @@ use super::{
     daemon_settings::DaemonSettings,
     daemon_settings_read::{load_settings, settings_loaded},
     model_switch::LaunchSwitch,
+    notification_card_render::fits_its_title,
 };
 use crate::{
     app::{
@@ -240,9 +241,15 @@ impl DaemonSession {
         } = attached?;
         // `/new` opens in the followed session's workspace, where the TUI
         // moves to follow a session found elsewhere (`Ctrl+T`, `--resume`).
-        let launch = DaemonLaunch {
-            cwd: attachment.workspace.clone(),
-            ..launch
+        // Not to a folder of the bot, where nobody else opens one.
+        let is_bots = crate::paths::rho_dir()
+            .is_ok_and(|home| crate::paths::bot_place(&attachment.workspace, &home).is_some());
+        let launch = match is_bots {
+            true => launch,
+            false => DaemonLaunch {
+                cwd: attachment.workspace.clone(),
+                ..launch
+            },
         };
         let (target, requests) = watch::channel(Target::Attached {
             link,
@@ -548,7 +555,7 @@ impl DaemonSession {
                     seq,
                     event,
                     origin,
-                    subject,
+                    notification,
                     ..
                 }) => {
                     let part = attachment.position.observe(seq);
@@ -566,10 +573,13 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let mapped = attachment.events.map(event, origin);
-                    views.extend(match subject.as_deref() {
-                        Some(NotificationSubject::ProjectHooks) => {
+                    let mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    views.extend(match notification.as_deref() {
+                        Some(info) if info.subject == NotificationSubject::ProjectHooks => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()
+                        }
+                        Some(info) if fits_its_title(info) => {
+                            mapped.into_iter().map(DaemonView::on_one_line).collect()
                         }
                         _ => mapped,
                     });
@@ -879,7 +889,8 @@ async fn next_request_view(requests: &mut Option<DaemonRequests>) -> Option<Daem
 /// Starts the replay `answer` begins and returns the views it makes. A
 /// tail keeps message/card state, but open prompts are rebuilt from the
 /// attach snapshot and replay, just as for a reset. `launch` is the switch
-/// the launch asked for, shown once the replay ends.
+/// the launch asked for, shown once the replay ends, as are the hooks the
+/// session runs without.
 fn begin_replay(
     events: &mut DaemonEvents,
     answer: &SessionAttachAnswer,
@@ -887,6 +898,7 @@ fn begin_replay(
 ) -> Vec<DaemonView> {
     let response = &answer.response;
     let mut views = vec![events.replay(response.replay)];
+    events.missing_hooks = answer.missing.clone();
     if response.replay == rho_protocol::Replay::Reset {
         events.awaiting_persistent = true;
     }

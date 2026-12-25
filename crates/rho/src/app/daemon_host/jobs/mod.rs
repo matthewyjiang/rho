@@ -10,12 +10,11 @@
 //! daemon that restarts lists the jobs its predecessor ran and marks the
 //! ones it left unfinished as interrupted.
 //!
-//! A record is deleted with a session the daemon discards having saved
-//! nothing (see `sessions/unload.rs`), since no request could reopen it,
-//! and once an ended subagent or workflow run falls beyond the newest
-//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay, but for one a
-//! reopen registered that nothing used before its session unloaded
-//! ([`Keeping::OnceUsed`]), which never had a record file.
+//! A session's record is deleted with the session (see
+//! `sessions/forget.rs`), and an ended subagent or workflow run's also once
+//! it falls beyond the newest `retention::ENDED_RUNS_KEPT`. One a reopen
+//! registered that nothing used before its session unloaded goes then
+//! ([`Keeping::OnceUsed`]), and never had a record file.
 
 use std::path::PathBuf;
 
@@ -36,7 +35,7 @@ mod store;
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
-    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
+    Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
     TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
@@ -232,6 +231,12 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
+    /// The repositories `worktree` was made of, by their place in it, for a
+    /// folder of worktrees; empty for a single worktree. It tells the two
+    /// apart, whose project files apply ([`crate::worktree::Made`]). What
+    /// the folder holds now is only ever read from disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) worktree_repos: Vec<PathBuf>,
     /// The commit `worktree` had checked out when the daemon removed it, by
     /// its cleanup or as a person asked it to, which a reopen or read adds
     /// it back at. `None` while it is on disk, and for one a person removed
@@ -352,6 +357,11 @@ pub(super) struct JobRecord {
     /// hears that it ran, however long ago, and does not send it again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) queue_ran: Vec<rho_protocol::TurnId>,
+    /// Whether a session job's session is there, which decides whether
+    /// clients are shown the job and the runs under it. Other jobs keep
+    /// [`Presence::There`].
+    #[serde(default, skip_serializing_if = "Presence::is_there")]
+    pub(super) presence: Presence,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -540,6 +550,26 @@ impl JobRecord {
         }))
     }
 
+    /// The worktree rho made for its session or run, as it made it, if it can
+    /// be told.
+    pub(super) fn made_worktree(&self) -> Option<crate::worktree::Made> {
+        let run = match &self.subject {
+            JobSubject::Subagent { worktree, .. } => worktree.as_ref(),
+            JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
+        };
+        let worktree = self.worktree.as_ref().or(run)?.clone();
+        let repos = match self.worktree_repos.is_empty() {
+            false => self.worktree_repos.clone(),
+            // A folder's record by a rho that did not say of what still says
+            // what the folder held when it was removed.
+            true => {
+                let held = self.worktrees_removed.iter();
+                held.map(|one| one.place.clone()).collect()
+            }
+        };
+        crate::worktree::Made::recorded(worktree, repos)
+    }
+
     /// Records that the daemon removed its worktree, or, with `None`, that
     /// it is on disk again.
     pub(super) fn set_removed_worktree(&mut self, removed: Option<Removed>) {
@@ -680,6 +710,7 @@ impl JobRecord {
             outcome: None,
             turn: None,
             worktree: None,
+            worktree_repos: Vec::new(),
             worktree_removed_at: None,
             worktree_git_dir: None,
             worktree_branch: None,
@@ -698,6 +729,7 @@ impl JobRecord {
             peer_hops: Vec::new(),
             opening: None,
             queue_ran: Vec::new(),
+            presence: Presence::There,
             keeping: Keeping::Stored,
         }
     }

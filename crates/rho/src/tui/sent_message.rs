@@ -7,12 +7,12 @@ use rho_protocol::{
         NotificationCard, NotificationDelivery, NotificationPreview, NotificationTone,
         NotificationVisibility,
     },
-    MessageOrigin, RhoNotice,
+    DiscordMessage, MessageOrigin, RhoNotice,
 };
 
 use super::daemon_events::DaemonView;
 use crate::presentation::label::short_id;
-use crate::{app::RESUME_NOTICE, title::placeholder};
+use crate::{app::RESUME_NOTICE, session::discord_line, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.
 struct Sender {
@@ -41,6 +41,15 @@ impl Sender {
                     None => format!("from session {id}"),
                 },
             }),
+            MessageOrigin::Discord {
+                account,
+                name,
+                channel,
+                ..
+            } => Some(Self {
+                name: format!("{name} in #{channel}"),
+                from: format!("from {name} on Discord ({account})"),
+            }),
             // A notification, or a notice a newer daemon sends: rho's.
             MessageOrigin::Rho { .. } => Some(Self {
                 name: "rho".to_owned(),
@@ -56,6 +65,20 @@ pub(super) fn sender_name(origin: &MessageOrigin) -> Option<String> {
     Sender::of(origin).map(|sender| sender.name)
 }
 
+/// The view of a message `sender` wrote on Discord, which ends `messages`:
+/// what they say in place of what the model gets.
+fn discord_view(
+    sender: Option<Sender>,
+    messages: &[DiscordMessage],
+    older_left_out: bool,
+) -> DaemonView {
+    let asked = messages.last().map_or("", |asked| &asked.text);
+    let lines = messages.iter().map(discord_line);
+    let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
+    let body: Vec<_> = left_out.into_iter().chain(lines).collect();
+    card(sender, asked, body.join("\n"))
+}
+
 /// The view of user message `text`, written by `origin`: the person's row
 /// with no origin; the notice live clients see for rho's restart turn;
 /// otherwise a card titled `<sender> · <first line>`, its first line alone
@@ -69,15 +92,27 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             notice: RhoNotice::Restart,
             ..
         }) => return DaemonView::Notice(RESUME_NOTICE.to_owned()),
+        Some(
+            origin @ MessageOrigin::Discord {
+                messages,
+                older_left_out,
+                ..
+            },
+        ) => return discord_view(Sender::of(origin), messages, *older_left_out),
         Some(origin) => Sender::of(origin),
     };
-    let first = placeholder(&text).unwrap_or_default();
+    card(sender, &text.clone(), text)
+}
+
+/// A card titled by `sender` and the first line of `text`, over `body`.
+fn card(sender: Option<Sender>, text: &str, body: String) -> DaemonView {
+    let first = placeholder(text).unwrap_or_default();
     let (title, subtitle) = match sender {
         Some(Sender { name, from }) => (format!("{name} · {first}"), Some(from)),
         None => (first, None),
     };
     // The line card shows only the title, subtitle and body.
-    DaemonView::Sent(Box::new(NotificationCard {
+    DaemonView::LineCard(Box::new(NotificationCard {
         title,
         sender: String::new(),
         recipient: String::new(),
@@ -87,7 +122,7 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
         visibility: NotificationVisibility::Conversation,
         reference: None,
         subtitle,
-        body: text,
+        body,
         output: None,
         details: Vec::new(),
     }))

@@ -14,7 +14,7 @@ use super::{
 
 #[path = "index_connection.rs"]
 mod connection;
-pub(super) use connection::{open_index, sync_committed_writes, INDEX_FILE_NAME};
+pub(super) use connection::{database_path, open_index, sync_committed_writes};
 use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;

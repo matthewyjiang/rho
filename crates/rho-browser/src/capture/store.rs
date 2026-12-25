@@ -6,6 +6,7 @@
 
 use super::console::{Console, Entries, Report};
 use super::requests::{Arrival, Gap, Network, Request, RequestId, Requests};
+use super::under_way::UnderWay;
 use super::Redact;
 use crate::cdp::log::{EntryAdded, MessageAdded};
 use crate::cdp::page::FrameNavigated;
@@ -37,7 +38,7 @@ pub struct Document {
 pub enum Origin {
     /// The page, or a frame that shares its process.
     Page,
-    /// A cross-site frame, by the URL it opened with.
+    /// A cross-site frame, by the URL it showed then.
     Frame(String),
     /// A worker, by its script's URL.
     Worker(String),
@@ -105,15 +106,18 @@ impl Store {
     pub(super) fn lagged(&mut self, session: &PageSession) {
         self.lost.lagged += 1;
         self.requests.gap(session, Gap::Lag);
+        self.requests.may_miss_one_of(self.current());
     }
 
     /// Takes in `event` from `session`, whose page script's reports start
-    /// with `marker`. `last` is the session's last report.
+    /// with `marker`. `last` is the session's last report. A frame's `origin`
+    /// follows it to each page it shows: the browser attaches to the frame
+    /// before it has any.
     pub(super) fn event(
         &mut self,
         event: &Event,
         session: &PageSession,
-        origin: &Origin,
+        origin: &mut Origin,
         marker: &str,
         last: &mut Option<Report>,
     ) {
@@ -140,6 +144,9 @@ impl Store {
             // A target's id is its root frame's.
             if frame.id.as_str() == session.target_id().as_str() {
                 self.requests.new_document(session, &frame.loader_id);
+                if let Origin::Frame(url) = origin {
+                    *url = bounded(frame.url.clone(), ORIGIN_BYTES, redact);
+                }
             }
             if *origin == Origin::Page && frame.parent_id.is_none() {
                 self.navigated(frame.url, &frame.loader_id);
@@ -183,6 +190,10 @@ impl Store {
 
     pub(super) fn network(&self, after: u64) -> Network {
         self.requests.read(after, self.documents.clone(), self.lost)
+    }
+
+    pub(super) fn under_way(&self) -> UnderWay {
+        UnderWay::of(&self.requests, self.current())
     }
 
     pub(super) fn request(&self, id: RequestId) -> Option<Request> {

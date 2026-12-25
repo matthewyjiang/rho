@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::{
     lead_folder::NewWorkspace,
-    params::{NewParams, NewResult},
+    params::{NewParams, NewResult, WorktreeAsk},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, DaemonError, SessionControl,
@@ -89,15 +89,15 @@ impl SessionControl {
                     .to_owned(),
             ));
         }
+        if params.worktree == WorktreeAsk::Repos(Vec::new()) {
+            return Err(ControlError::Invalid(
+                "`worktree` names no repository: name some, or use true or false".to_owned(),
+            ));
+        }
         let _admitted = self.admit(caller, None).await?;
         let reached = self.reached(&target)?;
-        if !params.options.is_empty() {
-            let opens = "open a session with runtime options";
-            requires(&reached, DaemonFeature::RuntimeOptions, opens).await?;
-        }
-        if let Some(agent) = rhos_agent_on_claude_code(&params) {
-            let opens = format!("run agent {agent:?} on Claude Code");
-            requires(&reached, DaemonFeature::AgentRuntimes, &opens).await?;
+        for (feature, opens) in needed(&params) {
+            requires(&reached, feature, &opens).await?;
         }
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
@@ -113,7 +113,7 @@ impl SessionControl {
             (None, _) => (None, None),
             (Some(wanted), true) => {
                 let listed = reached
-                    .request::<ModelListMethod>(&ModelListParams {
+                    .read::<ModelListMethod>(&ModelListParams {
                         environment: environment.clone(),
                     })
                     .await?;
@@ -173,11 +173,12 @@ impl SessionControl {
                     Reached::Peer { .. } => None,
                 },
                 grant: Some(grant.into()),
-                worktree: params.worktree,
+                worktree: params.worktree.wanted(),
             },
             params.runtime.map(Into::into),
         )
         .runtime_options(params.options);
+        query.worktree_repos = params.worktree.repos().to_vec();
         match &started_by {
             Some(PeerStarter::Session(session)) => query = query.started_by(session.clone()),
             Some(PeerStarter::Machine { this, holder }) => {
@@ -201,7 +202,7 @@ impl SessionControl {
         };
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
-        crate::worktree::require(params.worktree, opened.worktree.as_ref())
+        crate::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
             .map_err(|error| ControlError::Invalid(error.to_string()))?;
         if let Some(wanted) = switch_to {
             let model = choose_model(&OfferedModels::new(&opened.options.model), wanted)?;
@@ -347,6 +348,25 @@ fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
         | AgentRuntime::Devin
         | AgentRuntime::Kiro => None,
     }
+}
+
+/// What a daemon must name to open the session `params` asks for, each with
+/// what it does for it: an earlier one would ignore or misread the choice.
+fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
+    let mut needed = Vec::new();
+    if !params.options.is_empty() {
+        let opens = "open a session with runtime options";
+        needed.push((DaemonFeature::RuntimeOptions, opens.to_owned()));
+    }
+    if !params.worktree.repos().is_empty() {
+        let opens = "add a worktree of the repositories a folder holds";
+        needed.push((DaemonFeature::RepoWorktrees, opens.to_owned()));
+    }
+    if let Some(agent) = rhos_agent_on_claude_code(params) {
+        let opens = format!("run agent {agent:?} on Claude Code");
+        needed.push((DaemonFeature::AgentRuntimes, opens));
+    }
+    needed
 }
 
 /// Refuses what `opens` says unless `reached`'s daemon names `feature`: an

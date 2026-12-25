@@ -774,13 +774,8 @@ impl SessionTree {
 
         let (message_count, first_user_message, last_user_message) =
             if let Some(display) = self.active_display() {
-                let first = display
-                    .iter()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
-                let last = display
-                    .iter()
-                    .rev()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
+                let first = display.iter().find_map(|entry| entry.user_text());
+                let last = display.iter().rev().find_map(|entry| entry.user_text());
                 (display.len() as u64, first, last)
             } else {
                 (0, None, None)

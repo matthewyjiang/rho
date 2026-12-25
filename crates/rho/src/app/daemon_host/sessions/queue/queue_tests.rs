@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// A message of `text` that `owner` asked to keep.
-pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
+pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -> Arc<Message> {
     Arc::new(Message {
         turn: TurnId::new(uuid::Uuid::new_v4().to_string()),
         earlier: Vec::new(),
@@ -20,6 +20,8 @@ pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
         content: vec![ContentBlock::Text { text: text.into() }],
         author: PromptAuthor::Person,
         owner,
+        shell_of: None,
+        triggered: false,
         written_by: None,
         grant: CallerContext::ROOT,
         timeout_ms: None,
@@ -259,4 +261,35 @@ fn an_earlier_turn_still_names_its_message() {
         (read, remove(), remove()),
         (true, QueueRemoval::Removed, QueueRemoval::NotFound)
     );
+}
+
+// Covers: a deleted session's queued text stays in no file, also when the
+// queue's file was damaged and set aside, which no list of queues shows.
+// Owner: the queues' files.
+#[test]
+fn a_forgotten_session_leaves_no_file() {
+    for contents in [None, Some("{ damaged")] {
+        let home = TempDir::new().unwrap();
+        let id = SessionId::from_string(SESSION).unwrap();
+        let dir = home.path().join("queues");
+        let queues = match contents {
+            None => {
+                let queues = queues(&home);
+                let first = message("first", Owner::Person);
+                queue(&queues).add(&first, Place::Last).unwrap();
+                queues
+            }
+            Some(contents) => {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(format!("{SESSION}.json")), contents).unwrap();
+                queues(&home)
+            }
+        };
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(files(), 1, "{contents:?}");
+
+        queues.forget(&id).unwrap();
+
+        assert_eq!(files(), 0, "{contents:?}");
+    }
 }

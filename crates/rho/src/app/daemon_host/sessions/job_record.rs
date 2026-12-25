@@ -74,6 +74,7 @@ impl SessionJobRecord {
                 // The session reopens with the grant its environment
                 // carries, held to the job's limit, so its record says the
                 // same.
+                jobs.reopened(session);
                 jobs.set_grant(&record.id, record.grant);
                 jobs.set_agent(&record.id, agent);
                 jobs.set_reports_to(&record.id, reports_to.as_ref());

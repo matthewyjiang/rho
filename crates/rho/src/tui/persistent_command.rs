@@ -2,7 +2,7 @@
 
 use rho_protocol::SessionChange;
 
-use super::{idle_input::HeldOrigin, App, Entry};
+use super::{idle_input::HeldOrigin, App, ComposerMode, Entry};
 
 impl App {
     fn pending_persistent_reasoning(&self) -> Option<bool> {
@@ -36,7 +36,12 @@ impl App {
             }
             return Ok(());
         }
-        self.configure_daemon(SessionChange::PersistentReasoning { enabled })
+        self.configure_daemon(SessionChange::PersistentReasoning { enabled })?;
+        // Not pending when it could not be sent.
+        if self.pending_persistent_reasoning() == Some(enabled) {
+            self.expect_own_change();
+        }
+        Ok(())
     }
 
     /// A draft or daemon event, never an optimistic prediction from a command.
@@ -46,7 +51,14 @@ impl App {
         }
         let was_enabled = self.persistent_reasoning == Some(true);
         self.persistent_reasoning = enabled;
+        let own = matches!(self.input_ui.composer(), ComposerMode::Picker(page) if page.own_change);
         self.refresh_open_config_page();
+        // The person flipped it again before the first flip showed.
+        // Only the last request tells: one that showed may still be pending.
+        let again = self.pending_persistent_reasoning();
+        if own && again.is_some_and(|again| Some(again) != enabled) {
+            self.expect_own_change();
+        }
         match enabled {
             Some(true) => self.report_persistent_reasoning(/*enabled*/ true),
             Some(false) if was_enabled => {

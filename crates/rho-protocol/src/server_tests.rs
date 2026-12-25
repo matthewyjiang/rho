@@ -99,6 +99,9 @@ macro_rules! nobody_uses_it {
 #[path = "upload_tests.rs"]
 mod uploads;
 
+#[path = "backlog_tests.rs"]
+mod backlog;
+
 #[path = "export_tests.rs"]
 mod exports;
 
@@ -897,6 +900,22 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 hello_as(1, PROTOCOL_VERSION, "agent", &[]),
                 request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "another machine's history is for its links alone, not a client on the daemon's own socket",
+            vec![
+                hello_line(1, PROTOCOL_VERSION),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "nor a device's connection through the bridge",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
             ],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
         ),
@@ -3343,6 +3362,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

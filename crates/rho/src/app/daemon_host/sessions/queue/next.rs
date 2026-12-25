@@ -79,9 +79,9 @@ impl Sessions {
                         session: Arc::clone(session),
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(prompt, message);
+                    .spawn(prompt, message.clone(), message.asker());
                     return;
                 }
                 // It is in the conversation already.
@@ -188,7 +188,9 @@ async fn limit_of(message: &Message) -> Result<Option<SessionLimit>, RpcError> {
     let machine = match &message.owner {
         Owner::Machine(machine) => machine,
         Owner::Session(Addressed::There(sender)) => &sender.machine,
-        Owner::Session(Addressed::Here(_)) | Owner::Person | Owner::Agent => return Ok(None),
+        Owner::Session(Addressed::Here(_)) | Owner::Person | Owner::Agent | Owner::Bot => {
+            return Ok(None)
+        }
     };
     let mut limit = limit_now(machine, machine.as_str(), SESSION_PROMPT).await?;
     limit.sender = message.prompter().cloned();

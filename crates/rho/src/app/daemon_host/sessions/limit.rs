@@ -8,7 +8,9 @@ use std::path::Path;
 
 use rho_protocol::{ErrorCode, RpcError, SessionId};
 
-use super::{mode_cap, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
+use super::{
+    mode_cap, open::config_for_new, reopen::parse_session, LoadedSession, Sessions, TurnSlot,
+};
 use crate::{
     app::mesh::addressed::Addressed,
     caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
@@ -113,6 +115,24 @@ impl SessionLimit {
 }
 
 impl Sessions {
+    /// The mode a session opens in that a linked machine held to `limit`
+    /// starts, naming none: the config's, or the most `limit` allows.
+    pub(in crate::app::daemon_host) async fn opens_in(
+        &self,
+        limit: &SessionLimit,
+    ) -> Result<PermissionMode, RpcError> {
+        let mode = config_for_new(self.settings()).await?.permission_mode;
+        Ok(match ModeCap(limit.max_mode).allows(mode) {
+            true => mode,
+            false => limit.max_mode,
+        })
+    }
+
+    /// The most text a tool answers with on this machine.
+    pub(in crate::app::daemon_host) fn max_output_bytes(&self) -> usize {
+        self.settings().max_output_bytes()
+    }
+
     /// Refuses a linked machine's call on session `id`, loaded or saved,
     /// when it works outside `limit`'s folders, without reopening it. An id
     /// nothing is saved under is `SessionNotFound`.

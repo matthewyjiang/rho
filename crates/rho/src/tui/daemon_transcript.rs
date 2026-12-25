@@ -54,7 +54,7 @@ impl App {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::Sent(card) => {
+                DaemonView::LineCard(card) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::Tool(
                         ToolEntry::new(
@@ -238,6 +238,7 @@ impl App {
                     self.usage.daemon_spend = Some(cost_usd_micros);
                     self.sync_daemon_main_cost();
                 }
+                DaemonView::Tokens(tokens) => self.usage.tokens = Some(tokens),
                 DaemonView::CacheWarm {
                     warming,
                     cost_usd_micros,
@@ -256,6 +257,7 @@ impl App {
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
+                DaemonView::MissingHooks(missing) => self.show_missing_hooks(missing),
                 DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
@@ -286,6 +288,9 @@ impl App {
                 DaemonView::Queue(queue) => self.show_queue(queue),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
+                    if self.info.session.daemon.is_draft() {
+                        self.read_missing_hooks();
+                    }
                 }
                 DaemonView::SettingsLoaded(Err(error)) => {
                     self.show_daemon_settings(SettingsUpdate::Unreadable(error));
@@ -471,11 +476,16 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
-        // Nor does a session not opened yet, or an older daemon, say what
+        // Token counts are replayed only for a session that has some, which
+        // one handed off to another runtime does not.
+        self.usage.tokens = None;
+        // A session not opened yet, or an older daemon, does not say what
         // runs the session.
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
         self.hooks_refusal_shown = None;
+        // Told again after the rows, if they are still missing.
+        self.missing_hooks.clear();
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
@@ -538,6 +548,9 @@ impl App {
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if !matches!(rest, Rest::Unfollowed) {
+            self.read_missing_hooks();
+        }
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;

@@ -636,6 +636,7 @@ pub(super) async fn rollback_one(
             new_content,
             move_from,
             route,
+            ..
         } => {
             if let Some(source) = move_from {
                 rollback_move(source, target, display_path, new_content).await
