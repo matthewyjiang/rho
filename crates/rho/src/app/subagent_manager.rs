@@ -26,6 +26,7 @@ use {
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
+    crate::workspace::ProjectTrust,
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
@@ -392,17 +393,20 @@ impl SubagentManager {
 
     /// Starts adding a git worktree for one delegated run, at the place in
     /// the repository its runs would otherwise work at, starting where the
-    /// config says.
-    pub(crate) fn add_worktree(&self) -> AddingWorktree {
+    /// config says. `trust` is the session's in its project's hooks.
+    pub(crate) fn add_worktree(&self, trust: ProjectTrust) -> AddingWorktree {
         let executor = self.executor.clone();
         let root = self.worktree_root.clone();
+        let mode = executor.launch_permission_mode();
+        let allowed = crate::worktree::Allowed::to_session(trust, Some(mode));
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,
                 None => crate::worktree::root(&crate::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
-            Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
+            let start = executor.worktree_start();
+            Ok(crate::worktree::add(&root, &workspace, start, allowed).await?)
         })))
     }
 

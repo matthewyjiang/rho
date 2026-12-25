@@ -13,6 +13,8 @@ use std::{
 
 use anyhow::{anyhow, bail, Context};
 
+use crate::git::Reader;
+
 /// Git area a changed file belongs to. A path staged and then edited again
 /// appears once in each of Staged and Unstaged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,13 +68,16 @@ type NumstatMap = HashMap<String, Option<(u64, u64)>>;
 ///
 /// `cwd` may be anywhere inside the worktree; the listing covers the whole repo.
 pub(super) fn collect_status(cwd: &Path) -> anyhow::Result<WorktreeStatus> {
-    let toplevel = checked_stdout(run(git(cwd).args(["rev-parse", "--show-toplevel"]))?)?;
+    let toplevel = checked_stdout(run(&mut Reader::of_this_process(cwd)
+        .names(&["rev-parse", "--show-toplevel"])
+        .into_std())?)?;
     let repo_root = path_from_git_bytes(toplevel.strip_suffix(b"\n").unwrap_or(&toplevel[..]));
 
+    let reader = Reader::of_this_process(&repo_root);
+    let contents = reader.contents_blocking().map_err(anyhow::Error::msg)?;
     // `--renames` and `-M` force rename detection on both sides regardless of
     // user config, so renamed status entries find their numstat counts.
-    let status = checked_stdout(run(git(&repo_root).args([
-        "status",
+    let status = checked_stdout(run(literal(contents.status(reader)).args([
         "--porcelain=v2",
         "-z",
         "--branch",
@@ -83,19 +88,12 @@ pub(super) fn collect_status(cwd: &Path) -> anyhow::Result<WorktreeStatus> {
 
     // `--cached` compares against the empty tree when HEAD is unborn, so this
     // also works before the first commit.
-    let staged = parse_numstat(&checked_stdout(run(git(&repo_root).args([
-        "diff",
-        "--cached",
-        "--numstat",
-        "-z",
-        "-M",
-    ]))?)?)?;
-    let unstaged = parse_numstat(&checked_stdout(run(git(&repo_root).args([
-        "diff",
-        "--numstat",
-        "-z",
-        "-M",
-    ]))?)?)?;
+    let staged = parse_numstat(&checked_stdout(run(
+        literal(contents.diff(reader)).args(["--cached", "--numstat", "-z", "-M"])
+    )?)?)?;
+    let unstaged = parse_numstat(&checked_stdout(run(
+        literal(contents.diff(reader)).args(["--numstat", "-z", "-M"])
+    )?)?)?;
     for file in &mut files {
         let counts = match file.section {
             DiffSection::Staged => &staged,
@@ -118,16 +116,12 @@ pub(super) fn collect_status(cwd: &Path) -> anyhow::Result<WorktreeStatus> {
 /// stays a plain two-way diff with conflict markers as added lines, rather
 /// than git's default combined `diff --cc` format.
 pub(super) fn file_patch(repo_root: &Path, file: &ChangedFile) -> anyhow::Result<String> {
-    let mut command = git(repo_root);
+    let reader = Reader::of_this_process(repo_root);
+    let contents = reader.contents_blocking().map_err(anyhow::Error::msg)?;
+    let mut command = literal(contents.diff(reader));
     // Explicit prefixes override `diff.noprefix`/`diff.mnemonicPrefix` so
     // headers always read `a/…` and `b/…`.
-    command.args([
-        "diff",
-        "--no-color",
-        "--no-ext-diff",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ]);
+    command.args(["--no-color", "--src-prefix=a/", "--dst-prefix=b/"]);
     match file.section {
         DiffSection::Staged => {
             command.args(["--cached", "-M"]);
@@ -145,16 +139,11 @@ pub(super) fn file_patch(repo_root: &Path, file: &ChangedFile) -> anyhow::Result
     command_output(run(&mut command)?)
 }
 
-/// `git` at `dir` with settings that keep output stable for parsing and
-/// display: literal pathspecs (so `*` and `[` in names match only themselves),
-/// no optional index refresh racing other git processes, and unquoted UTF-8
-/// paths in patch headers.
-fn git(dir: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(dir)
-        .env("GIT_LITERAL_PATHSPECS", "1")
-        .args(["--no-optional-locks", "-c", "core.quotePath=false"]);
+/// `command` with literal pathspecs, so `*` and `[` in names match only
+/// themselves.
+fn literal(command: tokio::process::Command) -> Command {
+    let mut command = command.into_std();
+    command.env("GIT_LITERAL_PATHSPECS", "1");
     command
 }
 

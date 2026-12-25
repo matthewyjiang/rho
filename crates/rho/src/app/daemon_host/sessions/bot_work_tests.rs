@@ -1,5 +1,7 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotLevel, InputAnswer, SessionAnswerParams, SessionAnswerQuery};
+use rho_protocol::{
+    BotLevel, ClientEnvironment, InputAnswer, SessionAnswerParams, SessionAnswerQuery,
+};
 
 use super::*;
 use crate::{
@@ -9,12 +11,14 @@ use crate::{
             jobs::{JobRegistry, JobStore},
             sessions::{
                 feed::ResumeFrom,
+                new::RemoteStarter,
                 test_sessions::{isolated_delete_home, load, prompts_shown, until, Load},
             },
         },
         pull_requests::ScriptedForge,
     },
     git::test_git::git,
+    permission::PermissionMode,
     session::Session as StoredSession,
 };
 
@@ -165,4 +169,113 @@ async fn work_approved_as_rho_ends_starts_once_with_the_next() {
     }
     assert_eq!(bots.works(), saved());
     assert_ne!(saved(), approved);
+}
+
+// Covers: work approved for a stricter mode than the private chat runs in by
+// now starting what the folder's own git settings name; work approved for a mode
+// that may run anything refused for the chat's; a refusal that leaves a session
+// or a worktree, or doesn't tell its person which program and what to run; a
+// linked machine's session starting them in Bypass, or its refusal not saying
+// where to run that, or passing on what git said
+// Owner: daemon bot work
+#[cfg(unix)]
+#[tokio::test]
+async fn work_runs_a_folders_programs_only_as_it_was_approved() {
+    if !has_bot() {
+        return;
+    }
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let home = crate::paths::canonicalize(&home).unwrap();
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let code = tempfile::tempdir().unwrap();
+    let shop = crate::paths::canonicalize(code.path())
+        .unwrap()
+        .join("shop");
+    std::fs::create_dir(&shop).unwrap();
+    git(&shop, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(shop.join("a.txt"), "a").unwrap();
+    std::fs::write(shop.join(".gitattributes"), "*.txt filter=x\n").unwrap();
+    git(&shop, &["add", "."]);
+    git(&shop, &["commit", "--quiet", "-m", "base"]);
+    let ran = code.path().join("ran");
+    let program = format!("tee {}", ran.display());
+    git(&shop, &["config", "filter.x.smudge", &program]);
+    let worktrees = || git(&shop, &["worktree", "list"]).lines().count();
+
+    let fake = Fake::start_in(home.clone()).await;
+    let bots = fake.in_channel().await;
+    let (bypass, supervised) = (PermissionMode::Bypass, PermissionMode::Supervised);
+    for (chat_in, approved) in [(bypass, supervised), (supervised, bypass)] {
+        let config = format!(
+            r#"
+                [model]
+                provider = "fake"
+                model = "m"
+                auth = "none"
+                [providers.custom.fake]
+                base_url = "http://127.0.0.1:9/v1"
+                [behavior]
+                permission_mode = "{chat_in}"
+            "#
+        );
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+        let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()));
+        let chat = Box::pin(sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere));
+        let chat = chat.await.unwrap();
+        assert_eq!(sessions.loaded_mode(&chat.id), Some(chat_in));
+        let work = Work {
+            folder: shop.clone(),
+            there: None,
+            task: "Fix the door".to_owned(),
+            mode: approved,
+        };
+
+        let opened = Box::pin(sessions.open_work(&chat, &work)).await;
+
+        let runs = approved == bypass;
+        assert_eq!((opened.is_ok(), ran.exists()), (runs, runs), "{opened:?}");
+        if let Err(refused) = opened {
+            let NotOpened::Failed(refused) = refused else {
+                panic!("{refused:?}");
+            };
+            for named in [&program, "shop", "worktree add"] {
+                assert!(refused.message.contains(named), "{refused}");
+            }
+            assert_eq!((worktrees(), sessions.loaded().len()), (1, 1));
+        }
+        if !runs {
+            continue;
+        }
+
+        // Of what this machine lets its own sessions do, a linked one's gets
+        // nothing here.
+        std::fs::remove_file(&ran).unwrap();
+        let mut query = SessionNewQuery::from(SessionNewParams {
+            cwd: shop.clone(),
+            environment: ClientEnvironment::default(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: true,
+        });
+        query.permission_mode = Some(bypass.into());
+        let before = worktrees();
+        let linked = Opener::LinkedMachine(RemoteStarter::Unnamed);
+        let refused = Box::pin(sessions.open_new_for(query, linked)).await;
+        let refused = refused.unwrap_err().message;
+        let command = format!("` on {} yourself", machine_name());
+        for (named, is_named) in [
+            (program.as_str(), true),
+            (&command, true),
+            ("Bypass", true),
+            ("smudge", false),
+        ] {
+            assert_eq!(refused.contains(named), is_named, "{named}: {refused}");
+        }
+        assert_eq!((ran.exists(), worktrees()), (false, before));
+    }
 }
