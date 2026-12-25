@@ -320,6 +320,7 @@ impl LoadedSession {
                 .own_questions
                 .as_ref()
                 .is_some_and(OwnQuestions::outstanding)
+            || self.has_bot_approvals()
     }
 
     /// Whether the session's runtime keeps it loaded: background work its

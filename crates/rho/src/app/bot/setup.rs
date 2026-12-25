@@ -383,6 +383,9 @@ impl Bots {
                 }
                 Level::Ask | Level::Work => {
                     channel.accounts.insert(account, user);
+                    if level < Level::Work {
+                        channel.withdraw_work(account);
+                    }
                 }
             }
             Ok(())

@@ -72,6 +72,8 @@ pub(crate) enum Refused {
     NoAccount,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
+    #[error("that account can't start work there")]
+    MayNotStart,
     #[error("the bot can't read that folder anyway")]
     NotReadable,
     #[error("this Rho does not know that level")]

@@ -1,0 +1,175 @@
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    Ask, BotLevel, InputAnswer, InputRequestId, QuestionAnswer, SessionAnswerParams,
+    SessionAnswerQuery,
+};
+use tempfile::TempDir;
+
+use super::*;
+use crate::app::{
+    bot::test_support::{Fake, CHANNEL, JOHN},
+    daemon_host::{
+        jobs::{JobRegistry, JobStore},
+        sessions::{
+            feed::ResumeFrom,
+            inputs::AgentAnswerer,
+            test_sessions::{insert, opened_waking, until},
+        },
+        wire::session_to_wire,
+    },
+    pull_requests::ScriptedForge,
+};
+
+struct Asking {
+    sessions: Arc<Sessions>,
+    bots: Bots,
+    root: TempDir,
+    fake: Fake,
+}
+
+impl Asking {
+    async fn new() -> Self {
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+        let bot = Some(bots.clone());
+        let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
+        Self {
+            sessions,
+            bots,
+            root: TempDir::new().unwrap(),
+            fake,
+        }
+    }
+
+    /// A session that talks in `place` from now on.
+    async fn session(&self, place: BotPlace) -> Arc<LoadedSession> {
+        let session = opened_waking(&self.sessions, &self.root).await;
+        let bot = self.bots.session_in(place, &session.id);
+        self.bots.set_talks_in(place, &session.id).unwrap();
+        let session = LoadedSession {
+            bot: Some(bot),
+            ..session
+        };
+        insert(&self.sessions, session)
+    }
+
+    /// Someone asks for work in the channel.
+    async fn asks(&self) {
+        let work = BotLevel::Work;
+        self.bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+        self.fake.asks_for_work(&self.bots, "Fix it").unwrap();
+        assert!(self.sessions.show_bot_approvals_now(&self.bots).await);
+    }
+
+    async fn answers(&self, session: &LoadedSession, answer: InputAnswer) -> Result<(), String> {
+        let open = open(session);
+        let request = open.first().map_or(InputRequestId(0), |(id, _)| *id);
+        let params = SessionAnswerParams {
+            session: session_to_wire(session.id.clone()),
+            request,
+            answer,
+        };
+        let answered = self.sessions.answer(SessionAnswerQuery::from(params)).await;
+        answered.map(drop).map_err(|error| error.message)
+    }
+}
+
+/// The approvals open in `session`, as a client that attaches is told.
+fn open(session: &LoadedSession) -> Vec<(InputRequestId, String)> {
+    let open = session.feed.attach(ResumeFrom::default()).inputs;
+    open.into_iter()
+        .filter_map(|request| match request.ask {
+            Ask::Approval(ask) => Some((request.id, ask.reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The rows `session` saved that say how something ended.
+fn lines(session: &LoadedSession) -> Vec<String> {
+    let engine = session.engine.try_lock();
+    let Some(saved) = engine
+        .as_ref()
+        .ok()
+        .and_then(|engine| engine.as_ref()?.as_rho()?.saved_file().cloned())
+    else {
+        return Vec::new();
+    };
+    let text = std::fs::read_to_string(saved.path()).unwrap();
+    let rows = text.lines().filter(|line| line.contains("asked for work"));
+    let how = ["approved", "refused", "closed"];
+    rows.filter_map(|row| how.iter().find(|how| row.contains(*how)))
+        .map(|how| (*how).to_owned())
+        .collect()
+}
+
+// Covers: work that a session, a starter or a program approves, or a yes
+// for all later ones; an answer that counts twice; and an end nobody can see
+// afterwards
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn only_the_person_answers_and_once() {
+    let asking = Asking::new().await;
+    let session = asking.session(BotPlace::Chat).await;
+    let channel = asking.session(CHANNEL.place()).await;
+    asking.asks().await;
+    assert_eq!(open(&channel), []);
+    let [(id, _)] = open(&session)[..] else {
+        panic!("one question is open")
+    };
+    for by in [AgentAnswerer::StartingSession, AgentAnswerer::Outside] {
+        for answer in [
+            QuestionAnswer::Decline,
+            QuestionAnswer::Answers {
+                answers: Default::default(),
+            },
+        ] {
+            let answered = session.change_inputs(|inputs| inputs.answer_question(id, answer, by));
+            assert!(answered.unwrap_err().message.contains("only a person"));
+        }
+    }
+    let for_all = asking.answers(&session, InputAnswer::AllowForSession).await;
+    assert_eq!(
+        for_all,
+        Err("you can only allow this once or deny it".to_owned())
+    );
+    assert_eq!(open(&session).len(), 1);
+    // It stays loaded for its answer.
+    assert!(session.has_bot_approvals() && session.waits_on_word());
+
+    asking
+        .answers(&session, InputAnswer::AllowOnce)
+        .await
+        .unwrap();
+    let again = asking
+        .answers(&session, InputAnswer::Deny { reason: None })
+        .await;
+    assert!(again.unwrap_err().contains("not open"));
+    asking.sessions.show_bot_approvals_now(&asking.bots).await;
+    assert_eq!(open(&session), []);
+    until(|| lines(&session) == ["approved"], "no line stayed").await;
+}
+
+// Covers: a question lost, or answered in the wrong place, when another
+// session becomes the private chat, and one that stays open once its asker may
+// not ask any more
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn a_question_follows_the_chat_until_it_is_withdrawn() {
+    let asking = Asking::new().await;
+    let first = asking.session(BotPlace::Chat).await;
+    asking.asks().await;
+    let second = asking.session(BotPlace::Chat).await;
+    asking.sessions.show_bot_approvals_now(&asking.bots).await;
+    assert_eq!((open(&first).len(), open(&second).len()), (0, 1));
+    assert!(!first.waits_on_word());
+
+    // The answer comes before the chat hears that it was withdrawn.
+    asking.bots.remove_channel(CHANNEL).unwrap();
+    let late = asking.answers(&second, InputAnswer::AllowOnce).await;
+    assert!(late.unwrap_err().contains("not open"));
+    asking.sessions.show_bot_approvals_now(&asking.bots).await;
+    assert_eq!(open(&second), []);
+    until(|| lines(&second) == ["closed"], "no line stayed").await;
+}

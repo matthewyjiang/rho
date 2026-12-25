@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer,
-    InputRequest, InputRequestId, InputTimeout, Operation, PermissionMode, PlanApprovalAsk,
-    Question, QuestionAsk, Replay, Resolution, Selection, SessionEvent,
+    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotWork, Choice, DefaultAnswer,
+    DefaultStyle, InputAnswer, InputRequest, InputRequestId, InputTimeout, Operation,
+    PermissionMode, PlanApprovalAsk, Question, QuestionAsk, Replay, Resolution, Selection,
+    SessionEvent,
 };
 
 use super::{Action, Console, Refusal, Typed};
@@ -380,6 +381,43 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
 }
 
 /// [`question`], queued behind an older request: its clock waits to start.
+// Covers: a question of the bot, open for days, that keeps the person from the
+// turn's own requests or from steering it
+// Owner: rho attach console (unit).
+#[test]
+fn what_the_bot_asks_comes_after_the_turn() {
+    let work = BotWork::new("~/shop", "Fix it", PermissionMode::Bypass);
+    let of_bot = Operation::Bot(BotApproval::new(BotAction::StartWork(work), None));
+    let of_bot = approve(0, of_bot, "john asks for work");
+    let asks = "rho: the bot waits for a yes\njohn asks for work\n  1 allow · 2 refuse\n";
+    play(vec![
+        (requested(of_bot), vec![], asks.to_owned()),
+        (
+            Step::Line("use the other file"),
+            vec![Action::Steer("use the other file".to_owned())],
+            String::new(),
+        ),
+        (
+            requested(approval(1, "fetch page 1")),
+            vec![],
+            format!("{}{APPROVAL_OPTIONS}", network(1)),
+        ),
+        (
+            Step::Line("3"),
+            vec![Action::Answer(
+                InputRequestId(1),
+                InputAnswer::Deny { reason: None },
+            )],
+            asks.to_owned(),
+        ),
+        (
+            Step::Line("1"),
+            vec![Action::Answer(InputRequestId(0), InputAnswer::AllowOnce)],
+            String::new(),
+        ),
+    ]);
+}
+
 fn queued_question(id: u64) -> InputRequest {
     let mut request = question(id, None);
     if let Some(timeout) = request.timeout.as_mut() {

@@ -56,6 +56,9 @@ use super::{
 };
 
 mod asks;
+mod bot_approvals;
+
+pub(super) use bot_approvals::Answered;
 
 /// The requests a session's turn has open, by the id clients know them by.
 pub(super) struct Inputs {
@@ -68,6 +71,8 @@ pub(super) struct Inputs {
     /// saved it ([`LoadedSession::change_inputs`]).
     next: InputRequestId,
     open: BTreeMap<InputRequestId, Open>,
+    /// What the machine's bot asks here (see [`bot_approvals`]).
+    bot_approvals: BTreeMap<InputRequestId, bot_approvals::Open>,
     /// What attached clients learn of the changes since the last
     /// [`Self::take_events`].
     events: Vec<wire::SessionEvent>,
@@ -168,6 +173,7 @@ impl Inputs {
             question_timeout,
             next,
             open: BTreeMap::new(),
+            bot_approvals: BTreeMap::new(),
             events: Vec::new(),
             answers: Vec::new(),
             timeouts: Vec::new(),
@@ -525,8 +531,8 @@ impl Inputs {
         let Some(fingerprint) = fingerprint else {
             return Ok(());
         };
-        let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
-        if crate::app::push::fingerprint::of(&open.ask).as_ref() == Some(fingerprint) {
+        let ask = self.ask(id).ok_or_else(|| not_open(id))?;
+        if crate::app::push::fingerprint::of(ask).as_ref() == Some(fingerprint) {
             Ok(())
         } else {
             Err(RpcError::new(
@@ -572,6 +578,9 @@ impl Inputs {
         answer: QuestionAnswer,
         by: AgentAnswerer,
     ) -> Result<(), RpcError> {
+        if self.is_bot_approval(id) {
+            return Err(not_a_question(id));
+        }
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
         let answer = match &open.waiting {
             Waiting::Question { request, .. } if request.is_user_only() => {
@@ -581,9 +590,7 @@ impl Inputs {
             }
             Waiting::Question { .. } => control_for(&open.waiting, answer.into(), by.source())?,
             Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_) => {
-                return Err(invalid(format!(
-                    "input request {id} is not a question: only a person answers an approval, a plan approval, or a secret ask"
-                )))
+                return Err(not_a_question(id))
             }
         };
         self.hand_over(id, answer, by.resolution()).map(drop)
@@ -757,6 +764,12 @@ pub(super) fn not_open(id: InputRequestId) -> RpcError {
             "input request {id} is not open: another client answered it, it timed out, or the turn withdrew it"
         ),
     )
+}
+
+fn not_a_question(id: InputRequestId) -> RpcError {
+    invalid(format!(
+        "input request {id} is not a question: only a person answers an approval, a plan approval, or a secret ask"
+    ))
 }
 
 /// A value given for secret ask `id` is being stored: it takes no other

@@ -56,6 +56,7 @@ use crate::{
         subagent_manager::SubagentManager,
     },
     config::Config,
+    display_transcript::{DisplayRow, DisplayTranscript},
     session::{
         settled_turn::{SettledTurn, TurnEnd, TurnMark, TurnSave, UserRow},
         tree::{DisplayMarks, NodeId},
@@ -449,6 +450,16 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.save_state_with(&[])
+    }
+
+    /// Saves `row`, which the person is shown between turns. No model reads
+    /// it.
+    pub(crate) fn save_row(&mut self, row: DisplayRow) -> anyhow::Result<()> {
+        self.save_state_with(&[DisplayTranscript(vec![row]).display_message()])
+    }
+
+    fn save_state_with(&mut self, shown: &[Message]) -> anyhow::Result<()> {
         self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
@@ -456,7 +467,7 @@ impl SessionRuntime {
         self.built.session.advance_revision()?;
         self.started_sessions
             .commit(self.durable_snapshot(), |snapshot| {
-                stored.save_snapshot(snapshot, &[])
+                stored.save_snapshot(snapshot, shown)
             })
     }
 }

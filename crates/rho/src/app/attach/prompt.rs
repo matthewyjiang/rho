@@ -10,6 +10,7 @@ use rho_protocol::{
 
 use super::console::one_line;
 use crate::{
+    app::bot::asked_by_bot,
     control_chars::{escape_controls, LineBreaks},
     permission::PermissionMode,
 };
@@ -54,6 +55,15 @@ impl Prompt {
     pub(super) fn new(request: &InputRequest) -> Option<Self> {
         let preface = |text: &str| Some(escape_controls(text.trim_end(), LineBreaks::Keep));
         let (preface, kind) = match &request.ask {
+            Ask::Approval(approval) if asked_by_bot(&request.ask).is_some() => (
+                preface(&approval.reason),
+                Kind::Pick {
+                    options: vec![
+                        ("allow".to_owned(), InputAnswer::AllowOnce),
+                        ("refuse".to_owned(), InputAnswer::Deny { reason: None }),
+                    ],
+                },
+            ),
             Ask::Approval(_) => (
                 None,
                 Kind::Pick {
