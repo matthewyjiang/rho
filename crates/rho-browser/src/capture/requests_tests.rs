@@ -24,8 +24,13 @@ impl Fed {
 
     fn feed(&mut self, origin: &Origin, method: &str, params: Value) {
         let event = Event::new(method, params);
-        self.store
-            .event(&event, &self.session, origin, "marker", &mut None);
+        self.store.event(
+            &event,
+            &self.session,
+            &mut origin.clone(),
+            "marker",
+            &mut None,
+        );
     }
 }
 

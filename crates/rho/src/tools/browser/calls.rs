@@ -192,7 +192,7 @@ impl BrowserTool {
                 let asks = Asks::about(open.url().await, context, self.action).await?;
                 let done = actions::run(open, &act, &asks).await;
                 if done.as_ref().is_ok_and(|done| done.may_download) {
-                    downloads.expected().await;
+                    downloads.possible().await;
                 }
                 acted(tabs, &held.context, tab_id.as_deref(), done).await
             }
