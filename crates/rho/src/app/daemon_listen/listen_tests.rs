@@ -89,7 +89,7 @@ async fn a_linked_machine_cannot_open_a_channel_as_another() {
     let bridge = HostedBridge::new(pipes, accounts, paths.state_dir.clone(), Arc::clone(&drain));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let hosted = Hosted::new(Some(bridge), None, drain);
+    let hosted = Hosted::new(Some(bridge), /*mcp*/ None, drain);
     let served = hosted.on(entry(record_of(address, "bridge"))).unwrap();
     let listening = tokio::spawn({
         let shutdown = shutdown.clone();
@@ -258,7 +258,7 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let record = record_of(address, "both");
-    let state = NetworkState::new(Some(&record), None);
+    let state = NetworkState::new(Some(&record), /*problem*/ None);
     state.serves(hosted.refusing());
     state.addresses[0].listening(address);
     let served = hosted.on(entry(record)).unwrap();
@@ -336,7 +336,11 @@ async fn an_allowed_origin_is_of_one_port_for_mcp_too() {
     }
     .resolve(/*config*/ None);
     let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
-    let hosted = Hosted::new(None, Some(Arc::new(mcp)), Arc::new(Drain::new()));
+    let hosted = Hosted::new(
+        /*bridge*/ None,
+        Some(Arc::new(mcp)),
+        Arc::new(Drain::new()),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let mut entry = entry(record_of(address, "mcp"));

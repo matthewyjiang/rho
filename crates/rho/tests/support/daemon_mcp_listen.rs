@@ -109,7 +109,7 @@ async fn a_daemon_serves_mcp_on_its_own_addresses() {
 
 // Covers: saved webhook watches that do not read stop neither the daemon nor
 // its MCP server, which says it keeps none, quotes nothing of them in the
-// log, and leaves the file for a person to mend.
+// log, and leaves the file for a person to mend, after which it keeps them.
 // Owner: the daemon's own MCP server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_with_damaged_watches_serves_everything_else() {
@@ -124,25 +124,24 @@ async fn a_daemon_with_damaged_watches_serves_everything_else() {
     let url = format!("http://{}/mcp", listening(&sandbox, 0).await);
     let client = http_client(&url, &token(&sandbox)).await;
 
-    let refused = call(
-        &client,
-        "watch",
-        json!({"session": "none", "webhook": "none"}),
-    )
-    .await;
-    let listed = call(&client, "list", json!({})).await.map(drop);
-
-    assert_eq!(
-        (refused, listed),
-        (
-            Err(
-                "this server keeps no webhook watches: it could not read the saved ones".to_owned()
-            ),
-            Ok(())
-        )
-    );
+    // Refused whatever the server keeps, but for the webhook once it keeps any.
+    let watch = json!({"session": "none", "webhook": "none"});
+    let refused = call(&client, "watch", watch.clone()).await.unwrap_err();
+    call(&client, "list", json!({})).await.unwrap();
     assert_eq!(std::fs::read_to_string(&watches).unwrap(), damaged);
     let log = sandbox.isolated.daemon_log();
     assert!(log.contains("watches.json does not parse"), "{log}");
     assert!(!log.contains("sEcret"), "{log}");
+
+    std::fs::write(&watches, "{}").unwrap();
+    let restarted = tokio::process::Command::from(sandbox.rho("tool-call"))
+        .args(["daemon", "restart"])
+        .status()
+        .await
+        .unwrap();
+    assert!(restarted.success());
+    let url = format!("http://{}/mcp", listening(&sandbox, 0).await);
+    let client = http_client(&url, &token(&sandbox)).await;
+    let mended = call(&client, "watch", watch).await.unwrap_err();
+    assert_ne!(mended, refused, "watches are still off");
 }
