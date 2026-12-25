@@ -2,8 +2,11 @@
 //!
 //! Every session list does this first, in every Rho process that shares the
 //! index, and SQLite allows one writer at a time. So the scan, which reads
-//! each transcript's header, runs without the write lock, and the lock is
-//! taken only to write rows that changed, checking again just those.
+//! the header of each transcript whose size or time differs from its row's,
+//! runs without the write lock, and the lock is taken only to write rows that
+//! changed, checking again just those. A session whose saves in this process
+//! write its row ([`FollowingRows`]) is not read when its file is ahead: that
+//! save's own row write follows.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,6 +17,7 @@ use std::{
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 use super::super::{
+    lease::FollowingRows,
     persistence::{
         read_session_cwd, session_dir_in_root, session_file_stats, summarize_session_file,
         workspace_key, SessionUnit,
@@ -47,7 +51,13 @@ pub(super) enum ReconcileScope {
 
 struct ScannedSession {
     key: IndexKey,
-    transcript: PathBuf,
+    /// `None` when the session's row stands without its file, which was not
+    /// opened then.
+    to_read: Option<Transcript>,
+}
+
+struct Transcript {
+    path: PathBuf,
     cwd: PathBuf,
 }
 
@@ -65,8 +75,10 @@ where
 {
     let OpenIndex {
         db: connection,
+        reader,
         spelling,
     } = open_spelled(session_root)?;
+    let opened_root = session_root;
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
     let session_root = spelling.stored_root();
@@ -76,30 +88,25 @@ where
         return Ok(());
     }
     let indexed_files = {
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
+        let connection = reader.lock().expect("session index connection poisoned");
         indexed_files_for_scope(&connection, &scope)?
     };
 
-    let scanned = scan_sessions(session_root, &scope)?;
+    let following = FollowingRows::now();
+    let scanned = scan_sessions(session_root, &scope, &indexed_files, |(workspace, id)| {
+        following.contains(opened_root, workspace, id)
+    })?;
     let seen = scanned
         .iter()
         .map(|session| session.key.clone())
         .collect::<HashSet<_>>();
     let mut records = Vec::new();
     for session in scanned {
-        let (file_size, file_mtime) = session_file_stats(&session.transcript);
-        let current = indexed_files.get(&session.key).is_some_and(|indexed| {
-            indexed.cwd == session.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &session.key, indexed)
-                && indexed.is_current(&session.transcript, file_size, file_mtime)
-        });
-        if current {
+        let Some(transcript) = session.to_read else {
             continue;
-        }
-        if let Ok(record) = summarize_session_file(&session.transcript, &session.cwd) {
-            if record.summary.cwd == session.cwd {
+        };
+        if let Ok(record) = summarize_session_file(&transcript.path, &transcript.cwd) {
+            if record.summary.cwd == transcript.cwd {
                 records.push((session.key, record));
             }
         }
@@ -164,13 +171,24 @@ where
 fn scan_sessions(
     session_root: &Path,
     scope: &ReconcileScope,
+    indexed_files: &HashMap<IndexKey, IndexedFile>,
+    is_followed: impl Fn(&IndexKey) -> bool,
 ) -> anyhow::Result<Vec<ScannedSession>> {
     let mut scanned = Vec::new();
+    let is_current = |key: &IndexKey, transcript: &Path| {
+        indexed_files.get(key).is_some_and(|indexed| {
+            let (file_size, file_mtime) = session_file_stats(transcript);
+            indexed_record_belongs_to_workspace(session_root, key, indexed)
+                && (indexed.is_current(transcript, file_size, file_mtime)
+                    || indexed.stands_while_followed(transcript) && is_followed(key))
+        })
+    };
     match scope {
         ReconcileScope::Workspace { workspace_key } => scan_workspace_dir(
             &session_root.join(workspace_key),
             workspace_key,
             |_| true,
+            is_current,
             &mut scanned,
         )?,
         ReconcileScope::All => {
@@ -189,7 +207,13 @@ fn scan_sessions(
                 else {
                     continue;
                 };
-                scan_workspace_dir(&workspace_dir, &workspace_key, |_| true, &mut scanned)?;
+                scan_workspace_dir(
+                    &workspace_dir,
+                    &workspace_key,
+                    |_| true,
+                    is_current,
+                    &mut scanned,
+                )?;
             }
         }
     }
@@ -212,16 +236,24 @@ fn sessions_on_disk(
     let mut scanned = Vec::new();
     for (workspace_key, ids) in ids_by_workspace {
         let dir = session_root.join(workspace_key);
-        scan_workspace_dir(&dir, workspace_key, |id| ids.contains(id), &mut scanned)?;
+        scan_workspace_dir(
+            &dir,
+            workspace_key,
+            |id| ids.contains(id),
+            |_, _| false,
+            &mut scanned,
+        )?;
     }
     Ok(scanned.into_iter().map(|session| session.key).collect())
 }
 
-/// Adds the sessions saved in workspace directory `dir` whose id is `wanted`.
+/// Adds the sessions saved in workspace directory `dir` whose id is `wanted`,
+/// reading the header of each that no row `is_current` for.
 fn scan_workspace_dir(
     dir: &Path,
     expected_workspace_key: &str,
     wanted: impl Fn(&str) -> bool,
+    is_current: impl Fn(&IndexKey, &Path) -> bool,
     scanned: &mut Vec<ScannedSession>,
 ) -> anyhow::Result<()> {
     if !dir.is_dir() {
@@ -239,6 +271,11 @@ fn scan_workspace_dir(
             continue;
         }
         let transcript = unit.transcript_path();
+        let key = (expected_workspace_key.to_owned(), id);
+        if is_current(&key, &transcript) {
+            scanned.push(ScannedSession { key, to_read: None });
+            continue;
+        }
         let Ok(cwd) = read_session_cwd(&transcript) else {
             continue;
         };
@@ -246,9 +283,11 @@ fn scan_workspace_dir(
             continue;
         }
         scanned.push(ScannedSession {
-            key: (expected_workspace_key.to_owned(), id),
-            transcript,
-            cwd,
+            key,
+            to_read: Some(Transcript {
+                path: transcript,
+                cwd,
+            }),
         });
     }
     Ok(())
@@ -262,7 +301,7 @@ fn indexed_files_for_scope(
         ReconcileScope::Workspace { workspace_key } => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter, effective_format_version
+                        added_dirs, agent_starter, effective_format_version, message_count
                  from sessions where workspace_key = ?1",
             )?;
             let rows = statement.query_map(params![workspace_key], indexed_file_from_row)?;
@@ -271,7 +310,7 @@ fn indexed_files_for_scope(
         ReconcileScope::All => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter, effective_format_version
+                        added_dirs, agent_starter, effective_format_version, message_count
                  from sessions",
             )?;
             let rows = statement.query_map([], indexed_file_from_row)?;
