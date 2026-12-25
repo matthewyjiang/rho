@@ -19,7 +19,7 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: dark ? 'dark' : 'neutral',
+        theme: dark ? 'classic-dark' : 'neutral',
         // Measure labels with the page font so theme.css's restyle never clips them.
         fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
       })
