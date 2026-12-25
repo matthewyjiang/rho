@@ -138,13 +138,7 @@ impl SessionControl {
             .iter()
             .filter(|job| job.live.is_none())
             .filter_map(|job| Some((job.session.as_ref()?, job.workspace.as_path())));
-        let mut saved = match catalog::titles(&reached, unloaded).await {
-            Ok(saved) => saved,
-            Err(error) => {
-                tracing::warn!(%error, "could not read the saved sessions' titles; listing without them");
-                HashMap::new()
-            }
-        };
+        let mut saved = catalog::titles(&reached, unloaded).await;
         let sessions = jobs
             .into_iter()
             .filter_map(|job| {

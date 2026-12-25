@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.34.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.33.0...rho-protocol-v1.34.0) (2026-12-25)
+
+
+### Features
+
+* **agents:** compact quiet leads before their prompt cache runs out ([#2908](https://github.com/matthewyjiang/rho/issues/2908)) ([54f648b](https://github.com/matthewyjiang/rho/commit/54f648b9f4cf176241ad2f0e5d545b63b6cdd174))
+* **compaction:** choose when to compact from the model's context window ([#2918](https://github.com/matthewyjiang/rho/issues/2918)) ([14b7324](https://github.com/matthewyjiang/rho/commit/14b7324188d837290f8c01d2259b9b254230e04f))
+* **daemon:** listen on the network itself, from a private record ([#2893](https://github.com/matthewyjiang/rho/issues/2893)) ([2005fa5](https://github.com/matthewyjiang/rho/commit/2005fa5592a0aa86e2e6f266f283650ca38ddab0))
+* **daemon:** name every session job's agent, engine and title ([#2816](https://github.com/matthewyjiang/rho/issues/2816)) ([b37b710](https://github.com/matthewyjiang/rho/commit/b37b7105fb9237f5b2f737ccd5754a2b37050e0c))
+* **daemon:** suggest the next message ([#2916](https://github.com/matthewyjiang/rho/issues/2916)) ([a667257](https://github.com/matthewyjiang/rho/commit/a667257728d37906dd15780085548c2f9d6d855c))
+* **worktree:** clean up, delete and bring back a folder of worktrees as one ([#2861](https://github.com/matthewyjiang/rho/issues/2861)) ([f47f106](https://github.com/matthewyjiang/rho/commit/f47f106d0c647a6792abbf34b15655d8a7150b90))
+
+
+### Bug Fixes
+
+* **daemon:** reopen a session another session prompts with the setup it had ([#2914](https://github.com/matthewyjiang/rho/issues/2914)) ([ffa77fd](https://github.com/matthewyjiang/rho/commit/ffa77fd38e6aaca3736d0a48311f6f6de214fbc0))
+* **daemon:** stop waiting minutes for a slow read at a restart ([#2806](https://github.com/matthewyjiang/rho/issues/2806)) ([54f97d0](https://github.com/matthewyjiang/rho/commit/54f97d0478fe15fa13b825658986cfb9ed5f8774))
+* **pull-requests:** name the repositories the daemon knows when a folder's search is cut short ([#2933](https://github.com/matthewyjiang/rho/issues/2933)) ([75142e4](https://github.com/matthewyjiang/rho/commit/75142e435c87dccca43cf9bef3e99d2db5f4e477))
+
 ## [1.33.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.32.0...rho-protocol-v1.33.0) (2026-12-24)
 
 

@@ -383,6 +383,36 @@ fn a_detail_that_repeats_its_row_shows_only_when_the_row_is_cut_off() {
     }
 }
 
+// Covers: why synced settings can't change is said whole where there is room,
+// and never takes the last item row or the footer off a short terminal.
+// Owner: pure unit (picker line generation)
+#[test]
+fn a_long_scope_wraps_and_leaves_an_item_row() {
+    let why = "word ".repeat(40);
+    let item = PickerItem {
+        detail: Some(PickerDetail::Text("The color theme.".into())),
+        ..PickerItem::new("Theme".into(), "t".into())
+    };
+    let picker = UiPicker::config("Config", vec![item])
+        .with_scope(crate::tui::picker::PickerScope::Only(why.trim().into()));
+    for height in 10..=20 {
+        let lines = list_picker_frame(&picker, 40, height, /*root_escape*/ None).lines;
+        let text: Vec<_> = lines.iter().map(line_text).collect();
+        assert!(
+            lines.len() <= height,
+            "{} of {height}: {text:#?}",
+            lines.len()
+        );
+        assert!(text.iter().any(|line| line.contains("Theme")), "{text:#?}");
+        // Either all of it, or a mark where it is cut off.
+        let scope = text[1..].iter().take_while(|line| !line.is_empty());
+        let scope = scope.cloned().collect::<String>();
+        let whole = scope.matches("word").count() == 40;
+        assert_eq!(whole, !scope.ends_with('…'), "{text:#?}");
+        assert!(whole || height < 20, "{text:#?}");
+    }
+}
+
 // Covers: wrapped key-hint rows must reduce the item viewport so the extra
 // footer line is reserved instead of clipping the last bind.
 // Owner: pure unit (picker line generation)

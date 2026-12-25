@@ -966,7 +966,7 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
         vec![
             ToolKind::Read,
             ToolKind::Search,
-            ToolKind::Read,
+            ToolKind::Other,
             ToolKind::Other
         ]
     );

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.33.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.32.0...rho-agent-tools-v2.33.0) (2026-12-25)
+
+
+### Features
+
+* **compaction:** choose when to compact from the model's context window ([#2918](https://github.com/matthewyjiang/rho/issues/2918)) ([14b7324](https://github.com/matthewyjiang/rho/commit/14b7324188d837290f8c01d2259b9b254230e04f))
+
 ## [2.32.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.31.0...rho-agent-tools-v2.32.0) (2026-12-24)
 
 
