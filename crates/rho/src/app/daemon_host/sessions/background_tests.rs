@@ -38,11 +38,13 @@ async fn an_end_a_poll_took_first_is_still_recorded() {
         .start("exit 0".into(), std::path::Path::new("."), None)
         .await
         .unwrap();
+    let mut cursor = 0;
     loop {
         let polled = processes
-            .poll(&started.process_id, None, EXIT_TRIPWIRE)
+            .poll(&started.process_id, Some(cursor), EXIT_TRIPWIRE)
             .await
             .unwrap();
+        cursor = polled.next_cursor;
         if !matches!(polled.state, State::Starting | State::Running) {
             break;
         }

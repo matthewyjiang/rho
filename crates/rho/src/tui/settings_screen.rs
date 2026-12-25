@@ -751,7 +751,6 @@ impl App {
             output_streaming,
             show_header_hints,
             notifications,
-            cache_miss_notices,
             max_tool_output_lines,
             prompt_history_limit,
             check_for_updates,
@@ -776,7 +775,6 @@ impl App {
         runtime.max_tool_output_lines = max_tool_output_lines.max(1);
         runtime.show_header_hints = show_header_hints;
         runtime.notifications = notifications;
-        runtime.cache_miss_notices = cache_miss_notices;
         runtime.icons = icons;
         let vim_changed = runtime.keybindings.editing_mode != keybindings.editing_mode;
         runtime.keybindings.editing_mode = keybindings.editing_mode;

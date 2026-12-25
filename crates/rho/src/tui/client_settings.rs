@@ -46,8 +46,6 @@ pub(crate) struct TuiSettings {
     pub(crate) notifications: bool,
     /// Name the terminal window after the session (OSC 2).
     pub(crate) window_title: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub(crate) cache_miss_notices: bool,
     pub(crate) max_tool_output_lines: usize,
     /// Sent composer prompts kept in the shared prompt-history database.
     /// `0` disables persistence.
@@ -73,7 +71,6 @@ impl Default for TuiSettings {
             show_header_hints: true,
             notifications: true,
             window_title: true,
-            cache_miss_notices: false,
             max_tool_output_lines: 10,
             prompt_history_limit: DEFAULT_PROMPT_HISTORY_LIMIT,
             check_for_updates: true,
@@ -114,7 +111,7 @@ impl TuiSettings {
 
         let client_path = rho_dir.join("clients").join("tui.toml");
         let doc = ConfigDocument::read_client(&client_path)?;
-        let mut errors = unknown_keys(&doc, TUI_SETTINGS, &[]);
+        let mut errors = unknown_keys(&doc, TUI_SETTINGS, REMOVED_KEYS);
         load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
         if !errors.is_empty() {
             anyhow::bail!(
@@ -208,7 +205,6 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
     &SHOW_HEADER_HINTS,
     &NOTIFICATIONS,
     &WINDOW_TITLE,
-    &CACHE_MISS_NOTICES,
     &MAX_TOOL_OUTPUT_LINES,
     &PROMPT_HISTORY_LIMIT,
     &EDITING_MODE,
@@ -216,6 +212,10 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
     &MINIMAL_MODE,
     &ICONS,
 ];
+
+/// Settings rho no longer has, which a file written before may still set.
+/// Loading skips them without a warning; an older rho still reads them.
+const REMOVED_KEYS: &[&str] = &["cache_miss_notices"];
 
 const fn meta(label: &'static str, help: &'static str) -> SettingMeta {
     SettingMeta {
@@ -299,18 +299,6 @@ static WINDOW_TITLE: Setting<TuiSettings, bool> = Setting {
     spec: (),
     get: |settings| settings.window_title,
     set: |settings, shown| settings.window_title = shown,
-    validate: any_value,
-};
-
-static CACHE_MISS_NOTICES: Setting<TuiSettings, bool> = Setting {
-    key: "cache_miss_notices",
-    meta: meta(
-        "Cache miss notices",
-        "Show a transcript notice after a turn that re-billed a large uncached prompt.",
-    ),
-    spec: (),
-    get: |settings| settings.cache_miss_notices,
-    set: |settings, enabled| settings.cache_miss_notices = enabled,
     validate: any_value,
 };
 
