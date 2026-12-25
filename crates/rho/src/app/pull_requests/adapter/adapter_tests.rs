@@ -132,6 +132,7 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
     Offers {
         name: "Fake".to_owned(),
         detail,
+        diff: false,
         status: false,
         by_commit: false,
         actions: actions.to_vec(),
