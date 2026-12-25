@@ -28,7 +28,7 @@ pub(super) struct ApprovalDetails {
 }
 
 /// What an approval prompt shows: its title, the details of what it would
-/// allow, and the policy's reason. Built once when the prompt opens, from a
+/// allow, and why it asks. Its text is safe to draw. Built once when the prompt opens, from a
 /// daemon session's ask (`daemon_ask`).
 #[derive(Clone, Debug)]
 pub(in crate::tui) struct ApprovalPrompt {
@@ -202,11 +202,10 @@ fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'stat
     for text in &prompt.details.meta {
         push_wrapped_text(&mut lines, text, width, Theme::dim(), LineFill::Natural);
     }
-    let reason = prompt.reason.trim();
-    if !reason.is_empty() {
+    if !prompt.reason.is_empty() {
         push_wrapped_text(
             &mut lines,
-            &format!("reason {}", sanitize_controls(reason)),
+            &format!("reason {}", prompt.reason),
             width,
             Theme::dim(),
             LineFill::Natural,

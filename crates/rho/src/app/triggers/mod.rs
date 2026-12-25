@@ -42,4 +42,6 @@ pub(crate) use record::{By, Refused};
 pub(crate) use rights::{Act, Rights};
 pub(crate) use run::Opened;
 pub(crate) use service::{TriggerHost, Triggers, CLOCK_LOOK};
-pub(crate) use wording::{added, added_line, facts, ran, time_of, when, why_failed, Standing};
+pub(crate) use wording::{
+    added, added_line, facts, in_full, ran, time_of, when, why_failed, Standing,
+};

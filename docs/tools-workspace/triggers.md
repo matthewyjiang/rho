@@ -97,7 +97,7 @@ Deleting a session deletes the triggers that run in it and those its agent added
 
 ## What an agent may do
 
-A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Running or resuming one asks again.
+A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Either request says when the trigger runs, its name and its prompt, such as `Every hour, as trigger issues: Read each new issue`. Allowing the same command or prompt for the session doesn't allow the trigger. Running or resuming one asks again.
 
 An agent may always pause or remove a trigger that runs in its session, that it added, or whose latest run went to its session, so "until CI is green" works. Pausing or removing any other asks for what prompting the session it runs in, or starting one, does, and plan mode refuses it. Allowing that doesn't allow a run.
 

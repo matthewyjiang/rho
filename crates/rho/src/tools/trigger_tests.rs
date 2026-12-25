@@ -1,4 +1,4 @@
-use pretty_assertions::assert_eq;
+use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
 use crate::{
@@ -225,16 +225,64 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
             .await
             .unwrap()
     };
-    let approved = asked(json!({
-        "action": "add", "name": "ci", "prompt": "Look at it.", "check": "true",
-    }))
-    .await;
-    for action in ["run", "resume"] {
-        let covered = [
-            asked(json!({"action": action, "name": "agents"})).await == approved,
-            asked(json!({"action": action, "name": "persons"})).await == approved,
-        ];
-        assert_eq!(covered, [true, false], "{action}");
+    for (name, covers) in [("agents", true), ("persons", false)] {
+        let approved = asked(json!({
+            "action": "add", "name": name, "prompt": "Look at it.", "check": "true",
+        }))
+        .await;
+        for action in ["run", "resume"] {
+            let covered = asked(json!({"action": action, "name": name})).await == approved;
+            assert_eq!(covered, covers, "{action} {name}");
+        }
+    }
+}
+
+// Covers: a person who allows a trigger, not told when it runs or what it
+// says; and an "Allow for session" for the same prompt or command alone, or
+// for another schedule, that covers it
+// Owner: trigger tool
+#[tokio::test]
+async fn an_approval_says_what_the_trigger_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own.clone()),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let elsewhere = TriggerTarget::Workspace {
+        path: crate::paths::canonicalize(folder.path()).unwrap(),
+    };
+    let here = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    for (target, check) in [(elsewhere, None), (here, Some("echo x"))] {
+        let mut asked = Vec::new();
+        for every in ["1h", "5m"] {
+            let mut trigger = Trigger::new("q", "say hello", target.clone());
+            trigger.when = time_of(Some(every), None).unwrap();
+            trigger.check = check.map(str::to_owned);
+            triggers
+                .save(trigger.clone(), By::Agent(&own))
+                .await
+                .unwrap();
+            let trigger = Box::new(trigger);
+            let add = tool.asks(&Call::Add(trigger.clone())).await.unwrap();
+            for call in [Call::Run(trigger.clone()), Call::Resume(trigger)] {
+                assert_eq!(tool.asks(&call).await.unwrap(), add);
+            }
+            asked.extend(add);
+        }
+        let [hourly, often] = &asked[..] else {
+            panic!("each asks once: {asked:?}");
+        };
+        assert_ne!(hourly, often);
+        let says = Some("Every hour, as trigger q: say hello");
+        assert_eq!(hourly.purpose(), says);
+        triggers.remove("q").unwrap();
     }
 }
 

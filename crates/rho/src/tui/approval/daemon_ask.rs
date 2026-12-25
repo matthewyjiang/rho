@@ -58,7 +58,7 @@ impl ApprovalPrompt {
         Self {
             title,
             details: details(&ask.operation),
-            reason: ask.reason.clone(),
+            reason: sanitize_controls(ask.reason.trim()),
             offer: Offer::Capability,
         }
     }
