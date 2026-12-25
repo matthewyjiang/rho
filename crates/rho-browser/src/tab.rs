@@ -573,15 +573,26 @@ impl Tab {
         std::mem::take(&mut *self.dialogs.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The tab's current title and URL.
+    /// The tab's current title and URL. The URL is empty for a tab that has
+    /// shown no page yet, such as one opened for a page that never answers.
     pub async fn info(&self) -> Result<TargetInfo, CdpError> {
-        Ok(self
+        let mut info = self
             .connection
             .call(&GetTargetInfo {
                 target_id: self.page.target_id().clone(),
             })
             .await?
-            .target_info)
+            .target_info;
+        // For some milliseconds after a new page is there, Chrome gives no URL
+        // for the tab, but its frame has one.
+        if info.url.is_empty() {
+            let tree = self.page.call(&GetFrameTree {});
+            if let Ok(Ok(mut tree)) = tokio::time::timeout(URL_LIMIT, tree).await {
+                let frame = tree.frame_tree.0.swap_remove(0);
+                info.url = frame.unreachable_url.unwrap_or(frame.url);
+            }
+        }
+        Ok(info)
     }
 
     /// Closes the tab.
@@ -685,6 +696,11 @@ impl Watch {
 /// whose scripts keep it busy for longer would not answer a read either.
 const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 
+/// How long the page has to give the URL that Chrome does not give for the tab.
+/// Chrome gave it itself within 12 ms. Short, as a tab list asks tab after tab,
+/// and one that never showed a page may share a process that is busy for good.
+const URL_LIMIT: Duration = Duration::from_millis(100);
+
 /// How long stopping a load may take. `Page.stopLoading` answered within
 /// 2 ms while a navigation waited on a silent server; a page too busy to
 /// answer in 500 times that is left as it is.
@@ -752,3 +768,7 @@ fn answer_dialogs(page: PageSession, dialogs: Arc<Mutex<Dialogs>>) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;
