@@ -131,7 +131,7 @@ Claude Code treats an added directory as it treats the session's own folder. Rea
 
 A daemon session on Claude Code can also run an agent written for Rho's loop, from the same definition: `lead`, `orchestrator`, `pr-worker` ([Leading a goal](/subagents#leading-a-goal)), or your own version of them. So a whole workstream can run through your Claude subscription. [Session runtimes](/protocol#session-runtimes) says which agents can run there; one that can't is refused before its session opens, with the reason.
 
-To start one, a client names both in `rho/session/new`, `agent: lead` and `runtime: claude-cli`, as an agent does in the `sessions` tool's `new`. The daemon must name `agent_runtimes` in its hello; the `sessions` tool asks you to update Rho on a machine whose daemon doesn't. `rho --agent lead` in a terminal always opens on Rho's loop. A session never moves between runtimes as a lead: to change, start a new lead in the same folder, and it reads the same `brief.md`.
+To start one, a client names both in `rho/session/new`, `agent: lead` and `runtime: claude-cli`, as an agent does in the `sessions` tool's `new`. The daemon must name `agent_runtimes` in its hello; the `sessions` tool asks you to update Rho on a machine whose daemon doesn't. `rho --agent lead` in a terminal always opens on Rho's loop. A session never moves between runtimes as a lead: to change, start a new lead in the same folder, and it reads the same `BRIEF.md`.
 
 What the sessions of a tree run on, when the `new` that starts them names no runtime or model:
 
