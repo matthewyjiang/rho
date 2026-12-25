@@ -320,7 +320,7 @@ Commands a session runs use the environment of the terminal or editor you prompt
 - [Claude Code](/subagents/claude-cli), [Antigravity](/subagents/antigravity), Devin, and Kiro subagents get the full environment, API keys included, since they sign in on their own.
 - A workflow run keeps the environment it started with. If a later resume finds a different interpreter for a script on its `PATH`, the run fails with `frozen filesystem identity drift`.
 
-Project trust variables (`RHO_TRUST_PROJECT_HOOKS`, `RHO_TRUST_PROJECT_AGENTS`, `RHO_TRUST_PROJECT_PLUGINS`, and `RHO_TRUST_PROJECT_OPENAPI`) come from the terminal that opens the session. A prompt from a terminal with different trust settings is refused, and the error names the variables that differ. Open a new session from that terminal, or set the same variables.
+Project trust variables (`RHO_TRUST_PROJECT_HOOKS`, `RHO_TRUST_PROJECT_AGENTS`, `RHO_TRUST_PROJECT_PLUGINS`, and `RHO_TRUST_PROJECT_OPENAPI`) come from the terminal that opens the session. A prompt from a terminal with different trust settings is refused, and the error names the variables that differ. Open a new session from that terminal, or set the same variables. One exception: if the daemon opened the session again by itself without the hooks trust it had, a prompt with `RHO_TRUST_PROJECT_HOOKS=1` is accepted, and the session goes on without its project's hooks until it unloads and a client opens it again.
 
 A terminal that doesn't set `RHO_TRUST_PROJECT_HOOKS` leaves hooks to the [`trust_project_hooks`](/hooks/protocol#trust) setting, and can prompt a session whether or not it trusts them.
 

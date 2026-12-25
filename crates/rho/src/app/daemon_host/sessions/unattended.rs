@@ -258,15 +258,17 @@ impl SavedOpening {
         std::mem::replace(&mut self.permission_mode, ModeCap(mode)) != ModeCap(mode)
     }
 
-    /// What reopens the session under `grant` in `login`, the environment of
-    /// the user's login shell.
+    /// What reopens the session, which `had` this trust before the settings
+    /// took from it, under `grant` in `login`, the environment of the user's
+    /// login shell.
     fn open_with(
         &self,
         login: &ClientEnvironment,
         grant: CallerContext,
+        had: ProjectTrusts,
     ) -> Result<OpenWith, RpcError> {
         // The login's own `RHO_SESSION_*` give way to the grant's.
-        Ok(OpenWith::under(grant, login, self.setup())?.holding(self.project_trust))
+        Ok(OpenWith::under(grant, login, self.setup())?.holding(had, self.project_trust))
     }
 
     /// The setup the session opened with, but for what [`Self::of_setup`]
@@ -506,9 +508,10 @@ impl Sessions {
         // counts.
         let settings = config_for_saved(&self.settings).await?;
         let saved = SavedOpening::of_job_under(&job, settings.trust_project_hooks)?;
+        let had = SavedOpening::of_job(&job)?.project_trust;
         let with = match kept {
-            Some(kept) => kept.holding(saved.project_trust),
-            None => saved.open_with(login, job.grant.clone())?,
+            Some(kept) => kept.holding(had, saved.project_trust),
+            None => saved.open_with(login, job.grant.clone(), had)?,
         };
         let opened = self
             .reopen(id, &with, FirstTurn::Daemon, Some(saved.permission_mode))

@@ -60,6 +60,9 @@ pub(crate) enum HooksSaid {
     Trust(ProjectTrust),
     /// Nothing, knowing that Rho's setting then decides.
     Nothing,
+    /// No, by Rho itself: it opened the session with no client and withheld
+    /// the trust the session had, as its setting is off or was never set.
+    Withheld,
 }
 
 impl HooksSaid {
@@ -79,6 +82,7 @@ impl HooksSaid {
         match self {
             Self::Trust(trust) => trust,
             Self::Nothing => otherwise,
+            Self::Withheld => ProjectTrust::Untrusted,
         }
     }
 }
