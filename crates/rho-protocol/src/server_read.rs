@@ -120,8 +120,9 @@ where
             }
             Err(error @ (FrameError::Io(_) | FrameError::Stalled { .. })) => return Err(error),
         };
-        // Once it has the line, so that a client which leaves while its
-        // requests hang is still noticed.
+        // Once it has the line, so that a client which leaves with no more
+        // than the limit hanging is still noticed. One that had sent another
+        // request is noticed once there is room, or a write fails.
         if let Some(full) = outbox.backlog.full() {
             pauses.log(full, this);
             tokio::select! {

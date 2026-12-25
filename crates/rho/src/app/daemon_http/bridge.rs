@@ -188,7 +188,8 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 /// reconnects. `cut_off` resolves with a close, as when the connection's
 /// token was revoked: the bridge stops reading the client at once, delivers
 /// the daemon's answers to what it already read, for at most
-/// [`CUT_OFF_DRAIN`], then the client gets that close.
+/// [`CUT_OFF_DRAIN`], then sends the client that close, for at most
+/// [`CUT_OFF_CLOSE`]; one that takes nothing gets only the end.
 pub(super) async fn relay_websocket<S, D>(
     socket: S,
     daemon: D,

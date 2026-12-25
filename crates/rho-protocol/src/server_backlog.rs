@@ -3,6 +3,9 @@
 //! reader runs no more requests ([`Backlog::room`]), so a client that does
 //! not read slows itself down instead of growing the daemon's memory.
 //! Nothing is dropped or reordered, and reading goes on by itself.
+//!
+//! The limits say when reading stops, not how much can wait at most: every
+//! request already taken still finishes and queues its answer.
 
 use std::{fmt, sync::Arc};
 
@@ -25,9 +28,9 @@ pub(crate) const UNREAD_ANSWERS_BYTES: usize = 4 * crate::MAX_LINE_BYTES;
 /// ([`crate::server_answers`]), since the client may have to send another to
 /// end one.
 //
-// A tripwire: what counts is answered from this machine's files and memory,
-// and a client holds a few of those at once. A burst past it only waits for
-// its own first answers.
+// A tripwire, chosen rather than measured: what counts is answered from this
+// machine's files and memory, so a burst past it only waits for its own
+// first answers.
 pub(crate) const UNANSWERED_REQUESTS: usize = 256;
 
 /// What waits for one connection's client.

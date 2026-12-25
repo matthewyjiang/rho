@@ -23,9 +23,8 @@ use crate::{
 ///
 /// Responses wait here however many there are, encoded, and count in the
 /// connection's [`Backlog`] until written: while too much waits there, the
-/// connection reads no more requests, so a client that does not read its
-/// answers gets no more of them. A request's answer never waits behind
-/// events.
+/// connection reads no more requests, and only those it already took add to
+/// it. A request's answer never waits behind events.
 ///
 /// Notifications are bounded: each holds one of the connection's
 /// [`crate::forward::NOTIFICATION_QUEUE`] permits until written, so a client
