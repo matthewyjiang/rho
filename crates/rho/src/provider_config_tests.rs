@@ -603,6 +603,161 @@ fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
     }
 }
 
+// Covers: Bedrock stays off, and never contacts AWS, until its table exists;
+// the table round-trips with or without a region and profile, a configured
+// region picks the runtime endpoint, a configured profile reaches discovery,
+// and a region or profile that cannot be one fails to load.
+// Owner: provider config
+#[test]
+fn aws_bedrock_is_off_until_its_table_is_configured() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let eu_west_1 = rho_providers::providers::bedrock_runtime_url("eu-west-1")
+        .unwrap()
+        .to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("saved.toml");
+    let cases = [
+        ("", Ok((true, None, None))),
+        ("[providers.aws-bedrock]\n", Ok((false, None, None))),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1'\nprofile = 'work'\n",
+            Ok((false, Some(eu_west_1.as_str()), Some("work"))),
+        ),
+        (
+            "[providers.aws-bedrock]\nprofile = '--debug'\n",
+            Err("providers.aws-bedrock.profile"),
+        ),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1.example.test'\n",
+            Err("providers.aws-bedrock.region"),
+        ),
+        (
+            "[providers.aws-bedrock]\naws_secret_access_key = 'x'\n",
+            Err("aws_secret_access_key"),
+        ),
+    ];
+    for (table, expected) in cases {
+        std::fs::write(&path, table).unwrap();
+        let loaded = Config::load(Some(path.clone())).map(|config| {
+            config.save(Some(target.clone())).unwrap();
+            let saved = Config::load(Some(target.clone())).unwrap();
+            assert_eq!(config.providers, saved.providers, "{table}");
+            let endpoint = saved.resolved_provider_endpoint("aws-bedrock");
+            let profile = match saved.provider_model_endpoint("aws-bedrock", endpoint.as_ref()) {
+                rho_providers::model::provider_models::ProviderModelEndpoint::Bedrock {
+                    profile,
+                    ..
+                } => profile.map(String::from),
+                other => panic!("{table}: {other:?}"),
+            };
+            (
+                saved.providers.awaits_endpoint_login(bedrock),
+                endpoint.map(String::from),
+                profile,
+            )
+        });
+        match expected {
+            Ok((off, endpoint, profile)) => assert_eq!(
+                loaded.ok(),
+                Some((off, endpoint.map(String::from), profile.map(String::from))),
+                "{table}"
+            ),
+            Err(field) => {
+                let error = loaded.unwrap_err();
+                assert!(format!("{error:#}").contains(field), "{table}: {error:#}");
+            }
+        }
+    }
+}
+
+// Covers: Bedrock's login record. An AWS login records its profile and
+// region, an API key's region keeps that profile, a bad profile or region is refused, a long-lived
+// config adopts the file's record, and logout forgets the table.
+// Owner: provider config
+#[test]
+fn bedrock_login_is_recorded_in_its_table_and_forgotten_on_logout() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let mut configs = ProviderConfigs::default();
+    assert!(configs.awaits_endpoint_login(bedrock));
+    assert_eq!(configs.bedrock_login(), None);
+
+    // Each step, then the record it leaves.
+    type Step = fn(&mut ProviderConfigs) -> bool;
+    type Record = Option<(Option<&'static str>, Option<&'static str>)>;
+    let steps: [(&str, Step, Record); 6] = [
+        (
+            "an AWS login records its profile and region",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("work"), "us-west-2")
+                    .is_ok()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "a recorded login is not recorded over",
+            |configs| {
+                !configs
+                    .record_login(
+                        *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                    )
+                    .unwrap()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "an API key's region keeps the profile",
+            |configs| configs.set_bedrock_region("eu-west-1").is_ok(),
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a profile that reads as a flag is refused",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("--debug"), "us-west-2")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a region that is not one is refused",
+            |configs| {
+                configs
+                    .set_bedrock_region("eu-west-1.example.test")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "logout forgets the table",
+            |configs| {
+                configs.forget_login(
+                    *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                )
+            },
+            None,
+        ),
+    ];
+    for (name, step, expected) in steps {
+        assert!(step(&mut configs), "{name}");
+        assert_eq!(configs.bedrock_login(), expected, "{name}");
+        assert_eq!(
+            configs.awaits_endpoint_login(bedrock),
+            expected.is_none(),
+            "{name}"
+        );
+    }
+    assert!(!configs.forget_login(bedrock));
+
+    let mut on_disk = ProviderConfigs::default();
+    on_disk.set_bedrock_aws_login(None, "ap-south-1").unwrap();
+    configs.adopt_login(on_disk, bedrock);
+    assert_eq!(configs.bedrock_login(), Some((Some("ap-south-1"), None)));
+    configs.adopt_login(ProviderConfigs::default(), bedrock);
+    assert!(configs.awaits_endpoint_login(bedrock));
+}
+
 // Covers: CLIProxyAPI counts as an hour of prompt cache, under either table,
 // unless its table says otherwise, which a save keeps; and a host nothing is
 // known of has no lifetime, though Rho assumes one.
@@ -614,6 +769,8 @@ fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
     let _lock = custom_provider_registry_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
+    // Its own file: a save in place leaves an unchanged table as it was.
+    let saved = dir.path().join("saved.toml");
     let custom = |name: &str| format!("[providers.custom.{name}]\nbase_url = 'http://h/v1'\n");
     let (five, hour) = (
         Some(Duration::from_secs(300)),
@@ -637,9 +794,9 @@ fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
         std::fs::write(&path, &table).unwrap();
         Config::load(Some(path.clone()))
             .unwrap()
-            .save(Some(path.clone()))
+            .save(Some(saved.clone()))
             .unwrap();
-        let providers = Config::load(Some(path.clone())).unwrap().providers;
+        let providers = Config::load(Some(saved.clone())).unwrap().providers;
         assert_eq!(
             (
                 providers.prompt_cache_ttl(provider),

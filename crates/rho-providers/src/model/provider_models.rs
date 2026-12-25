@@ -33,6 +33,8 @@ pub(crate) use anthropic::{
     cached_thinking_mode as cached_anthropic_thinking_mode, supports_per_message_effort,
     AnthropicThinkingMode, OffThinking,
 };
+#[path = "provider_models/bedrock.rs"]
+pub(crate) mod bedrock;
 #[path = "provider_models/google.rs"]
 mod google;
 pub(crate) use google::{thinking_policy, ThinkingPolicy};
@@ -99,6 +101,12 @@ pub enum ProviderModelEndpoint<'a> {
     #[default]
     ProviderOwned,
     OpenAiCompatible(&'a Url),
+    /// AWS Bedrock: the configured region and the AWS profile to sign as.
+    /// Either may be unset, leaving it to the AWS environment.
+    Bedrock {
+        region: Option<&'a str>,
+        profile: Option<&'a str>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -485,6 +493,9 @@ async fn fetch_model_records(
         Some(ProviderModelRefreshKind::AnthropicCompatible) => {
             let api_base = discovery_api_base(descriptor, endpoint)?;
             anthropic::fetch_compatible(provider, api_base, store).await?
+        }
+        Some(ProviderModelRefreshKind::Bedrock) => {
+            bedrock::fetch(provider, auth_mode, endpoint, store).await?
         }
         None => return Err(ModelError::UnsupportedProvider(provider.to_string())),
     };

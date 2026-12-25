@@ -85,7 +85,7 @@ impl App {
             ComposerMode::SecretInput(_) => self.handle_secret_key(key, terminal).await,
             ComposerMode::ProxyMonitor(_) => self.monitor_key(key, terminal).await,
             ComposerMode::SecretAsk(_) => Ok(self.handle_secret_ask_key(key)),
-            ComposerMode::TextInput(_) => self.handle_text_input_key(key),
+            ComposerMode::TextInput(_) => self.handle_text_input_key(key, terminal).await,
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);

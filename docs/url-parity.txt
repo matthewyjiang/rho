@@ -88,6 +88,8 @@
 /rho/protocol.html
 /rho/providers/anthropic
 /rho/providers/anthropic.html
+/rho/providers/aws-bedrock
+/rho/providers/aws-bedrock.html
 /rho/providers/github-copilot
 /rho/providers/github-copilot.html
 /rho/providers/google-gemini

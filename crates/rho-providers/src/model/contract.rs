@@ -34,6 +34,13 @@ pub enum ModelError {
     MissingCredentials(&'static str),
     #[error("credential store error: {0}")]
     Credentials(String),
+    /// A provider's own sign-in step could not give credentials, as when
+    /// the AWS CLI is missing or its export fails, or Bedrock has no
+    /// region. The message is Rho's, naming the step and how it ended but
+    /// never what it printed, and says how to fix it, so a failed turn
+    /// shows it.
+    #[error("{0}")]
+    SignIn(String),
     /// A custom host's credential command gave no credential. The text is
     /// rho's own, naming the program and how it ended, never what the
     /// program printed, so it is shown to the user.

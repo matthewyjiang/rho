@@ -12,6 +12,7 @@ use crate::{
     agent::ADVISOR_AGENT_ID,
     config::InternalAgentModelConfig,
     model_aliases::ModelAliases,
+    permission_classifier::DECISION_SCREEN_ID,
     tui::{tests::test_app, ComposerMode, Entry, StreamKind},
 };
 
@@ -143,6 +144,59 @@ fn selecting_an_internal_agent_model_carries_explicit_reasoning() {
             .and_then(|model| model.reasoning),
         Some(ReasoningLevel::High)
     );
+}
+
+// Covers: a model picked in `/agents` pins the auth the TUI worked out for
+// it, or drops the one the entry named.
+// Owner: internal agent model selection
+#[test]
+fn picking_an_internal_agent_model_saves_only_an_auth_the_entry_named() {
+    for (named, picked, saved) in [
+        (None, "xai-oauth", None),
+        (Some("xai-oauth"), "xai-oauth", Some("xai-oauth")),
+        // Its credentials are gone, so the pick moved on.
+        (Some("xai-api-key"), "xai-oauth", None),
+    ] {
+        for id in [ADVISOR_AGENT_ID, DECISION_SCREEN_ID] {
+            let mut app = test_app();
+            if let Some(auth) = named {
+                app.info.runtime.internal_agents.insert(
+                    id.into(),
+                    InternalAgentModelConfig::new("xai".into(), "old".into(), auth.into()),
+                );
+            }
+            let entry = app.picked_internal_agent_model(
+                id,
+                ModelSelection {
+                    provider: "xai".into(),
+                    model: "grok-4.7".into(),
+                    auth: picked.into(),
+                    from_catalog: true,
+                },
+            );
+            assert_eq!(
+                entry.rho().and_then(|rho| rho.configured_auth()),
+                saved,
+                "{id} {named:?}"
+            );
+        }
+    }
+
+    // As the file keeps it.
+    let mut app = test_app();
+    app.select_internal_agent_model(
+        ADVISOR_AGENT_ID,
+        Some(ModelSelection {
+            provider: "xai".into(),
+            model: "grok-4.7".into(),
+            auth: "xai-oauth".into(),
+            from_catalog: true,
+        }),
+    )
+    .unwrap();
+    let saved = app.info.services.config_repository.load().unwrap();
+    let entry = saved.internal_agent_model(ADVISOR_AGENT_ID).unwrap();
+    assert_eq!(entry.rho().unwrap().configured_auth(), None);
 }
 
 fn with_empty_provider_models_cache<T>(f: impl FnOnce() -> T) -> T {
