@@ -94,9 +94,9 @@
     {
       "roots": ["crates/rho/src/tui"],
       "sequences": [
-        ["request", "::", "<"],
-        ["daemon", ".", "link", "("],
-        ["daemon", ".", "running_link", "("],
+        ["request", "::"],
+        ["daemon", "link"],
+        ["daemon", "running_link"],
         ["ClientError"],
         ["DaemonError"]
       ],
@@ -134,9 +134,9 @@
         ["toml_edit", "::", "de"],
         ["toml_edit", "::", "TomlError"],
         ["toml_edit", "::", "Document"],
-        ["parse", "::", "<", "DocumentMut"],
-        ["parse", "::", "<", "toml_edit"],
-        ["parse", "::", "<", "toml"]
+        ["parse", "::", "DocumentMut"],
+        ["parse", "::", "toml_edit"],
+        ["parse", "::", "toml"]
       ],
       "allow": [
         "crates/rho/src/toml_text.rs",
