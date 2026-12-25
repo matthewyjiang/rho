@@ -528,7 +528,11 @@ impl AcpTurns {
                 view.name_session(title);
             }
         }
-        let RunEnd { prompted, ended } = self
+        let RunEnd {
+            prompted,
+            left_plan_for,
+            ended,
+        } = self
             .run(view, sent, record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
@@ -548,19 +552,11 @@ impl AcpTurns {
                 );
             }
         }
-        let (status, said, left_plan_for) = ended?;
-        // The agent left plan mode as the person approved: so do its later
-        // turns, and the session's clients see it.
+        // However its run ended.
         if let Some(mode) = left_plan_for {
-            if let Err(error) = self.set_permission_mode(mode) {
-                tracing::warn!(
-                    session = %self.id,
-                    error = format!("{error:#}"),
-                    "could not keep the mode an approved plan moved the agent to"
-                );
-            }
-            view.session.update_options(self.options());
+            self.keep_left_plan_for(mode, &view.session);
         }
+        let (status, said) = ended?;
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -781,7 +777,12 @@ impl AcpTurns {
                 Some(news) = heard.recv() => of_run.show(view, news),
                 Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
-                    Heard::LeftPlan(mode) => left_plan_for = Some(mode),
+                    // Shown now, as the rest of the turn runs in it: who
+                    // may steer the turn follows the mode shown.
+                    Heard::LeftPlan(mode) => {
+                        view.session.feed.update_permission_mode(mode.into());
+                        left_plan_for = Some(mode);
+                    }
                 },
                 Some(asked) = async { served.as_mut()?.next().await } => {
                     asks.put_served(&view.session, asked);
@@ -826,9 +827,13 @@ impl AcpTurns {
                 if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
                     unkept.keep();
                 }
-                (status, said, left_plan_for)
+                (status, said)
             });
-        RunEnd { prompted, ended }
+        RunEnd {
+            prompted,
+            left_plan_for,
+            ended,
+        }
     }
 }
 
@@ -857,11 +862,12 @@ enum PromptSave {
 struct RunEnd {
     /// Whether the run sent the agent its prompt.
     prompted: bool,
-    /// Its final status, what was said in it after its prompt (its replies,
-    /// one for each of its turns that gave one, and the steers the agent
-    /// took), and the mode a plan the person approved moved it to; or why
-    /// it failed to run.
-    ended: Result<(RunStatus, Vec<Message>, Option<PermissionMode>), wire::TurnError>,
+    /// The mode a plan the person approved moved it to.
+    left_plan_for: Option<PermissionMode>,
+    /// Its final status, and what was said in it after its prompt (its
+    /// replies, one for each of its turns that gave one, and the steers the
+    /// agent took); or why it failed to run.
+    ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
 }
 
 /// The user message a steer the agent took saves as, if `event` shows one:

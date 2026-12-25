@@ -8,7 +8,7 @@ use std::path::Path;
 use rho_protocol as wire;
 use rho_sdk::ReasoningLevel;
 
-use super::super::started_agent::ClaudeModel;
+use super::super::{started_agent::ClaudeModel, LoadedSession};
 use crate::{
     agent::AgentRuntime,
     app::{agent_binding::ExternalAgent, session_events::external_options},
@@ -174,6 +174,20 @@ impl super::AcpTurns {
         let mut next = self.agent.clone();
         next.set_permission_mode(mode)?;
         self.keep(next)
+    }
+
+    /// Runs later turns in `mode`, which the agent left plan mode for as the
+    /// person approved, and shows clients of `session` the mode they run in:
+    /// plan mode still, should the session fail to keep `mode`.
+    pub(super) fn keep_left_plan_for(&mut self, mode: PermissionMode, session: &LoadedSession) {
+        if let Err(error) = self.set_permission_mode(mode) {
+            tracing::warn!(
+                session = %self.id,
+                error = format!("{error:#}"),
+                "could not keep the mode an approved plan moved the agent to"
+            );
+        }
+        session.update_options(self.options());
     }
 
     /// Runs the session just opened in `mode`, without keeping it: its

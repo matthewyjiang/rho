@@ -4,13 +4,14 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionSteerQueried, SessionUnsteer},
-    ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionId, SessionSteerParams,
-    SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
+    ContentBlock, ErrorCode, InputAnswer, PermissionMode, SessionCapability, SessionEvent,
+    SessionId, SessionSteerParams, SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
 };
 
 use super::{
     acp_sessions::{
-        fake_claude_journal, fake_claude_playing, journaled, new_claude_session, prompt, Part,
+        answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
+        next_input, prompt, Part,
     },
     sessions::{settled_job, Follower, Sandbox},
 };
@@ -125,6 +126,63 @@ async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
                     { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
                 ]),
             ],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a person approves the plan of a Claude Code session in Plan, whose
+// turn goes on in Supervised: clients see that mode before the turn's next
+// ask, and a steer whose sender may reach no mode above Plan is refused and
+// never sent to the agent. Kills: a session that shows Plan until the turn
+// ends, so that sender's message joins a turn that may act.
+// Owner: daemon ACP turns (a plan exit's mode), the steer's mode cap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steer_held_to_plan_joins_no_claude_turn_that_left_plan_mode() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_v2_plan.json");
+    sandbox.set_permission_mode("plan");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Plan it, then go.", &environment).await;
+    let plan = next_input(&mut live).await;
+    let approved = InputAnswer::ApprovePlan {
+        mode: PermissionMode::Supervised,
+        feedback: None,
+    };
+    answer(&client, &session, &plan, approved).await;
+    // Only a turn that left plan mode asks a person for a command.
+    let command = next_input(&mut live).await;
+    let shown = live.events.iter().rev().find_map(|(_, event)| match event {
+        SessionEvent::OptionsChanged { options } => Some(options.permission_mode.current),
+        _ => None,
+    });
+    let steer = SessionSteerQuery::from(SessionSteerParams {
+        session: session.clone(),
+        text: "Look at this.".to_owned(),
+    })
+    .with_max_permission_mode(PermissionMode::Plan);
+    let steered = client
+        .request::<SessionSteerQueried>(&steer)
+        .await
+        .map_err(|error| error.error_code());
+    answer(&client, &session, &command, InputAnswer::AllowOnce).await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let prompted = journaled(
+        &fake_claude_journal(&sandbox),
+        "session/prompt",
+        Part::Param("prompt"),
+    );
+
+    assert_eq!(
+        (steered, shown, prompted.len(), state),
+        (
+            Err(Some(ErrorCode::InvalidParams)),
+            Some(PermissionMode::Supervised),
+            1,
+            rho_protocol::JobState::Completed,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
