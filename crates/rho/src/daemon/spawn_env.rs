@@ -46,6 +46,8 @@ const DAEMON_SETTINGS: &[&str] = &[
     "RHO_MODELS_PATH",
     // `off` stops compressing what the daemon sends (`COMPRESSION_ENV`).
     "RHO_PROTOCOL_COMPRESSION",
+    // Goes with `crate::app::bot::is_on`.
+    "RHO_UNRELEASED_BOT",
     "RUST_BACKTRACE",
 ];
 

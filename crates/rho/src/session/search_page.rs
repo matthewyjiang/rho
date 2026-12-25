@@ -240,12 +240,8 @@ pub(crate) fn search(
                 shown.push(excerpt);
             }
         }
-        let mut summary = found.summary;
-        // Like the workspace, only the added directories still there, as a
-        // listing shows them.
-        summary.added_dirs.retain(|dir| dir.is_dir());
         hits.push(SearchHit {
-            summary,
+            summary: found.summary,
             matching_messages: found.matching,
             excerpts: shown,
         });

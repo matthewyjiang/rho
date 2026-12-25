@@ -5,7 +5,10 @@
 use ratatui::text::{Line, Span};
 
 use super::{TabKey, UiPicker};
-use crate::tui::{render::clip_line, theme::Theme};
+use crate::tui::{
+    render::{clip_line, wrap_line_at_whitespace},
+    theme::Theme,
+};
 
 /// What the changes on a page apply to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,13 +25,24 @@ pub(in crate::tui) enum PickerScope {
 
 impl PickerScope {
     /// Two names on one line, the active one marked by its shape and not by
-    /// color alone.
-    pub(in crate::tui) fn line(&self, width: usize) -> Line<'static> {
+    /// color alone; what an only scope says, wrapped, and cut off after `rows`.
+    pub(in crate::tui) fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let scopes = match self {
             Self::Either { scopes, .. } => scopes,
             Self::Only(text) => {
-                let line = Line::from(Span::styled(format!("  {text}"), Theme::text()));
-                return clip_line(line, width);
+                let mut parts: Vec<_> =
+                    (wrap_line_at_whitespace(text, width.saturating_sub(2).max(1)).into_iter())
+                        .map(|part| part.trim_end().to_owned())
+                        .collect();
+                if parts.len() > rows {
+                    // Too long for the last row, so clipping it marks the cut.
+                    let rest = parts.split_off(rows.saturating_sub(1));
+                    parts.push(rest.join(" "));
+                }
+                return (parts.iter())
+                    .map(|part| Span::styled(format!("  {part}"), Theme::text()))
+                    .map(|part| clip_line(Line::from(part), width))
+                    .collect();
             }
         };
         let mut spans = Vec::new();
@@ -41,7 +55,7 @@ impl PickerScope {
             spans.push(Span::raw(if spans.is_empty() { "  " } else { "   " }));
             spans.push(Span::styled(format!("{mark} {name}"), style));
         }
-        clip_line(Line::from(spans), width)
+        vec![clip_line(Line::from(spans), width)]
     }
 }
 

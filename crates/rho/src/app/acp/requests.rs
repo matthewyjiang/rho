@@ -274,7 +274,7 @@ pub(super) fn root_session_list(page: SessionListDetailedResponse) -> ListSessio
 
 /// `summary` labelled with its title, else its first user message, with its
 /// last save as an RFC 3339 time. Its directories are those it saved that
-/// still exist; a load adds its request's to them.
+/// are not known to be gone; a load adds its request's to them.
 fn session_info(summary: SessionSummary) -> SessionInfo {
     let title = summary.title.or(summary.first_user_message);
     let updated_at = i64::try_from(summary.updated_at)

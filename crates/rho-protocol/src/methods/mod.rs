@@ -107,6 +107,15 @@
 //! | [`TRIGGERS_REMOVE`] | [`TriggersRemoveParams`] | [`TriggersRemoveResponse`] |
 //! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
 //! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
+//! | [`BOT_GET`] | [`BotGetParams`] | [`BotState`] |
+//! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
+//! | [`BOT_CHANNEL_ADD`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -214,6 +223,7 @@
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
+//! | [`BOT_CHANGED`] | [`BotState`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
 //! | [`BROWSER_CURSOR`] | [`BrowserCursorParams`] |
@@ -231,6 +241,7 @@ use serde::{de::DeserializeOwned, Serialize};
 mod agents;
 mod auth;
 mod background;
+mod bot;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -318,6 +329,7 @@ mod worktree;
 pub use agents::*;
 pub use auth::*;
 pub use background::*;
+pub use bot::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -836,6 +848,15 @@ protocol! {
         TriggersRemove = TRIGGERS_REMOVE: TriggersRemoveParams => TriggersRemoveResponse,
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
+        BotGet = BOT_GET: BotGetParams => BotState,
+        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
+        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
+        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
+        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
+        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
+        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
+        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -964,6 +985,7 @@ protocol! {
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
+        BotChangedNotification = BOT_CHANGED: BotState,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
         BrowserCursorNotification = BROWSER_CURSOR: BrowserCursorParams,

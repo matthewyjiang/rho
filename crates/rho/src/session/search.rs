@@ -6,11 +6,11 @@ use rho_sdk::CancellationToken;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 
-pub(crate) use super::search_scope::Scope;
+pub(crate) use super::search_scope::{Caller, Scope};
 use super::{
     search_index::{self, Locate},
+    search_scope::Places,
     search_window::window,
-    workspace_scope::Workspace,
 };
 
 /// Model-facing name of the tool serving this module. Search excludes that
@@ -93,23 +93,25 @@ fn default_chars() -> usize {
 
 pub(crate) fn execute(
     root: &Path,
-    cwd: &Path,
-    current: &str,
+    caller: Caller<'_>,
     request: Request,
     max_output_bytes: usize,
     locate: Locate,
     cancellation: &CancellationToken,
 ) -> anyhow::Result<String> {
     anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
+    let current = caller.id;
     anyhow::ensure!(
         !current.is_empty(),
         "sessions requires a bound current session"
     );
     request.validate(max_output_bytes)?;
-    let reconcile = match &request {
-        Request::Search { refresh, .. } | Request::Read { refresh, .. } => *refresh,
+    let (reconcile, scope) = match &request {
+        Request::Search { refresh, scope, .. } | Request::Read { refresh, scope, .. } => {
+            (*refresh, *scope)
+        }
     };
-    let workspace = Workspace::resolve(cwd);
+    let places = Places::resolve(root, caller, scope)?;
     let mut connection = search_index::open(root)?;
     let refresh = search_index::refresh(&mut connection, root, reconcile, locate, cancellation)?;
     let transaction = connection.transaction()?;
@@ -139,7 +141,7 @@ pub(crate) fn execute(
                 )?,
                 Scope::Repo | Scope::Worktree | Scope::All => search(
                     &transaction,
-                    &workspace,
+                    &places,
                     current,
                     target,
                     context,
@@ -157,7 +159,7 @@ pub(crate) fn execute(
             ..
         } => read(
             &transaction,
-            &workspace,
+            &places,
             current,
             ReadTarget {
                 session: &session,
@@ -183,15 +185,20 @@ pub(crate) fn execute(
 /// [`super::SessionOrigin::is_person_facing`]): whoever ran a `rho run`,
 /// subagent, or workflow node already holds what it returned, and its
 /// intermediate steps would crowd out the conversations a person had.
-fn scoped(scope: Scope, workspace: &Workspace) -> (&'static str, String) {
+fn scoped(scope: Scope, places: &Places) -> (&'static str, String) {
     match scope {
         Scope::Repo => (
-            "f.repo=?2 and f.id<>?3 and f.person_facing",
-            workspace.repo.to_string_lossy().into_owned(),
+            "f.repo in (select value from json_each(?2)) and f.id<>?3 and f.person_facing",
+            serde_json::json!(places
+                .repos
+                .iter()
+                .map(|place| place.repo.to_string_lossy())
+                .collect::<Vec<_>>())
+            .to_string(),
         ),
         Scope::Worktree => (
             "f.worktree=?2 and f.id<>?3 and f.person_facing",
-            workspace.worktree.to_string_lossy().into_owned(),
+            places.own.worktree.to_string_lossy().into_owned(),
         ),
         Scope::All => ("?2='' and f.id<>?3 and f.person_facing", String::new()),
         Scope::Current => ("?2='' and f.id=?3", String::new()),
@@ -251,7 +258,7 @@ struct SearchTarget<'a> {
 
 fn search(
     connection: &Connection,
-    workspace: &Workspace,
+    places: &Places,
     current: &str,
     target: SearchTarget<'_>,
     context: Context,
@@ -265,7 +272,7 @@ fn search(
         offset,
     } = target;
     let query = fts_query(query, LastTerm::Whole);
-    let (predicate, scope_value) = scoped(scope, workspace);
+    let (predicate, scope_value) = scoped(scope, places);
     let sql = format!(
         "with matches as materialized (
             select e.rowid, e.session, bm25(evidence_fts) as score, f.worktree=?4 as local
@@ -291,7 +298,7 @@ fn search(
         query,
         scope_value,
         current,
-        workspace.worktree.to_string_lossy(),
+        places.own.worktree.to_string_lossy(),
         i64::try_from(limit)?,
         i64::try_from(offset)?
     ])?;
@@ -312,6 +319,9 @@ fn search(
         0
     };
     let mut page = Page::new(Sessions, context, scope, offset, total, limit, budget);
+    if total == 0 {
+        page.found_nothing_in(places.searched(scope));
+    }
     let mut excerpts = connection.prepare(EXCERPT_SQL)?;
     while let Some(current_row) = row {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
@@ -427,7 +437,7 @@ struct ReadTarget<'a> {
 
 fn read(
     connection: &Connection,
-    workspace: &Workspace,
+    places: &Places,
     current: &str,
     target: ReadTarget<'_>,
     scope: Scope,
@@ -439,7 +449,7 @@ fn read(
         start,
         chars,
     } = target;
-    let (predicate, scope_value) = scoped(scope, workspace);
+    let (predicate, scope_value) = scoped(scope, places);
     let sql = format!(
         "select e.rowid,e.role,e.text,e.omitted,f.id
          from evidence e join files f on f.key=e.session

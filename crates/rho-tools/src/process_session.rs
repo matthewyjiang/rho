@@ -5,7 +5,7 @@
 use std::{
     ffi::{CString, OsStr},
     fs::File,
-    io::Read,
+    io::{ErrorKind, Read},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
 };
@@ -78,9 +78,13 @@ fn has_controlling_terminal() -> bool {
 
 /// Where the child's `execvp` would find `program` on `path`, the `PATH` it
 /// will run with, or the default search path when it has none; relative
-/// entries count from `cwd`, the folder it will run in. `None` for a program
-/// that names a folder, which needs no search, one not found, which the
-/// child's own start then reports, and one that may need `execvp` to start
+/// entries count from `cwd`, the folder it will run in.
+///
+/// For a program in none of the folders searched, its place in the last:
+/// starting that fails with the error the child's search would end with,
+/// where starting the bare name would fork first. `None` for a program that
+/// names a folder, which needs no search, and for one the child's `execvp`
+/// must judge: a match it may not run, or may have to run with `sh`
 /// (`starts_without_execvp`). Unlike `execvp`, it does not go on to a later
 /// entry when the program it found has no interpreter to run it.
 ///
@@ -99,15 +103,22 @@ pub fn program_on_path(program: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Opt
     } else {
         "/usr/bin:/bin"
     }));
-    path.as_bytes()
-        .split(|byte| *byte == b':')
-        .find_map(|dir| {
-            // An empty entry is the working folder, as for the shell.
-            let dir = cwd.join(OsStr::from_bytes(dir));
-            let found = dir.join(program);
-            is_executable_file(&found).then_some(found)
-        })
-        .filter(|found| starts_without_execvp(found))
+    let mut last = None;
+    let mut missing = true;
+    for dir in path.as_bytes().split(|byte| *byte == b':') {
+        // An empty entry is the working folder, as for the shell.
+        let candidate = cwd.join(OsStr::from_bytes(dir)).join(program);
+        if is_executable_file(&candidate) {
+            return starts_without_execvp(&candidate).then_some(candidate);
+        }
+        // Anything else, such as a file that may not be run, can make the
+        // child's search end with another error.
+        missing &= candidate
+            .metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        last = Some(candidate);
+    }
+    last.filter(|_| missing)
 }
 
 /// Whether the kernel starts `path` by itself, as a `#!` script or a native
@@ -144,7 +155,9 @@ fn is_executable_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{
+        cell::Cell, ffi::OsStr, fs, os::unix::fs::PermissionsExt, path::Path, process::Command,
+    };
 
     use super::program_on_path;
 
@@ -156,7 +169,8 @@ mod tests {
 
     // Covers: a bare program the child's `PATH` finds is not found, or found
     // where the child's exec would not find it, so the daemon either forks
-    // to start it or starts another program than the child would.
+    // to start it or starts another program than the child would; or one
+    // that is there but may not run is taken for a missing one.
     // Owner: process start lookup.
     #[test]
     fn finds_a_program_as_the_childs_exec_would() {
@@ -171,6 +185,7 @@ mod tests {
         }
         program(&first, "tool", 0o644); // not executable: skipped
         program(&second, "tool", 0o755);
+        program(&first, "locked", 0o644);
         program(&cwd, "here", 0o755);
         // Without `#!`, only the child's `execvp` starts it, with `sh`.
         program(&second, "plain", 0o755);
@@ -182,11 +197,12 @@ mod tests {
         for (name, path, expected) in [
             ("tool", Some(path.as_str()), Some(second.join("tool"))),
             ("folder", Some(path.as_str()), Some(second.join("folder"))),
-            ("missing", Some(path.as_str()), None),
+            ("missing", Some(path.as_str()), Some(second.join("missing"))),
+            ("locked", Some(path.as_str()), None),
             ("plain", Some(path.as_str()), None),
             // An empty entry is the child's working folder.
             ("here", Some(":"), Some(cwd.join("here"))),
-            ("here", Some(path.as_str()), None),
+            ("here", Some(path.as_str()), Some(second.join("here"))),
             // A name with a folder needs no search.
             ("./here", Some(":"), None),
             ("", Some(path.as_str()), None),
@@ -200,5 +216,48 @@ mod tests {
         // No `PATH` at all searches the default, which has `sh`.
         let sh = program_on_path("sh".as_ref(), None, &cwd).expect("sh on the default path");
         assert!(sh.is_absolute() && sh.ends_with("sh"), "{}", sh.display());
+    }
+
+    thread_local! {
+        static FORKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    extern "C" fn count_fork() {
+        FORKS.with(|forks| forks.set(forks.get() + 1));
+    }
+
+    // Covers: a program that is not installed forks the daemon to find out,
+    // or fails to start with another error than the child's search gives.
+    // Owner: process start lookup.
+    #[test]
+    fn a_missing_program_fails_as_the_childs_search_would_without_a_fork() {
+        // SAFETY: the handler only counts, on the thread that forks.
+        assert_eq!(
+            unsafe { libc::pthread_atfork(Some(count_fork), None, None) },
+            0
+        );
+        let root = tempfile::tempdir().unwrap();
+        let start = |program: &OsStr| {
+            let before = FORKS.get();
+            let error = Command::new(program)
+                .env("PATH", root.path())
+                .current_dir(root.path())
+                .spawn()
+                .unwrap_err();
+            (error.raw_os_error(), FORKS.get() - before)
+        };
+
+        let searched_by_child = start("missing".as_ref());
+        let found = program_on_path(
+            "missing".as_ref(),
+            Some(root.path().as_os_str()),
+            root.path(),
+        );
+        let searched_first = start(found.expect("its place").as_os_str());
+
+        assert_eq!(
+            (searched_by_child, searched_first),
+            ((Some(libc::ENOENT), 1), (Some(libc::ENOENT), 0))
+        );
     }
 }

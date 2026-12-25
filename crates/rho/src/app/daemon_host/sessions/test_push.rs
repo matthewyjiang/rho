@@ -9,18 +9,23 @@ use std::{
 
 use crate::app::push::{sender::Outgoing, PushContext, PushSender, Sent, Target};
 
-/// Records each body it is asked to send, and says so.
+/// Records each body it is asked to send, says so, and delivers it unless
+/// told otherwise.
 #[derive(Default)]
 pub(in crate::app::daemon_host::sessions) struct Recording {
     pub(in crate::app::daemon_host::sessions) sent: Mutex<Vec<String>>,
     pub(in crate::app::daemon_host::sessions) notify: tokio::sync::Notify,
+    /// What becomes of the next one, if not delivered.
+    pub(in crate::app::daemon_host::sessions) next: Mutex<Option<Sent>>,
 }
 
 impl PushSender for Recording {
     fn send(&self, outgoing: Outgoing) -> Pin<Box<dyn Future<Output = Sent> + Send + '_>> {
         self.sent.lock().unwrap().push(outgoing.body);
         self.notify.notify_one();
-        Box::pin(std::future::ready(Sent::Delivered))
+        Box::pin(std::future::ready(
+            self.next.lock().unwrap().take().unwrap_or(Sent::Delivered),
+        ))
     }
 }
 

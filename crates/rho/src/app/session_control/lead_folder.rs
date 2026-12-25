@@ -1,5 +1,5 @@
-//! Where `new` starts a lead. A lead keeps its goal and decisions in
-//! `brief.md` in its working directory, so two leads in one folder share
+//! Where `new` starts a lead. A lead keeps its goal and standing rules in
+//! `BRIEF.md` in its working directory, so two leads in one folder share
 //! one brief. A lead started with no `workspace` gets a folder of its own
 //! in the rho home's `leads`, named from its first prompt ([`slug`]), as
 //! rho-ui gives the leads a person opens there; and a lead may not start
@@ -70,7 +70,7 @@ fn is_lead(params: &NewParams) -> bool {
 
 impl SessionControl {
     /// Refuses a lead that a lead starts in its own folder, `workspace`:
-    /// both would keep their goal in its one `brief.md`. In a worktree of
+    /// both would keep their goal in its one `BRIEF.md`. In a worktree of
     /// it, the new lead has a checkout of its own.
     pub(super) async fn keep_briefs_apart(
         &self,
@@ -102,7 +102,7 @@ impl SessionControl {
             return Ok(());
         }
         Err(ControlError::Invalid(format!(
-            "{} is this lead's own folder: both leads would keep their goal in its one `brief.md`; leave `workspace` out, and rho makes the new lead a folder of its own",
+            "{} is this lead's own folder: both leads would keep their goal in its one `BRIEF.md`; leave `workspace` out, and rho makes the new lead a folder of its own",
             workspace.display()
         )))
     }

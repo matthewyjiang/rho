@@ -154,6 +154,8 @@ mod suggestion;
 mod supervised_approval;
 mod surface;
 #[cfg(unix)]
+mod surface_unsent;
+#[cfg(unix)]
 mod terminal_ownership;
 mod text_selection;
 mod todo_card;
@@ -420,6 +422,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::RESET,
     surface::ZEN,
     surface::BOARD,
+    #[cfg(unix)]
+    surface_unsent::SCENARIO,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,

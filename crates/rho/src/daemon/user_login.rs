@@ -106,7 +106,7 @@ impl UserLogin {
     /// The login of the account this process runs as.
     pub(crate) fn of_this_account() -> Self {
         #[cfg(unix)]
-        let login = match crate::daemon::login_account() {
+        let login = match super::login_account() {
             Ok(account) => Some(Login {
                 home: account.home,
                 shell: account.shell,

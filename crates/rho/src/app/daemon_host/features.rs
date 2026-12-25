@@ -74,6 +74,9 @@ impl super::DaemonHost {
         if self.machine.uploads.available() {
             features.insert(DaemonFeature::SessionUploads);
         }
+        if self.sessions.has_bot() {
+            features.insert(DaemonFeature::Bot);
+        }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);
         }

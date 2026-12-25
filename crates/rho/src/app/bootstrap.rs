@@ -24,8 +24,8 @@ use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
-    agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
-    automation, cli_config,
+    agent_binding::{host_capabilities, AgentBinder, AgentInvocation, AgentRole},
+    automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     session_runtime::LeftOut,
@@ -235,6 +235,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
+    if let Some(Command::Bot { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            bot_cli::run(command.clone(), *json).await,
+        ));
+    }
     if let Some(Command::Triggers { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
             triggers_cli::run(command.clone(), *json).await,
@@ -397,7 +402,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let mut config = config_repository.load()?;
     // Register every [providers.custom.*] name before refresh, pickers, and /model.
     config.providers.activate()?;
-    let absolute_config = absolute_config_path(&config_repository)?;
+    let absolute_config = config_repository.absolute_path()?;
     crate::credential_store::initialize_from_config(&mut config, &absolute_config)?;
     let cwd = std::env::current_dir()?;
     let added_dirs = crate::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
@@ -568,7 +573,7 @@ async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Resul
         startup.prompt,
         automation::Startup {
             config: startup.config,
-            config_path: absolute_config_path(startup.config_repository)?,
+            config_path: startup.config_repository.absolute_path()?,
             cwd: startup.cwd,
             left_out: launch_left_out(startup.cli),
             agent: startup.bound_agent,
@@ -736,35 +741,6 @@ fn launch_left_out(cli: &Cli) -> LeftOut {
         system_prompt: cli.no_system_prompt,
         tools: cli.no_tools,
         subagents: cli.no_subagents,
-    }
-}
-
-pub(super) fn host_capabilities(
-    cli: &Cli,
-    config: &crate::config::Config,
-    role: AgentRole,
-) -> crate::agent::AgentCapabilities {
-    use crate::agent::ToolCapability;
-
-    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
-    if launch == LaunchTools::None {
-        return crate::agent::AgentCapabilities::default();
-    }
-    let mut tools = root_host_tools(config, launch);
-    if role != AgentRole::InteractiveRoot {
-        tools.remove(&ToolCapability::Questionnaire);
-    }
-    tools
-}
-
-pub(super) fn absolute_config_path(
-    repository: &ConfigRepository,
-) -> anyhow::Result<std::path::PathBuf> {
-    let path = repository.configured_path()?;
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Ok(std::env::current_dir()?.join(path))
     }
 }
 

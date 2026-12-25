@@ -188,6 +188,15 @@ pub trait CredentialStore: Send + Sync {
         std::env::var(name).ok()
     }
 
+    /// The whole environment of the party these credentials belong to, for
+    /// a program run on its behalf that resolves credentials itself, as the
+    /// AWS CLI does. `None`, the default, is this process's own, which the
+    /// program inherits as is; a store that serves another party returns
+    /// that party's, and decorators must forward it.
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     /// Reads the backing store without consulting or populating a read cache.
     ///
     /// Use for revocable authorization data that must observe other processes'
@@ -735,6 +744,10 @@ fn auth_mode_has_credentials(
                 || credential_value_is_usable(&tokens.identity_token)
         })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
+        // Nothing is stored: the AWS CLI holds the login, and whether
+        // Bedrock is set up is its config table's to say, as an Ollama
+        // endpoint's is.
+        ProviderAuthKind::AwsCli { .. } => Ok(true),
         // The command is the credential, run when a request needs it.
         ProviderAuthKind::Command { .. } => Ok(true),
     }

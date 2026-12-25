@@ -160,6 +160,8 @@ hold = Button(Text("Hold"), action=Event("hold"))
 
 `open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
+A question left on a surface after the turn ended is easy to miss, since the session then reads as done. The agent marks the part that asks, a `Collapsible`, with `waits`. The daemon counts the marked parts on the session's job, which every client can show ([Protocol](/protocol#what-waits-on-a-session-s-surfaces)), and sends a [push notification](/push#what-waits-on-a-surface) for new ones. The call's result says how many wait on its surface, as `waiting`, unless the call waits for the answer itself. A part keeps its identity through its component id, so an update that writes the same question again should keep that id.
+
 ### Surfaces in the terminal UI
 
 The terminal UI centers a surface in the transcript under the card of the `ui` call that showed it. The rounded frame fills the available width up to 80 columns. The key hints line up with its left edge. The frame takes the accent color while the surface has the keyboard.
@@ -172,12 +174,14 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | --- | --- |
 | `Alt+U` | From the composer, move the keyboard to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
 | `Tab` / `Down`, `Shift+Tab` / `Up` | Move to the next or previous control |
-| `Enter` / `Space` | Press a button, toggle a checkbox or a choice, open or close a modal or a `Collapsible`, or start editing a field |
+| `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
 | `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
+
+What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. Passwords are never kept. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 

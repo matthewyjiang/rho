@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     app::{
-        machines_cli::{and_list, may_conflict, restrictions},
+        machines_cli::{and_list, restrictions},
         machines_sync::{is_near, Setting, Standing, Syncs, View},
     },
     presentation::label::plural,
@@ -146,7 +146,8 @@ impl App {
     }
 
     /// What is left to choose before every setting syncs here; `None` once
-    /// nothing is.
+    /// nothing is. `Enter` on the first row must change nothing, as a refresh
+    /// may select it.
     pub(super) fn sync_setup_picker(&self) -> Option<UiPicker> {
         let view = self.daemon_settings.as_ref()?.sync()?;
         let this = &view.this_machine.name;
@@ -457,7 +458,7 @@ fn question_text(view: &View) -> Result<String, String> {
             ));
         }
         let unknown: Vec<_> = (machines.iter())
-            .filter(|machine| may_conflict(view, machine))
+            .filter(|machine| view.may_conflict(machine))
             .map(|machine| machine.name.as_str())
             .collect();
         if !unknown.is_empty() {

@@ -9,6 +9,7 @@
 //! starting point applies: a new session, a draft, a child, a reopen.
 
 use rho_providers::{
+    credentials::{auth_has_credentials, CredentialStore},
     model::catalog::SelectionAuthContext,
     provider::{self, ProviderDescriptor},
 };
@@ -54,6 +55,29 @@ impl ConversationModel {
     pub(crate) fn settle_inferred_auth(&mut self, available: &[String]) {
         if self.auth_origin == AuthOrigin::Inferred {
             self.auth = settled_inferred_auth(&self.provider, &self.auth, available);
+        }
+    }
+}
+
+/// The auth a run on `provider` uses, for a model whose `auth` comes from
+/// `origin`: a chosen one as it is, a filled-in one moved to what `store`
+/// has credentials for.
+pub(crate) fn auth_to_run(
+    provider: &str,
+    auth: &str,
+    origin: AuthOrigin,
+    store: &dyn CredentialStore,
+) -> String {
+    match origin {
+        AuthOrigin::Configured => auth.to_owned(),
+        AuthOrigin::Inferred => {
+            let available: Vec<String> = provider::provider_descriptor(provider)
+                .into_iter()
+                .flat_map(|descriptor| descriptor.auth_modes())
+                .filter(|mode| auth_has_credentials(store, mode.id).unwrap_or(false))
+                .map(|mode| mode.id.to_owned())
+                .collect();
+            settled_inferred_auth(provider, auth, &available)
         }
     }
 }

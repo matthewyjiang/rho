@@ -11,12 +11,19 @@ use crate::{
     session::{search_evidence, tree, Session, SessionOrigin},
 };
 
+fn caller<'a>(cwd: &'a Path, id: &'a str) -> Caller<'a> {
+    Caller {
+        id,
+        cwd,
+        added_dirs: &[],
+    }
+}
+
 fn run(root: &Path, cwd: &Path, current: &str, args: Value) -> Value {
     serde_json::from_str(
         &execute(
             root,
-            cwd,
-            current,
+            caller(cwd, current),
             serde_json::from_value(args).unwrap(),
             rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             row_locations,
@@ -77,8 +84,7 @@ fn paginated_groups_keep_total_and_budget_omissions_visible() {
     let budget = serde_json::to_string(&all).unwrap().len() * 3 / 4;
     let bounded = execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(json!({"action":"search","query":"pageword"})).unwrap(),
         budget,
         row_locations,
@@ -151,8 +157,7 @@ fn indexed_evidence_tracks_source_changes_without_mutating_transcripts() {
     cancelled.cancel();
     assert!(execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(json!({"action":"search","query":"E0308"})).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -189,8 +194,7 @@ fn indexed_evidence_tracks_source_changes_without_mutating_transcripts() {
     );
     assert!(execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(original_read).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -336,6 +340,36 @@ fn refresh_resolves_scope_again_for_unchanged_transcripts() {
     }
 }
 
+// Covers: a session first indexed while its folder's disk doesn't answer is
+// found from its repository once the disk does, though its transcript never
+// changes again; until then its scope is only a guess.
+// Owner: session storage/search integration.
+#[cfg(unix)]
+#[test]
+fn a_scope_guessed_while_a_disk_is_away_is_resolved_once_it_answers() {
+    let root = TempDir::new().unwrap();
+    let disks = TempDir::new().unwrap();
+    let project = disks.path().canonicalize().unwrap().join("project");
+    // A link to itself fails every look, but not as something missing does.
+    std::os::unix::fs::symlink(&project, &project).unwrap();
+    let session = Session::create_in_root(root.path(), &project.join("nested")).unwrap();
+    session
+        .append_message(&Message::user_text("awayscope"))
+        .unwrap();
+    let search = |scope: &str| {
+        let args = json!({"action":"search","query":"awayscope","scope":scope});
+        let found = run(root.path(), &project, "current", args);
+        ids(&found).len()
+    };
+
+    let away = (search("all"), search("repo"));
+    fs::remove_file(&project).unwrap();
+    fs::create_dir_all(project.join(".git")).unwrap();
+    fs::create_dir(project.join("nested")).unwrap();
+
+    assert_eq!((away, search("repo")), ((1, 0), 1));
+}
+
 // Covers: refresh and transcript reindexing must retain known scope after a
 // worktree disappears, including when an unrelated parent repo survives.
 // Owner: session storage/search integration.
@@ -471,8 +505,7 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
     let args = json!({"action":"read","session":foreign["session"],"anchor":foreign["excerpts"][0]["anchor"]});
     assert!(execute(
         root.path(),
-        project.path(),
-        current.id(),
+        caller(project.path(), current.id()),
         serde_json::from_value(args.clone()).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -489,8 +522,7 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
     let args = json!({"action":"read","session":local["session"],"anchor":local["excerpts"][0]["anchor"],"scope":"all"});
     assert!(execute(
         root.path(),
-        project.path(),
-        sessions[0].id(),
+        caller(project.path(), sessions[0].id()),
         serde_json::from_value(args).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -559,8 +591,7 @@ fn current_scope_pages_only_this_sessions_messages() {
         read["scope"] = json!(scope);
         assert!(execute(
             root.path(),
-            cwd.path(),
-            current.id(),
+            caller(cwd.path(), current.id()),
             serde_json::from_value(read).unwrap(),
             rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             row_locations,

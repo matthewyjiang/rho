@@ -170,11 +170,19 @@ available through another tool call. Tool failures stay visible when collapsed.
 {"action":"search","query":"cancellation session index"}
 ```
 
-Search defaults to the same Git repository, including linked worktrees. Matches
-from the current worktree come first, then BM25 relevance with stable tie breaks.
-Use `"scope":"worktree"` for just this worktree or `"scope":"all"` to search
-across projects. Outside Git, the default scope is the exact working directory.
+Search defaults to `"scope":"repo"`: the Git repository of the working directory
+and those of the session's [additional directories](/tools-workspace), including
+linked worktrees. A session with neither, such as an orchestrator in a folder of
+its own, searches the repositories of the session that started it, or of the
+nearest one further up that has any. Outside Git, the exact working directory is
+searched too. Matches from the current worktree come first, then BM25 relevance
+with stable tie breaks. Use `"scope":"worktree"` for just this worktree (outside
+Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
+
+A `repo` or `worktree` search that finds nothing lists the folders whose
+sessions it covered in `searched`. That doesn't mean the topic never came up:
+`all` is wider.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
@@ -273,7 +281,7 @@ into the current turn, use [subagents](/subagents) instead.
 
 | Action | What it does |
 | --- | --- |
-| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), and the `parent` session that started them. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
+| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
 | `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
 | `prompt` | Starts the session's next turn with `prompt`. |
 | `steer` | Adds `prompt` to the running turn's next model request. |
@@ -363,7 +371,7 @@ Limits apply:
 
 ### Starting a lead
 
-A `lead` keeps its goal and decisions in `brief.md` in its workspace, so each lead needs a folder of its own. Leave `workspace` out, and Rho makes one, `~/.rho/leads/<name>/`:
+A `lead` keeps its brief in `BRIEF.md` in its workspace, so each lead needs a folder of its own. Leave `workspace` out, and Rho makes one, `~/.rho/leads/<name>/`:
 
 ```json
 {"action":"new","agent":"lead","prompt":"Fix the flaky tests in /home/me/src/app"}
@@ -372,7 +380,7 @@ A `lead` keeps its goal and decisions in `brief.md` in its workspace, so each le
 - `<name>` comes from the prompt, here `fix-the-flaky-tests-in-home-me-src-app`, with `-2`, `-3` and so on after it when that is taken. The result's `workspace` names the folder.
 - The approval shows the folder. Rho makes it only once the start is approved, and removes it again if the session doesn't open.
 - Name the repositories the lead may work in in the prompt, by absolute path. It gets no other access to them, and asks before it works in any other.
-- A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `brief.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
+- A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `BRIEF.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
 - Rho makes the folder on this machine only: with `machine`, or with `worktree`, name a `workspace`. So must a session that runs outside the daemon, such as a foreground `rho run`. Rho doesn't check that folder, so a lead there must name one other than its own.
 - An agent limited to some folders gets a lead's folder only if it may reach `~/.rho/leads`.
 
@@ -444,13 +452,15 @@ The list and `-c` skip sessions with no messages, such as one whose process was 
 
 Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
+The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
 
 ### Leave a session
 
 You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/sessions`, `/jobs`, `/attach`, or a click in the activity rail. A running turn goes on in the [daemon](/daemon), and an approval or question it waits on shows again when you return.
 
 Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
+
+What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
 
 Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
@@ -467,7 +477,6 @@ Rho refuses to leave while that would lose something, and says why:
 
 Lost on leaving:
 
-- what you typed in a form an agent drew
 - `!!` commands and their output
 - `!` output in a new session, before its first message
 

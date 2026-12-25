@@ -215,6 +215,8 @@ pub struct ProviderError {
     diagnostic: Option<ProviderDiagnostic>,
     /// Provider-supplied wait hint from `Retry-After` or an equivalent field.
     retry_after: Option<Duration>,
+    /// Status of the HTTP response the failure came with.
+    http_status: Option<u16>,
 }
 
 impl ProviderError {
@@ -229,6 +231,7 @@ impl ProviderError {
             retryability,
             diagnostic: None,
             retry_after: None,
+            http_status: None,
         }
     }
 
@@ -244,6 +247,12 @@ impl ProviderError {
     /// Records a provider-supplied wait before the next attempt may succeed.
     pub fn with_retry_after(mut self, retry_after: Duration) -> Self {
         self.retry_after = Some(retry_after);
+        self
+    }
+
+    /// Records the status of the HTTP response the provider failed with.
+    pub fn with_http_status(mut self, status: u16) -> Self {
+        self.http_status = Some(status);
         self
     }
 
@@ -263,6 +272,12 @@ impl ProviderError {
     /// Provider-supplied wait before retrying may succeed.
     pub fn retry_after(&self) -> Option<Duration> {
         self.retry_after
+    }
+
+    /// Status of the HTTP response the provider failed with. `None` when no
+    /// response came, as when the request could not be sent or signed.
+    pub fn http_status(&self) -> Option<u16> {
+        self.http_status
     }
 
     pub fn is_retryable(&self) -> bool {
@@ -287,6 +302,7 @@ impl fmt::Debug for ProviderError {
             .field("retryability", &self.retryability)
             .field("diagnostic_available", &self.diagnostic.is_some())
             .field("retry_after", &self.retry_after)
+            .field("http_status", &self.http_status)
             .finish()
     }
 }

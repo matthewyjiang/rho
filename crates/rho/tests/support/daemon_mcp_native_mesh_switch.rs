@@ -34,8 +34,7 @@ const HIGHER: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
 /// A loopback TCP relay to a bridge that holds each dial, which opens with a
 /// `GET`, while it is shut; linking, which `POST`s, always passes. Stops
 /// relaying when dropped.
-struct Gate {
-    address: String,
+pub(super) struct Gate {
     open: watch::Sender<bool>,
     /// How many dials wait at it.
     held: watch::Sender<usize>,
@@ -43,9 +42,13 @@ struct Gate {
 }
 
 impl Gate {
-    async fn to(upstream: String) -> Self {
+    /// A shut gate before `sandbox`'s bridge, which listens on `upstream`,
+    /// recorded as where other machines reach that bridge.
+    pub(super) async fn before(sandbox: &Sandbox, upstream: &str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
+        let address = listener.local_addr().unwrap();
+        install_bridge_record(sandbox, &format!("ws://{address}/ws"), upstream);
+        let upstream = upstream.to_owned();
         let open = watch::Sender::new(false);
         let held = watch::Sender::new(0);
         let accepting = tokio::spawn({
@@ -77,18 +80,17 @@ impl Gate {
             }
         });
         Self {
-            address,
             open,
             held,
             accepting,
         }
     }
 
-    fn open(&self) {
+    pub(super) fn open(&self) {
         self.open.send_replace(true);
     }
 
-    fn shut(&self) {
+    pub(super) fn shut(&self) {
         self.open.send_replace(false);
     }
 
@@ -124,8 +126,7 @@ impl Machine {
         write_identity(&sandbox.isolated.rho_home(), name, id);
         let client = sandbox.start_titling_daemon("tool-call").await;
         let (bridge, listening) = serve_bridge(&sandbox).await;
-        let gate = Gate::to(listening.clone()).await;
-        install_bridge_record(&sandbox, &format!("ws://{}/ws", gate.address), &listening);
+        let gate = Gate::before(&sandbox, &listening).await;
         Self {
             sandbox,
             client,

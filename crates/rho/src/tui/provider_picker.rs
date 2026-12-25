@@ -165,7 +165,7 @@ pub(super) fn logout_provider_picker(
     for target in catalog::login_targets() {
         let endpoint_login =
             provider::provider_descriptor(&target.provider).is_some_and(|descriptor| {
-                descriptor.collects_login_endpoint() && !configs.awaits_endpoint_login(*descriptor)
+                descriptor.records_login_in_config() && !configs.awaits_endpoint_login(*descriptor)
             });
         if endpoint_login || ProviderAuthentication::has_stored_credentials(store, &target.auth)? {
             targets.push(target);

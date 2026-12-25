@@ -216,7 +216,8 @@ type CredentialCase<'a> = (
 
 // Covers: a text screen counts as ready only when its auth mode belongs to
 // its provider and has a nonblank environment variable or a stored
-// credential; a keyless mode always is. This is what stops a headless run
+// credential; a keyless mode always is, as is an AWS login, which the AWS
+// CLI holds. This is what stops a headless run
 // whose text screen cannot sign in.
 // Owner: decision-model config resolution.
 #[test]
@@ -226,7 +227,7 @@ fn text_screen_credentials_come_from_env_or_store() {
         .set_secret(ANTHROPIC_API_KEY_ACCOUNT, "from-store")
         .unwrap();
     let empty = MemoryCredentialStore::default();
-    let cases: [CredentialCase; 6] = [
+    let cases: [CredentialCase; 7] = [
         (
             "stored key",
             "anthropic",
@@ -268,6 +269,7 @@ fn text_screen_credentials_come_from_env_or_store() {
             false,
         ),
         ("keyless", "ollama", "none", None, &empty, true),
+        ("AWS login", "aws-bedrock", "aws-login", None, &empty, true),
     ];
     for (name, provider, auth, env, store, ready) in cases {
         let descriptor = provider_descriptor(provider).unwrap();

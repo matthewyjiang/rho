@@ -1,0 +1,314 @@
+//! Discord's HTTP API, one request at a time, at the pace its answers ask
+//! for.
+
+use std::{collections::HashMap, time::Duration};
+
+use reqwest::{
+    header::{HeaderMap, HeaderValue, AUTHORIZATION},
+    Method, RequestBuilder, Response, StatusCode,
+};
+use rho_protocol::SecretValue;
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::json;
+use tokio::{sync::Mutex, time::Instant};
+
+use super::{
+    super::ids::{AccountId, ChannelId, MessageId, ServerId},
+    wire::{Application, Channel, Guild, Message, Threads, User},
+    Hosts, ANSWER_WITHIN, MAX_ANSWER_BYTES,
+};
+
+/// Lets the bot read what messages say: the app's setting for a bot on
+/// fewer than 100 servers, and the one Discord grants larger ones.
+const READS_TEXT: u64 = 1 << 19;
+const READS_TEXT_GRANTED: u64 = 1 << 18;
+/// The settings the API lets an app change, all of which a change replaces.
+const CHANGEABLE: u64 = 1 << 13 | 1 << 15 | READS_TEXT;
+
+/// The most messages one request answers.
+pub(in crate::app::bot) const PAGE: usize = 100;
+
+/// The longest Rho waits for its next turn to ask.
+//
+// Discord's limits reset after 1 to 60 s in the try's headers; a longer wait
+// is a ban, which whoever asked should hear of instead.
+const MAX_PAUSE: Duration = Duration::from_secs(60);
+
+/// How often a request is sent, when Discord says it came too soon although
+/// Rho waited as the last answer asked.
+const TRIES: u32 = 3;
+
+/// Why Discord gave no answer to use.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ApiError {
+    #[error("Discord refused the token")]
+    BadToken,
+    /// Discord says so for what isn't there and for what the bot can't see.
+    #[error("Discord doesn't show that to the bot")]
+    NotShown,
+    #[error("Discord asks to wait {} seconds before the next request", .0.as_secs())]
+    TooSoon(Duration),
+    #[error("could not reach Discord: {0}")]
+    Unreachable(String),
+}
+
+/// The API as the bot of one token.
+pub(in crate::app::bot) struct Api {
+    /// Opens the live connection too, so that one set of proxy and
+    /// certificate rules holds for both.
+    pub(super) http: reqwest::Client,
+    pub(super) hosts: Hosts,
+    pub(super) token: SecretValue,
+    /// The header that signs each request as the bot.
+    signed: HeaderValue,
+    /// When each route may be asked again; held while a request is out.
+    free_at: Mutex<HashMap<String, Instant>>,
+}
+
+#[derive(Deserialize)]
+struct GatewayBot {
+    url: String,
+    session_start_limit: StartLimit,
+}
+
+#[derive(Deserialize)]
+struct StartLimit {
+    remaining: u64,
+    /// Milliseconds.
+    reset_after: u64,
+}
+
+#[derive(Deserialize)]
+struct SlowDown {
+    retry_after: f64,
+    #[serde(default)]
+    global: bool,
+}
+
+/// The route all requests wait for once Discord limits the bot as a whole.
+const EVERY_ROUTE: &str = "";
+
+impl Api {
+    pub(in crate::app::bot) fn new(hosts: Hosts, token: SecretValue) -> Result<Self, ApiError> {
+        let mut signed = HeaderValue::from_str(&format!("Bot {}", token.expose()))
+            .map_err(|_| ApiError::BadToken)?;
+        // So that no library logs it.
+        signed.set_sensitive(true);
+        let http = crate::web_client::upgrade_builder()
+            .user_agent(concat!(
+                "DiscordBot (https://github.com/matthewyjiang/rho, ",
+                env!("CARGO_PKG_VERSION"),
+                ")"
+            ))
+            // Of an answer; a connection that was upgraded has none.
+            .timeout(ANSWER_WITHIN)
+            .build()
+            .map_err(unreachable)?;
+        Ok(Self {
+            http,
+            hosts,
+            token,
+            signed,
+            free_at: Mutex::default(),
+        })
+    }
+
+    /// The app the token is of.
+    pub(in crate::app::bot) async fn application(&self) -> Result<Application, ApiError> {
+        self.get("/applications/@me", "").await
+    }
+
+    /// Turns on that the bot reads what messages say, unless `app` has it.
+    pub(in crate::app::bot) async fn turn_on_text(
+        &self,
+        app: &Application,
+    ) -> Result<(), ApiError> {
+        if app.flags & (READS_TEXT | READS_TEXT_GRANTED) != 0 {
+            return Ok(());
+        }
+        let route = "/applications/@me";
+        let change = json!({ "flags": app.flags & CHANGEABLE | READS_TEXT });
+        let request = self.request(Method::PATCH, route, "").json(&change);
+        self.send::<Application>("PATCH /applications/@me", request)
+            .await
+            .map(drop)
+    }
+
+    /// The servers the bot is on.
+    //
+    // All of them: an answer has up to 200, and a bot on 100 needs Discord's
+    // review to read what messages say.
+    pub(in crate::app::bot) async fn servers(&self) -> Result<Vec<Guild>, ApiError> {
+        self.get("/users/@me/guilds", "").await
+    }
+
+    /// The text channels of `server` the bot can see.
+    pub(in crate::app::bot) async fn channels(
+        &self,
+        server: ServerId,
+    ) -> Result<Vec<Channel>, ApiError> {
+        let mut channels: Vec<Channel> =
+            self.get(&format!("/guilds/{server}/channels"), "").await?;
+        channels.retain(Channel::is_text);
+        Ok(channels)
+    }
+
+    pub(in crate::app::bot) async fn channel(
+        &self,
+        channel: ChannelId,
+    ) -> Result<Channel, ApiError> {
+        self.get(&format!("/channels/{channel}"), "").await
+    }
+
+    pub(in crate::app::bot) async fn account(&self, account: AccountId) -> Result<User, ApiError> {
+        let request = self.request(Method::GET, &format!("/users/{account}"), "");
+        self.send("GET /users", request).await
+    }
+
+    /// The newest [`PAGE`] messages of `channel` before `before`, or of all,
+    /// newest first.
+    pub(in crate::app::bot) async fn messages(
+        &self,
+        channel: ChannelId,
+        before: Option<MessageId>,
+    ) -> Result<Vec<Message>, ApiError> {
+        let before = before.map_or(String::new(), |before| format!("&before={before}"));
+        self.get(
+            &format!("/channels/{channel}/messages"),
+            &format!("?limit={PAGE}{before}"),
+        )
+        .await
+    }
+
+    /// The threads of `server` that are open.
+    pub(in crate::app::bot) async fn open_threads(
+        &self,
+        server: ServerId,
+    ) -> Result<Vec<Channel>, ApiError> {
+        let threads: Threads = self
+            .get(&format!("/guilds/{server}/threads/active"), "")
+            .await?;
+        Ok(threads.threads)
+    }
+
+    /// Public threads of `channel` archived before the time `before`, or of
+    /// all, the last archived first.
+    pub(in crate::app::bot) async fn archived_threads(
+        &self,
+        channel: ChannelId,
+        before: Option<&str>,
+    ) -> Result<Threads, ApiError> {
+        let before = before.map_or(String::new(), |before| {
+            let encoded: String = url::form_urlencoded::byte_serialize(before.as_bytes()).collect();
+            format!("&before={encoded}")
+        });
+        self.get(
+            &format!("/channels/{channel}/threads/archived/public"),
+            &format!("?limit={PAGE}{before}"),
+        )
+        .await
+    }
+
+    /// Where to open a new live connection, once Discord lets the bot.
+    pub(super) async fn gateway(&self) -> Result<String, ApiError> {
+        let gateway: GatewayBot = self.get("/gateway/bot", "").await?;
+        let limit = gateway.session_start_limit;
+        if limit.remaining == 0 {
+            // One more would have Discord reset the token.
+            return Err(ApiError::TooSoon(Duration::from_millis(limit.reset_after)));
+        }
+        self.hosts.gateway(&gateway.url).ok_or_else(|| {
+            ApiError::Unreachable("it named a gateway that isn't one of its own".to_owned())
+        })
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str, query: &str) -> Result<T, ApiError> {
+        self.send(
+            &format!("GET {path}"),
+            self.request(Method::GET, path, query),
+        )
+        .await
+    }
+
+    fn request(&self, method: Method, path: &str, query: &str) -> RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}{query}", self.hosts.api))
+            .header(AUTHORIZATION, self.signed.clone())
+    }
+
+    /// Sends `request` once its `route` is free, and reads its answer.
+    async fn send<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        request: RequestBuilder,
+    ) -> Result<T, ApiError> {
+        let mut free_at = self.free_at.lock().await;
+        for _ in 0..TRIES {
+            let now = Instant::now();
+            free_at.retain(|_, free| *free > now);
+            let free = free_at.get(EVERY_ROUTE).max(free_at.get(route)).copied();
+            if let Some(free) = free {
+                let pause = free - now;
+                if pause > MAX_PAUSE {
+                    return Err(ApiError::TooSoon(pause));
+                }
+                tokio::time::sleep(pause).await;
+            }
+            let request = request
+                .try_clone()
+                .expect("no request here streams its body");
+            let response = request.send().await.map_err(unreachable)?;
+            if let Some(pause) = used_up(response.headers()) {
+                free_at.insert(route.to_owned(), Instant::now() + pause);
+            }
+            match response.status() {
+                StatusCode::UNAUTHORIZED => return Err(ApiError::BadToken),
+                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => return Err(ApiError::NotShown),
+                StatusCode::TOO_MANY_REQUESTS => {
+                    let slow: SlowDown = read(response).await?;
+                    let key = if slow.global { EVERY_ROUTE } else { route };
+                    let pause = Duration::try_from_secs_f64(slow.retry_after).unwrap_or(MAX_PAUSE);
+                    free_at.insert(key.to_owned(), Instant::now() + pause);
+                }
+                status if status.is_success() => return read(response).await,
+                status => return Err(ApiError::Unreachable(format!("it answered {status}"))),
+            }
+        }
+        Err(ApiError::Unreachable(format!(
+            "it asked to slow down {TRIES} times in a row"
+        )))
+    }
+}
+
+/// How long until the route just asked is free again, once it is used up.
+fn used_up(headers: &HeaderMap) -> Option<Duration> {
+    let read = |name: &str| headers.get(name)?.to_str().ok();
+    (read("x-ratelimit-remaining")? == "0")
+        .then(|| read("x-ratelimit-reset-after")?.parse().ok())
+        .flatten()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+}
+
+async fn read<T: DeserializeOwned>(mut response: Response) -> Result<T, ApiError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(ApiError::Unreachable(format!(
+                "its answer is longer than {MAX_ANSWER_BYTES} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    // What serde says quotes the answer, which may be someone's message.
+    serde_json::from_slice(&body)
+        .map_err(|_| ApiError::Unreachable("it answered something Rho can't read".to_owned()))
+}
+
+fn unreachable(error: reqwest::Error) -> ApiError {
+    ApiError::Unreachable(why(error))
+}
+
+/// All that `error` says, but the address.
+pub(super) fn why(error: reqwest::Error) -> String {
+    format!("{:#}", anyhow::Error::from(error.without_url()))
+}

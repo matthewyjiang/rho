@@ -6,6 +6,14 @@ use url::Url;
 
 use super::{setting::ConfigError, Config};
 
+#[path = "provider_config_bedrock.rs"]
+mod bedrock;
+#[path = "provider_config_login.rs"]
+mod login;
+pub(crate) use bedrock::PartialBedrockConfig;
+use bedrock::{BedrockConfig, PersistedBedrockConfig};
+pub(crate) use login::LoginRecord;
+
 #[path = "provider_config/cache_ttl.rs"]
 mod cache_ttl;
 use cache_ttl::{parse_prompt_cache_ttl, persisted_ttl};
@@ -16,6 +24,8 @@ pub(crate) struct ProviderConfigs {
     /// First-run config does not invent a default endpoint.
     pub(crate) ollama: Option<ProviderEndpointConfig>,
     cliproxyapi: Option<ProviderEndpointConfig>,
+    /// `[providers.aws-bedrock]`, which turns Bedrock on. Absent means off.
+    aws_bedrock: Option<BedrockConfig>,
     pub(crate) custom: BTreeMap<String, ProviderEndpointConfig>,
 }
 
@@ -135,6 +145,9 @@ impl ProviderEndpointConfig {
 
 impl ProviderConfigs {
     fn endpoint(&self, provider: &str) -> Option<&Url> {
+        if provider == BedrockConfig::NAME {
+            return self.aws_bedrock.as_ref().and_then(BedrockConfig::endpoint);
+        }
         self.host(provider).map(|endpoint| &endpoint.base_url)
     }
 
@@ -160,68 +173,6 @@ impl ProviderConfigs {
                 self.custom.remove(name);
             }
         }
-    }
-
-    /// A built-in host whose `/login` collects an endpoint (Ollama) and that
-    /// is not logged in.
-    ///
-    /// For such a host `[providers.<name>]` is the login record, with or
-    /// without a key: every login path writes it ([`Self::record_login`]) and
-    /// `/logout` removes it ([`Self::forget_login`]). Until then the host is
-    /// neither refreshed nor listed; its keyless profile needs no credentials,
-    /// so credential availability alone would probe any local server.
-    pub(crate) fn awaits_endpoint_login(
-        &self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> bool {
-        descriptor.collects_login_endpoint() && self.endpoint(descriptor.name).is_none()
-    }
-
-    /// Refuses a session on `provider` while it awaits its endpoint login, as
-    /// a missing credential, so startup offers `/login` and ACP answers
-    /// `auth_required` instead of probing a server the user never set up.
-    pub(crate) fn require_endpoint_login(
-        &self,
-        provider: &str,
-    ) -> Result<(), rho_providers::model::ModelError> {
-        match rho_providers::provider::provider_descriptor(provider) {
-            Some(descriptor) if self.awaits_endpoint_login(*descriptor) => {
-                Err(rho_providers::model::ModelError::missing_credentials(
-                    "not logged in to Ollama; run /login ollama in the TUI",
-                ))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Records a login to `descriptor` when it is a host logged in through its
-    /// endpoint and none is recorded yet, at its default API base. Logins that
-    /// collect no URL (`rho login`, ACP sign-in) call this. Returns whether
-    /// anything changed.
-    pub(crate) fn record_login(
-        &mut self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> anyhow::Result<bool> {
-        if !self.awaits_endpoint_login(descriptor) {
-            return Ok(false);
-        }
-        let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
-            default_api_base, ..
-        } = descriptor.runtime
-        else {
-            anyhow::bail!("{} has no default API base to log in to", descriptor.name);
-        };
-        self.set_endpoint(descriptor.name, default_api_base)?;
-        Ok(true)
-    }
-
-    /// Removes the login record of a host logged in through its endpoint.
-    /// Returns whether one was recorded.
-    pub(crate) fn forget_login(
-        &mut self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> bool {
-        descriptor.collects_login_endpoint() && self.ollama.take().is_some()
     }
 
     /// Validates and stores a provider base URL. Updating a custom provider
@@ -305,6 +256,9 @@ impl ProviderConfigs {
         }
         if let Some(profile) = partial.cliproxyapi {
             self.cliproxyapi = Some(profile.resolve()?);
+        }
+        if let Some(bedrock) = partial.aws_bedrock {
+            self.aws_bedrock = Some(BedrockConfig::resolve(bedrock)?);
         }
         if let Some(custom) = partial.custom {
             let mut hosts = BTreeMap::new();
@@ -392,9 +346,15 @@ impl ProviderConfigs {
         })
     }
 
+    /// Hands the providers the programs this process runs for them.
+    fn register_commands(&self) {
+        crate::credential_command::register_all(&self.custom);
+        crate::aws_cli::register();
+    }
+
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.intern_with(self.specs()),
             None => {
@@ -405,7 +365,7 @@ impl ProviderConfigs {
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.install_with(self.specs()),
             None => {
@@ -564,6 +524,9 @@ impl Config {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 crate::config::InternalAgentTarget::Rho(rho) => {
+                    if rho_providers::provider::legacy_provider_alias(&rho.provider).is_some() {
+                        rho.auth_source = crate::config::AuthSource::Entry;
+                    }
                     normalize_selection(
                         &self.providers,
                         &mut rho.provider,
@@ -685,6 +648,8 @@ fn normalize_selection(
 pub(super) struct PersistedProviderConfigs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cliproxyapi: Option<PersistedEndpointConfig<'a>>,
+    #[serde(rename = "aws-bedrock", skip_serializing_if = "Option::is_none")]
+    aws_bedrock: Option<PersistedBedrockConfig<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ollama: Option<PersistedEndpointConfig<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -693,7 +658,10 @@ pub(super) struct PersistedProviderConfigs<'a> {
 
 impl PersistedProviderConfigs<'_> {
     pub(super) fn is_empty(&self) -> bool {
-        self.ollama.is_none() && self.cliproxyapi.is_none() && self.custom.is_empty()
+        self.ollama.is_none()
+            && self.cliproxyapi.is_none()
+            && self.aws_bedrock.is_none()
+            && self.custom.is_empty()
     }
 }
 
@@ -732,6 +700,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                     request_compression: None,
                     auth: None,
                 }),
+            aws_bedrock: config.aws_bedrock.as_ref().map(BedrockConfig::persisted),
             ollama: config
                 .ollama
                 .as_ref()
@@ -774,6 +743,8 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct PartialProviderConfigs {
     cliproxyapi: Option<ProxyConfig>,
+    #[serde(rename = "aws-bedrock")]
+    aws_bedrock: Option<PartialBedrockConfig>,
     pub(super) ollama: Option<PartialEndpointConfig>,
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
 }

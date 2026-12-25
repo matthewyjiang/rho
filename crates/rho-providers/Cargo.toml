@@ -1,6 +1,6 @@
 [package]
 name = "rho-providers"
-version = "3.20.0"
+version = "3.21.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Model provider runtimes, credentials, and model catalog for Rho"
@@ -9,7 +9,7 @@ repository = "https://github.com/matthewyjiang/rho"
 readme = "README.md"
 
 [dependencies]
-rho-sdk = { version = "6.10.1", path = "../rho-sdk" }
+rho-sdk = { version = "6.11.0", path = "../rho-sdk" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }
@@ -34,6 +34,7 @@ keyring = "4.1.2"
 libc = "0.2"
 rand = "0.10"
 sha2 = "0.11"
+hmac = "0.13"
 hex = "0.4"
 base64 = "0.23"
 url = "2"

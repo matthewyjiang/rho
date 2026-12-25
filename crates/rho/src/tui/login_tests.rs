@@ -70,12 +70,17 @@ fn custom_onboarding_saves_a_host_only_with_its_key() {
             panic!("the key is not optional");
         };
 
-        assert!(app.save_login_host(&login));
+        let save = |app: &mut crate::tui::App| {
+            app.save_host(login.host.as_deref().cloned())
+                .flatten()
+                .expect("the host is saved")
+        };
+        let refused = save(&mut app);
         pretty_assertions::assert_eq!(hosts(&app), [host(base, api)]);
-        app.undo_login_host(&login, "refused".into());
+        drop(refused);
         pretty_assertions::assert_eq!(hosts(&app), before);
 
-        assert!(app.save_login_host(&login));
+        save(&mut app).keep();
         before = hosts(&app);
     }
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();

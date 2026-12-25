@@ -109,9 +109,34 @@ impl Linked {
         let b = Sandbox::new();
         b.set_config("bypass", b_config);
         let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        Self::link(b, b_client, served, grant, caller).await
+    }
+
+    /// [`Self::start`] with the default grant, and `a` dialing `b`'s bridge
+    /// through a [`Gate`], which is open.
+    async fn start_gated() -> (Self, Gate) {
+        let b = Sandbox::new();
+        b.set_permission_mode("bypass");
+        let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        let gate = Gate::before(&b, &served.1).await;
+        gate.open();
+        let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
+        (linked, gate)
+    }
+
+    /// Starts machine `a` and links it with `b` over the bridge `b` serves
+    /// and records.
+    async fn link(
+        b: Sandbox,
+        b_client: Client,
+        (bridge, bridge_address): (tokio::process::Child, HeldAddress),
+        grant: LinkGrant,
+        caller: Caller,
+    ) -> Self {
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
-        let (bridge, bridge_address) = serve_restartable_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
         let a_client = a.start_daemon("tool-call").await;
@@ -238,6 +263,7 @@ mod notices;
 mod servers;
 #[path = "daemon_mcp_native_mesh_switch.rs"]
 mod switch;
+use switch::Gate;
 
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {
@@ -412,7 +438,7 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
-    let linked = Linked::start(LinkGrant::default()).await;
+    let (linked, gate) = Linked::start_gated().await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked
@@ -437,6 +463,9 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
         .await
         .unwrap();
 
+    // `b`'s bridge starts its daemon again for the next dial, so none may
+    // reach it.
+    gate.shut();
     let stopped = tokio::process::Command::from(linked.b.rho("tool-call"))
         .args(["daemon", "stop"])
         .status()
