@@ -308,6 +308,7 @@ impl Grant {
                 author: PromptAuthor::Person,
                 owner: Owner::Person,
                 shell_of: None,
+                triggered: false,
                 written_by: None,
                 grant: with.grant.clone(),
                 timeout_ms: None,

@@ -66,6 +66,7 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 author: wire::PromptAuthor::Person,
                 owner: Owner::Person,
                 shell_of: None,
+                triggered: false,
                 written_by: None,
                 grant: CallerContext::ROOT,
                 timeout_ms: None,

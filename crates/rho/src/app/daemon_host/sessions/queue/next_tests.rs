@@ -32,6 +32,7 @@ use crate::app::{
     },
     peer_sessions::PeerEvent,
     pull_requests::ScriptedForge,
+    triggers::By,
 };
 use crate::{caller_context::CallerContext, session::SessionPersistence};
 
@@ -468,4 +469,45 @@ async fn a_listed_command_never_waits() {
             assert_eq!(waits(text), (Ok(()), true), "{text:?}, {turn_runs}");
         }
     }
+}
+
+// Covers: a message from the shell of a session a trigger's run reached
+// brings that along when its turn starts, though a person wrote to both
+// sessions while it waited.
+// Kills: a trigger's run adding triggers by way of a message that waits.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_message_that_waited_still_goes_back_to_a_triggers_run() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, session) = answered(&root, &home).await;
+    let person = message("person's", Owner::Person);
+    session.queue.add(&person, Place::Last).unwrap();
+    let from = wire::SessionId::new(uuid::Uuid::new_v4().to_string());
+    sessions.triggers.reads_triggered(&from);
+    let id = session_to_wire(session.id.clone());
+    let shell = [("RHO_SESSION_ID".to_owned(), from.as_str().to_owned())];
+    let query = wire::SessionPromptQuery::from(wire::SessionPromptParams {
+        session: id.clone(),
+        content: vec![ContentBlock::Text {
+            text: "shell's".into(),
+        }],
+        timeout_ms: None,
+        environment: shell.into_iter().collect(),
+        grant: None,
+        idempotency_key: None,
+        author: wire::PromptAuthor::Person,
+    });
+
+    let answer = sessions.prompt(query.queued()).await.unwrap();
+    sessions.triggers.spoke(By::Person, &from);
+    until(|| shown(&session).len() == 2, "both to run").await;
+
+    assert_eq!(
+        (
+            answer.queued,
+            shown(&session),
+            sessions.triggers.is_triggered(&id)
+        ),
+        (true, vec!["person's".into(), "shell's".into()], true)
+    );
 }

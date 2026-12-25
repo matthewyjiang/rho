@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// A message of `text` that `owner` asked to keep.
-pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
+pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -> Arc<Message> {
     Arc::new(Message {
         turn: TurnId::new(uuid::Uuid::new_v4().to_string()),
         earlier: Vec::new(),
@@ -21,6 +21,7 @@ pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
         author: PromptAuthor::Person,
         owner,
         shell_of: None,
+        triggered: false,
         written_by: None,
         grant: CallerContext::ROOT,
         timeout_ms: None,

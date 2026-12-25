@@ -61,6 +61,10 @@ pub(in crate::app::daemon_host) struct Message {
     /// `rho run --detach`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::app::daemon_host::sessions) shell_of: Option<rho_protocol::SessionId>,
+    /// Whether it goes back to a trigger's run, as it was sent
+    /// ([`crate::app::triggers::Triggers::is_triggered`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::app::daemon_host::sessions) triggered: bool,
     /// Who wrote it, when the person did not.
     pub(in crate::app::daemon_host::sessions) written_by: Option<MessageOrigin>,
     /// What its turn may do through session control.

@@ -273,6 +273,7 @@ impl Sessions {
             author: wire::PromptAuthor::Person,
             owner: Owner::Bot,
             shell_of: None,
+            triggered: false,
             written_by: Some(origin),
             grant: with.grant.clone(),
             timeout_ms: None,

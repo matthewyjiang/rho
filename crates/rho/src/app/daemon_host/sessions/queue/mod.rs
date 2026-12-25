@@ -544,4 +544,4 @@ fn new_turn(message: &Message) -> Message {
 
 #[cfg(test)]
 #[path = "queue_tests.rs"]
-mod tests;
+pub(super) mod tests;

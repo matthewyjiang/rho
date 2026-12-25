@@ -50,6 +50,7 @@ fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
         author,
         owner: Owner::Person,
         shell_of: None,
+        triggered: false,
         written_by: None,
         grant: crate::caller_context::CallerContext::ROOT,
         timeout_ms: None,

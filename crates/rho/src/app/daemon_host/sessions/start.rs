@@ -229,7 +229,7 @@ impl Sessions {
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
         }
-        let message = Arc::new(Message {
+        let mut message = Message {
             turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
             earlier: Vec::new(),
             key: match &key {
@@ -240,6 +240,7 @@ impl Sessions {
             author: params.author,
             owner,
             shell_of: with.environment.read(SESSION_ID_ENV).map(SessionId::new),
+            triggered: false,
             written_by,
             grant: with.grant.clone(),
             timeout_ms: params.timeout_ms,
@@ -251,7 +252,10 @@ impl Sessions {
                 hooks: with.hooks,
             }),
             claim: key,
-        });
+        };
+        let agent = message.agent();
+        message.triggered = agent.is_some_and(|agent| self.triggers.is_triggered(&agent));
+        let message = Arc::new(message);
         let (sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(
@@ -416,13 +420,17 @@ impl Sessions {
         Ok(entered)
     }
 
-    /// `message` reaches `session`, as its triggers count it (see
+    /// `session` reads `message` now, as its triggers count it (see
     /// [`speaker`]).
-    pub(super) fn message_spoke(&self, session: &LoadedSession, message: &Message) {
+    fn message_spoke(&self, session: &LoadedSession, message: &Message) {
+        let id = session_to_wire(session.id.clone());
+        if message.triggered {
+            self.triggers.reads_triggered(&id);
+            return;
+        }
         let agent = message.agent();
         if let Some(by) = speaker(agent.as_ref(), message.prompted_by() == PromptedBy::Person) {
-            self.triggers
-                .spoke(by, &session_to_wire(session.id.clone()));
+            self.triggers.spoke(by, &id);
         }
     }
 

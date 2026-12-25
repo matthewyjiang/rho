@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use super::super::{
     pull_request_wake::watch_for_tests,
+    queue::{tests::message, Owner},
     test_sessions::{load, Load},
     Sessions,
 };
@@ -13,13 +14,13 @@ use crate::app::{
     pull_requests::ScriptedForge,
 };
 
-// Covers: the daemon hides the job and forgets the pull requests of a session
-// it has not loaded and nothing is saved under, as after another process
-// deleted it, shows the job again once the files are back, and keeps both of a
-// saved session it unloaded and of a loaded one that has saved nothing yet,
-// which a client may just have linked one to. Otherwise clients list a
-// deleted session, whose watches are read, for good, or a session loses its
-// worktree and pull requests.
+// Covers: the daemon hides the job and forgets the pull requests and queue of
+// a session it has not loaded and nothing is saved under, as after another
+// process deleted it, shows the job again once the files are back, and keeps
+// all of a saved session it unloaded and of a loaded one that has saved
+// nothing yet, which a client may just have linked a pull request to.
+// Otherwise clients list a deleted session, whose watches are read, for good,
+// or a session loses its worktree, pull requests and messages.
 // Owner: what the daemon keeps of a session.
 #[tokio::test]
 async fn a_session_deleted_without_the_daemon_is_forgotten() {
@@ -45,6 +46,8 @@ async fn a_session_deleted_without_the_daemon_is_forgotten() {
     for session in [&saved, &deleted, &unsaved] {
         let inbox = sessions.pull_requests.inbox(&session.id, saved_root.path());
         watch_for_tests(&forge, &inbox).await;
+        let message = message("waits", Owner::Person);
+        session.queue_message(&message).unwrap();
     }
     // As the idle unload took them.
     for session in [&saved, &deleted] {
@@ -61,9 +64,11 @@ async fn a_session_deleted_without_the_daemon_is_forgotten() {
                 .get(&session.job)
                 .is_some_and(|job| job.presence.is_there()),
             service.watches(&session.id),
+            sessions.queues.sessions().contains(&session.id),
         )
     });
-    assert_eq!(kept, [(true, true), (false, false), (true, true)]);
+    let (all, none) = ((true, true, true), (false, false, false));
+    assert_eq!(kept, [all, none, all]);
 
     let back = saved_root
         .path()

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    CommandKind, ContentBlock, ErrorCode, PromptedBy, QueueRemoval, RpcError, SessionCapability,
+    CommandKind, ContentBlock, ErrorCode, QueueRemoval, RpcError, SessionCapability,
     SessionQueueReadResponse, SessionQueueRemoveResponse, TurnId,
 };
 use rho_sdk::SessionId;
@@ -78,11 +78,6 @@ impl Sessions {
                         format!("could not save the message: {error}"),
                     )
                 })?;
-                // An agent's counts from now on, though it may be free of
-                // what a trigger began by the time this runs.
-                if message.prompted_by() == PromptedBy::Agent {
-                    self.message_spoke(session, message);
-                }
                 Ok(Entered::Queued {
                     turn: message.turn.clone(),
                     sent_again: false,
