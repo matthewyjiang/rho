@@ -94,7 +94,7 @@ use draft::Draft;
 pub(in crate::tui) use follow::CameBack;
 use follow::{EndedLink, Follow};
 pub(in crate::tui) use mcp::DaemonMcp;
-use prompt::Unconfirmed;
+pub(in crate::tui) use prompt::PromptNotSent;
 use relink::{Reattached, Relink};
 use tool_sources::ToolSources;
 
@@ -127,8 +127,6 @@ pub(crate) struct DaemonSession {
     requests: Option<DaemonRequests>,
     /// The events of the interactive login under way, if any.
     logins: Option<mpsc::UnboundedReceiver<LoginEvent>>,
-    /// The last prompt, while nobody knows whether the daemon has it.
-    unconfirmed: Option<Unconfirmed>,
     following: Following,
 }
 
@@ -265,7 +263,6 @@ impl DaemonSession {
             target,
             pending,
             logins: None,
-            unconfirmed: None,
             following: Following::Attached(Box::new(attachment)),
         };
         for change in queued {
@@ -317,7 +314,6 @@ impl DaemonSession {
             pending: Vec::new(),
             requests: None,
             logins: None,
-            unconfirmed: None,
             following: Following::Attached(Box::new(Attachment {
                 position: StreamPosition::attached(&response),
                 id: SessionId::new("test-session"),

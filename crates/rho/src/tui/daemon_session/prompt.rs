@@ -15,12 +15,23 @@ use crate::{
     tui::{daemon_failure::DaemonFailure, persistent_command::PromptMode},
 };
 
-/// A person's prompt whose answer never came, as when the daemon was killed: it may
-/// have been saved. The same content sent again goes under the same key, so
-/// it does not run twice.
-pub(super) struct Unconfirmed {
-    content: Vec<ContentBlock>,
-    key: IdempotencyKey,
+/// Why a prompt was not sent, as far as this terminal knows.
+#[derive(Debug)]
+pub(in crate::tui) struct PromptNotSent {
+    pub(in crate::tui) error: anyhow::Error,
+    /// The key of a person's prompt the daemon may have all the same, as when
+    /// it was killed before it answered: asked by it, a daemon says what
+    /// became of the prompt ([`DaemonSession::prompt_sent`]).
+    pub(in crate::tui) unanswered: Option<IdempotencyKey>,
+}
+
+impl From<anyhow::Error> for PromptNotSent {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            error,
+            unanswered: None,
+        }
+    }
 }
 
 impl DaemonSession {
@@ -35,7 +46,17 @@ impl DaemonSession {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
         persistent: PromptMode,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PromptNotSent> {
+        let pinned = self.ready_for_prompt(persistent).await?;
+        self.send_prompt(content, author, pinned).await
+    }
+
+    /// Waits until a prompt may be sent; returns the connection it has to go
+    /// on, if it is to be that one alone.
+    async fn ready_for_prompt(
+        &mut self,
+        persistent: PromptMode,
+    ) -> anyhow::Result<Option<Arc<Link>>> {
         // The app opens a new session first (`ensure_daemon_session`), so a
         // failure reads as the open's own.
         if self.is_draft() {
@@ -67,7 +88,7 @@ impl DaemonSession {
             self.pending.extend(views);
         }
         persistent.check(&self.pending)?;
-        self.send_prompt(content, author, pinned).await
+        Ok(pinned)
     }
 
     /// Sends `content` for the session's next turn: it waits in the daemon
@@ -77,7 +98,7 @@ impl DaemonSession {
     pub(in crate::tui) async fn queue_message(
         &mut self,
         content: Vec<ContentBlock>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PromptNotSent> {
         self.catch_up().await;
         self.send_prompt(content, PromptAuthor::Person, /*pinned*/ None)
             .await
@@ -98,28 +119,24 @@ impl DaemonSession {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
         pinned: Option<Arc<Link>>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PromptNotSent> {
         self.live_link()?;
-        let (key, resent) = self.take_prompt_key(&content);
-        let sent = self
-            .requests
-            .as_ref()
-            .expect("attached session has requests")
-            .prompt(content.clone(), author, key.clone(), pinned);
+        let key = IdempotencyKey::new(uuid::Uuid::new_v4().to_string());
         // The requests queue sends it under one idempotency key, again
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the
         // daemon runs it once.
-        let answer = match sent {
-            Ok(answer) => self.await_answer(answer).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = answer {
-            let of_person = author == PromptAuthor::Person;
-            if of_person && (resent || may_have_saved(&error)) {
-                self.unconfirmed = Some(Unconfirmed { content, key });
-            }
-            return Err(error);
+        let answer = self
+            .requests
+            .as_ref()
+            .expect("attached session has requests")
+            .prompt(content, author, key.clone(), pinned)?;
+        if let Err(error) = self.await_answer(answer).await {
+            let may_have_it = author == PromptAuthor::Person && may_have_saved(&error);
+            return Err(PromptNotSent {
+                error,
+                unanswered: may_have_it.then_some(key),
+            });
         }
         if let Following::Attached(attachment) = &mut self.following {
             attachment.saved = true;
@@ -167,16 +184,6 @@ impl DaemonSession {
         }
     }
 
-    /// The last prompt's key, if its answer never came.
-    pub(in crate::tui) fn unconfirmed_key(&self) -> Option<IdempotencyKey> {
-        self.unconfirmed.as_ref().map(|sent| sent.key.clone())
-    }
-
-    /// Has the same content sent again run again.
-    pub(in crate::tui) fn forget_unconfirmed(&mut self) {
-        self.unconfirmed = None;
-    }
-
     /// What became of the prompt sent under `key`: nothing, when the daemon
     /// doesn't know it.
     pub(in crate::tui) async fn prompt_sent(
@@ -186,15 +193,6 @@ impl DaemonSession {
         let params = SessionPromptSentParams::new(self.opened_id()?, key);
         let answer = self.live_link()?.ask::<SessionPromptSent>(&params).await?;
         Ok(answer.answer)
-    }
-
-    /// The key to send `content` under, and whether it went under it before.
-    /// The caller remembers it again unless the daemon has the prompt by now.
-    fn take_prompt_key(&mut self, content: &[ContentBlock]) -> (IdempotencyKey, bool) {
-        match self.unconfirmed.take() {
-            Some(sent) if sent.content == content => (sent.key, true),
-            _ => (IdempotencyKey::new(uuid::Uuid::new_v4().to_string()), false),
-        }
     }
 }
 

@@ -73,12 +73,12 @@ impl App {
             let sent = self.info.session.daemon.queue_message(content).await;
             // Those of a failed one say why it failed.
             let shown = self.show_taken_daemon_views(terminal).await;
-            if let Err(error) = sent {
+            if let Err(failed) = sent {
                 prompts
                     .by_ref()
                     .rev()
                     .for_each(|prompt| self.give_back_prompt(prompt));
-                self.prompt_not_sent(&error, turn, prompt.media, prompt.paste_segments);
+                self.prompt_not_sent(failed, turn, prompt.media, prompt.paste_segments);
             }
             shown?;
         }

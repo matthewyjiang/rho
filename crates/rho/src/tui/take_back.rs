@@ -198,14 +198,12 @@ impl App {
     }
 
     /// Asks what became of each message in the message box whose answer never
-    /// came, as the person may have changed its text since, and its key alone
-    /// would not keep it from running as well. One that waits is to be taken
-    /// out of the queue. Returns whether the text may go on its way.
+    /// came. One that waits is to be taken out of the queue. Returns whether the text may go on its way.
     async fn settle_unanswered(&mut self) -> bool {
         while let Some(key) = self.drafts.copies.unanswered.first().cloned() {
             let sent = match self.info.session.daemon.prompt_sent(key).await {
                 Ok(sent) => sent,
-                // An older daemon, which only the key can ask.
+                // One from before 3.7.0 can't say.
                 Err(error) if refused_for_good(&error) => None,
                 Err(error) => {
                     self.notify_status(format!("could not send the message: {error:#}"));
@@ -214,7 +212,6 @@ impl App {
             };
             self.drafts.copies.unanswered.remove(0);
             if let Some(sent) = sent {
-                self.info.session.daemon.forget_unconfirmed();
                 if !sent.queued {
                     self.say_refused(ALREADY_SENT.to_owned());
                     return false;

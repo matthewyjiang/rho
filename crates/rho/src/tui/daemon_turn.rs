@@ -16,10 +16,15 @@ use std::time::Instant;
 use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_failure::DaemonFailure, daemon_prompt, daemon_session::CameBack, drafts,
-    during_turn::RunningTerminalError, message_queue::RESTART_TO_QUEUE,
-    pending_input::AcceptedSteering, App, ChatMedia, DefaultTerminal, Entry, FrameScheduler,
-    PasteSegment, QueuedPrompt, StreamControl, TurnPrompt,
+    daemon_failure::DaemonFailure,
+    daemon_prompt,
+    daemon_session::{CameBack, PromptNotSent},
+    drafts,
+    during_turn::RunningTerminalError,
+    message_queue::RESTART_TO_QUEUE,
+    pending_input::AcceptedSteering,
+    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
+    StreamControl, TurnPrompt,
 };
 
 impl App {
@@ -140,11 +145,11 @@ impl App {
         paste_segments: Vec<PasteSegment>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if let Err(error) = self.request_daemon_turn(&turn, &media).await {
+        if let Err(failed) = self.request_daemon_turn(&turn, &media).await {
             // Why the prompt found no attachment, such as a failed reattach
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
-            self.prompt_not_sent(&error, turn, media, paste_segments);
+            self.prompt_not_sent(failed, turn, media, paste_segments);
             return Ok(());
         }
         if !turn.history.is_empty() {
@@ -158,11 +163,12 @@ impl App {
     /// in the composer as [`Self::send_daemon_turn`] says.
     pub(super) fn prompt_not_sent(
         &mut self,
-        error: &anyhow::Error,
+        failed: PromptNotSent,
         turn: TurnPrompt,
         media: Vec<ChatMedia>,
         paste_segments: Vec<PasteSegment>,
     ) {
+        let PromptNotSent { error, unanswered } = failed;
         let failure = error.downcast_ref::<DaemonFailure>();
         match failure.and_then(DaemonFailure::turn_ended) {
             // The daemon refused the command itself, and its row says
@@ -189,7 +195,6 @@ impl App {
             ))),
         }
         let mut draft = drafts::unsent(&turn.display, &paste_segments, &media);
-        let unanswered = self.info.session.daemon.unconfirmed_key();
         draft.message.copies.unanswered = unanswered.into_iter().collect();
         self.show_draft(draft);
     }
@@ -202,7 +207,7 @@ impl App {
         &mut self,
         turn: &TurnPrompt,
         media: &[ChatMedia],
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PromptNotSent> {
         self.request_daemon_prompt(turn, media, PromptAuthor::Person)
             .await
     }
@@ -215,7 +220,7 @@ impl App {
         turn: &TurnPrompt,
         media: &[ChatMedia],
         author: PromptAuthor,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PromptNotSent> {
         // The person moved on from a report still on its way.
         self.awaited_daemon_report = None;
         let mode = self.prompt_mode();
