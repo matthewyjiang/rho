@@ -19,7 +19,7 @@ use rho_protocol::{
     self as wire, ErrorCode, IdleWake, PermissionMode, PromptedBy, RpcError, SessionNewParams,
     SessionNewQuery, SessionRenameParams, SessionSetup,
 };
-use rho_sdk::UserInput;
+use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
 use super::{
@@ -109,6 +109,13 @@ impl LoadedSession {
         channel.turn_began(asker);
         runtime.set_host_prompt(channel.host_prompt())
     }
+
+    /// The turn's model stopped for `reason`, before another turn can begin.
+    pub(super) fn channel_turn_stopped(&self, reason: StopReason) {
+        if let (Some(channel), StopReason::EndTurn) = (&self.channel, reason) {
+            channel.finished();
+        }
+    }
 }
 
 impl Sessions {
@@ -164,7 +171,7 @@ impl Sessions {
     }
 
     /// The session that answers in `channel`, loaded: the one that did, or a
-    /// new one, if that is gone or gives its place to another.
+    /// new one, if that is gone.
     async fn channel_session(&self, channel: ChannelId) -> Result<Arc<LoadedSession>, RpcError> {
         self.refuse_when_stopping()?;
         let bot = self.bot()?;
@@ -339,7 +346,9 @@ impl Sessions {
                 return Ok(None);
             }
             let by = Some(PromptedBy::Agent);
-            let entered = self.start_turn(session, &mut turn, &with, None, None, by);
+            let entered = self.start_turn(
+                session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
+            );
             match entered {
                 Ok(Entered::Started(turn)) => turn,
                 // With no key and no wake wait it starts, or is refused.

@@ -307,10 +307,9 @@ async fn choose_access(client: &Client, channel: &str) -> anyhow::Result<()> {
 
 fn turned(level: BotLevel, turn: Turn) -> BotLevel {
     match (level, turn) {
-        (BotLevel::Ask, Turn::Left) | (BotLevel::None, Turn::Left) => BotLevel::None,
-        (BotLevel::None, Turn::Right) | (BotLevel::Work, Turn::Left) => BotLevel::Ask,
-        (BotLevel::Ask, Turn::Right) | (BotLevel::Work, Turn::Right) => BotLevel::Work,
-        (other, _) => other,
+        (_, Turn::Left) => BotLevel::None,
+        (BotLevel::None, Turn::Right) => BotLevel::Ask,
+        (other, Turn::Right) => other,
     }
 }
 
@@ -377,7 +376,6 @@ async fn set_access(
     let level = match level {
         BotLevelName::None => BotLevel::None,
         BotLevelName::Ask => BotLevel::Ask,
-        BotLevelName::Work => BotLevel::Work,
     };
     let params = BotChannelLevelParams::new(&channel.id, id, level);
     client
@@ -467,8 +465,8 @@ fn one_of<'a, T>(
 fn level_words(level: BotLevel) -> &'static str {
     match level {
         BotLevel::None => "No access",
-        BotLevel::Ask => "Can ask",
-        BotLevel::Work => "Can start work",
+        // `Work` gives nothing more until the bot can start work.
+        BotLevel::Ask | BotLevel::Work => "Can ask",
         _ => "Unknown",
     }
 }

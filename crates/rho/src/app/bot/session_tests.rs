@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{
     super::{
         ids::MessageId,
+        owed::TurnWas,
         test_support::{Fake, CHANNEL, JOHN, OTHER, OWNER, ROBOT},
     },
     *,
@@ -89,7 +90,8 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
 
     let read = |path: &Path| call(&host, "read_file", json!({ "path": path }));
     assert!(read(&shared.join("notes.md")).await.is_err());
-    bots.set_can_read(CHANNEL, &shared, true).unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
     assert!(read(&shared.join("notes.md"))
         .await
         .unwrap()
@@ -129,7 +131,8 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
         std::os::unix::fs::symlink(fake.file(), &rules).unwrap();
         assert!(!session.host_prompt().text.contains("noticed"));
     }
-    bots.set_can_read(CHANNEL, &shared, false).unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
+        .unwrap();
     assert!(read(&shared.join("notes.md")).await.is_err());
 }
 
@@ -173,6 +176,56 @@ async fn it_posts_five_messages_where_it_was_asked() {
     assert_eq!(posted[0].1["allowed_mentions"], mentions);
 }
 
+// Covers: an obeying model that reacts to another message, more than once or
+// where nobody asked, an emoji that changes the address, and no other try
+// after Discord refused one
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_reacts_once_and_only_to_its_ask() {
+    let fake = Fake::start().await;
+    let (_, session, host) = obeying(&fake).await;
+    let react = |emoji: &str| call(&host, "react", json!({ "emoji": emoji }));
+    for no_emoji in ["", "ok", "..", "/", "lunar:123", "<:lunar:123>", "👍:1"] {
+        assert!(react(no_emoji).await.is_err(), "{no_emoji:?}");
+    }
+    fake.world().refuses = Some(50013);
+    assert!(react("👍").await.is_err());
+    fake.world().refuses = None;
+
+    react("👍/../?x#y").await.unwrap();
+    assert!(react("🎉").await.is_err());
+    let one_part = "%f0%9f%91%8d%2f..%2f%3fx%23y";
+    let reacted = format!("/channels/100/messages/201/reactions/{one_part}/@me");
+    assert_eq!(fake.world().reactions, [reacted]);
+    session.turn_began(Asker::Owner);
+    assert!(react("👍").await.is_err());
+}
+
+// Covers: an asker told "No answer." below the bot's reaction, or left with
+// the reaction alone when the turn broke off after it
+// Owner: runtime contract
+#[tokio::test]
+async fn a_reaction_answers_only_a_turn_that_ended_well() {
+    let fake = Fake::start().await;
+    let (bots, session, _) = obeying(&fake).await;
+    assert!(session.reminder().is_some());
+    session.finished();
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.say_owed(CHANNEL).await.unwrap();
+    for (id, ended_well) in [(301, true), (302, false)] {
+        fake.turn_on(&bots, fake.at(id, JOHN, CHANNEL), SESSION);
+        session.turn_began(asked(&bots));
+        session.react("👀").await.unwrap();
+        assert!(session.reminder().is_none());
+        if ended_well {
+            session.finished();
+        }
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+        bots.say_owed(CHANNEL).await.unwrap();
+    }
+    assert_eq!(fake.said(), ["No answer."; 2]);
+}
+
 // Covers: a post for an account that lost its level, or from a session whose
 // place another took
 // Owner: runtime contract
@@ -183,11 +236,14 @@ async fn it_posts_only_while_its_asker_may_ask_and_it_is_the_channels() {
     bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap();
     assert!(session.reminder().is_none());
     assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.react("👍").await.is_err());
     // His @ was of a level he lost since, whatever he has now.
     bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
     bots.set_session(CHANNEL, "another").unwrap();
     assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.react("👍").await.is_err());
     assert_eq!(fake.said(), [""; 0]);
+    assert!(fake.world().reactions.is_empty());
 }
 
 // Covers: a post refused for good after Discord was down, or a reminder that

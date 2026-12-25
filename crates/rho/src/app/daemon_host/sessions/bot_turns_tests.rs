@@ -229,7 +229,14 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
-    let own = ["glob", "grep", "message_channel", "read_file", "sessions"];
+    let own = [
+        "glob",
+        "grep",
+        "message_channel",
+        "react",
+        "read_file",
+        "sessions",
+    ];
     for opened in ["new", "reopened"] {
         if opened == "reopened" {
             let saved = saved_in(&home, &bots.folder(CHANNEL));
@@ -277,7 +284,7 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
     let folder = home.join(crate::paths::BOT).join(CHANNEL.to_string());
     std::fs::create_dir_all(&folder).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), None);
+    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), /*bot*/ None);
     let new = sessions.check_bot_channel(&folder, &Opener::Client);
     assert!(new.is_err());
 

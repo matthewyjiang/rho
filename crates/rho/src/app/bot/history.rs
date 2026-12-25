@@ -15,12 +15,12 @@ use super::{
     service::{Bots, Refused, State},
 };
 
-/// The most pages read back of one channel's or thread's messages, or of a
+/// The most pages read back in one go of one channel's or thread's messages, or of a
 /// channel's archived threads: 1,000 of each.
 //
 // 2 s for one at the 5 reads a second Discord allowed in the try, and far
 // more than the 64,000 bytes a turn reads.
-const PAGES: usize = 10;
+pub(super) const PAGES: usize = 10;
 
 /// The first message of Unix time 0 for Discord, 2015, in milliseconds.
 const EPOCH_MS: u64 = 1_420_070_400_000;

@@ -180,12 +180,11 @@ pub struct BotChannel {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
     /// The permission the bot needs there and doesn't have, as Discord calls
-    /// it. Until it does, the @s wait.
+    /// it. Until it can read the channel's history, the @s wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lacks: Option<String>,
     /// The session that answers here now; absent until someone first @s the
-    /// bot or it is opened. Another takes its place once an account that had
-    /// no access gets a level.
+    /// bot or it is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionId>,
 }

@@ -182,7 +182,7 @@ impl Discord {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
                 channel.owes_nobody(before);
-                channel.renew();
+                channel.end_talk();
             }
         }
         self.owner = owner;

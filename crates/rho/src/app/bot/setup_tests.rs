@@ -121,7 +121,10 @@ async fn a_raise_that_is_crossed_changes_nothing() {
     }));
     assert_eq!(raise().await, Err(Refused::NotConnected));
     fake.read(&bots).await;
-    assert_eq!(take_all(&bots), [ask(201, None, OWNER, Level::Work)]);
+    assert_eq!(
+        take_all(&bots),
+        [ask(201, /*thread*/ None, OWNER, Level::Work)]
+    );
 }
 
 // Covers: an @ written before its writer was given a level counting with
@@ -136,12 +139,15 @@ async fn a_raised_level_counts_from_the_next_at() {
     fake.at(202, OWNER, CHANNEL);
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
     let asks = [
-        ask(201, None, JOHN, Level::Ask),
-        ask(202, None, OWNER, Level::Work),
+        ask(201, /*thread*/ None, JOHN, Level::Ask),
+        ask(202, /*thread*/ None, OWNER, Level::Work),
     ];
     assert_eq!(take_all(&bots), asks);
     bots.hear(fake.at(203, JOHN, CHANNEL));
-    assert_eq!(take_all(&bots), [ask(203, None, JOHN, Level::Work)]);
+    assert_eq!(
+        take_all(&bots),
+        [ask(203, /*thread*/ None, JOHN, Level::Work)]
+    );
     bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap();
     bots.hear(fake.at(204, JOHN, CHANNEL));
     assert_eq!(take_all(&bots), []);
