@@ -364,7 +364,7 @@ You don't need to restart the daemon after you edit `config.toml`. Each new sess
 
 Some settings reach open sessions sooner:
 
-- `agent_concurrency` applies at once.
+- `agent_concurrency` and [`suggest_next_message`](/configuration#suggested-next-message) apply at once. A model chosen for `prompt-suggestion` applies from the next suggestion.
 - Advisor, compaction, codemode, and session-title settings apply at each session's next turn.
 - Custom providers and `[providers.ollama]` apply at the next turn. A session whose provider you removed fails each turn until you add it back or switch models.
 

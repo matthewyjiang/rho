@@ -543,7 +543,8 @@ impl App {
                                 .is_some_and(|spec| !spec.per_machine))
                 })
             }
-            ConfigPage::Machines
+            ConfigPage::ChildSessions(_)
+            | ConfigPage::Machines
             | ConfigPage::Machine { .. }
             | ConfigPage::MachineAccess { .. }
             | ConfigPage::LinkMachine

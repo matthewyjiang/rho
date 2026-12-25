@@ -152,11 +152,12 @@ const REFUSED_STEPS: &[Step] = &[
     // The daemon's reason names the folder.
     Step::AssertText("missing:"),
     Step::Key(Key::Char('n')),
+    // Only the form says this; the refusal on screen names the folder too.
     Step::WaitText {
-        text: "/missing",
+        text: "Tab no worktree",
         timeout: SETTLE,
     },
-    Step::AssertText("Tab no worktree"),
+    Step::AssertText("/missing"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "Prompt  > keep this prompt",

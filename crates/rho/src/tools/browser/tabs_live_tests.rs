@@ -9,6 +9,7 @@ use crate::tools::browser::actions::live_tests::{asks, denying};
 use crate::tools::browser::actions::{self, Act, Pointer, Target};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::input::Modifiers;
+use rho_browser::cdp::runtime::Evaluate;
 use rho_sdk::SessionId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

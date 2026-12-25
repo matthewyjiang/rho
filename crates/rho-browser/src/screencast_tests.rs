@@ -1,6 +1,10 @@
-use super::{jpeg_size, Order};
+use super::{jpeg_size, Fit, Order, Screencast, NO_ACTIVE_PAGE};
+use crate::cdp::TargetId;
+use crate::{CdpError, Connection};
 use base64::Engine;
 use pretty_assertions::assert_eq;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 
 /// `segments` after a JPEG's start-of-image marker, base64-encoded.
 fn jpeg(segments: &[&[u8]]) -> String {
@@ -88,4 +92,91 @@ fn a_frame_drawn_before_the_last_one_is_skipped() {
         let taken: Vec<_> = drawn.into_iter().map(|at| order.take(at)).collect();
         assert_eq!(taken, expected, "{case}");
     }
+}
+
+/// Starts a screencast of a browser that refuses its first `refusals` starts
+/// with `message`, and returns the error, how many starts the browser got, and
+/// whether the session was detached.
+async fn start_refused(refusals: usize, message: &'static str) -> (Option<CdpError>, usize, bool) {
+    let (requests, to_browser) = std::io::pipe().unwrap();
+    let (from_browser, mut replies) = std::io::pipe().unwrap();
+    let connection = Connection::spawn(from_browser, to_browser).unwrap();
+    let browser = std::thread::spawn(move || {
+        let (mut starts, mut detached) = (0, false);
+        // Ends as the connection closes its pipe.
+        for frame in BufReader::new(requests).split(0) {
+            let request: Value = serde_json::from_slice(&frame.unwrap()).unwrap();
+            let id = &request["id"];
+            let mut send = |message: Value| {
+                replies
+                    .write_all(format!("{message}\0").as_bytes())
+                    .unwrap();
+            };
+            match request["method"].as_str().unwrap() {
+                "Target.attachToTarget" => {
+                    send(json!({
+                        "method": "Target.attachedToTarget",
+                        "params": {
+                            "sessionId": "S1",
+                            "targetInfo": { "targetId": "T1", "type": "page", "title": "", "url": "" },
+                            "waitingForDebugger": false,
+                        },
+                    }));
+                    send(json!({ "id": id, "result": { "sessionId": "S1" } }));
+                }
+                "Page.startScreencast" => {
+                    starts += 1;
+                    send(if starts <= refusals {
+                        json!({ "id": id, "sessionId": "S1", "error": { "code": -32000, "message": message } })
+                    } else {
+                        json!({ "id": id, "sessionId": "S1", "result": {} })
+                    });
+                }
+                "Target.detachFromTarget" => {
+                    detached = true;
+                    send(json!({ "id": id, "result": {} }));
+                }
+                other => panic!("unexpected {other}"),
+            }
+        }
+        (starts, detached)
+    });
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let started = Screencast::start(&connection, &TargetId::from("T1"), fit, 60).await;
+    let error = started.err();
+    drop(connection);
+    let (starts, detached) = browser.join().unwrap();
+    (error, starts, detached)
+}
+
+// Covers: a screencast refused because the browser is swapping the tab's page
+// starts once the page is there, any other refusal fails it at once, and a
+// swap that never ends fails it in the end; what failed leaves no session.
+// Otherwise a watch fails that would have worked a moment later, or a client
+// waits without end.
+// Owner: screencast start
+#[tokio::test(start_paused = true)]
+async fn only_a_page_being_swapped_in_is_waited_for() {
+    let (error, starts, detached) = start_refused(3, NO_ACTIVE_PAGE).await;
+    assert_eq!((error, starts, detached), (None, 4, false));
+
+    let (error, starts, detached) = start_refused(3, "Internal error").await;
+    let refused = CdpError::Protocol {
+        method: "Page.startScreencast".to_owned(),
+        code: -32000,
+        message: "Internal error".to_owned(),
+    };
+    assert_eq!((error, starts, detached), (Some(refused), 1, true));
+
+    // Far more refusals than the limit has room for, yet not endless, so that
+    // a lost limit fails the test instead of hanging it.
+    let (error, _, detached) = start_refused(10_000, NO_ACTIVE_PAGE).await;
+    assert!(
+        matches!(error, Some(CdpError::Protocol { .. })),
+        "{error:?}"
+    );
+    assert!(detached);
 }

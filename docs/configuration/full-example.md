@@ -30,6 +30,11 @@ auto_compact = true # set false to opt out
 # model = "gpt-5.6-sol"
 # auth = "api-key"
 
+[internal_agents.prompt-suggestion]
+# provider = "openai" # sees the end of each conversation while suggestions are on
+# model = "gpt-5.6-sol"
+# auth = "api-key"
+
 [internal_agents.advisor]
 # provider = "anthropic"
 # model = "claude-fable-5"
@@ -109,6 +114,7 @@ advisor_mode = false
 enable_subagents = true
 agent_concurrency = 10 # 1 to 512, or "unlimited"
 provider_max_retries = 9 # waits double from 1 second up to 5 minutes; 0 never retries
+suggest_next_message = false # true suggests your next message; uses tokens after each reply
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
@@ -132,7 +138,6 @@ zen_mode = false
 output_streaming = "live" # live, paragraph, off; /config → Display → Output streaming
 max_tool_output_lines = 10
 prompt_history_limit = 1000 # 0 disables saving; at most 10000
-cache_miss_notices = false
 show_header_hints = true # keyboard hints under the session header; sign-in hints stay while signed out
 notifications = true # OSC 9 or bell when a session finishes, fails or needs you while unfocused; off under Herdr
 window_title = true # the session's title, after how many sessions need you

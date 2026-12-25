@@ -31,8 +31,9 @@ pub const AGENTS_LIST: &str = "rho/agents/list";
 /// [`AgentAccess::ModelOnly`] takes one; any other is
 /// [`crate::ErrorCode::AgentNotEditable`]. The change reaches sessions as
 /// any change of `config.toml` does: the advisor's, compaction's, and
-/// session-title's from a loaded session's next turn, any other agent's
-/// from the next session opened. A change to
+/// session-title's from a loaded session's next turn, prompt-suggestion's
+/// from the next suggestion, any other agent's from the next session
+/// opened. A change to
 /// a key `rho/config/get` lists, such as the advisor's model, is sent as
 /// [`super::CONFIG_CHANGED`]. Needs capability `answer`.
 pub const AGENTS_MODEL_SET: &str = "rho/agents/model/set";

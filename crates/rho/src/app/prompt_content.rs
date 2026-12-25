@@ -213,6 +213,19 @@ pub(crate) fn longest_backtick_run(text: &str) -> usize {
     longest
 }
 
+/// The text of a message of `blocks`, as its model reads it: its text
+/// blocks, a line apart.
+pub(crate) fn text_of(blocks: &[model::ContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            model::ContentBlock::Text(text) => Some(text.as_str()),
+            model::ContentBlock::Image(_) | model::ContentBlock::ToolCall(_) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 #[path = "prompt_content_tests.rs"]
 mod tests;

@@ -5,6 +5,8 @@
 use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::model::{ContentBlock, SemanticMessage};
 
+use crate::{app::session_runtime::IMPLEMENT_PLAN, session::tree::ProjectedMessage};
+
 /// What the model reads as the turn that continues an interrupted one
 /// begins, as an approved plan's implementation turn begins with the
 /// host's message. The session saves it as the turn's user message, rho's
@@ -36,6 +38,21 @@ pub(super) fn replayed_origin(
         SemanticMessage::User([ContentBlock::Text(text)]) if text == RESUME_NOTE => {
             Some(MessageOrigin::rho(RhoNotice::Restart))
         }
+        _ => None,
+    }
+}
+
+/// The blocks of `row` when the person wrote it, as far as its file says: a
+/// user message a turn saved, with no origin. What is added between turns,
+/// as a shell command's output, is no message of theirs, nor is what rho
+/// starts an approved plan's implementation with, which it saves with no
+/// origin.
+pub(super) fn persons_blocks(row: &ProjectedMessage) -> Option<&[ContentBlock]> {
+    let message = row.message.semantic();
+    let theirs = row.in_turn && replayed_origin(&message, row.message_origin.as_ref()).is_none();
+    match message {
+        SemanticMessage::User([ContentBlock::Text(text)]) if text == IMPLEMENT_PLAN => None,
+        SemanticMessage::User(blocks) => theirs.then_some(blocks),
         _ => None,
     }
 }
