@@ -10,6 +10,7 @@ use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    approvals::Approval,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     service::{At, Refused},
@@ -30,6 +31,7 @@ impl Channel {
             answering: None,
             to_say: Vec::new(),
             limits: Limits::default(),
+            approvals: Vec::new(),
         }
     }
 }
@@ -153,6 +155,9 @@ pub(super) struct Channel {
     /// What Rho itself has yet to say here.
     pub(super) to_say: Vec<Say>,
     pub(super) limits: Limits,
+    /// The work asked for here that waits for a yes.
+    #[serde(default)]
+    pub(super) approvals: Vec<Approval>,
 }
 
 /// An account someone gave a level.
@@ -198,7 +203,7 @@ impl Discord {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
                 channel.owes_nobody(before);
-                channel.renew();
+                channel.end_talk();
             }
         }
         self.owner = owner;

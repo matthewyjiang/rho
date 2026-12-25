@@ -323,6 +323,36 @@ pub struct SharedSetup {
     /// unknown.
     pub needs_update: Vec<DaemonId>,
     pub can_undo: bool,
+    /// What [`SharedStopParams::undo`] would do now. Present, with nothing
+    /// in it, when that would put nothing back. Absent while `can_undo` is
+    /// false, which it is from seven days after the start, while the
+    /// settings can't be read, and from a daemon that doesn't name
+    /// [`super::DaemonFeature::SharedChecks`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<SharedRestore>,
+    /// The starts in `machines` that this machine holds a stop for, also
+    /// after it stopped itself: each stops once it hears of it, if it lets
+    /// the stop in. One that is connected and stays listed hasn't answered
+    /// yet, or refused. A daemon that doesn't name
+    /// [`super::DaemonFeature::SharedChecks`] leaves it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopping: Vec<SharedWriter>,
+}
+
+/// What a restore would do here now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedRestore {
+    /// What it would allow that isn't allowed now, as in
+    /// [`SharedChoice::allows`]. An app that can't show one of them doesn't
+    /// offer the restore.
+    pub allows: Vec<SharedEffect>,
+}
+
+impl SharedRestore {
+    pub fn new(allows: Vec<SharedEffect>) -> Self {
+        Self { allows }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -377,6 +407,8 @@ impl SharedSetup {
             needs_update: Vec::new(),
             machines,
             can_undo: false,
+            restore: None,
+            stopping: Vec::new(),
         }
     }
 }
@@ -403,6 +435,40 @@ pub enum SharedSetParams {
         writer: SharedWriter,
         record: SharedRecord,
     },
+}
+
+/// What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what
+/// that enum's published variants cannot take in a protocol minor. Sent with
+/// [`super::SharedSetQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedSetQuery {
+    #[serde(flatten)]
+    pub params: SharedSetParams,
+    /// The value here that the person saw, whatever an edit publishes: if
+    /// this machine's value or its revision is another now, the edit is
+    /// refused with [`crate::ErrorCode::ConfigConflict`] and
+    /// [`SharedMoved::Local`]. Absent, nothing is checked. A delivery that
+    /// carries it is refused. A daemon that doesn't name
+    /// [`super::DaemonFeature::SharedChecks`] ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<SharedLocal>,
+}
+
+impl SharedSetQuery {
+    pub fn new(params: SharedSetParams, replaces: Option<SharedLocal>) -> Self {
+        Self { params, replaces }
+    }
+}
+
+impl From<SharedSetParams> for SharedSetQuery {
+    fn from(params: SharedSetParams) -> Self {
+        Self::new(params, /*replaces*/ None)
+    }
 }
 
 /// Follow exactly these records, replacing exactly this local value.
@@ -434,7 +500,9 @@ impl SharedFollowParams {
     }
 }
 
-/// `ConfigConflict` error data from [`SHARED_FOLLOW`].
+/// `ConfigConflict` error data: what is no longer as the person saw it. From
+/// [`SHARED_FOLLOW`], and from [`SHARED_SET`] and [`SHARED_STOP`] where they
+/// check it ([`SharedSetQuery::replaces`], [`SharedStopParams::allows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -486,6 +554,15 @@ pub struct SharedStopParams {
     /// Other machines the person asked to stop, including sleeping ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stop_others: Vec<SharedWriter>,
+    /// With `undo`, what the person was shown that it allows
+    /// ([`SharedSetup::restore`]), empty when that was nothing. If it would
+    /// allow anything else now, it is refused with
+    /// [`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:
+    /// nothing is written, and this machine goes on sharing. Absent, as from
+    /// an app that doesn't know the field, nothing is checked. A daemon that
+    /// doesn't name [`super::DaemonFeature::SharedChecks`] ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allows: Option<Vec<SharedEffect>>,
 }
 
 impl SharedStopParams {
@@ -494,6 +571,7 @@ impl SharedStopParams {
             writer,
             undo: false,
             stop_others: Vec::new(),
+            allows: None,
         }
     }
 }
@@ -536,3 +614,7 @@ pub struct SharedExchange {
     pub records: Vec<SharedRecord>,
     pub stops: Vec<SharedStopRequest>,
 }
+
+#[cfg(test)]
+#[path = "shared_setup_tests.rs"]
+mod tests;

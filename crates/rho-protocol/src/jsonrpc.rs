@@ -44,10 +44,10 @@ impl RequestId {
         }
     }
 
-    fn to_value(&self) -> Value {
+    fn into_value(self) -> Value {
         match self {
-            Self::Number(number) => Value::from(*number),
-            Self::String(string) => Value::String(string.clone()),
+            Self::Number(number) => Value::from(number),
+            Self::String(string) => Value::String(string),
         }
     }
 }
@@ -226,38 +226,41 @@ impl Message {
         Ok(Self::Response(Response { id, outcome }))
     }
 
-    fn to_value(&self) -> Value {
+    fn into_value(self) -> Value {
         let mut object = Map::new();
         object.insert("jsonrpc".into(), Value::from(JSONRPC_VERSION));
         match self {
             Self::Request(Request { id, method, params }) => {
-                object.insert("id".into(), id.to_value());
-                object.insert("method".into(), Value::from(method.as_str()));
+                object.insert("id".into(), id.into_value());
+                object.insert("method".into(), Value::from(method));
                 if let Some(params) = params {
-                    object.insert("params".into(), params.clone());
+                    object.insert("params".into(), params);
                 }
             }
             Self::Notification(Notification { method, params }) => {
-                object.insert("method".into(), Value::from(method.as_str()));
+                object.insert("method".into(), Value::from(method));
                 if let Some(params) = params {
-                    object.insert("params".into(), params.clone());
+                    object.insert("params".into(), params);
                 }
             }
             Self::Response(Response { id, outcome }) => {
-                object.insert(
-                    "id".into(),
-                    id.as_ref().map_or(Value::Null, RequestId::to_value),
-                );
+                object.insert("id".into(), id.map_or(Value::Null, RequestId::into_value));
                 match outcome {
-                    Ok(result) => object.insert("result".into(), result.clone()),
+                    Ok(result) => object.insert("result".into(), result),
                     Err(error) => object.insert(
                         "error".into(),
-                        serde_json::to_value(error).expect("an RpcError always serializes to JSON"),
+                        serde_json::to_value(&error)
+                            .expect("an RpcError always serializes to JSON"),
                     ),
                 };
             }
         }
         Value::Object(object)
+    }
+
+    /// The message as its line, without the newline.
+    pub(crate) fn into_line(self) -> Vec<u8> {
+        serde_json::to_vec(&self.into_value()).expect("a serde_json::Value always serializes")
     }
 }
 
@@ -448,17 +451,17 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
     /// Writes and flushes one message. Refuses a message the peer's reader
     /// would reject, so the failure names this side instead of the peer.
     pub async fn write(&mut self, message: &Message) -> Result<(), FrameError> {
-        self.write_in(message, CompressionContext::Shared).await
+        self.write_line(message.clone().into_line(), CompressionContext::Shared)
+            .await
     }
 
-    /// [`Self::write`], in `context` once the stream is compressed.
-    pub(crate) async fn write_in(
+    /// [`Self::write`], of a message encoded by [`Message::into_line`], in
+    /// `context` once the stream is compressed.
+    pub(crate) async fn write_line(
         &mut self,
-        message: &Message,
+        mut line: Vec<u8>,
         context: CompressionContext,
     ) -> Result<(), FrameError> {
-        let mut line =
-            serde_json::to_vec(&message.to_value()).expect("a serde_json::Value always serializes");
         if line.len() > MAX_LINE_BYTES {
             return Err(FrameError::LineTooLong {
                 limit: MAX_LINE_BYTES,

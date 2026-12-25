@@ -82,7 +82,14 @@ pub(super) fn permission_request(
     RequestPermissionRequest::new(
         session_id.clone(),
         ToolCallUpdate::new(card.id(), fields),
-        permission_options(),
+        match &ask.operation {
+            // Allowed once or not at all.
+            Operation::Bot(_) => permission_options()
+                .into_iter()
+                .filter(|option| option.kind != PermissionOptionKind::AllowAlways)
+                .collect(),
+            _ => permission_options(),
+        },
     )
 }
 
@@ -137,7 +144,8 @@ fn tool_kind_for_operation(operation: &Operation) -> ToolKind {
         Operation::Network { .. } => ToolKind::Fetch,
         Operation::LoadSkill { .. }
         | Operation::ControlSession { .. }
-        | Operation::AgentTool { .. } => ToolKind::Other,
+        | Operation::AgentTool { .. }
+        | Operation::Bot(_) => ToolKind::Other,
         // `Unknown`, or an operation a newer daemon sends.
         _ => ToolKind::Other,
     }

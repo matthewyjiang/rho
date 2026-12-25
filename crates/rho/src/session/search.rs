@@ -7,14 +7,17 @@ use rho_sdk::CancellationToken;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 
-pub(crate) use super::search_scope::{Caller, Scope};
+pub(crate) use super::search_scope::{Caller, Machines, Scope};
 use super::{
-    search_dates::{show_time, Date, Period},
-    search_index::{self, Locate},
+    search_dates::{exact_time, show_time, Date, Period},
+    search_index::{self, Locate, Refresh},
     search_scope::{Places, Reader, Searched},
     search_window::window,
 };
-use crate::paths::{bot_place, BotPlace};
+use crate::{
+    paths::{bot_place, BotPlace},
+    sqlite_support::is_lock_contention,
+};
 
 /// Model-facing name of the tool serving this module. Search excludes that
 /// tool's own calls and results from evidence, so the name lives here.
@@ -23,7 +26,13 @@ pub(crate) const TOOL_NAME: &str = "sessions";
 #[path = "search_response.rs"]
 mod response;
 pub(super) use response::ensure_budget;
+pub(crate) use response::Gaps;
 use response::{Context, Excerpt, Group, Matches, Page, ReadResponse, Sessions};
+#[path = "search_machines.rs"]
+mod machines;
+pub(crate) use machines::{
+    for_each_machine, for_linked, merge, qualify_read, Answer, LINKED_BUDGET,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -32,6 +41,8 @@ pub(crate) enum Request {
         query: String,
         #[serde(default)]
         scope: Scope,
+        /// A linked machine to search instead, or every machine.
+        machine: Option<String>,
         since: Option<Date>,
         until: Option<Date>,
         #[serde(default = "default_limit")]
@@ -68,6 +79,8 @@ impl Request {
         match self {
             Self::Search {
                 query,
+                scope,
+                machine,
                 since,
                 until,
                 limit,
@@ -78,6 +91,10 @@ impl Request {
                 anyhow::ensure!(
                     !query.trim().is_empty(),
                     "sessions search query must not be empty"
+                );
+                anyhow::ensure!(
+                    machine.is_none() || *scope == Scope::All,
+                    "a sessions search that names a `machine` covers scope `all` there: the other scopes stand for places of this machine"
                 );
                 anyhow::ensure!(
                     *limit > 0,
@@ -143,9 +160,58 @@ pub(crate) fn execute(
     let request = request.in_scope(scope);
     let places = Places::resolve(root, caller, reader, scope)?;
     let mut connection = search_index::open(root)?;
-    let refresh = search_index::refresh(&mut connection, root, reconcile, locate, cancellation)?;
+    let refresh = or_behind(search_index::refresh(
+        &mut connection,
+        root,
+        reconcile,
+        locate,
+        cancellation,
+    ))?;
+    let asked = Asked {
+        places: &places,
+        current,
+        times: Times::Shown,
+    };
+    answer(
+        &mut connection,
+        asked,
+        request,
+        Context::new(refresh),
+        max_output_bytes,
+        cancellation,
+    )
+}
+
+/// Whose request it is, and how its answer writes when a message was saved.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    places: &'a Places,
+    /// The session that asks, which the scopes but `current` leave out.
+    current: &'a str,
+    times: Times,
+}
+
+#[derive(Clone, Copy)]
+enum Times {
+    /// For an agent, in this machine's time zone.
+    Shown,
+    /// For another machine, which shows them in its own.
+    Exact,
+}
+
+/// Answers `request` from the index `connection` as it is.
+fn answer(
+    connection: &mut Connection,
+    asked: Asked<'_>,
+    request: Request,
+    context: Context,
+    max_output_bytes: usize,
+    cancellation: &CancellationToken,
+) -> anyhow::Result<String> {
+    let Asked {
+        places, current, ..
+    } = asked;
     let transaction = connection.transaction()?;
-    let context = Context::new(refresh);
     let output = match request {
         Request::Search {
             query,
@@ -166,7 +232,7 @@ pub(crate) fn execute(
             match scope {
                 Scope::Current => search_current(
                     &transaction,
-                    current,
+                    asked,
                     target,
                     context,
                     max_output_bytes,
@@ -174,8 +240,7 @@ pub(crate) fn execute(
                 )?,
                 Scope::Repo | Scope::Worktree | Scope::All => search(
                     &transaction,
-                    &places,
-                    current,
+                    asked,
                     target,
                     context,
                     max_output_bytes,
@@ -192,7 +257,7 @@ pub(crate) fn execute(
             ..
         } => read(
             &transaction,
-            &places,
+            places,
             current,
             ReadTarget {
                 session: &session,
@@ -208,6 +273,18 @@ pub(crate) fn execute(
     transaction.commit()?;
     anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
     Ok(output)
+}
+
+/// A refresh that gave up waiting for another leaves the lookup to answer from
+/// what the index holds, saying so: many agents search at once.
+fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
+    match refreshed {
+        Err(error) if is_lock_contention(error.as_ref()) => Ok(Refresh {
+            may_miss_recent: true,
+            ..Refresh::default()
+        }),
+        refreshed => refreshed,
+    }
 }
 
 /// SQL predicate over `files f` binding ?2 to the scope value and ?3 to the
@@ -270,7 +347,7 @@ const EXCERPT_SQL: &str =
 
 /// One median-sized message is already too much per hit: show a window of it
 /// around the first match, and return a read offset. Reads `EXCERPT_SQL` rows.
-fn excerpt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Excerpt> {
+fn excerpt(row: &rusqlite::Row<'_>, times: Times) -> rusqlite::Result<Excerpt> {
     let text: String = row.get(2)?;
     let highlighted: String = row.get(3)?;
     let shown = window(&text, &highlighted);
@@ -284,7 +361,10 @@ fn excerpt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Excerpt> {
         omitted_blocks: row.get(4)?,
         saved: row
             .get::<_, Option<i64>>(5)?
-            .and_then(|saved_at| show_time(saved_at, &Local)),
+            .and_then(|saved_at| match times {
+                Times::Shown => show_time(saved_at, &Local),
+                Times::Exact => exact_time(saved_at),
+            }),
     })
 }
 
@@ -299,8 +379,7 @@ struct SearchTarget<'a> {
 
 fn search(
     connection: &Connection,
-    places: &Places,
-    current: &str,
+    asked: Asked<'_>,
     target: SearchTarget<'_>,
     context: Context,
     budget: usize,
@@ -313,6 +392,9 @@ fn search(
         limit,
         offset,
     } = target;
+    let Asked {
+        places, current, ..
+    } = asked;
     let query = fts_query(query, LastTerm::Whole);
     let (predicate, scope_value) = scoped(scope, places);
     let predicate = match period {
@@ -380,7 +462,7 @@ fn search(
             matching_messages: current_row.get(3)?,
             excerpts: Vec::new(),
             omitted_matches: 0,
-            note: note_of(&places.root, current_row.get_ref(2)?.as_str()?),
+            note: note_of(&places.root, current_row.get_ref(2)?.as_str()?).map(Into::into),
         };
         // Of a text said twice, which scores the same, the later comes first
         // and stays, so that what was said again doesn't look old.
@@ -388,7 +470,8 @@ fn search(
             .into_iter()
             .flatten()
         {
-            let excerpt = excerpts.query_row(params![rowid, query], excerpt)?;
+            let excerpt =
+                excerpts.query_row(params![rowid, query], |row| excerpt(row, asked.times))?;
             if !group
                 .excerpts
                 .iter()
@@ -406,12 +489,14 @@ fn search(
     page.finish()
 }
 
+pub(super) const CURRENT_KEY_SQL: &str = "select key from files where id=?1 order by key limit 1";
+
 /// Pages the current session's matching messages rather than session groups:
 /// there is only one session, so a two-excerpt group would hide the rest.
 /// Each saved display message is one hit; repeated text is a repeated turn.
 fn search_current(
     connection: &Connection,
-    current: &str,
+    asked: Asked<'_>,
     target: SearchTarget<'_>,
     context: Context,
     budget: usize,
@@ -427,11 +512,7 @@ fn search_current(
     let query = fts_query(query, LastTerm::Whole);
     // Unsaved or not yet indexed sessions have no handle and no matches.
     let session: Option<String> = connection
-        .query_row(
-            "select key from files where id=?1 order by key limit 1",
-            [current],
-            |row| row.get(0),
-        )
+        .query_row(CURRENT_KEY_SQL, [asked.current], |row| row.get(0))
         .optional()?;
     let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
     // Materialized so SQLite cannot flatten bm25() into the window query.
@@ -478,7 +559,9 @@ fn search_current(
     while let Some(match_row) = row {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
         let rowid: i64 = match_row.get(0)?;
-        if !page.push(excerpts.query_row(params![rowid, query], excerpt)?)? {
+        if !page
+            .push(excerpts.query_row(params![rowid, query], |row| excerpt(row, asked.times))?)?
+        {
             break;
         }
         row = rows.next()?;

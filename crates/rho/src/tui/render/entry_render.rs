@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::{path_links::PathLinker, Entry};
+use crate::tui::{feed_image::RenderedImagePlacements, path_links::PathLinker, Entry};
 use ratatui::text::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub(in crate::tui) fn render_entry_with_options(
         image_sources,
         image_rows,
         links,
-        ..
+        image_placement,
     } = match entry {
         Entry::Assistant(assistant) => render_markdown_entry_with_summary(
             &assistant.text,
@@ -85,6 +85,25 @@ pub(in crate::tui) fn render_entry_with_options(
                 .map(crate::tui::elapsed::thought_summary),
             Theme::dim().add_modifier(Modifier::DIM),
         ),
+        Entry::Surface(surface) => surface
+            .view
+            .as_ref()
+            .map(|view| {
+                let block =
+                    crate::tui::surface::surface_layout(view, inner_width, max_image_height);
+                let gutter = crate::tui::surface::leading_gutter(inner_width);
+                let pictures = block.pictures.into_iter();
+                RenderedEntry {
+                    lines: block.lines,
+                    image_placement: RenderedImagePlacements::new(
+                        pictures
+                            .map(|picture| picture.moved(/*rows*/ 0, gutter))
+                            .collect(),
+                    ),
+                    ..RenderedEntry::default()
+                }
+            })
+            .unwrap_or_default(),
         _ => {
             let mut lines = Vec::new();
             let mut links = Vec::new();
@@ -104,8 +123,8 @@ pub(in crate::tui) fn render_entry_with_options(
         }
     };
 
-    let image_placement =
-        reserve_entry_image_rows(&mut lines, entry, inner_width, max_image_height);
+    let image_placement = image_placement
+        .or_else(|| reserve_entry_image_rows(&mut lines, entry, inner_width, max_image_height));
     // Trailing spacer separates transcript blocks. User messages keep their
     // background on content rows only so the spacer does not grow an empty
     // highlighted band below the prompt. Strip underline so a lead-in link

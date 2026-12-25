@@ -96,16 +96,17 @@ impl BoundaryResults<'_> {
                     }));
                 }
                 Reserved::Surfaces(_, actions) => {
-                    for crate::tools::ui::SurfaceAction { surface, action } in actions {
+                    for crate::tools::ui::SurfaceAction {
+                        surface, action, ..
+                    } in actions
+                    {
                         model.push(format!(
                             "The user acted on surface `{surface}`, which the `ui` tool showed. The A2UI action:\n\n{action}"
                         ));
-                        let name = action.get("name").and_then(serde_json::Value::as_str);
-                        rows.push(DisplayRow::Notice(format!(
-                            "surface action\n{} on surface {surface}",
-                            name.unwrap_or("action")
-                        )));
                     }
+                    rows.push(DisplayRow::Notification(Box::new(
+                        crate::tools::ui::answered_row(actions),
+                    )));
                 }
                 Reserved::PullRequests(_, news) => {
                     model.push(news.prompt());

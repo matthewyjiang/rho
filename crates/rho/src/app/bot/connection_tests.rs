@@ -32,8 +32,8 @@ async fn what_comes_before_the_history_is_read_counts_once_and_after_it() {
     bots.hear(fake.at(204, JOHN, CHANNEL));
     timeout(TRIPWIRE, asked).await.unwrap();
     let asks = [
-        ask(204, None, JOHN, Level::Ask),
-        ask(203, None, OWNER, Level::Work),
+        ask(204, /*thread*/ None, JOHN, Level::Ask),
+        ask(203, /*thread*/ None, OWNER, Level::Work),
     ];
     assert_eq!(take_all(&bots), asks);
 }
@@ -97,7 +97,10 @@ async fn without_the_history_the_asks_wait_until_it_can_be_read() {
         fake.read(&bots).await;
         timeout(TRIPWIRE, changed).await.unwrap();
         assert_eq!(bots.channels_to_answer(), [CHANNEL]);
-        assert_eq!(take_all(&bots), [ask(203, None, JOHN, Level::Ask)]);
+        assert_eq!(
+            take_all(&bots),
+            [ask(203, /*thread*/ None, JOHN, Level::Ask)]
+        );
     }
 }
 
@@ -120,6 +123,38 @@ async fn what_is_owed_waits_until_the_bot_can_reply() {
     assert_eq!(bots.channels_to_answer(), [CHANNEL]);
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["No answer."]);
+}
+
+// Covers: a bot that may not write in a channel, which nothing there can
+// tell, shown as if it could, or as if it couldn't once it can
+// Owner: runtime contract
+#[tokio::test]
+async fn a_channel_it_may_not_write_in_shows_what_it_lacks() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let lacks = || {
+        let shown = bots.shown().bot.unwrap().discord.unwrap().channels;
+        shown[0].lacks.clone()
+    };
+    let refused = |id| {
+        fake.turn_on(&bots, fake.at(id, JOHN, CHANNEL), "session");
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+        fake.world().refuses = Some(50013);
+        bots.say_owed(CHANNEL)
+    };
+    refused(201).await.unwrap();
+    assert_eq!(lacks().as_deref(), Some("Send Messages"));
+    bots.hear(Event::ServerChanged(ServerId(50)));
+    fake.read(&bots).await;
+    assert_eq!(lacks(), None);
+
+    refused(202).await.unwrap();
+    assert_eq!(lacks().as_deref(), Some("Send Messages"));
+    fake.world().refuses = None;
+    fake.turn_on(&bots, fake.at(203, JOHN, CHANNEL), "session");
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(lacks(), None);
 }
 
 // Covers: a command that waited until the bot is connected told that it is
@@ -162,11 +197,17 @@ async fn a_new_sign_in_goes_by_who_owns_the_app_now() {
     assert_eq!(bots.session_of(CHANNEL), Ok(None));
     fake.connect(&bots);
     timeout(TRIPWIRE, asked).await.unwrap();
-    assert_eq!(take_all(&bots), [ask(202, None, JOHN, Level::Ask)]);
+    assert_eq!(
+        take_all(&bots),
+        [ask(202, /*thread*/ None, JOHN, Level::Ask)]
+    );
     fake.read(&bots).await;
     bots.hear(fake.at(203, OWNER, CHANNEL));
     bots.hear(fake.at(204, JOHN, CHANNEL));
-    assert_eq!(take_all(&bots), [ask(204, None, JOHN, Level::Work)]);
+    assert_eq!(
+        take_all(&bots),
+        [ask(204, /*thread*/ None, JOHN, Level::Work)]
+    );
 
     let saved = std::fs::read(fake.file()).unwrap();
     fake.world().down = Some(500);

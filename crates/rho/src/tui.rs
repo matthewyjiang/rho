@@ -8,6 +8,7 @@ use std::{
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -316,7 +317,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };

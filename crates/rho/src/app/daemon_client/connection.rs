@@ -22,7 +22,7 @@ use std::{
 };
 
 use rho_protocol::{
-    display::NotificationSubject, methods::Method, BuildSkew, Client, ClientError,
+    display::NotificationInfo, methods::Method, BuildSkew, Client, ClientError,
     ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
     JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
     ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
@@ -56,8 +56,8 @@ pub(crate) enum Routed {
         event: SessionEvent,
         after_entry: Option<EntryId>,
         origin: Option<Box<MessageOrigin>>,
-        /// What a card is about. Boxed for `clippy::large_enum_variant`.
-        subject: Option<Box<NotificationSubject>>,
+        /// A notification card's typed side.
+        notification: Option<Box<NotificationInfo>>,
     },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
@@ -422,7 +422,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: params.event,
                 after_entry: None,
                 origin: None,
-                subject: None,
+                notification: None,
             },
         ),
         DaemonNotification::SessionEventEnvelope(envelope) => (
@@ -432,7 +432,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
                 origin: envelope.origin.map(Box::new),
-                subject: envelope.notification.map(|info| Box::new(info.subject)),
+                notification: envelope.notification,
             },
         ),
         DaemonNotification::SessionDetached(params) => {

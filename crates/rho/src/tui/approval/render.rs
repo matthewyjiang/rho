@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use ratatui::text::Line;
+use ratatui::{style::Style, text::Line};
 use rho_sdk::CapabilityKind;
 
-use super::{ApprovalChoice, ApprovalComposer};
+use super::{seen::Page, ApprovalChoice, ApprovalComposer, Offer};
 use crate::{
     control_chars::{escape_controls, LineBreaks},
     tui::{
@@ -35,9 +35,14 @@ pub(in crate::tui) struct ApprovalPrompt {
     pub(super) title: String,
     pub(super) details: ApprovalDetails,
     pub(super) reason: String,
+    pub(super) offer: Offer,
 }
 
 impl ApprovalPrompt {
+    pub(in crate::tui) fn offer(&self) -> Offer {
+        self.offer
+    }
+
     /// The prompt as plain lines, for a view that lists it rather than
     /// opens it: its title, what it would allow with the context the full
     /// prompt shows, such as a command's directory, and the policy's
@@ -55,6 +60,7 @@ impl ApprovalPrompt {
 pub(in crate::tui) struct ApprovalFrame {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(in crate::tui) hits: Vec<ComposerHit<ApprovalChoice>>,
+    pub(in crate::tui) page: Page,
 }
 
 pub(in crate::tui) fn approval_frame(
@@ -63,19 +69,29 @@ pub(in crate::tui) fn approval_frame(
     viewport_height: usize,
     keys: RequestKeys,
 ) -> ApprovalFrame {
-    approval_frame_for_position(
+    let mut frame = approval_frame_for_position(
         approval.prompt(),
         approval.active(),
         approval.detail_offset(),
         width,
         viewport_height,
         keys,
-    )
+    );
+    if !approval.seen.all_with(frame.page) {
+        for hit in &frame.hits {
+            if approval.is_locked(hit.target) {
+                let line = &mut frame.lines[hit.lines.start];
+                let label = format!("{line} (read to the end first: PgDn)");
+                *line = Line::styled(truncate_one_line(&label, width.max(1)), Theme::warning());
+            }
+        }
+    }
+    frame
 }
 
 pub(super) fn approval_frame_for_position(
     prompt: &ApprovalPrompt,
-    active: ApprovalChoice,
+    active: Option<ApprovalChoice>,
     detail_offset: usize,
     width: usize,
     viewport_height: usize,
@@ -89,14 +105,13 @@ pub(super) fn approval_frame_for_position(
     )];
 
     let details = wrapped_detail_lines(prompt, width);
-    let max_offset = details.len().saturating_sub(page_lines);
-    let detail_offset = detail_offset.min(max_offset);
+    let detail_offset = detail_offset.min(details.len().saturating_sub(page_lines));
     let detail_end = (detail_offset + page_lines).min(details.len());
     lines.extend(details[detail_offset..detail_end].iter().cloned());
 
     let mut hits = Vec::with_capacity(ApprovalChoice::ALL.len());
-    for choice in ApprovalChoice::ALL {
-        let selected = choice == active;
+    for &choice in prompt.offer.choices() {
+        let selected = Some(choice) == active;
         let hit = ComposerHit::rows(lines.len()..lines.len() + 1, choice);
         hits.push(hit.with_active(selected));
         lines.push(Line::styled(
@@ -108,7 +123,7 @@ pub(super) fn approval_frame_for_position(
                     } else {
                         crate::tui::composer_chrome::SELECTION_MARKER_INACTIVE
                     },
-                    choice.label()
+                    prompt.offer.label(choice)
                 ),
                 width,
             ),
@@ -160,7 +175,13 @@ pub(super) fn approval_frame_for_position(
         ),
         Theme::dim(),
     ));
-    ApprovalFrame { lines, hits }
+    let page = Page {
+        width,
+        first: detail_offset,
+        past_last: detail_end,
+        of: details.len(),
+    };
+    ApprovalFrame { lines, hits, page }
 }
 
 pub(super) fn approval_detail_line_count(prompt: &ApprovalPrompt, width: usize) -> usize {
@@ -176,7 +197,7 @@ pub(super) fn approval_detail_page_lines(viewport_height: usize) -> usize {
 fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for text in &prompt.details.primary {
-        push_wrapped_text(&mut lines, text, width, Theme::text(), LineFill::Natural);
+        push_indented(&mut lines, text, width, Theme::text());
     }
     for text in &prompt.details.meta {
         push_wrapped_text(&mut lines, text, width, Theme::dim(), LineFill::Natural);
@@ -192,6 +213,23 @@ fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'stat
         );
     }
     lines
+}
+
+/// Adds `text`, wrapped to `width`. The rows it goes on in keep its indent,
+/// which sets another's words apart from Rho's.
+pub(in crate::tui) fn push_indented(
+    lines: &mut Vec<Line<'static>>,
+    text: &str,
+    width: usize,
+    style: Style,
+) {
+    let text_only = text.trim_start_matches(' ');
+    let indent = (text.len() - text_only.len()).min(width / 2);
+    let first = lines.len();
+    push_wrapped_text(lines, text_only, width - indent, style, LineFill::Natural);
+    for line in &mut lines[first..] {
+        line.spans.insert(0, " ".repeat(indent).into());
+    }
 }
 
 /// Who asks for a capability, as an approval title names it.

@@ -8,7 +8,7 @@ use crate::app::pull_requests::{
     gh::GH_ACTIONS,
     model::{
         ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
     },
 };
 
@@ -267,12 +267,18 @@ struct GhReview {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GhThread {
+pub(super) struct GhThread {
     id: String,
     is_resolved: bool,
     is_outdated: bool,
     path: String,
     line: Option<u32>,
+    /// `LEFT` for the old version of the file, `RIGHT` for the new one.
+    #[serde(default)]
+    diff_side: Option<String>,
+    /// `LINE` or `FILE`. One on a whole file still has a line, 1.
+    #[serde(default)]
+    subject_type: Option<String>,
     comments: Connection<GhComment>,
     /// Its newest comments, which `comments` may not reach.
     #[serde(default)]
@@ -367,7 +373,7 @@ fn timeline(comments: Connection<GhComment>, reviews: Connection<GhReview>) -> (
 
 impl GhThread {
     /// The thread with its first comments and its newest, each once.
-    fn into_thread(self) -> Thread {
+    pub(super) fn into_thread(self) -> Thread {
         let total = self.comments.total_count;
         let mut comments: Vec<Post> = self
             .comments
@@ -383,10 +389,19 @@ impl GhThread {
         }
         comments.sort_by_key(|post| post.at);
         let read = u32::try_from(comments.len()).unwrap_or(u32::MAX);
+        let line = match self.subject_type.as_deref() {
+            Some("FILE") => None,
+            _ => self.line,
+        };
         Thread {
             id: self.id,
             path: self.path,
-            line: self.line,
+            line,
+            side: match self.diff_side.as_deref() {
+                Some("LEFT") => Some(ThreadSide::Old),
+                Some("RIGHT") => Some(ThreadSide::New),
+                _ => None,
+            },
             state: match (self.is_resolved, self.is_outdated) {
                 (true, _) => ThreadState::Resolved,
                 (false, true) => ThreadState::Outdated,

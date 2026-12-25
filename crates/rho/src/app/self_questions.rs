@@ -32,7 +32,7 @@ use super::peer_sessions::Receipt;
 pub(crate) struct QuestionId(String);
 
 impl QuestionId {
-    fn generate() -> Self {
+    pub(crate) fn generate() -> Self {
         Self(uuid::Uuid::new_v4().to_string())
     }
 }

@@ -82,7 +82,7 @@ impl BranchRequest {
     }
 }
 
-/// What `summary` and `detail` read.
+/// What `summary`, `detail` and `diff` read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct PullRequestRequest {

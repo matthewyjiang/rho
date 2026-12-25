@@ -152,8 +152,13 @@ impl App {
         key: KeyEvent,
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
-        // Minimal mode leaves scrolling to the terminal's scrollback.
-        if self.input_ui.composer().is_centered_overlay() || self.terminal_owns_scrollback() {
+        // Minimal mode leaves scrolling to the terminal's scrollback, and an
+        // approval pages through what it asks with the same keys.
+        let composer = self.input_ui.composer();
+        if composer.is_centered_overlay()
+            || matches!(composer, ComposerMode::Approval(_))
+            || self.terminal_owns_scrollback()
+        {
             return Ok(false);
         }
         // Before paging, which takes PgUp and PgDn with any modifier.

@@ -60,6 +60,26 @@ fn check(book: &mut Book, name: &str, printed: &str) -> Result<Checked, Refused>
     book.checked(&check, Ok(printed.to_owned()), MAX_BYTES, NOW)
 }
 
+/// The trigger `ci` of session `home`, with no check and this limit.
+fn limited(daily_limit: Option<u32>) -> Trigger {
+    let mut trigger = checked("ci");
+    (trigger.check, trigger.daily_limit) = (None, daily_limit);
+    trigger
+}
+
+/// Runs `ci` up to `most` times, a turn reading each run, and says how often
+/// it ran before it was held.
+fn ran(book: &mut Book, most: usize) -> usize {
+    let runs = (0..most).take_while(|_| {
+        let ran = book.run("ci", None, MAX_BYTES, NOW).is_ok();
+        let home = session("home");
+        let runs = book.take(&home, NOW);
+        book.taken(&home, &runs);
+        ran
+    });
+    runs.count()
+}
+
 /// The text of each run that waits for `home`, taken.
 fn taken(book: &mut Book) -> Vec<String> {
     let runs = book.take(&session("home"), NOW);
@@ -167,7 +187,13 @@ fn a_trigger_that_makes_no_sense_is_refused() {
         change(&mut trigger);
         add(&mut Book::default(), trigger, By::Person)
     };
-    let cases: [(Change, Refused); 5] = [
+    for allowed in [1, 1440] {
+        assert_eq!(
+            add(&mut Book::default(), limited(Some(allowed)), By::Person),
+            Ok(())
+        );
+    }
+    let cases: [(Change, Refused); 7] = [
         (|trigger| trigger.name = " ci".into(), Refused::Name),
         (|trigger| trigger.name = "a\nb".into(), Refused::Name),
         (|trigger| trigger.prompt = "\n".into(), Refused::NoPrompt),
@@ -178,6 +204,11 @@ fn a_trigger_that_makes_no_sense_is_refused() {
         (
             |trigger| trigger.when = Some(TriggerTime::Daily { at: "9 am".into() }),
             Refused::TimeOfDay("9 am".into()),
+        ),
+        (|trigger| trigger.daily_limit = Some(0), Refused::DailyLimit),
+        (
+            |trigger| trigger.daily_limit = Some(1441),
+            Refused::DailyLimit,
         ),
     ];
     for (change, refused) in cases {
@@ -214,7 +245,10 @@ fn only_new_lines_of_a_check_that_worked_make_a_run() {
         }
     }
     let tomorrow = NOW + 24 * 60 * 60;
-    let limit = Refused::Limit(LimitReached::Runs { until: tomorrow });
+    let limit = Refused::Limit(LimitReached::Runs {
+        limit: RUNS_A_DAY,
+        until: tomorrow,
+    });
     assert_eq!(check(&mut book, "ci", "late\n"), Err(limit));
     let printed = Ok("late\n".to_owned());
     let checked = book.checked(&failing, printed, MAX_BYTES, tomorrow);
@@ -500,4 +534,92 @@ fn a_run_taken_as_its_session_opens_is_sent_once() {
     book.opened("ci", Opened::Session(home.clone()));
     book.taken(&home, &runs);
     assert!(taken(&mut book).is_empty());
+}
+
+// Covers: a trigger held at another limit than the one a person set, or held
+// on though they raised it
+// Owner: pure unit
+#[test]
+fn a_trigger_runs_as_often_as_a_person_lets_it() {
+    let mut book = book_of([limited(Some(60))]);
+    assert_eq!(ran(&mut book, 100), 60);
+    let look = |book: &Book| book.clone().look(NOW + 60, &chrono::Utc).0;
+    assert_eq!(look(&book), None);
+    add(&mut book, limited(Some(70)), By::Person).unwrap();
+    assert_eq!(look(&book), Some(Step::Waits("ci".to_owned())));
+    assert_eq!(ran(&mut book, 100), 10);
+    add(&mut book, limited(Some(80)), By::Person).unwrap();
+    add(&mut book, limited(Some(65)), By::Person).unwrap();
+    assert_eq!(ran(&mut book, 100), 0);
+}
+
+// Covers: an agent setting how often a trigger runs
+// Owner: pure unit
+#[test]
+fn only_a_person_sets_a_daily_limit() {
+    let home = session("home");
+    for limit in [60, 10] {
+        let by = |by| add(&mut Book::default(), limited(Some(limit)), by);
+        assert_eq!(by(By::Agent(&home)), Err(Refused::PersonSetsLimit));
+        assert_eq!(by(By::Person), Ok(()));
+    }
+}
+
+// Covers: a trigger an agent replaced keeping the limit a person set for the
+// one before, or starting its day again
+// Owner: pure unit
+#[test]
+fn a_replaced_trigger_is_back_at_the_normal_limit() {
+    // Not of the session the runs went to, which may change none until a
+    // person speaks.
+    let other = session("other");
+    let normal = RUNS_A_DAY as usize;
+    for by in [By::Agent(&other), By::Person] {
+        let mut book = book_of([limited(Some(200))]);
+        ran(&mut book, normal - 1);
+        add(&mut book, limited(None), by).unwrap();
+        assert_eq!(book.trigger("ci"), Ok(limited(None)));
+        assert_eq!(ran(&mut book, 100), 1, "{by:?}");
+    }
+}
+
+// Covers: a limit a person set lost by pausing the trigger and resuming it
+// Owner: pure unit
+#[test]
+fn a_pause_keeps_the_daily_limit() {
+    let home = session("home");
+    let mut book = book_of([limited(Some(60))]);
+    for by in [By::Person, By::Agent(&home)] {
+        for paused in [true, false] {
+            book.pause("ci", paused, by, NOW).unwrap();
+            let daily_limit = book.trigger("ci").unwrap().daily_limit;
+            assert_eq!(daily_limit, Some(60), "{by:?} {paused}");
+        }
+    }
+}
+
+// Covers: a state file of a Rho before daily limits not read, or one of a
+// normal trigger written with what that Rho doesn't know
+// Owner: pure unit
+#[test]
+fn a_normal_trigger_is_saved_and_listed_as_before_daily_limits() {
+    let trigger = serde_json::json!({
+        "name": "ci",
+        "prompt": "Look at it.",
+        "when": {"kind": "every", "seconds": 60},
+        "target": {"kind": "session", "session": "home"},
+    });
+    let state = serde_json::json!({"triggers": [{
+        "trigger": trigger,
+        "folder": "/work",
+        "since": NOW,
+        "seen": [],
+        "runs": [],
+    }]});
+    let book: Book = serde_json::from_value(state.clone()).unwrap();
+    assert_eq!(book, book_of([limited(None)]));
+    assert_eq!(serde_json::to_value(&book).unwrap(), state);
+    let list = book.listed(NOW, &chrono::Utc, |_| None);
+    let list = serde_json::to_value(list).unwrap();
+    assert_eq!(list["triggers"][0]["trigger"], trigger);
 }
