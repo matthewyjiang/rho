@@ -41,6 +41,20 @@ const BRANCH: &str = "rho/shop-1a2b3c4d";
 /// is deeper than the others.
 const PLACES: [&str; 3] = ["api", "libs/auth", "web"];
 
+/// What a client sends to open a session in `cwd`.
+fn new_session_in(cwd: &Path) -> rho_protocol::SessionNewQuery {
+    let params = rho_protocol::SessionNewParams {
+        cwd: cwd.to_path_buf(),
+        environment: Default::default(),
+        agent: None,
+        setup: Default::default(),
+        parent: None,
+        grant: None,
+        worktree: false,
+    };
+    rho_protocol::SessionNewQuery::new(params, /*runtime*/ None)
+}
+
 /// Three repositories in a folder that is none, and a folder of the worktree
 /// directory with a worktree of each on one new branch.
 struct Shop {
@@ -820,7 +834,7 @@ async fn what_a_finished_delete_left_never_comes_back() {
 }
 
 // Covers: a session whose worktrees can't all come back doesn't open, and
-// neither does a fork of it there; what is back stays, work done in it
+// neither does a fork of it or a new session there; what is back stays, work done in it
 // since included, and once the cause is gone the next try brings the rest.
 // The cause may be a repository that moved, a branch checked out elsewhere,
 // files in the way, or a daemon that died, also in the middle of a checkout.
@@ -923,6 +937,8 @@ async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
         block(&shop);
         let forked = sessions.refuse_half_back(&shop.at("api"));
         assert!(forked.is_err(), "{case}");
+        let opened = sessions.open_new(new_session_in(&shop.at("api"))).await;
+        assert_eq!(opened.map(drop), forked, "{case}");
 
         if fails {
             let refused = reopen(&sessions).await.unwrap_err();

@@ -335,6 +335,7 @@ impl Sessions {
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
         self.check_bot_folder(workspace.path(), &opener)?;
+        self.refuse_half_back(workspace.path())?;
         // Before the open resolves them, so one gone already fails it.
         self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
