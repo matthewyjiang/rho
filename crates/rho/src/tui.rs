@@ -190,6 +190,7 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod older_rows;
 mod overlay_panel;
 mod palette;
 mod palette_pointer;
