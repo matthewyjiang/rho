@@ -34,6 +34,7 @@ use crate::{
     agent::{ResolvedRhoModel, PROMPT_SUGGESTION_AGENT_ID},
     app::{prompt_content::text_of, session_runtime::CurrentModel},
     config::{Config, InternalAgentModelConfig, ProviderConfigs},
+    session::SessionPersistence,
 };
 
 mod answer;
@@ -56,7 +57,9 @@ pub(super) struct PersonTurn {
 }
 
 impl PersonTurn {
-    /// `turn`, starting with `input`, if the person started it.
+    /// `turn`, starting with `input`, if the person started it in a session
+    /// that keeps a file. One in memory alone, as a side chat, whose client
+    /// shows no suggestion, gets none to pay for.
     pub(super) fn started(
         session: &LoadedSession,
         turn: &wire::TurnId,
@@ -71,7 +74,8 @@ impl PersonTurn {
         else {
             return None;
         };
-        if session.jobs.prompted_by(&session.job) != Some(wire::PromptedBy::Person) {
+        let saves = session.persistence == SessionPersistence::Saved;
+        if !saves || session.jobs.prompted_by(&session.job) != Some(wire::PromptedBy::Person) {
             return None;
         }
         session

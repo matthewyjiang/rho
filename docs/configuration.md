@@ -387,7 +387,7 @@ auth = "api-key"
 
 **While suggestions are on, the provider of the model you choose sees the end of every conversation**, whatever model the conversation itself runs on. Claude Code, Antigravity, Devin, and Kiro sessions have no Rho model of their own, so they get suggestions only once you choose one. They use your messages since the daemon loaded the session.
 
-You get one only after a turn you started has finished, with nothing running, queued, or waiting for an answer. A guest's message to a shared session counts as yours. Replies in a side chat (`/side`) ask for one too, though the side chat doesn't show it. Turns another session, a trigger, or finished background work started bring none. A new turn, a compaction, or a rewind takes the suggestion back. It is never saved. Rho shows none when the model finds no clear next message, when the request fails, or when the answer has more than one line, over 200 characters, invisible characters, a link, or a `/`, `!`, `$`, or `@` at the start.
+You get one only after a turn you started has finished, with nothing running, queued, or waiting for an answer. A guest's message to a shared session counts as yours. Sessions that aren't saved, `/side` included, get none. Turns another session, a trigger, or finished background work started bring none. A new turn, a compaction, or a rewind takes the suggestion back. It is never saved. Rho shows none when the model finds no clear next message, when the request fails, or when the answer has more than one line, over 200 characters, invisible characters, a link, or a `/`, `!`, `$`, or `@` at the start.
 
 ## Edit tool
 

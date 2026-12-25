@@ -10,7 +10,8 @@ use rho_protocol::{
     methods::{ConfigGet, ConfigSet, SessionCancel, SessionConfigure, SessionPromptQueried},
     Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, ContentBlock, JobState,
     PromptAuthor, SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent,
-    SessionId, SessionPromptParams, SessionPromptQuery, SettingChange, SettingKey, SettingValue,
+    SessionId, SessionPart, SessionPromptParams, SessionPromptQuery, SessionSetup, SettingChange,
+    SettingKey, SettingValue,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -274,7 +275,8 @@ async fn a_persons_turn_brings_a_suggestion_until_something_starts() {
 // Covers: no request is sent while the setting is off, as it is by default,
 // nor after a turn another session prompted, a failed one or a cancelled
 // one; the next turn of the person's asks, with none of that session's words
-// nor a shell command's output added since.
+// nor a shell command's output added since. A session that isn't saved, as a
+// side chat, asks for none.
 // Owner: daemon suggestions (`sessions/suggestion.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
@@ -303,6 +305,16 @@ async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
     switch(&client, /*on*/ true).await;
     prompt_from(&sandbox, &agent, &other, &session).await;
     ended(Ok(()), JobState::Completed).await;
+    let unsaved = SessionSetup {
+        without: [SessionPart::Saving].into(),
+        ..SessionSetup::default()
+    };
+    let unsaved = sandbox.new_session_with_setup(&client, unsaved).await;
+    sandbox
+        .prompt_text(&client, &unsaved, "in a side chat")
+        .await
+        .unwrap();
+    settled_job(&sandbox, &client, &unsaved).await;
     // A command the daemon does not run.
     let failed = sandbox.prompt_text(&client, &session, "/clear").await;
     ended(failed, JobState::Failed).await;
