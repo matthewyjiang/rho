@@ -8,10 +8,12 @@ use std::{
 };
 
 use rho_sdk::SessionId;
+use rho_tools::SeenFiles;
 use serde_json::json;
 
 use super::{
     ids::ChannelId,
+    memory,
     reminder::Reminder,
     service::{Bots, Refused},
     session::{Asker, ChannelSession},
@@ -74,11 +76,12 @@ impl BotSession {
         }
     }
 
-    /// What its turns are told of the place, as it is now.
-    pub(crate) fn host_prompt(&self) -> HostPrompt {
+    /// What its turns are told of the place, as it is now. What it is told of
+    /// files, its agent has `seen`.
+    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
         match self {
-            Self::Chat(chat) => chat.host_prompt(),
-            Self::Channel(channel) => channel.host_prompt(),
+            Self::Chat(chat) => chat.host_prompt(seen),
+            Self::Channel(channel) => channel.host_prompt(seen),
         }
     }
 }
@@ -220,7 +223,7 @@ impl ChatSession {
         })
     }
 
-    fn host_prompt(&self) -> HostPrompt {
+    fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
         let state = self.0.bots.state();
         let mut text = String::new();
         if let Some(bot) = &state.record.bot {
@@ -244,6 +247,8 @@ impl ChatSession {
             };
             text.extend(channels);
         }
+        drop(state);
+        text += &memory::told(&self.0.bots.chat_folder(), seen);
         HostPrompt {
             mode: HostPromptMode::Append,
             text,

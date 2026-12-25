@@ -241,6 +241,8 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "react",
         "read_file",
         "sessions",
+        "str_replace",
+        "write",
     ];
     for opened in ["new", "reopened"] {
         if opened == "reopened" {

@@ -94,7 +94,8 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
-        runtime.set_host_prompt(bot.host_prompt())
+        let prompt = bot.host_prompt(runtime.seen_files());
+        runtime.set_host_prompt(prompt)
     }
 }
 

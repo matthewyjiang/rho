@@ -71,7 +71,13 @@ async fn it_knows_the_session_of_each_channel() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let chat = bots.chat_session(&id("chat"));
-    assert!(!chat.host_prompt().text.contains("session"));
+    assert!(!chat
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("session"));
     bots.set_session(CHANNEL, "talk").unwrap();
-    assert!(chat.host_prompt().text.contains("session talk"));
+    assert!(chat
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("session talk"));
 }

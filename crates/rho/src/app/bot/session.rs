@@ -10,13 +10,14 @@ use std::{
 };
 
 use rho_sdk::SessionId;
-use rho_tools::{workspace_walk, ReadLimit};
+use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 
 use super::{
     chat::BotSession,
     discord::api::{Api, ApiError},
     folders,
     ids::{AccountId, ChannelId},
+    memory,
     post::{Place, Post, LONGEST},
     record::Ask,
     reminder::Reminder,
@@ -33,9 +34,6 @@ use crate::{
 // The try's longest answers took three.
 const POSTS: usize = 5;
 
-/// The file in a channel's folder that each turn there is told.
-const MEMORY: &str = "MEMORY.md";
-
 /// The rules of a Discord channel, for the model.
 fn place_rules() -> String {
     format!(
@@ -46,7 +44,7 @@ fn place_rules() -> String {
 - `react` puts one emoji on the message that @ed you, once in a turn. It is enough for thanks, an ok, news that asks nothing or an @ in passing. A question or a request gets words: 👀 first is fine, with the words in the same turn. A person who @s you always gets one or the other.
 - Discord shows Markdown and code blocks, but no tables.
 - `mention` @s an account. An @ starts a turn of another bot, so @ one only when you need something from it, once in a turn at most. Between bots alone, let a conversation end when it is done, with no answer.
-- You can read, answer and react. You change nothing on the machine.
+- You can read, answer and react. You change nothing on the machine but your MEMORY.md, which every channel of yours is told.
 "
     )
 }
@@ -161,17 +159,24 @@ impl Bots {
 /// `path` written as the tools resolve one, which on Windows is not how
 /// Rho's own paths are; `None` if it is gone or a symlink is on the way, which
 /// could lead anywhere.
-fn as_resolved(path: &Path) -> Option<PathBuf> {
+pub(super) fn as_resolved(path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(path).ok()?;
     crate::paths::same(&resolved, path).then_some(resolved)
 }
 
-impl ReadLimit for ChannelSession {
+impl FileLimit for ChannelSession {
     fn allows(&self, path: &Path) -> bool {
         let shares = |folder: &PathBuf| {
             as_resolved(folder).is_some_and(|folder| workspace_walk::lists(&folder, path))
         };
-        self.is_current() && self.0.bots.folders(self.0.channel).iter().any(shares)
+        // Its memory also where Git ignores it, as it can write that.
+        self.is_current()
+            && (self.is_memory(path) || self.0.bots.folders(self.0.channel).iter().any(shares))
+    }
+
+    fn allows_write(&self, path: &Path) -> bool {
+        let asker = self.turn().asker.clone();
+        self.is_memory(path) && self.may_post(&asker).is_ok()
     }
 
     fn note(&self, path: &Path) -> Option<String> {
@@ -188,6 +193,14 @@ impl ChannelSession {
     fn turn(&self) -> MutexGuard<'_, Turn> {
         // Its fields are only ever replaced or added to whole.
         self.0.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `path`, with every link followed, is the bot's `MEMORY.md`,
+    /// there or not: in its very folder, and no other file too.
+    fn is_memory(&self, path: &Path) -> bool {
+        let own = self.0.bots.chat_folder();
+        let is_own = as_resolved(&own).is_some_and(|own| path == own.join(memory::FILE));
+        is_own && memory::is_alone(path)
     }
 
     /// Whether it is the one that answers in its channel, which another may
@@ -242,7 +255,7 @@ impl ChannelSession {
 
     /// What its turns are told of the channel, as it is now, with the rules
     /// of the place, which hold whatever agent `bot` a person wrote.
-    pub(crate) fn host_prompt(&self) -> HostPrompt {
+    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
         let folders = self.0.bots.folders(self.0.channel);
         let mut text = String::new();
         {
@@ -261,13 +274,7 @@ impl ChannelSession {
         for folder in &folders {
             text += &format!("- {}\n", folder.display());
         }
-        let own = self.0.bots.folder(self.0.channel).join(MEMORY);
-        // Whatever Git ignores: it is the owner's, and no one else's to write.
-        if as_resolved(&own).is_some() {
-            if let Ok(memory) = std::fs::read_to_string(&own) {
-                text += &format!("\nWhat your owner wants you to know here, from {MEMORY}, which you can't change:\n\n{memory}");
-            }
-        }
+        text += &memory::told(&self.0.bots.chat_folder(), seen);
         HostPrompt {
             mode: HostPromptMode::Append,
             text,
@@ -488,4 +495,4 @@ fn not_sent(error: impl std::fmt::Display) -> String {
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -18,6 +18,7 @@
 //! - [`backlog`]: what a turn reads.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
+//! - [`memory`]: its `MEMORY.md`.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -47,6 +48,7 @@ mod discord;
 mod folders;
 mod history;
 mod ids;
+mod memory;
 mod owed;
 mod post;
 mod record;
