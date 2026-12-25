@@ -78,6 +78,12 @@ pub(crate) enum Refused {
     NotReadable,
     #[error("this Rho does not know that level")]
     UnknownLevel,
+    #[error("this Rho does not know that part of a bot")]
+    UnknownPart,
+    #[error("what was removed of the bot is still being deleted: {0}")]
+    Removing(String),
+    #[error("could not delete everything yet, which Rho tries again: {0}")]
+    NotRemoved(String),
     #[error("{0}")]
     Folder(String),
     #[error(transparent)]
@@ -113,9 +119,10 @@ impl From<ApiError> for Refused {
 impl From<Refused> for RpcError {
     fn from(refused: Refused) -> Self {
         let code = match refused {
-            Refused::NotSaved(_) | Refused::TokenNotRead(_) | Refused::Unreadable(_) => {
-                ErrorCode::InternalError
-            }
+            Refused::NotSaved(_)
+            | Refused::NotRemoved(_)
+            | Refused::TokenNotRead(_)
+            | Refused::Unreadable(_) => ErrorCode::InternalError,
             Refused::Discord(_) | Refused::NotConnected => ErrorCode::HostCallFailed,
             _ => ErrorCode::InvalidParams,
         };
@@ -141,9 +148,9 @@ pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
         && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
 }
 
-/// The sessions of the bot of `rho_home`, its private chat's and each that
-/// answers in a channel, as its record names them now: none without one, so
-/// that a list which leaves them out hides none for good.
+/// The sessions of the bot of `rho_home`, its private chat's, each that
+/// answers in a channel and those being deleted, as its record names them now:
+/// none without one, so that a list which leaves them out hides none for good.
 pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
     let record = saved(rho_home);
     let channels = record.discord().ok().into_iter();
@@ -151,7 +158,9 @@ pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
     let talks = channels.filter_map(|channel| channel.talk.as_ref());
     let talks = talks.map(|talk| talk.session.clone());
     let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
-    talks.chain(chat).collect()
+    let removed = record.removal.iter();
+    let removed = removed.flat_map(|removal| removal.sessions().cloned());
+    talks.chain(chat).chain(removed).collect()
 }
 
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
@@ -168,8 +177,8 @@ pub(super) struct Shared {
     pub(super) credentials: Arc<dyn CredentialStore>,
     pub(super) lead_name: LeadName,
     state: Mutex<State>,
-    /// Held while the bot is added or removed, so its token and its record
-    /// are of one bot.
+    /// Held while the bot is added, and while what was removed is deleted, so
+    /// its token and its record are of one bot.
     pub(super) signing: tokio::sync::Mutex<()>,
     /// Held while a channel's history is read and while a level is raised,
     /// so no older @ gets the raised one.
@@ -210,6 +219,8 @@ pub(super) struct Live {
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+    /// Why what was removed could not all be deleted at the last try.
+    pub(super) removal_failed: Option<String>,
 }
 
 /// Why the bot can't read a channel.
@@ -298,6 +309,7 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            removal_failed: None,
         }
     }
 }

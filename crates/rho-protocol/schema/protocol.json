@@ -2296,6 +2296,54 @@
       ],
       "type": "object"
     },
+    "BotPart": {
+      "description": "The bot, or a part of it that can be deleted by itself.",
+      "oneOf": [
+        {
+          "description": "As [`BOT_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "whole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_DISCORD_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_CHANNEL_REMOVE`] deletes it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2313,6 +2361,62 @@
         }
       ],
       "description": "A tool that reads for a channel. Protocol minors may add tools."
+    },
+    "BotRemoval": {
+      "description": "What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].",
+      "properties": {
+        "channel_conversations": {
+          "description": "How many conversations in channels, earlier ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chat": {
+          "description": "Its private chat.",
+          "type": "boolean"
+        },
+        "file_count": {
+          "description": "How many such files there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Some of the files in the folder that goes which Rho didn't put there,\nby their path in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "description": "Its `MEMORY.md`.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Its Discord token.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "channel_conversations",
+        "memory",
+        "token",
+        "file_count"
+      ],
+      "type": "object"
+    },
+    "BotRemovalParams": {
+      "description": "Params of [`BOT_REMOVAL`].",
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/BotPart"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -2380,6 +2484,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "removal_waits": {
+          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -33881,6 +33992,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
+    "rho/bot/removal": {
+      "params": {
+        "$ref": "#/$defs/BotRemovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotRemoval"
       }
     },
     "rho/bot/remove": {
