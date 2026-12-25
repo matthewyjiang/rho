@@ -15,6 +15,10 @@ pub(super) const LATE: u64 = CLOCK_LOOK.as_secs() + SHORTEST_EVERY + DEADLINE.as
 /// at each start. More than once, since it may have had no part in it.
 pub(super) const TRIES: u8 = 3;
 
+/// The longest a run whose session can't be opened waits for its next try, in
+/// seconds.
+const LONGEST_WAIT: u64 = 60 * 60;
+
 /// A run no turn has read yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pending {
@@ -32,9 +36,29 @@ pub(super) struct Pending {
     /// Rho starts was cut short. At [`TRIES`] it was given up.
     #[serde(default)]
     tries: u8,
+    /// Whether it counts towards its trigger's limit: from when it waits, but
+    /// no longer once its session could not be opened, until the next try.
+    #[serde(default = "yes")]
+    pub(super) counted: bool,
+    /// How often in a row its session could not be opened.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    failures: u32,
+    /// Until this unix second it is not tried again by itself. A restart
+    /// tries it at once.
+    #[serde(skip)]
+    waits_until: u64,
     /// Where it is. After a restart it waits again.
     #[serde(skip)]
     place: Place,
+}
+
+/// Before a run that was not opened stopped counting, each one did.
+fn yes() -> bool {
+    true
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,6 +88,9 @@ impl Pending {
             due,
             session: None,
             tries: 0,
+            counted: false,
+            failures: 0,
+            waits_until: 0,
             place: Place::Waiting,
         }
     }
@@ -76,6 +103,7 @@ impl Pending {
             if self.place == Place::GivenUp {
                 self.tries = 0;
             }
+            self.counted = false;
             self.place = Place::Waiting;
         }
     }
@@ -87,6 +115,18 @@ impl Pending {
             Place::Waiting | Place::Opening | Place::Taken { .. } => false,
             Place::Opened | Place::Failed(_) | Place::GivenUp => true,
         }
+    }
+
+    /// The unix second its next try waits for, if that is after `now`.
+    pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
+        // A clock set back must not make it longer.
+        let until = self.waits_until.min(now + LONGEST_WAIT);
+        (self.is_held() && until > now).then_some(until)
+    }
+
+    /// Its next try waits no longer, nor do those after it.
+    pub(super) fn end_wait(&mut self) {
+        (self.failures, self.waits_until) = (0, 0);
     }
 
     /// The run as Rho finds it when it starts. One that gets a new session
@@ -141,18 +181,25 @@ impl Pending {
     }
 
     /// What came of opening its session, whose turn may have taken the run
-    /// before this was heard.
-    pub(super) fn opened(&mut self, opened: Opened) {
+    /// before this was heard. One that failed no longer counts, and its next
+    /// try waits, twice as long each time.
+    pub(super) fn opened(&mut self, opened: Opened, now: u64) {
         self.tries = self.tries.saturating_sub(1);
         let place = match opened {
             Opened::Session(session) => {
                 self.session = Some(session);
+                self.end_wait();
                 Place::Opened
             }
             Opened::Failed(why) => Place::Failed(why),
             Opened::Busy => return,
         };
         if self.place == Place::Opening {
+            if let Place::Failed(_) = place {
+                let wait = SHORTEST_EVERY.saturating_mul(1 << self.failures.min(6));
+                self.waits_until = now + wait.min(LONGEST_WAIT);
+                self.failures += 1;
+            }
             self.place = place;
         }
     }
@@ -200,7 +247,11 @@ impl Pending {
             return Some(self);
         };
         let rest = self.text.split_off(bytes);
-        (!rest.is_empty()).then(|| Self::new(rest, None))
+        // It joined a run that counts.
+        (!rest.is_empty()).then(|| Self {
+            counted: true,
+            ..Self::new(rest, None)
+        })
     }
 }
 

@@ -72,6 +72,11 @@ impl RecentRuns {
         self.0 = self.recent(now).chain([now]).collect();
     }
 
+    /// The run counted last doesn't count.
+    pub(super) fn take_back(&mut self) {
+        self.0.pop();
+    }
+
     /// The runs within a day of `now`, on either side: one far ahead was
     /// counted by a clock since set back, and would block the trigger until
     /// then.

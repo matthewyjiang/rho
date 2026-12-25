@@ -274,9 +274,9 @@ fn a_run_opens_its_session_once() {
     };
     book.run("daily", None, MAX_BYTES, NOW).unwrap();
     assert_eq!(book.undelivered(), [new]);
-    book.opening("daily");
+    book.opening("daily", NOW);
     assert_eq!(book.undelivered(), []);
-    book.opened("daily", Opened::Session(session("first")));
+    book.opened("daily", Opened::Session(session("first")), NOW);
     assert_eq!(book.undelivered(), []);
     book.run("daily", None, MAX_BYTES, NOW).unwrap();
     let again = Destination::Session(session("first"));
@@ -334,8 +334,8 @@ fn a_run_outlives_the_session_opened_for_it() {
     assert_eq!(book.undelivered().len(), 1);
 
     let first = session("first");
-    book.opening("ci");
-    book.opened("ci", Opened::Session(first.clone()));
+    book.opening("ci", NOW);
+    book.opened("ci", Opened::Session(first.clone()), NOW);
     let runs = book.take(&first, NOW);
     book.give_back(&runs);
     book.forget(&first);
@@ -354,8 +354,8 @@ fn a_run_outlives_the_session_opened_for_it() {
         "{waiting:?}"
     );
     let second = session("second");
-    book.opening("ci");
-    book.opened("ci", Opened::Session(second.clone()));
+    book.opening("ci", NOW);
+    book.opened("ci", Opened::Session(second.clone()), NOW);
     assert_eq!(book.take(&second, NOW)[0].text, "one\ntwo\n");
 }
 
@@ -386,14 +386,61 @@ fn a_check_that_moves_runs_first_again() {
 fn a_run_not_opened_is_tried_again_though_its_check_finds_nothing_new() {
     let mut book = book_of([checked("ci")]);
     check(&mut book, "ci", "one\n").unwrap();
-    book.opening("ci");
-    book.opened("ci", Opened::Failed("no config".into()));
+    book.opening("ci", NOW);
+    book.opened("ci", Opened::Failed("no config".into()), NOW);
     assert_eq!(book.undelivered(), []);
+    book.end_wait("ci");
     assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
     assert_eq!(book.undelivered().len(), 1);
     assert_eq!(taken(&mut book), ["one\n"]);
     // A turn has it: nothing to try.
     assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Nothing));
+}
+
+// Covers: a trigger held for a day by a session that could not be opened, or
+// one that tries to open it each minute for ever
+// Owner: pure unit
+#[test]
+fn a_session_that_does_not_open_is_tried_less_and_less_and_counts_for_nothing() {
+    let mut every_minute = fresh("ci");
+    every_minute.when = Some(TriggerTime::Every { seconds: 60 });
+    every_minute.daily_limit = Some(1);
+    let mut book = book_of([every_minute]);
+    let mut now = NOW;
+    let mut minutes = Vec::new();
+    // Looks each minute, and fails each try.
+    let tried = |book: &mut Book, now: &mut u64| {
+        let since = *now;
+        loop {
+            *now += 60;
+            if book.look(*now, &chrono::Utc).0.is_some() {
+                book.opening("ci", *now);
+                return (*now - since) / 60;
+            }
+        }
+    };
+    for _ in 0..9 {
+        minutes.push(tried(&mut book, &mut now));
+        book.opened("ci", Opened::Failed("no config".into()), now);
+    }
+    assert_eq!(minutes, [1, 1, 2, 4, 8, 16, 32, 60, 60]);
+
+    let run = |book: &mut Book| book.run("ci", None, MAX_BYTES, now).map(|_| ());
+    assert_eq!(run(&mut book), Err(Refused::TriedLater { seconds: 3600 }));
+    book.end_wait("ci");
+    run(&mut book).unwrap();
+    book.opening("ci", now);
+    // It counts once its session opens, also when Rho stopped meanwhile.
+    for mut book in [restarted(&book), book] {
+        book.opened("ci", Opened::Session(session("new")), now);
+        let runs = book.take(&session("new"), now);
+        book.taken(&session("new"), &runs);
+        let held = LimitReached::Runs {
+            limit: 1,
+            until: now + 24 * 60 * 60,
+        };
+        assert_eq!(run(&mut book), Err(Refused::Limit(held)));
+    }
 }
 
 /// `book` as Rho has it after a restart.
@@ -500,8 +547,8 @@ fn a_run_that_brings_rho_down_is_given_up() {
     for _ in 0..2 * TRIES {
         let runs = book.take(&home, NOW);
         book.give_back(&runs);
-        book.opening("ci");
-        book.opened("ci", Opened::Busy);
+        book.opening("ci", NOW);
+        book.opened("ci", Opened::Busy, NOW);
         book = restarted(&book);
     }
     for _ in 0..TRIES {
@@ -529,9 +576,9 @@ fn a_run_taken_as_its_session_opens_is_sent_once() {
     let home = session("home");
     let mut book = book_of([checked("ci")]);
     check(&mut book, "ci", "one\n").unwrap();
-    book.opening("ci");
+    book.opening("ci", NOW);
     let runs = book.take(&home, NOW);
-    book.opened("ci", Opened::Session(home.clone()));
+    book.opened("ci", Opened::Session(home.clone()), NOW);
     book.taken(&home, &runs);
     assert!(taken(&mut book).is_empty());
 }

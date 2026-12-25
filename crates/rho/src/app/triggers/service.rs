@@ -321,11 +321,13 @@ impl Triggers {
     }
 
     /// Runs the trigger `name` now, with `text` in place of its check, and
-    /// says which session has the run once there is one.
+    /// says which session has the run once there is one. A person is not held
+    /// up by a session that could not be opened before.
     pub(crate) async fn run(
         &self,
         name: &str,
         text: Option<&str>,
+        by: By<'_>,
     ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
@@ -335,7 +337,13 @@ impl Triggers {
             TriggerTarget::Session { session } => self.is_busy(&session),
             _ => false,
         };
-        match self.change(|book| book.run(name, text, max_bytes, started))? {
+        let run = |book: &mut Book| {
+            if by == By::Person {
+                book.end_wait(name);
+            }
+            book.run(name, text, max_bytes, started)
+        };
+        match self.change(run)? {
             Step::Waits(name) => self.tell_arrived(&name),
             Step::Check(check) => match self.check(check).await? {
                 Checked::Waits => {}
@@ -458,13 +466,13 @@ impl Triggers {
 
     /// The session of the run of `name` is about to be opened.
     pub(crate) fn opening(&self, name: &str) {
-        self.record(|book| book.opening(name));
+        self.record(|book| book.opening(name, unix_now_secs()));
     }
 
     /// What came of opening the session of the run of `name`.
     pub(crate) fn opened(&self, name: &str, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(name, opened));
+        self.record(|book| book.opened(name, opened, unix_now_secs()));
         if is_there {
             self.tell_arrived(name);
         }

@@ -319,7 +319,7 @@ impl TriggerTool {
                 let listed = serde_json::to_string_pretty(&listed);
                 (listed.unwrap_or_default(), None)
             }
-            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None).await?), None),
+            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None, by).await?), None),
             Call::Pause(trigger) => {
                 triggers.pause(&trigger.name, /*paused*/ true, by)?;
                 done(format!("Paused trigger {}", trigger.name))

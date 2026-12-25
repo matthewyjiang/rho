@@ -13,7 +13,7 @@ use super::{
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, Record, Refused},
     rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run, LATE},
+    run::{LastRun, Opened, Pending, Run},
     seen::{fitted, Seen},
 };
 
@@ -223,6 +223,11 @@ impl Book {
             if record.checking.is_some() {
                 continue;
             }
+            // Due as before once it may be tried again.
+            if let Some(until) = record.waits_until(now) {
+                sooner(until);
+                continue;
+            }
             let mut since = record.since;
             let due = match since.look(schedule, now, zone) {
                 Look::At(at) => {
@@ -258,6 +263,14 @@ impl Book {
             });
         }
         (step, next)
+    }
+
+    /// A person wants the trigger `name` to run: a session that could not be
+    /// opened is tried again at once.
+    pub(super) fn end_wait(&mut self, name: &str) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.end_wait();
+        }
     }
 
     /// Runs the trigger `name` by hand, with `text` in place of its check.
@@ -359,17 +372,17 @@ impl Book {
 
     /// The session of the run of `name` is about to be opened. Save the book
     /// first.
-    pub(super) fn opening(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opening();
+    pub(super) fn opening(&mut self, name: &str, now: u64) {
+        if let Ok(record) = self.get_mut(name) {
+            record.opening(now);
         }
     }
 
     /// What came of opening the session of `name`'s run, which waits on when
     /// that failed: for the next run, or until someone opens the session.
-    pub(super) fn opened(&mut self, name: &str, opened: Opened) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opened(opened);
+    pub(super) fn opened(&mut self, name: &str, opened: Opened, now: u64) {
+        if let Ok(record) = self.get_mut(name) {
+            record.opened(opened, now);
         }
     }
 
@@ -451,16 +464,7 @@ impl Book {
             .triggers
             .iter_mut()
             .filter(|record| record.destination() == Some(session))
-            .filter_map(|record| {
-                let pending = record.pending.as_mut().filter(|run| run.waits())?;
-                Some(Run {
-                    name: record.trigger.name.clone(),
-                    prompt: record.trigger.prompt.clone(),
-                    text: pending.take(),
-                    at: now,
-                    due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
-                })
-            })
+            .filter_map(|record| record.take(now))
             .collect();
         if !runs.is_empty() {
             self.triggered.insert(session.clone());

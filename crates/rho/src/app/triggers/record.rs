@@ -14,7 +14,7 @@ use crate::app::session_control::Refusal;
 use super::{
     due::{Look, Schedule, Since},
     limits::{runs_a_day, LimitReached, RecentRuns, MAY_RUN_A_DAY, SHORTEST_EVERY},
-    run::{LastRun, Pending},
+    run::{LastRun, Opened, Pending, Run, LATE},
     seen::Seen,
 };
 
@@ -59,6 +59,8 @@ pub(crate) enum Refused {
     Check(String),
     #[error(transparent)]
     Limit(#[from] LimitReached),
+    #[error("its session could not be opened; it is tried again in {}", humantime::format_duration(std::time::Duration::from_secs(*seconds)))]
+    TriedLater { seconds: u64 },
     /// The state file, and why it can't be read.
     #[error("{0}")]
     Unreadable(String),
@@ -252,26 +254,71 @@ impl Record {
     /// that already does.
     pub(super) fn wait_with(&mut self, text: String, due: Option<u64>, now: u64) {
         match &mut self.pending {
-            Some(pending) => {
-                if pending.is_held() {
-                    self.runs.record(now);
-                }
-                pending.join(&text);
-            }
-            None => {
-                self.runs.record(now);
-                self.pending = Some(Pending::new(text, due));
-            }
+            Some(pending) => pending.join(&text),
+            None => self.pending = Some(Pending::new(text, due)),
         }
+        self.count(now);
+    }
+
+    /// Counts the pending run towards the limit, once.
+    fn count(&mut self, now: u64) {
+        if let Some(pending) = self.pending.as_mut().filter(|run| !run.counted) {
+            pending.counted = true;
+            self.runs.record(now);
+        }
+    }
+
+    /// The session of the pending run is about to be opened.
+    pub(super) fn opening(&mut self, now: u64) {
+        self.count(now);
+        if let Some(pending) = &mut self.pending {
+            pending.opening();
+        }
+    }
+
+    /// What came of opening the session of the pending run, which doesn't
+    /// count when that failed.
+    pub(super) fn opened(&mut self, opened: Opened, now: u64) {
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
+        pending.opened(opened, now);
+        if pending.waits_until(now).is_some() && std::mem::take(&mut pending.counted) {
+            self.runs.take_back();
+        }
+    }
+
+    /// The pending run, for a turn that is about to read it.
+    pub(super) fn take(&mut self, now: u64) -> Option<Run> {
+        self.pending.as_ref().filter(|run| run.waits())?;
+        self.count(now);
+        let pending = self.pending.as_mut()?;
+        Some(Run {
+            name: self.trigger.name.clone(),
+            prompt: self.trigger.prompt.clone(),
+            text: pending.take(),
+            at: now,
+            due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
+        })
+    }
+
+    /// Until when no run starts by itself, as the session of the last one
+    /// could not be opened.
+    pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
+        self.pending.as_ref()?.waits_until(now)
     }
 
     /// Whether a run may start at `now`. One that joins a pending run always
     /// may, unless that starts it again, as one that fails each time must
     /// not go on for ever.
-    pub(super) fn admit(&self, now: u64) -> Result<(), LimitReached> {
+    pub(super) fn admit(&self, now: u64) -> Result<(), Refused> {
+        if let Some(until) = self.waits_until(now) {
+            let seconds = until - now;
+            return Err(Refused::TriedLater { seconds });
+        }
         match &self.pending {
             Some(pending) if !pending.is_held() => Ok(()),
-            Some(_) | None => self.runs.admit(now, runs_a_day(&self.trigger)),
+            Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
     }
 
@@ -296,7 +343,8 @@ impl Record {
             .map(|schedule| match since.look(schedule, now, zone) {
                 Look::Due(_) => now,
                 Look::At(next) => next,
-            });
+            })
+            .map(|next| next.max(self.waits_until(now).unwrap_or(0)));
         let last_run = self.last_run.as_ref().and_then(|run| {
             // Unknown once its job is forgotten.
             Some(TriggerRun::new(
