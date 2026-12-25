@@ -540,7 +540,15 @@ impl JobRecord {
             JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
         };
         let worktree = self.worktree.as_ref().or(run)?.clone();
-        let repos = self.worktree_repos.clone();
+        let repos = match self.worktree_repos.is_empty() {
+            false => self.worktree_repos.clone(),
+            // A folder's record by a rho that did not say of what still says
+            // what the folder held when it was removed.
+            true => {
+                let held = self.worktrees_removed.iter();
+                held.map(|one| one.place.clone()).collect()
+            }
+        };
         crate::worktree::Made::recorded(worktree, repos)
     }
 

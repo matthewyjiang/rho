@@ -323,7 +323,11 @@ impl PullRequestInbox {
     pub(crate) async fn look_up_own_branches(&self, checkout: Checkout, now: u64) {
         let each = match checkout {
             Checkout::Repos { repos, .. } => repos.into_iter().map(|repo| repo.checkout).collect(),
-            one => vec![one],
+            branch @ Checkout::Branch { .. } => vec![branch],
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. } => Vec::new(),
         };
         for checkout in each {
             if let Checkout::Branch {

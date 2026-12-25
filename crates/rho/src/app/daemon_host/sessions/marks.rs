@@ -81,7 +81,10 @@ use crate::{
     app::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
-        pull_requests::{checkout::Worktree, unix_ms, AllMerged, PullRequestInbox},
+        pull_requests::{
+            checkout::{Checkout, Worktree},
+            unix_ms, AllMerged, PullRequestInbox,
+        },
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -521,9 +524,10 @@ async fn work_over(session: &LoadedSession, pull_requests: &AtTurnEnd, over: Wor
         let (forges, workspace) = (service.forges(), &session.workspace);
         let found = pull_requests.folder_repos.look(forges, workspace).await;
         let looked = found.checkout(forges, workspace, worktree).await;
+        let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
         let now = unix_ms();
         inbox.look_up_own_branches(looked.checkout, now).await;
-        if looked.cut_short.is_some() {
+        if looked.cut_short.is_some() || left_out {
             tracing::info!(session = %session.id, "left a session's mark as its turn ended: not every branch it is on could be read");
             return false;
         }
