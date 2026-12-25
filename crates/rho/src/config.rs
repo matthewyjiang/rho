@@ -86,6 +86,7 @@ pub(crate) use setting::{
 
 #[path = "config_registry.rs"]
 mod registry;
+pub(crate) use registry::DEFAULT_PUSH_GRACE_SECS;
 
 #[path = "config_wire.rs"]
 mod wire;
@@ -197,7 +198,7 @@ pub const DEFAULT_MAX_PEER_CONVERSATION_HOPS: u32 = 20;
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
 /// This type is not part of the SDK contract. Convert it through
-/// `app::sdk_config::SdkBootstrapOptions`, then acquire credentials separately
+/// `sdk_config::SdkBootstrapOptions`, then acquire credentials separately
 /// through the application credential adapter. Credentials are never stored
 /// in these fields.
 ///
@@ -360,7 +361,7 @@ impl Default for Config {
             keep_cache_warm: true,
             suggest_next_message: false,
             worktree_from_remote: true,
-            push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
+            push_grace_secs: DEFAULT_PUSH_GRACE_SECS,
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
             trust_project_hooks: None,

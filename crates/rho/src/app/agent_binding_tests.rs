@@ -603,10 +603,7 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             );
             assert!(*inherit_claude_config);
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
-            assert_eq!(
-                *max_turns,
-                crate::app::sdk_config::run_step_limit().get() as u64
-            );
+            assert_eq!(*max_turns, crate::sdk_config::run_step_limit().get() as u64);
             assert!(reasoning.is_none());
         }
         BoundRuntime::Rho { .. }

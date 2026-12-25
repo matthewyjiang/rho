@@ -764,6 +764,14 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+/// Default for `push.grace_secs`, how long a request waits on the person
+/// before the daemon pushes it.
+//
+// A guess: long enough for a person at the desk to answer before their
+// phone buzzes, short enough that one away from it hears soon. To measure
+// on the device (M7).
+pub(crate) const DEFAULT_PUSH_GRACE_SECS: u64 = 10;
+
 static PUSH_GRACE: Setting<Config, u64> = Setting {
     key: "push.grace_secs",
     meta: daemon_wide(meta(
