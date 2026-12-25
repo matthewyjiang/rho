@@ -71,7 +71,7 @@ pub(crate) mod test_support;
 mod there;
 mod work;
 
-pub(crate) use answering::AskedTurn;
+pub(crate) use answering::{AskedTurn, NextTurn};
 pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended, Work};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;

@@ -15,6 +15,7 @@ use super::{
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
+    work::OverWork,
 };
 use crate::permission::PermissionMode;
 
@@ -22,6 +23,12 @@ use crate::permission::PermissionMode;
 pub(crate) struct AskedTurn {
     pub(crate) prompt: String,
     pub(crate) origin: MessageOrigin,
+}
+
+/// What the next turn in a channel is for.
+pub(crate) enum NextTurn {
+    Ask(Ask),
+    Over(OverWork),
 }
 
 /// Held while a task answers in a channel, so what waits there has its place
@@ -57,7 +64,10 @@ impl Bots {
             return None;
         }
         let added = state.record.discord().ok()?.channels.get(&channel)?;
-        let asks = added.waiting.iter().map(|ask| ask.message.written_ms());
+        let asks = added
+            .waiting
+            .iter()
+            .map(|ask| ask.message.at_ms().unsigned_abs());
         asks.chain(added.work_over_since()).min()
     }
 
@@ -109,9 +119,24 @@ impl Bots {
         }
     }
 
+    /// What a turn in `channel` is for next: the first that came of the work
+    /// to tell of and the @s, as [`Self::waits_since`] counts them.
+    pub(crate) fn next_turn(&self, channel: ChannelId) -> Result<Option<NextTurn>, Refused> {
+        let over = self.next_over(channel)?;
+        let ask = self.next_ask(channel)?;
+        Ok(match (over, ask) {
+            (Some(over), Some(ask)) if over.at_ms <= ask.message.at_ms().unsigned_abs() => {
+                Some(NextTurn::Over(over))
+            }
+            (_, Some(ask)) => Some(NextTurn::Ask(ask)),
+            (Some(over), None) => Some(NextTurn::Over(over)),
+            (None, None) => None,
+        })
+    }
+
     /// The @ whose turn is next in `channel`, by what its asker may do now
     /// and the limit for bots. It waits on until [`Self::take_ask`].
-    pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
+    pub(super) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             Ok(discord.and_then(|discord| discord.next_ask(channel)))

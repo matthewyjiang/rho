@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
+        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -67,12 +67,6 @@ const CHANNEL_COMMANDS: CommandSet = CommandSet {
     agents: Hosting::Refused,
     sessions_label: "sessions that answer in a Discord channel",
 };
-
-/// What the next turn in a channel is for.
-enum Next {
-    Ask(Ask),
-    Over(OverWork),
-}
 
 impl LoadedSession {
     /// The commands the person's prompts may be.
@@ -195,7 +189,12 @@ impl Sessions {
                 Some(done) = tasks.join_next() => match done {
                     Ok(channel) => drop(answered.remove(&channel)),
                     // Its channel is not tried again before Rho restarts.
-                    Err(error) => tracing::error!(%error, "a bot channel's task panicked"),
+                    Err(error) => {
+                        tracing::error!(%error, "a bot channel's task panicked");
+                        for channel in &answered {
+                            self.look_at_queue_of(bot, *channel);
+                        }
+                    }
                 },
             }
         }
@@ -241,25 +240,22 @@ impl Sessions {
     async fn answer_next(&self, bot: &Bots, channel: ChannelId) -> Result<bool, RpcError> {
         let place = channel.place();
         // First, as an @ over a limit gives Rho something to say.
-        let next = match bot.next_over(channel)? {
-            Some(over) => Some(Next::Over(over)),
-            None => bot.next_ask(channel)?.map(Next::Ask),
-        };
+        let next = bot.next_turn(channel)?;
         bot.say_owed(channel).await?;
         let Some(next) = next else {
             return Ok(false);
         };
         let ask = match &next {
-            Next::Ask(ask) => ask.clone(),
-            Next::Over(over) => over.ask.clone(),
+            NextTurn::Ask(ask) => ask.clone(),
+            NextTurn::Over(over) => over.ask.clone(),
         };
         let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
                 match &next {
-                    Next::Ask(ask) => bot.cannot_answer(channel, ask),
-                    Next::Over(over) => bot.cannot_tell(over),
+                    NextTurn::Ask(ask) => bot.cannot_answer(channel, ask),
+                    NextTurn::Over(over) => bot.cannot_tell(over),
                 }
                 return Ok(true);
             }
@@ -268,14 +264,14 @@ impl Sessions {
         // Once a turn under way, or a compaction, let go of it.
         drop(session.engine.lock().await);
         let asked = match &next {
-            Next::Over(over) => AskedTurn {
+            NextTurn::Over(over) => AskedTurn {
                 prompt: over.prompt(),
                 origin: wire::MessageOrigin::session(
                     wire::SessionId::new(&*over.session),
                     /*title*/ None,
                 ),
             },
-            Next::Ask(ask) => match bot.read_ask(channel, ask).await {
+            NextTurn::Ask(ask) => match bot.read_ask(channel, ask).await {
                 Ok(Some(asked)) => asked,
                 Ok(None) => return Ok(true),
                 Err(error) if error.is_lasting() => {
@@ -291,8 +287,8 @@ impl Sessions {
         let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
             let answers = session.id.as_str();
             let taken = match &next {
-                Next::Ask(ask) => bot.take_ask(channel, ask, answers)?,
-                Next::Over(over) => bot.take_over_work(channel, over, answers)?,
+                NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
             };
             Ok(taken.then_some(asked))
         });
@@ -303,7 +299,9 @@ impl Sessions {
                 bot.turn_was(channel, TurnWas::Unread);
                 let busy = Some(ErrorCode::SessionBusy);
                 if not_started.as_ref().err().and_then(RpcError::error_code) == busy {
-                    // A turn, or a message sent before this, goes first.
+                    // A turn, or a message sent before this, goes first. It
+                    // may wait for an @ that is gone or was written anew.
+                    session.run_what_waits();
                     let _ = tokio::time::timeout(MAX_PAUSE, moved).await;
                     return Ok(true);
                 }

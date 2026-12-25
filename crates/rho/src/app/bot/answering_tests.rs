@@ -4,7 +4,7 @@ use rho_sdk::model::Message;
 
 use super::super::{
     removal::Part,
-    test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER},
+    test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER, ROBOT},
 };
 
 use super::*;
@@ -141,4 +141,19 @@ async fn a_session_that_answers_no_more_is_listed_as_done() {
     assert_eq!(listed(), ["first", "second"], "record unreadable");
     std::fs::remove_file(fake.file()).unwrap();
     assert_eq!(listed(), ["first", "second"], "record gone");
+}
+
+// Covers: an account that keeps its place before others by asking again
+// Owner: bot record
+#[tokio::test]
+async fn the_first_message_that_waits_is_answered_first() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let level = BotLevel::Ask;
+    bots.set_level(CHANNEL, ROBOT, level).await.unwrap();
+    for (id, who) in [(201, JOHN), (202, ROBOT), (203, JOHN)] {
+        bots.hear(fake.at(id, who, CHANNEL));
+    }
+    let next = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert_eq!(next.asker, ROBOT);
 }

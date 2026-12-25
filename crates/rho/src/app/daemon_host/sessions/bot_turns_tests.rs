@@ -147,21 +147,23 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
 async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
     const LONG_AGO: u64 = 201;
     const IN_2084: u64 = 1 << 63;
-    for (ask, owner_first) in [(LONG_AGO, false), (IN_2084, true)] {
+    // An @ written anew counts from then on.
+    for (asks, owner_first) in [
+        (&[LONG_AGO][..], false),
+        (&[IN_2084], true),
+        (&[LONG_AGO, IN_2084], true),
+    ] {
         let answers = Answers::on(scripted([text("One."), text("Two.")])).await;
         let answers = answers.as_the_channels();
         let session = &answers.session;
         let owners = message("owner's", Owner::Person);
         session.queue_message(&owners).unwrap();
-        answers.fake.asks(&answers.bots, ask);
+        for ask in asks {
+            answers.fake.asks(&answers.bots, *ask);
+        }
 
-        let both = async {
-            if owner_first {
-                session.look_at_queue();
-            }
-            until(|| shown(session).len() == 2, "one was not answered").await;
-        };
-        answers.until(both).await;
+        let both = || shown(session).len() == 2;
+        answers.until(until(both, "one was not answered")).await;
 
         let first = shown(session).remove(0);
         assert_eq!(first == "owner's", owner_first, "{first}");

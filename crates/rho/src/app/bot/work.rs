@@ -65,6 +65,8 @@ pub(crate) struct OverWork {
     pub(crate) session: String,
     task: String,
     answer: Option<String>,
+    /// See [`Over::at_ms`].
+    pub(super) at_ms: u64,
 }
 
 impl OverWork {
@@ -326,7 +328,7 @@ impl Bots {
 
     /// The first work in `channel` that is over and whose asker may still
     /// hear of it. It waits on; those before it whose asker may not, don't.
-    pub(crate) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
+    pub(super) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             let Some(discord) = discord else {
@@ -345,16 +347,17 @@ impl Bots {
             };
             let works = &mut added.works;
             works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
-            let next = works.iter().find_map(|started| {
-                let Over { answer, .. } = started.over.clone()?;
+            let over = works.iter().filter_map(|started| {
+                let Over { answer, at_ms } = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
                     session: started.session.clone(),
                     task: started.work.task.clone(),
                     answer,
+                    at_ms,
                 })
             });
-            Ok(next)
+            Ok(over.min_by_key(|over| over.at_ms))
         })
     }
 
