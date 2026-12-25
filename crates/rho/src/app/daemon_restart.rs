@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 use rho_protocol::{methods, RestartParams};
 
-use super::daemon_cli::{connect, connect_starting};
+use super::daemon_cli::{connect, connect_starting, AfterStopped};
 use crate::{
     daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT},
     daemon_service::Which,
@@ -129,5 +129,12 @@ async fn move_into_gui(paths: &DaemonPaths) -> anyhow::Result<()> {
 async fn replace(paths: &DaemonPaths) -> anyhow::Result<daemon::Connection> {
     daemon::stop(paths, AfterStop::Replacement).await?;
     let executable = std::env::current_exe().context("could not find the rho executable")?;
-    Ok(connect_starting(paths, executable, ConnectAs::Command, Which::ThisBuild).await?)
+    Ok(connect_starting(
+        paths,
+        executable,
+        ConnectAs::Command,
+        Which::ThisBuild,
+        AfterStopped::Starts,
+    )
+    .await?)
 }

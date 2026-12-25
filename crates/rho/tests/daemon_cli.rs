@@ -335,6 +335,9 @@ mod serve_http;
 #[path = "support/daemon_network.rs"]
 mod network;
 
+#[path = "support/daemon_old_servers.rs"]
+mod old_servers;
+
 // Unix: Task Scheduler itself waits a minute between its tries.
 #[cfg(unix)]
 #[path = "support/daemon_failed_start.rs"]

@@ -6,7 +6,8 @@
 //! its `--max-sessions` and `--max-depth`) and the daemon holds the call to
 //! them, counting each holder's sessions in one table across every server.
 //!
-//! A call may start the daemon when none runs, as any client does. A check
+//! A call may start the daemon when none runs, as any client does, but over
+//! HTTP not one a person stopped ([`DaemonControl::for_http`]). A check
 //! nobody's call asked for, as before a webhook POST or for a hub's watch,
 //! reaches only a daemon already running ([`DaemonControl::running_only`]),
 //! so it never starts one a person stopped. A daemon from before
@@ -92,7 +93,19 @@ impl DaemonControl {
     /// Session control through this rho home's daemon, which a call starts
     /// when none runs.
     pub(crate) fn new() -> Self {
-        let reach = Reach::StartIfNeeded;
+        Self::reaching(Reach::StartIfNeeded)
+    }
+
+    /// The same for a server that outlives its callers, as one that serves
+    /// HTTP: a call starts no daemon that was stopped since the server
+    /// started, as nobody at the machine asks for one.
+    ///
+    /// NEXT_MAJOR(cli): remove this with `rho mcp serve --http` serving on its own.
+    pub(crate) fn for_http() -> Self {
+        Self::reaching(Reach::StartUnlessStopped)
+    }
+
+    fn reaching(reach: Reach) -> Self {
         Self {
             daemon: Arc::new(Daemon::reaching(reach, ConnectAs::Agent)),
             running: Arc::new(Daemon::reaching(Reach::Running, ConnectAs::Agent)),

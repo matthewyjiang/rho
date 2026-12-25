@@ -2,7 +2,7 @@
 title: MCP server
 ---
 
-`rho mcp serve` turns Rho into a [Model Context Protocol](https://modelcontextprotocol.io/) server. Another agent, such as Claude Code, Codex, or a Rho session, can then start Rho sessions in any workspace, follow their turns, and read their answers. The sessions run in the [daemon](/daemon), which the server starts if needed. The server is a thin front: every call it takes, the daemon runs, through the same session control its sessions' `sessions` tool uses. With a daemon too old for that, every call fails until the daemon switches to the new version ([Updates](#http-updates)).
+`rho mcp serve` turns Rho into a [Model Context Protocol](https://modelcontextprotocol.io/) server. Another agent, such as Claude Code, Codex, or a Rho session, can then start Rho sessions in any workspace, follow their turns, and read their answers. The sessions run in the [daemon](/daemon), which the server starts if needed. Over HTTP, the server doesn't start a daemon you stopped with `rho daemon stop` while the server ran: calls fail and say so until you run `rho daemon start` or another `rho` command starts it. The server is a thin front: every call it takes, the daemon runs, through the same session control its sessions' `sessions` tool uses. With a daemon too old for that, every call fails until the daemon switches to the new version ([Updates](#http-updates)).
 
 The server speaks stdio by default. For hosts that connect by URL, use [`--http`](#over-http). A Rho agent gets the same tools through its [`sessions` tool](/sessions#starting-and-driving-other-sessions).
 
@@ -411,7 +411,7 @@ A [watch](#webhooks) follows another machine's session through `wait`, as it doe
 - If the link drops while `new` or `prompt` waits on the other machine, whether the session opened or the turn started there is unknown, and the error says so. List that machine's sessions once it's back before trying again. A turn already running there keeps running.
 - A watch of a session on a machine that is asleep or unreachable waits for it, without giving up, and `rho mcp webhook list` shows the watch waiting and why. Its webhook hears nothing until the machine answers again.
 - A watch of a session on a machine that unlinked this one, or that this one unlinked, ends: the server POSTs `{"session": ..., "detached": "<why>", "server": ...}` to the webhook, and `rho mcp webhook list` shows that the delivery ended the watch.
-- If this machine's daemon isn't running, a call starts it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
+- If this machine's daemon isn't running, a call starts it, except over HTTP after you stopped it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
 - A token's `new` on a machine whose Rho predates this is refused, saying to update Rho there. `list`, `read` and `wait` still work.
 
 ### From remotes to linked machines

@@ -227,6 +227,11 @@ pub(crate) enum Reach {
     /// Start one when none runs, as the commands that are its clients do.
     #[default]
     StartIfNeeded,
+    /// Start one when none runs, unless it was stopped after this process
+    /// started, as a server does that runs on beside the daemon: whoever
+    /// calls it need not know that a person stopped rho. After a reboot it
+    /// starts one again.
+    StartUnlessStopped,
     /// Only reach one already running, as an agent's `sessions` tool does:
     /// a tool call never starts a long-lived daemon on its own.
     Running,
@@ -241,8 +246,9 @@ pub(super) async fn connect() -> Result<daemon::Connection, Unreachable> {
 
 /// Opens a raw stream to this rho home's daemon without performing `rho/hello`,
 /// starting the daemon from the rho at `executable` first if none is
-/// running. Used by `rho daemon serve` so remote WebSocket clients complete
-/// the handshake end-to-end with the daemon. A bridge that runs from a copy
+/// running, but not one stopped since this process started. Used by `rho
+/// daemon serve` so remote WebSocket clients complete the handshake
+/// end-to-end with the daemon. A bridge that runs from a copy
 /// passes the installed rho, so the daemon runs from a copy of its own.
 pub(super) async fn connect_raw_or_start(executable: PathBuf) -> anyhow::Result<daemon::RawStream> {
     let paths = DaemonPaths::of_this_process()?;
@@ -253,7 +259,14 @@ pub(super) async fn connect_raw_or_start(executable: PathBuf) -> anyhow::Result<
     }
     // Ensure the daemon is running via the standard serialized spawn path,
     // then open a fresh unhandshaken stream for the remote client.
-    drop(connect_starting(&paths, executable, ConnectAs::Command, Which::ThisOrNewer).await?);
+    let started = connect_starting(
+        &paths,
+        executable,
+        ConnectAs::Command,
+        Which::ThisOrNewer,
+        AfterStopped::StaysStopped,
+    );
+    drop(started.await?);
     Ok(daemon::connect_raw(&paths).await?)
 }
 
@@ -265,14 +278,34 @@ pub(super) async fn connect_with(
 ) -> Result<daemon::Connection, Unreachable> {
     let paths =
         DaemonPaths::of_this_process().map_err(|error| Unreachable::new(format!("{error:#}")))?;
-    if reach == Reach::Running {
-        return daemon::connect(&paths, connect_as.hello())
-            .await
-            .map_err(Unreachable::of_connect);
-    }
+    let after_stopped = match reach {
+        Reach::Running => {
+            return daemon::connect(&paths, connect_as.hello())
+                .await
+                .map_err(Unreachable::of_connect);
+        }
+        Reach::StartIfNeeded => AfterStopped::Starts,
+        Reach::StartUnlessStopped => AfterStopped::StaysStopped,
+    };
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
-    connect_starting(&paths, executable, connect_as, Which::ThisOrNewer).await
+    connect_starting(
+        &paths,
+        executable,
+        connect_as,
+        Which::ThisOrNewer,
+        after_stopped,
+    )
+    .await
+}
+
+/// What a connection that may start the daemon does about one that a person
+/// stopped since this process started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterStopped {
+    /// It starts it: a person asks for it now.
+    Starts,
+    StaysStopped,
 }
 
 /// Connects to the daemon at `paths`, declaring what `connect_as` does,
@@ -282,11 +315,13 @@ pub(super) async fn connect_starting(
     executable: PathBuf,
     connect_as: ConnectAs,
     which: Which,
+    after_stopped: AfterStopped,
 ) -> Result<daemon::Connection, Unreachable> {
     let run_from = daemon::RunFrom::of(&executable);
     let spawner = CheckedSpawner {
         process: daemon::ProcessSpawner::new(executable, run_from),
         which,
+        after_stopped,
     };
     daemon::connect_or_spawn(paths, connect_as.hello(), &spawner)
         .await
@@ -325,6 +360,7 @@ pub(super) async fn connect_restarted(
 struct CheckedSpawner {
     process: daemon::ProcessSpawner,
     which: Which,
+    after_stopped: AfterStopped,
 }
 
 impl daemon::DaemonSpawner for CheckedSpawner {
@@ -335,6 +371,14 @@ impl daemon::DaemonSpawner for CheckedSpawner {
                 format!("RHO_CREDENTIAL_STORE in this environment: {error}"),
             );
             return Box::pin(std::future::ready(Err(error)));
+        }
+        // Asked once a daemon that was still stopping is gone, so its stop
+        // counts.
+        if self.after_stopped == AfterStopped::StaysStopped
+            && own_service::stopped_by_person_since_this_process(paths)
+        {
+            let stopped = std::io::Error::other("it was stopped; start it with `rho daemon start`");
+            return Box::pin(std::future::ready(Err(stopped)));
         }
         self.process.check(paths)
     }

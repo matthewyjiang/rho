@@ -27,7 +27,6 @@ use crate::{
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
-    let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
     let dir = crate::paths::rho_dir()?.join(watch::DIR);
     if args
@@ -56,7 +55,15 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
                 }
             }
-            mcp_server::serve_stdio(control, access, context, environment, terms, &dir).await
+            mcp_server::serve_stdio(
+                DaemonControl::new(),
+                access,
+                context,
+                environment,
+                terms,
+                &dir,
+            )
+            .await
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
@@ -64,7 +71,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                 ConfigRepository::new(cli.config.clone()).open_credential_store()?;
             remote::note_if_configured().await;
             mcp_server::serve_http(
-                control,
+                DaemonControl::for_http(),
                 HttpOptions {
                     address,
                     allowed_hosts: args.allow_host.clone(),
