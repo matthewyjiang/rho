@@ -20,12 +20,17 @@ use std::{
 
 /// The longest a look takes.
 //
-// NUMBERS
+// The 879 folders of a dev machine's sessions answered in under 1 ms in all
+// (2026-12-24). With 135 of 270 sessions on a disk made to take 50 ms a
+// call, slower than a network disk nearby, a whole list took 1.1 s. So only
+// a disk that stopped answering, or a far slower one, runs into it, and
+// then only the first list does.
 const LOOK_LIMIT: Duration = Duration::from_secs(2);
 
 /// The most folders a look asks about at once.
 //
-// THREADS
+// The list above, with 20 ms a call, took 3.1 s one at a time and 0.44 s at
+// 8. Chosen; more would only help a slower disk.
 const ASKS_AT_ONCE: usize = 8;
 
 /// Whether a folder is there.
