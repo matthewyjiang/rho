@@ -159,23 +159,33 @@ impl TokenStores {
         Ok((made, elsewhere))
     }
 
-    /// Has the MCP token `name`, made while its stores were `made_in`, also in
+    /// Moves the MCP token `name`, made while its stores were `made_in`, to
     /// the store new tokens go to by now: once the daemon serves MCP clients,
-    /// that is the one it reads, which it does not say before.
-    pub(super) fn bring(&self, name: &str, made_in: &Self) -> anyhow::Result<()> {
-        if self.backends[0] == made_in.backends[0] {
-            return Ok(());
+    /// that is the one it reads, which it does not say before. None is left
+    /// behind, as revoking it later might not look there. The second answer
+    /// says where that failed.
+    pub(super) fn take_over(
+        &self,
+        name: &str,
+        made_in: &Self,
+    ) -> anyhow::Result<anyhow::Result<()>> {
+        let before = made_in.backends[0];
+        if self.backends[0] == before {
+            return Ok(Ok(()));
         }
         let mut made = TokenSet::load(&*made_in.store()?)?;
         // Revoked since.
         let Some(token) = made.named(name) else {
-            return Ok(());
+            return Ok(Ok(()));
         };
         self.update(|set: &mut TokenSet| {
             set.tokens.retain(|there| there.name != name);
             set.tokens.push(token.clone());
             Ok(())
-        })
+        })?;
+        Ok(self.each(&[before], |set: &mut TokenSet| {
+            set.tokens.retain(|there| there.name != name);
+        }))
     }
 
     /// Has `remove` take something out of the set in every store; whether it

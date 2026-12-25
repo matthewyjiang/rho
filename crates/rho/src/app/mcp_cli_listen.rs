@@ -18,11 +18,11 @@ use crate::{
 };
 
 /// Has the daemon serve MCP clients and says on stderr where, or why not
-/// yet: the token is saved either way. `bring_token` puts it where the
+/// yet: the token is saved either way. `take_over` puts it where the
 /// daemon, once it serves them, reads it.
-pub(super) async fn serve_clients(bring_token: impl FnOnce() -> anyhow::Result<()>) {
+pub(super) async fn serve_clients(take_over: impl FnOnce() -> anyhow::Result<()>) {
     let served = match served_at().await {
-        Ok(Some(address)) => bring_token().map(|()| Some(address)),
+        Ok(Some(address)) => take_over().map(|()| Some(address)),
         nowhere => nowhere,
     };
     match served {

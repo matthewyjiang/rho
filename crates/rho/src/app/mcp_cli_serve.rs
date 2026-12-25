@@ -132,8 +132,13 @@ pub(in crate::app) async fn token(command: &McpTokenCommand, cli: &Cli) -> anyho
             eprintln!(
                     "saved token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`."
                 );
-            listen::serve_clients(|| token_stores(cli)?.bring(name, &stores)).await;
-            elsewhere?;
+            let mut left_behind = Ok(());
+            let take_over = || {
+                left_behind = token_stores(cli)?.take_over(name, &stores)?;
+                Ok(())
+            };
+            listen::serve_clients(take_over).await;
+            elsewhere.and(left_behind)?;
         }
         McpTokenCommand::List { json } => {
             let tokens = TokenSet::load(&*stores.store()?)?;
