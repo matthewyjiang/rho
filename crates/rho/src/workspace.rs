@@ -196,18 +196,18 @@ impl ProjectTrusts {
 /// folder does, and nothing an agent wrote in the new one.
 ///
 /// Where rho does not know whose files apply they are those there, which an
-/// agent may have written: what runs a command from them asks
-/// [`hooks_root`].
+/// agent may have written: what runs a command from them, or writes to them,
+/// asks [`known_project_root`].
 pub fn project_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
     match project_place(cwd) {
         Place::Known(place) | Place::Unknown(place) => own_ancestor_dirs(&place),
     }
 }
 
-/// The project whose hooks may run in `cwd`: the first of
+/// The root of the project whose files apply in `cwd`: the first of
 /// [`project_ancestor_dirs`]. `None` where rho does not know whose apply
 /// ([`ProjectFiles::Unknown`]).
-pub(crate) fn hooks_root(cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn known_project_root(cwd: &Path) -> Option<PathBuf> {
     match project_place(cwd) {
         Place::Known(place) => own_ancestor_dirs(&place).into_iter().next(),
         Place::Unknown(_) => None,

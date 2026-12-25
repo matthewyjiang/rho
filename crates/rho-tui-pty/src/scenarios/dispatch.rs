@@ -84,6 +84,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::pull_request_status::run_at_launch(runner);
     }
     #[cfg(unix)]
+    if name == super::remember::REFUSED_SCENARIO.id {
+        return super::remember::run_refused(runner);
+    }
     if name == super::daemon_context::SCENARIO.id {
         return super::daemon_context::run(runner);
     }

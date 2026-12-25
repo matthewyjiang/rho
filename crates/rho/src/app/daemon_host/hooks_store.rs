@@ -84,7 +84,7 @@ impl HooksStore {
     /// project's `.rho` links to the Rho home: edited as a project's, the
     /// user's file would be held to the project rules.
     pub(super) fn project(&self, workspace: &Path) -> Result<HooksTarget, RpcError> {
-        let root = crate::workspace::hooks_root(workspace).ok_or_else(|| {
+        let root = crate::workspace::known_project_root(workspace).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::InvalidParams,
                 format!(
