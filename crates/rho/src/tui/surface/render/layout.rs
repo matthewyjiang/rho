@@ -130,6 +130,16 @@ impl Painter<'_> {
         let mut above: Option<&Node> = None;
         let (list, needs) = self.list(children, width);
         for (index, (child, needed)) in children.iter().zip(needs).enumerate() {
+            let natural = match align {
+                Align::Start | Align::Stretch => width,
+                Align::Center | Align::End => self.natural(child, width),
+            };
+            // A row or column that is placed gets only the width it needs.
+            // Given more, it would place its own children in the rest again.
+            let room = match child {
+                Node::Row { .. } | Node::Column { .. } => natural,
+                _ => width,
+            };
             let block = match child {
                 Node::Text {
                     text,
@@ -139,7 +149,7 @@ impl Painter<'_> {
                     Block::plain(self.lead(title, /*focus*/ None, /*at*/ 0))
                 }
                 Node::Collapsible { .. } => self.collapsible(child, needed, &list),
-                child => self.block(child, width),
+                child => self.block(child, room),
             };
             if block.lines.is_empty() {
                 continue;
@@ -147,27 +157,28 @@ impl Painter<'_> {
             if above.is_some_and(|above| !sits_tight(above, child)) {
                 column.lines.push(Line::default());
             }
-            let indent = match align {
-                Align::Start | Align::Stretch => 0,
-                Align::Center | Align::End => {
-                    // A list fills the column, however narrow its items are.
-                    let filled = block_width(&block.lines).max(self.natural(child, width));
-                    offset(width.saturating_sub(filled), align)
-                }
-            };
-            column.append(block.indented(indent));
+            // A list fills the column, however narrow its items are.
+            let filled = block_width(&block.lines).max(natural);
+            column.append(block.indented(offset(width.saturating_sub(filled), align)));
             above = Some(child);
         }
         column
     }
 
     // Measure leaves, not whole subtrees. Laying out a nested row at full
-    // width and again at its share would double work at every level.
+    // width and again at its share would double work at every level. A row or
+    // column drawn at this width must look as it does at `width`, but for the
+    // room to spare. Display math does not quite: it is centered in what it
+    // gets, and that padding counts here.
     fn natural(&self, node: &Node, width: usize) -> usize {
         match node {
             Node::Column { children, .. } => children
                 .iter()
-                .map(|child| self.natural(child, width))
+                .map(|child| match child {
+                    // It is one column wide only between the cells of a row.
+                    Node::VerticalRule => width,
+                    child => self.natural(child, width),
+                })
                 .max()
                 .unwrap_or(0),
             // It shares out all the width it gets.

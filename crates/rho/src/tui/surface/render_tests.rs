@@ -22,6 +22,20 @@ fn column(children: Vec<Node>) -> Node {
     }
 }
 
+/// Two short cells, placed as `justify` says.
+fn names(justify: Justify) -> Node {
+    Node::Row {
+        items: ["Ada", "Bob"]
+            .map(|name| RowItem {
+                node: text(name),
+                weight: None,
+            })
+            .into(),
+        justify,
+        align: Align::Stretch,
+    }
+}
+
 fn text(text: &str) -> Node {
     Node::Text {
         text: text.to_owned(),
@@ -135,16 +149,6 @@ fn row_shares_out_its_width_as_the_agent_asked() {
         justify: Justify::Start,
         align: Align::Stretch,
     };
-    let spaced = |justify| Node::Row {
-        items: ["Ada", "Bob"]
-            .map(|name| RowItem {
-                node: text(name),
-                weight: None,
-            })
-            .into(),
-        justify,
-        align: Align::Stretch,
-    };
     let prices = weighted(vec![(text("2 items"), 1.0), (text("$20"), 1.0)]);
     let cases = [
         (
@@ -177,12 +181,12 @@ fn row_shares_out_its_width_as_the_agent_asked() {
         ),
         (
             "end",
-            spaced(Justify::End),
+            names(Justify::End),
             "                              Ada  Bob",
         ),
         (
             "apart",
-            spaced(Justify::Between),
+            names(Justify::Between),
             "Ada                                Bob",
         ),
     ];
@@ -412,11 +416,12 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
     }
 }
 
-// Covers: a column that places its children at its end must leave a list at the
-// left, or the list moves sideways whenever an item opens.
+// Covers: a column that places its children at its end must leave alone what
+// fills it, or a list moves sideways whenever an item opens and a rule shrinks
+// to a dash.
 // Owner: pure layout
 #[test]
-fn aligned_column_leaves_a_list_in_place() {
+fn aligned_column_leaves_what_fills_it_in_place() {
     let item = || Node::Collapsible {
         focus: 0,
         title: "Billing".to_owned(),
@@ -424,16 +429,49 @@ fn aligned_column_leaves_a_list_in_place() {
         actions: Vec::new(),
         content: None,
     };
-    for (name, list) in [("direct", item()), ("nested", column(vec![item()]))] {
+    let faq = "               FAQ";
+    let rule = "  ────────────────";
+    let nested_rule = column(vec![Node::VerticalRule]);
+    let cases = [
+        ("list", item(), vec![faq, "", "▸ Billing"]),
+        (
+            "nested list",
+            column(vec![item()]),
+            vec![faq, "", "▸ Billing"],
+        ),
+        ("rule", Node::VerticalRule, vec![faq, rule]),
+        ("nested rule", nested_rule, vec![faq, "", rule]),
+    ];
+    for (name, child, expected) in cases {
         let root = Node::Column {
-            children: vec![text("FAQ"), list],
+            children: vec![text("FAQ"), child],
             align: Align::End,
         };
-        assert_eq!(
-            framed(root, Vec::new(), 20),
-            ["               FAQ", "", "▸ Billing"],
-            "{name}"
-        );
+        assert_eq!(framed(root, Vec::new(), 20), expected, "{name}");
+    }
+}
+
+// Covers: a container inside a centered column must not place its content a
+// second time, or each level of nesting moves it further to the right.
+// Owner: pure layout
+#[test]
+fn nested_containers_keep_centered_content_centered() {
+    let centered = |child| Node::Column {
+        children: vec![child],
+        align: Align::Center,
+    };
+    let cases = [
+        ("text", text("Ada  Bob")),
+        ("column", centered(text("Ada  Bob"))),
+        ("two columns", centered(centered(text("Ada  Bob")))),
+        ("row at its start", names(Justify::Start)),
+        ("centered row", names(Justify::Center)),
+        ("row at its end", names(Justify::End)),
+        ("evenly spaced row", names(Justify::Evenly)),
+    ];
+    for (name, child) in cases {
+        let expected = format!("{}Ada  Bob", " ".repeat(16));
+        assert_eq!(drawn(centered(child), 40), [expected], "{name}");
     }
 }
 
