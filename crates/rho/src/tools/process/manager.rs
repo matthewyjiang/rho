@@ -28,6 +28,8 @@ pub(super) struct Record {
     pub(super) command: String,
     pub(super) state: State,
     pub(super) started: Instant,
+    /// When the process exited; its output can end later, at `completed`.
+    pub(super) exited_at: Option<Instant>,
     pub(super) completed: Option<Instant>,
     pub(super) last_output_at: Option<Instant>,
     pub(super) chunks: VecDeque<RetainedChunk>,
@@ -90,13 +92,20 @@ impl Record {
         !terminal(self.state) || self.result_pending()
     }
 
+    /// How long the process ran, or has run so far.
+    fn run_time(&self) -> Duration {
+        let end = if terminal(self.state) {
+            self.exited_at.or(self.completed)
+        } else {
+            None
+        };
+        end.unwrap_or_else(Instant::now)
+            .saturating_duration_since(self.started)
+    }
+
     fn host_timing(&self) -> (u64, Option<u64>) {
         if terminal(self.state) {
-            let elapsed = self
-                .completed
-                .map(|completed| completed.saturating_duration_since(self.started).as_secs())
-                .unwrap_or_else(|| self.started.elapsed().as_secs());
-            (elapsed, None)
+            (self.run_time().as_secs(), None)
         } else {
             (
                 self.started.elapsed().as_secs(),
@@ -271,6 +280,7 @@ impl ProcessManager {
             command,
             state: State::Starting,
             started: Instant::now(),
+            exited_at: None,
             completed: None,
             last_output_at: None,
             chunks: VecDeque::new(),
@@ -526,10 +536,7 @@ impl ProcessManager {
                             super::notify::output_excerpt_budget(),
                         ),
                         terminal_detail: record.detail.clone(),
-                        elapsed: record
-                            .completed
-                            .unwrap_or_else(Instant::now)
-                            .saturating_duration_since(record.started),
+                        elapsed: record.run_time(),
                     },
                 ))
             })
@@ -902,11 +909,7 @@ fn snapshot_bounded(rec: &SharedRecord, cursor: u64, max_output_bytes: usize) ->
         process_id: r.id.clone(),
         command: r.command.clone(),
         state: r.state,
-        runtime_seconds: r
-            .completed
-            .unwrap_or_else(Instant::now)
-            .saturating_duration_since(r.started)
-            .as_secs_f64(),
+        runtime_seconds: r.run_time().as_secs_f64(),
         first_cursor: first,
         next_cursor: 0,
         available_cursor: r.next,

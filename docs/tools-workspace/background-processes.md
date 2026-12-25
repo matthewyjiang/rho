@@ -50,7 +50,8 @@ Launches the command through the platform shell with:
 
 Returns a compact text snapshot that includes `process_id` and `command`. Optional
 `timeout_seconds` bounds how long the process may run before Rho marks it timed
-out and stops the tree. Optional `kind` says whether the session waits on the
+out and stops the tree. As after a [`stop`](#stop), Rho then reads its output for up
+to 2 more seconds. Optional `kind` says whether the session waits on the
 process; see [Tasks and services](#tasks-and-services).
 
 ### Tasks and services

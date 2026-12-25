@@ -153,7 +153,7 @@ fn failed_start_publication_waits_for_snapshot_handoff() {
 }
 
 // Covers: a finished, undelivered process stays on the rail with its exit code
-// and an elapsed time frozen at completion, not ticking or showing quiet time.
+// and an elapsed time frozen at its exit, not ticking or showing quiet time.
 // Owner: process manager. Fixture instants keep a real process's run time out.
 #[test]
 fn live_summaries_freeze_terminal_rows_at_completion() {
@@ -165,7 +165,9 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
         let mut record = record.lock().unwrap();
         record.started = started;
         record.last_output_at = Some(started + Duration::from_secs(1));
-        record.completed = Some(started + Duration::from_secs(2));
+        record.exited_at = Some(started + Duration::from_secs(2));
+        // Something held its output open for longer.
+        record.completed = Some(started + Duration::from_secs(4));
         record.exit_code = Some(0);
     }
     assert_eq!(
@@ -188,6 +190,7 @@ fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
         command: "fixture".into(),
         state,
         started: Instant::now(),
+        exited_at: None,
         completed: None,
         last_output_at: None,
         chunks: VecDeque::new(),
