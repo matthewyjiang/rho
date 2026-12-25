@@ -100,6 +100,12 @@ fn approval_reason_titles_the_prompt_only_when_given() {
         workspace: "/repo".into(),
         text: Some("say hello".into()),
     };
+    let pause = Operation::ControlSession {
+        action: SessionControlAction::New,
+        session: None,
+        workspace: "/repo".into(),
+        text: None,
+    };
     let work = BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
     let bot = Operation::Bot(BotApproval::new(
         BotAction::StartWork(work),
@@ -109,7 +115,12 @@ fn approval_reason_titles_the_prompt_only_when_given() {
     let card = "john asks for work.\nTask:\n    Fix it";
     for (operation, reason, title) in [
         (run, "Every hour", "ci (Every hour)"),
-        (start, "Every hour", "new session in /repo (Every hour)"),
+        (
+            start,
+            "Every hour",
+            "new session in /repo (Every hour): say hello",
+        ),
+        (pause, "Pause it", "act on sessions in /repo (Pause it)"),
         (bot, card, card),
     ] {
         let ask = ApprovalAsk {

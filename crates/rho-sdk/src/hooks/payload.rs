@@ -102,7 +102,8 @@ pub enum HookCapability {
     /// it (`new`, `prompt`, `steer`, `cancel`, or `answer`, which answers
     /// one of its questions), `session` the session, `null` for one it
     /// starts, `workspace` the session's workspace, and `text` what the
-    /// operation sends, `null` for a cancel.
+    /// operation sends, `null` for one that sends nothing: a cancel, or
+    /// pausing or removing another session's trigger.
     ControlSession {
         action: String,
         session: Option<String>,

@@ -109,6 +109,7 @@ use crate::{
 
 mod act;
 mod answer;
+mod asked;
 mod catalog;
 mod check;
 mod dispatch;
@@ -125,6 +126,7 @@ mod transcript;
 
 pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
+pub(crate) use asked::asked_act;
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 use dispatch::json;

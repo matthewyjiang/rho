@@ -135,7 +135,7 @@ The request carries these headers:
 | `request` | The open request's number, which an answer names. A daemon with the `unique_input_ids` feature never gives it to another of the session's requests; an earlier one starts the numbers over when it restarts or reloads the session. |
 | `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
-| `question` | What the request asks, cut to fit: the command a tool would run, followed by the reason in parentheses if it has one, the plan's summary, or the first question. A reason can hold text an agent wrote, such as a trigger's prompt. |
+| `question` | What the request asks, cut to fit: the command a tool would run, followed by the reason in parentheses if it has one and then the text it sends to a session, the plan's summary, or the first question. A reason can end with text an agent wrote, such as the prompt of a trigger with a check, in quotes. |
 | `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.

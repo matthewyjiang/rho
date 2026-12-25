@@ -50,11 +50,18 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
     }
 }
 
-/// What a person who allows `trigger` allows: `Every hour, as trigger
-/// ci-main: Look at CI.`
-pub(crate) fn in_full(trigger: &Trigger) -> String {
+/// When `trigger` runs, and which it is: `Every hour, as trigger ci-main`.
+pub(crate) fn as_trigger(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
-    format!("{time}, as trigger {}: {}", trigger.name, trigger.prompt)
+    format!("{time}, as trigger {}", trigger.name)
+}
+
+/// [`as_trigger`] with the prompt, for a request that has no other place for
+/// it: `Every hour, as trigger ci-main: "Look at CI."` An agent wrote the
+/// prompt, so it comes last, quoted and escaped: nothing in it passes for
+/// Rho's own words.
+pub(crate) fn in_full(trigger: &Trigger) -> String {
+    format!("{}: {:?}", as_trigger(trigger), trigger.prompt)
 }
 
 fn every(seconds: u64) -> String {

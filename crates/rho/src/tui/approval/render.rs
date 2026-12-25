@@ -276,21 +276,15 @@ pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
     format!("{actor} wants to {verb}")
 }
 
-/// What a session-control request does, `<action> session <id>` or, for a
-/// session it starts, `<action> session`, the session's workspace, and the
-/// text it sends.
+/// What a session-control request does, as `act` words it, the session's
+/// workspace, and the text it sends.
 pub(super) fn session_control_details(
-    action: &str,
-    session: Option<&str>,
+    act: &str,
     workspace: &std::path::Path,
     text: Option<&str>,
 ) -> ApprovalDetails {
-    let action = match session {
-        Some(session) => format!("{action} session {session}"),
-        None => format!("{action} session"),
-    };
     ApprovalDetails {
-        primary: vec![sanitize_controls(&action)],
+        primary: vec![sanitize_controls(act)],
         meta: vec![format!(
             "workspace {}",
             sanitize_controls(&workspace.to_string_lossy())

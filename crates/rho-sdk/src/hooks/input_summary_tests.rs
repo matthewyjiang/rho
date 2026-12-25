@@ -5,7 +5,7 @@ use crate::{
     host_input::{HostChoice, HostQuestion, SelectionMode},
     workspace::{
         CapabilityRequest, CapabilitySource, NetworkTarget, PathScope, ProcessEnvironment,
-        ProcessExecution, ProcessInvocation, ProcessOutputLimits,
+        ProcessExecution, ProcessInvocation, ProcessOutputLimits, SessionControlTarget,
     },
 };
 
@@ -31,6 +31,8 @@ fn write(path: &str) -> CapabilityRequest {
 
 #[test]
 fn an_approval_names_its_operation_and_any_reason_on_one_line() {
+    let mut pause = SessionControlTarget::start("/repo", "");
+    pause.text = None;
     let cases = [
         (write("/repo/note.txt"), "", "write /repo/note.txt"),
         (
@@ -62,6 +64,12 @@ fn an_approval_names_its_operation_and_any_reason_on_one_line() {
             write("/repo/a\nb\u{1b}[2J.txt"),
             "",
             "write /repo/a b [2J.txt",
+        ),
+        // It sends nothing, so it starts no session.
+        (
+            CapabilityRequest::session_control(pause, CapabilitySource::built_in_tool("sessions")),
+            "Pause it",
+            "act on sessions in /repo (Pause it)",
         ),
     ];
     let summaries: Vec<_> = cases

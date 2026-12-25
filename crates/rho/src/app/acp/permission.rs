@@ -12,6 +12,7 @@ use agent_client_protocol::v1::schema::{
 use rho_protocol::{self as wire, ApprovalAsk, InputAnswer, Operation, PlanApprovalAsk};
 
 use crate::{
+    app::session_control::asked_act,
     control_chars::{escape_controls, LineBreaks},
     permission::PermissionMode,
     tools::plan_exit,
@@ -64,12 +65,13 @@ impl<'a> Card<'a> {
 }
 
 /// The prompt for one approval, drawn on `card`, titled with its reason, after
-/// the command it runs or the session it acts on: the title takes the place of
-/// the card's own. The card of a call the host already saw keeps the kind it
-/// was announced with; only a placeholder, which has no kind yet, takes one
-/// from the operation. A policy may ask without a reason, as supervised mode
-/// does: the title is then left unset, so a v1 card keeps its own and a v2
-/// host gets the default question, instead of a blank one.
+/// the command it runs or the session it acts on, and before the text it sends
+/// there: the title takes the place of the card's own. The card of a call the
+/// host already saw keeps the kind it was announced with; only a placeholder,
+/// which has no kind yet, takes one from the operation. A policy may ask
+/// without a reason, as supervised mode does: the title is then left unset, so
+/// a v1 card keeps its own and a v2 host gets the default question, instead of
+/// a blank one.
 pub(super) fn permission_request(
     session_id: &SessionId,
     ask: &ApprovalAsk,
@@ -88,15 +90,15 @@ pub(super) fn permission_request(
                     action,
                     session,
                     workspace,
-                    ..
+                    text,
                 } => {
-                    let session = session.as_ref().map(|id| format!(" {id}"));
-                    format!(
-                        "{} session{} in {} ({reason})",
-                        action.as_str(),
-                        session.unwrap_or_default(),
-                        workspace.display()
-                    )
+                    let act = asked_act(*action, session.as_ref(), text.as_deref());
+                    let act = format!("{act} in {} ({reason})", workspace.display());
+                    // Last, as an agent writes it at any length.
+                    match text {
+                        Some(sent) => format!("{act}: {sent}"),
+                        None => act,
+                    }
                 }
                 _ => reason.to_owned(),
             };

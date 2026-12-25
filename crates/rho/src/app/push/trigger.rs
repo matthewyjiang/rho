@@ -105,13 +105,21 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
 }
 
 /// What an approval asks to do, then its reason when it has one, such as the
-/// schedule a command will run on.
+/// schedule a command will run on, then the text it sends to a session, which
+/// comes last, as an agent writes it at any length.
 fn asked(approval: &wire::ApprovalAsk) -> String {
-    let operation = operation(&approval.operation);
+    let mut asked = operation(&approval.operation);
     match first_line(&approval.reason).as_str() {
-        "" => operation,
-        reason => format!("{operation} ({reason})"),
+        "" => {}
+        reason => asked.push_str(&format!(" ({reason})")),
     }
+    if let wire::Operation::ControlSession {
+        text: Some(sent), ..
+    } = &approval.operation
+    {
+        asked.push_str(&format!(": {}", one_line(sent)));
+    }
+    asked
 }
 
 /// What an operation does, in a line. A network target names only its
@@ -158,11 +166,13 @@ fn operation(operation: &wire::Operation) -> String {
 
 /// The first non-empty line of `text`, control characters made spaces.
 fn first_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .chars()
+    let mut lines = text.lines().map(str::trim);
+    one_line(lines.find(|line| !line.is_empty()).unwrap_or_default())
+}
+
+/// All of `text` in one line, control characters made spaces.
+fn one_line(text: &str) -> String {
+    text.chars()
         .map(|character| {
             if character.is_control() {
                 ' '

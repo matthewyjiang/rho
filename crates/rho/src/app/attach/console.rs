@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::prompt::{Prompt, Reply};
 use crate::{
-    app::bot::asked_by_bot,
+    app::{bot::asked_by_bot, session_control::asked_act},
     control_chars::{escape_controls, LineBreaks},
 };
 
@@ -543,15 +543,11 @@ fn operation(operation: &Operation) -> String {
             action,
             session,
             workspace,
-            // `asked` says it.
-            text: _,
+            // `asked` says the text itself.
+            text,
         } => format!(
-            "{} session{} in {}",
-            action.as_str(),
-            session
-                .as_ref()
-                .map(|session| format!(" {}", one_line(session.as_str())))
-                .unwrap_or_default(),
+            "{} in {}",
+            one_line(&asked_act(*action, session.as_ref(), text.as_deref())),
             one_line(&workspace.to_string_lossy()),
         ),
         Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),

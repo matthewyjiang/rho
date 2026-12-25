@@ -5,7 +5,7 @@
 
 use crate::{
     host_input::HostInputRequest,
-    workspace::{ApprovalRequest, CapabilityOperation},
+    workspace::{ApprovalRequest, CapabilityOperation, SessionControlAction},
 };
 
 /// What an approval asks to do, then its reason when it has one, for
@@ -46,19 +46,21 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
             }
         }
         CapabilityOperation::LoadSkill { name, .. } => format!("load skill {name}"),
-        CapabilityOperation::ControlSession(target) => match &target.session {
-            Some(session) => format!(
-                "{} session {} in {}",
-                target.action.label(),
-                session.as_str(),
-                target.workspace.display()
-            ),
-            None => format!(
-                "{} session in {}",
-                target.action.label(),
-                target.workspace.display()
-            ),
-        },
+        CapabilityOperation::ControlSession(target) => {
+            // One that sends nothing starts neither a session nor a turn.
+            let sends_nothing = target.text.is_none();
+            let act = match target.action {
+                SessionControlAction::Cancel => target.action.label(),
+                _ if sends_nothing => "act on",
+                action => action.label(),
+            };
+            let session = match &target.session {
+                Some(session) => format!("session {}", session.as_str()),
+                None if sends_nothing => "sessions".to_owned(),
+                None => "session".to_owned(),
+            };
+            format!("{act} {session} in {}", target.workspace.display())
+        }
     };
     let summary = match first_line(request.reason()) {
         "" => operation,
