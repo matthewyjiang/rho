@@ -106,7 +106,8 @@ enum Went {
 // Covers: each call that starts or drives a session from a linked machine
 // runs through `LinkedService`, its reads run as any connection's, and any
 // other call is refused even when an allowlist lets it through, as
-// `rho/session/configure`, which raises a session's mode, would be.
+// `rho/session/configure`, which raises a session's mode, would be. A call on
+// a session that isn't there for linked machines finds none.
 // Owner: protocol linked-machine routing.
 #[tokio::test]
 async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
