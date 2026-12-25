@@ -136,6 +136,7 @@ impl DaemonPaths {
 
     /// `<state dir>/service.next.pid`, on Windows: the process that holds
     /// [`Self::successor_lock`].
+    #[cfg(windows)]
     pub(super) fn successor_pid(&self) -> PathBuf {
         self.state_dir.join("service.next.pid")
     }
