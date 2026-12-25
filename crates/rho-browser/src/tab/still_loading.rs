@@ -26,8 +26,8 @@ pub struct StillLoading {
 pub enum Unfinished {
     /// The page can be read, or the wait was at its limit, and it still loads.
     Loading(StillLoading),
-    /// The page is ready but shows little text, and these data requests may
-    /// bring the rest or send the tab on.
+    /// The page is ready but shows little text and looks as if there is more to
+    /// come, which these data requests may bring, or they send the tab on.
     LittleText(StillLoading),
     /// The page sent the tab on to `to`, which had not loaded by the limit, so
     /// that was stopped.
@@ -140,6 +140,25 @@ const SHOWN: &str = r##"(() => {
   };
 })()"##;
 
+/// Whether a page with little text looks as if there is more to come: it offers
+/// nothing to click or fill in outside its menus, or shows progress or an
+/// endless animation. An empty part of the page says nothing: many keep one for
+/// dialogs, and an empty status for messages to come.
+const EXPECTS_MORE: &str = r##"(() => {
+  const {checkVisibility, getBoundingClientRect, closest} = Element.prototype;
+  const some = (css, holds) => [...Document.prototype.querySelectorAll.call(document, css)].some(holds);
+  const shows = (at) => {
+    const {width, height} = getBoundingClientRect.call(at);
+    return width > 0 && height > 0 && checkVisibility.call(at);
+  };
+  const menus = `nav, header, footer, aside, [role=navigation], [role=banner], [role=contentinfo]`;
+  const offers = `a[href], button, [role=button], input:not([type=hidden]), textarea, select`;
+  return !some(offers, (at) => shows(at) && !closest.call(at, menus))
+    || some(`[role=progressbar], [role=status], progress, [aria-busy=true]`, shows)
+    || Document.prototype.getAnimations.call(document).some((it) =>
+      it.playState === "running" && it.effect?.getComputedTiming().iterations === Infinity);
+})()"##;
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 struct Shown {
     is_parsed: bool,
@@ -199,7 +218,7 @@ pub(super) async fn last_look(tab: &Tab, loader: &str, noted: &Noted) {
         tab.round_trip().await;
         let mut requests = tab.under_way()?.open;
         requests.retain(|open| open.resource == Resource::Data);
-        if requests.is_empty() || !shows_little(tab, loader).await.ok()? {
+        if requests.is_empty() || !is_unfinished(tab, loader).await.ok()? {
             return None;
         }
         Some(Unfinished::LittleText(StillLoading { requests }))
@@ -209,13 +228,18 @@ pub(super) async fn last_look(tab: &Tab, loader: &str, noted: &Noted) {
     }
 }
 
-async fn shows_little(tab: &Tab, loader: &str) -> Result<bool, CdpError> {
+/// Whether the page `loader` loaded shows little text and looks as if there is
+/// more to come.
+async fn is_unfinished(tab: &Tab, loader: &str) -> Result<bool, CdpError> {
     let page = tab.page_frame().await?;
     if page.document.loader != loader {
         return Ok(false);
     }
     let shown: Shown = page.read(SHOWN).await?;
-    Ok(shown.content < LITTLE && shown.content + in_frames(tab).await?.text < LITTLE)
+    if shown.content >= LITTLE || shown.content + in_frames(tab).await?.text >= LITTLE {
+        return Ok(false);
+    }
+    page.read(EXPECTS_MORE).await
 }
 
 /// What the looks so far found.

@@ -943,8 +943,9 @@ async fn the_proxy_does_the_only_lookup() {
 // its limit, or the page before the last being returned as the last; a next
 // page that is refused, or never answers, passing for one that loaded; any
 // address on the way escaping the browser's check; a wait that ends by stopping
-// a page that is ready, so that its refresh never comes; and a tab that never
-// stops moving held to the limit, or left with nothing to read.
+// a page that is ready, so that its refresh never comes; a tab that never stops
+// moving held to the limit, or left with nothing to read; and a finished form
+// taken for a page with more to come, or one that shows progress for done.
 // Owner: tab, end to end
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
@@ -994,6 +995,19 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
                 format!("Here<script>onload = () => location.href = '{HANG}'</script>")
             }
             "/waits" => format!("Moment<script>fetch('{HANG}')</script>"),
+            // With its places for dialogs and messages, still empty.
+            "/form" => format!(
+                "<input><button>Log in</button><div></div><div role=status></div>\
+                 <script>fetch('{HANG}')</script>"
+            ),
+            "/progress" => format!(
+                "<button>Cancel</button><div role=progressbar>0 %</div>\
+                 <script>fetch('{HANG}')</script>"
+            ),
+            "/spinner" => format!(
+                "<style>@keyframes turn {{ to {{ rotate: 1turn }} }}</style><button>Cancel</button>\
+                 <p style='animation: turn 1s infinite'>o</p><script>fetch('{HANG}')</script>"
+            ),
             _ => "<p>text</p>".to_owned(),
         };
         format!(
@@ -1020,6 +1034,21 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
         ("/status", LIMIT, Ok(()), None, vec![]),
         (
             "/waits",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data.clone())),
+            vec![],
+        ),
+        ("/form", LIMIT, Ok(()), None, vec![]),
+        (
+            "/progress",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data.clone())),
+            vec![],
+        ),
+        (
+            "/spinner",
             LIMIT,
             Ok(()),
             Some(Unfinished::LittleText(data)),

@@ -308,7 +308,10 @@ on, rho stops it there, and the reply says that it kept moving.
 
 Chrome does not say that a script will send the tab on later, so a page that has
 loaded, shows fewer than 200 characters outside links, menus and banners, and
-still waits for data is returned with a note that it may fill in or move on.
+still waits for data is returned with a note that it may fill in or move on. A
+page that offers something to click or fill in outside its menus gets the note
+only if it also shows progress or an endless animation, so most finished forms
+do not. A short message with no link or button may get it for nothing.
 
 When a person drives, the wait ends at the first page that has loaded, and that
 page then goes on by itself.
