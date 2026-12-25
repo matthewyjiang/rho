@@ -15,7 +15,8 @@ use super::{SessionId, SessionPromptParams};
 /// one is the person's, or comes from a daemon that does not name
 /// [`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,
 /// and fields to each kind: build one with [`Self::session`],
-/// [`Self::discord`] or [`Self::rho`], and match a kind with `..`.
+/// [`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a
+/// kind with `..`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -45,8 +46,9 @@ pub enum MessageOrigin {
     /// Rho wrote it, for the reason `notice` names.
     #[non_exhaustive]
     Rho { notice: RhoNotice },
-    /// Someone wrote it on Discord, to the bot in a channel. The message's
-    /// text is what the model gets, with notes for it: show `messages`.
+    /// Someone wrote it on Discord, to the bot in a channel, or had the bot
+    /// ask for the work it is. The message's text is what the model gets,
+    /// with notes for it: show `messages`.
     #[non_exhaustive]
     Discord {
         /// The account's id.
@@ -62,6 +64,11 @@ pub enum MessageOrigin {
         /// Whether older ones were left out, for being too much to read.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         older_left_out: bool,
+        /// Whether it is the first message of work the account asked for and
+        /// the person approved ([`super::BotAction::StartWork`]). `messages`
+        /// then has one, the task, which the bot wrote.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approved: bool,
     },
     /// A kind a newer daemon sends that this crate does not know; daemons
     /// never send it. The person did not write the message: show it as not
@@ -108,6 +115,20 @@ impl MessageOrigin {
             channel: channel.into(),
             messages,
             older_left_out,
+            approved: false,
+        }
+    }
+
+    /// The person approved the `task` the bot wrote for `asker`, and the
+    /// message starts the work.
+    pub fn approved_work(asker: super::BotAsker, task: DiscordMessage) -> Self {
+        Self::Discord {
+            account: asker.id,
+            name: asker.name,
+            channel: asker.channel.name,
+            messages: vec![task],
+            older_left_out: false,
+            approved: true,
         }
     }
 

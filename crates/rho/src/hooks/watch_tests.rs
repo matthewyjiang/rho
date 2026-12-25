@@ -33,7 +33,7 @@ fn a_started_sessions_missing_hooks_reach_the_first_session() {
 }
 
 // Covers: a reload clears what the session itself missed, and what a subagent
-// that ended did, but not what one that still runs does.
+// that ended did, but not what one that still runs does, which isn't its own.
 // Owner: hook watch
 #[test]
 fn a_reload_keeps_what_a_running_subagent_misses() {
@@ -49,4 +49,5 @@ fn a_reload_keeps_what_a_running_subagent_misses() {
     person.replace(&[]);
 
     assert_eq!(person.missing(), vec![problem("running")]);
+    assert_eq!(person.own_missing(), vec![]);
 }

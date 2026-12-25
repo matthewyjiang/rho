@@ -186,6 +186,10 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
+    /// A yes to work of the bot, with nobody there to wait for it. A person
+    /// says it, so the project's hooks go by the setting alone, not by the
+    /// private chat the work is started from, which trusts no project.
+    ApprovedWork,
     /// The machine's bot, for the session that talks in this place.
     Bot(BotPlace),
 }
@@ -198,9 +202,10 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger | Self::Bot(BotPlace::Channel(_)) => {
-                Admission::SharedBudget
-            }
+            Self::LinkedMachine(_)
+            | Self::Trigger
+            | Self::ApprovedWork
+            | Self::Bot(BotPlace::Channel(_)) => Admission::SharedBudget,
             // Its owner waits for it, as in any session of theirs.
             Self::Bot(BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
@@ -295,6 +300,7 @@ impl Sessions {
             Opener::LinkedMachine(RemoteStarter::Unnamed)
             | Opener::Client
             | Opener::Trigger
+            | Opener::ApprovedWork
             | Opener::Bot(_) => (None, None),
         };
         let SessionNewQuery {
@@ -325,9 +331,10 @@ impl Sessions {
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot(_)) => {
-                AskedMode::OpensIn(mode)
-            }
+            (
+                Some(mode),
+                Opener::Client | Opener::Trigger | Opener::ApprovedWork | Opener::Bot(_),
+            ) => AskedMode::OpensIn(mode),
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -370,13 +377,15 @@ impl Sessions {
             starter.as_ref().map(|starter| &starter.grant),
         );
         let mut with = OpenWith::under(opening, &environment, setup)?;
-        if let Some(starter) = &choosing {
+        if let Some(starter) = choosing.as_ref().filter(|_| opener != Opener::ApprovedWork) {
             self.limit_hooks_to(&starter.id, &mut with);
         }
-        // Nobody sees a warning in a session a trigger or a linked machine
-        // starts, or in one its client, or the bot, says so of.
+        // Nobody sees a warning in a session a trigger, a yes to the bot or
+        // a linked machine starts, or in one its client, or the bot, says so of.
         match (&opener, &choosing) {
-            (Opener::Trigger | Opener::LinkedMachine(_), _) => with = with.watched_like(None),
+            (Opener::Trigger | Opener::ApprovedWork | Opener::LinkedMachine(_), _) => {
+                with = with.watched_like(None)
+            }
             (Opener::Client, Some(starter)) => {
                 let starter = self.loaded().get(&starter.id).cloned();
                 with = with.watched_like(starter.as_deref());
@@ -573,9 +582,13 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot(_), _) => {
-                            Ok(())
-                        }
+                        | (
+                            Opener::LinkedMachine(_)
+                            | Opener::Trigger
+                            | Opener::ApprovedWork
+                            | Opener::Bot(_),
+                            _,
+                        ) => Ok(()),
                     }
                 })
             }
@@ -652,7 +665,7 @@ impl Sessions {
         };
         drop(opening_worktree);
         if let Err(error) = held {
-            let undone = self.undo_opened(error, &opened, &job, made.as_ref());
+            let undone = self.undo_opened(error, &opened.session, &job, made.as_ref());
             return Err(undone.await);
         }
         Ok(opened)

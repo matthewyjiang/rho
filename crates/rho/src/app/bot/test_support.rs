@@ -23,7 +23,7 @@ use super::{
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
     removal::Part,
-    service::{Bots, Refused},
+    service::Bots,
     setup::TOKEN as ACCOUNT,
 };
 use crate::permission::PermissionMode;
@@ -198,14 +198,19 @@ impl Fake {
         bots.end_removal(Ok(())).unwrap();
     }
 
-    /// John asks for work in the channel.
-    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) -> Result<(), Refused> {
+    /// Asks the person for work that John wants in the channel.
+    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) {
+        self.asks_for_work_in(bots, Path::new("/code/shop"), task);
+    }
+
+    pub(in crate::app) fn asks_for_work_in(&self, bots: &Bots, folder: &Path, task: &str) {
         let work = Work {
-            folder: "/code/shop".into(),
+            folder: folder.to_path_buf(),
             task: task.to_owned(),
             mode: PermissionMode::Bypass,
         };
-        bots.ask_for_work(CHANNEL, JOHN, work)
+        let ask = ask(201, /*thread*/ None, JOHN, Level::Work);
+        bots.change_channel(CHANNEL, |channel| channel.ask_for(ask, work));
     }
 
     /// Begins a new session, as after one that could not be resumed.

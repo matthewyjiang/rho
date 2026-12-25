@@ -23,6 +23,7 @@
 //! - [`memory`]: its `MEMORY.md`.
 //! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
+//! - [`work`]: the work that was approved.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -68,9 +69,10 @@ mod shown;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod there;
+mod work;
 
 pub(crate) use answering::AskedTurn;
-pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended};
+pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended, Work};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
@@ -81,3 +83,4 @@ pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;
+pub(crate) use work::{OverWork, LONGEST_TASK};

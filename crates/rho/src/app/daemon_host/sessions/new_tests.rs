@@ -481,6 +481,7 @@ fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
         Opener::LinkedMachine(RemoteStarter::Machine(machine)),
         Opener::LinkedMachine(RemoteStarter::Unnamed),
         Opener::Trigger,
+        Opener::ApprovedWork,
         Opener::Client,
     ]
     .map(|opener| [false, true].map(|parented| opener.admission(parented)));
@@ -488,6 +489,7 @@ fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
     assert_eq!(
         admitted,
         [
+            [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
