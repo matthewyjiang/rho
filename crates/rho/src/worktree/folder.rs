@@ -536,7 +536,7 @@ impl Linked {
 
     /// Refuses a worktree whose repository keeps commits for it that go
     /// with it and that no count shows.
-    async fn refuse_hidden_commits(&self) -> Result<(), Unfit> {
+    pub(super) async fn refuse_hidden_commits(&self) -> Result<(), Unfit> {
         // A submodule's own repository, which stays when the submodule is
         // no longer checked out.
         let modules = self.admin.join("modules");
@@ -565,7 +565,7 @@ impl Linked {
     /// or stashed changes nothing else does, such as those a rebase has yet
     /// to replay. Git names them in many places, so any such operation keeps
     /// the worktree, not only one known to hold some.
-    async fn refuse_unfinished(&self) -> Result<(), Unfit> {
+    pub(super) async fn refuse_unfinished(&self) -> Result<(), Unfit> {
         // Each there only while its operation is under way.
         const FILES: [(&str, &str); 5] = [
             ("rebase-merge", "rebase"),

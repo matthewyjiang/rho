@@ -739,36 +739,190 @@ async fn a_checkout_still_being_made_is_left_alone() {
     assert!(shop.root.join("worktrees/hooked").exists());
 }
 
-// Covers: commits made on no branch in a checkout rho had not finished adding
-// back are kept, though its files are as the commit has them, and also once
-// its folder was moved away. On a branch, they are in nobody's way.
+// Covers: commits made on no branch in a checkout that isn't back whole are
+// kept and named, also once its folder was moved away, whether rho was adding
+// it or git just has it. On a branch, they are in nobody's way.
 // Owner: adding back a folder of worktrees.
 #[tokio::test]
 async fn commits_in_a_checkout_half_added_are_not_lost() {
-    let shop = Shop::new();
+    for adding in [true, false] {
+        let shop = Shop::new();
+        let (_, seen) = allowed(&shop.sessions).await;
+        delete(&shop.sessions, seen).await;
+        let kept = added_whole(&shop);
+        let (repository, at) = (shop.repository("web"), shop.at("web"));
+        let path = at.to_str().unwrap();
+        std::fs::write(at.join("one.txt"), "work").unwrap();
+        git(&at, &["commit", "--quiet", "--all", "-m", "work"]);
+        let commit = git(&at, &["rev-parse", "HEAD"]);
+        // Named too, as nobody would look for it.
+        let own = "refs/worktree/own";
+        git(&at, &["update-ref", own, "HEAD"]);
+        if !adding {
+            git(&repository, &["worktree", "unlock", path]);
+            // Else it is there whole.
+            std::fs::remove_file(kept.join("index")).unwrap();
+        }
+
+        let there = reopen(&shop.sessions).await.unwrap_err();
+        std::fs::rename(&at, shop.root.join("moved")).unwrap();
+        let moved = reopen(&shop.sessions).await.unwrap_err();
+        for said in [there, moved] {
+            let named = [commit.as_str(), own].map(|one| said.contains(one));
+            assert_eq!(named, [true; 2], "{adding}: {said}");
+        }
+        let listed = git(&repository, &["worktree", "list", "--porcelain"]);
+        assert!(listed.contains(&commit), "{adding}");
+
+        git(&repository, &["branch", "kept", &commit]);
+        let record = kept.to_str().unwrap();
+        git(&repository, &["--git-dir", record, "update-ref", "-d", own]);
+        if !adding {
+            let remove = ["worktree", "remove", "--force", "--force", path];
+            git(&repository, &remove);
+        }
+        assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+    }
+}
+
+/// Leaves `web` on no branch, with all its files, as a git killed in its hook
+/// does. Returns what git keeps of it.
+fn added_whole(shop: &Shop) -> PathBuf {
     let at = shop.at("web");
-    git(&at, &["checkout", "--quiet", "--detach"]);
-    let (_, seen) = allowed(&shop.sessions).await;
-    delete(&shop.sessions, seen).await;
-    let repository = shop.repository("web");
     let path = at.to_str().unwrap();
-    git(
-        &repository,
-        &["worktree", "add", "--quiet", "--detach", path],
-    );
+    let repository = shop.repository("web");
+    let add = ["worktree", "add", "--quiet", "--detach", path];
+    git(&repository, &add);
     let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
     git(&repository, &lock);
-    git(&at, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
-    let commit = git(&at, &["rev-parse", "HEAD"]);
+    PathBuf::from(git(&at, &["rev-parse", "--absolute-git-dir"]))
+}
 
-    let there = reopen(&shop.sessions).await.is_err();
-    std::fs::rename(&at, shop.root.join("moved")).unwrap();
-    let moved = reopen(&shop.sessions).await.is_err();
-    let listed = git(&repository, &["worktree", "list", "--porcelain"]);
-    assert_eq!((there, moved, listed.contains(&commit)), (true, true, true));
+// Covers: what only git's record of a half-added checkout has, or may have
+// when git doesn't say, keeps that record, though its `HEAD` shows nothing;
+// one git was killed in before it wrote `HEAD` is made again.
+// Owner: adding back a folder of worktrees.
+#[tokio::test]
+async fn work_only_gits_record_of_a_half_added_checkout_has_is_not_lost() {
+    type Act = fn(&Shop, &Path);
+    let cases: &[(&str, Act, bool)] = &[
+        (
+            "a submodule's repository",
+            |shop, kept| {
+                let module = kept.join("modules/vendor");
+                let clone = ["clone", "--quiet", "--bare", ".", module.to_str().unwrap()];
+                git(&shop.repository("api"), &clone);
+            },
+            true,
+        ),
+        (
+            "a rebase that has yet to replay a commit",
+            |shop, _| {
+                let at = shop.at("web");
+                git(&at, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+                let stop = "sequence.editor=echo break >";
+                git(&at, &["-c", stop, "rebase", "--quiet", "-i", "main"]);
+            },
+            true,
+        ),
+        (
+            "a ref of its own",
+            |shop, _| {
+                let own = ["update-ref", "refs/worktree/own", "HEAD"];
+                git(&shop.at("web"), &own);
+            },
+            true,
+        ),
+        (
+            "a staged change its files don't have",
+            |shop, _| {
+                let at = shop.at("web");
+                let committed = std::fs::read(at.join("one.txt")).unwrap();
+                std::fs::write(at.join("one.txt"), "staged").unwrap();
+                git(&at, &["add", "one.txt"]);
+                std::fs::write(at.join("one.txt"), committed).unwrap();
+            },
+            true,
+        ),
+        (
+            "a head that is no branch",
+            |shop, _| {
+                let at = shop.at("web");
+                git(&at, &["update-ref", "refs/other/own", "HEAD"]);
+                git(&at, &["symbolic-ref", "HEAD", "refs/other/own"]);
+            },
+            true,
+        ),
+        (
+            "a head git can't read",
+            |_, kept| std::fs::write(kept.join("HEAD"), "").unwrap(),
+            true,
+        ),
+        (
+            "no head yet",
+            |_, kept| {
+                std::fs::remove_file(kept.join("index")).unwrap();
+                std::fs::remove_file(kept.join("HEAD")).unwrap();
+            },
+            false,
+        ),
+        // As older versions of git begin.
+        (
+            "a head without a commit yet",
+            |_, kept| {
+                std::fs::remove_file(kept.join("index")).unwrap();
+                std::fs::write(kept.join("HEAD"), format!("{}\n", "0".repeat(40))).unwrap();
+            },
+            false,
+        ),
+    ];
+    for &(case, act, stays) in cases {
+        let shop = Shop::new();
+        let (_, seen) = allowed(&shop.sessions).await;
+        delete(&shop.sessions, seen).await;
+        let kept = added_whole(&shop);
+        act(&shop, &kept);
+        let before = (files(&shop.at("web")), files(&kept));
 
-    git(&repository, &["branch", "kept", &commit]);
-    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+        let opened = reopen(&shop.sessions).await;
+
+        if !stays {
+            assert_eq!(opened, Ok(Restored::OnBranch), "{case}");
+            continue;
+        }
+        assert!(opened.is_err(), "{case}");
+        assert_eq!((files(&shop.at("web")), files(&kept)), before, "{case}");
+    }
+}
+
+// Covers: a checkout whose `post-checkout` hook failed is only taken away
+// again when nobody can have worked in it while the hook ran.
+// Owner: adding back a folder of worktrees.
+#[cfg(unix)]
+#[tokio::test]
+async fn work_done_while_a_failing_hook_ran_is_not_lost() {
+    for (case, during, stays) in [
+        ("a file", "echo work > notes.txt", true),
+        ("a commit", "git update-ref refs/worktree/own HEAD", true),
+        ("nothing", ":", false),
+    ] {
+        let shop = Shop::new();
+        let (_, seen) = allowed(&shop.sessions).await;
+        delete(&shop.sessions, seen).await;
+        let hook = shop.repository("web").join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{during}\nexit 1\n")).unwrap();
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&hook, runs).unwrap();
+
+        let failed = reopen(&shop.sessions).await;
+
+        assert!(failed.is_err(), "{case}");
+        assert_eq!(shop.at("web").exists(), stays, "{case}");
+        std::fs::remove_file(&hook).unwrap();
+        let again = reopen(&shop.sessions).await;
+        assert_eq!(again.is_err(), stays, "{case}: {again:?}");
+    }
 }
 
 // Covers: a worktree whose repository is away is named in what a delete
