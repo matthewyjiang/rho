@@ -7,6 +7,7 @@
 //! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
 //! - [`target`]: which pull request a text names.
 //! - [`watch`]: the pure evaluator of one watch against one read.
+//! - [`patch`]: what a pull request changes, as a patch cut to a limit.
 //! - [`news`]: news as the model reads it and as clients show it.
 //! - [`record`]: what the daemon keeps for one session: links, watches, news.
 //! - [`store`]: the per-session record files, replaced atomically.
@@ -33,6 +34,7 @@ mod inbox;
 mod interest;
 mod model;
 mod news;
+mod patch;
 mod poller;
 mod reader;
 mod reads;
@@ -50,15 +52,16 @@ mod wire;
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
     gh::{
-        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, Sought, GH_ACTIONS,
-        GH_TOKEN_DEADLINE,
+        gh_failure, holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli, Sought,
+        GH_ACTIONS, GH_TOKEN_DEADLINE,
     },
     inbox::{
         CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
     interest::LISTED_LEASE,
-    model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
+    model::{Mergeable, PrId, PrState, Rollup, GITHUB},
+    patch::{quoted, Changes, Cut, Cutter},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
@@ -68,6 +71,6 @@ pub(crate) use self::{
 };
 #[cfg(test)]
 pub(crate) use self::{
-    model::{BranchId, Head},
+    model::{BranchId, Head, RepoId},
     test_forge::ScriptedForge,
 };

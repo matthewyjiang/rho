@@ -42,6 +42,7 @@ An adapter runs in the background, with no client connected, so an adapter must 
 | `branch` | `host`, `repo`, `branch`, `head_oid` | A summary, or `null` | Yes |
 | `summary` | `host`, `repo`, `number` | A summary | Yes |
 | `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
+| `diff` | `host`, `repo`, `number` | What the pull request changes | If `verbs` lists it |
 | `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
 | `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | If `verbs` lists it |
 | `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
@@ -226,6 +227,42 @@ It prints:
 - **Check.** `name` and `status` are required. `status` is `failed`, `running`, `pending`, `cancelled`, `passed`, `neutral` or `skipped`.
 - **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`.
 - **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
+
+### `diff`
+
+`diff` reads what `summary` reads, and prints what the pull request changes, so clients can show it without a browser. Without this verb, they can't.
+
+```json
+{
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "files": 3,
+  "patch": "diff --git a/src/login.rs b/src/login.rs\nindex 83db48f..bf269f4 100644\n--- a/src/login.rs\n+++ b/src/login.rs\n@@ -40 +40 @@\n-    redirect(302)\n+    redirect(303)\ndiff --git a/logo.png b/logo.png\nindex 1b2c3d4..5e6f7a8 100644\nBinary files a/logo.png and b/logo.png differ\n",
+  "left_out": [
+    { "path": "Cargo.lock", "additions": 9120, "deletions": 8744, "why": "no_text" }
+  ]
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `head_oid` | Required. The head commit the changes were read at. |
+| `files` | Required. How many files the pull request changes, as the forge counts them. |
+| `patch` | Required. The changes since the pull request left its base, as `git diff` prints them. Empty when there are none to show. |
+| `left_out` | The files that aren't in `patch`, each with `path`, `additions`, `deletions` and `why`, all required. |
+
+- **Leave nothing out silently.** Each file is in `patch`, or in `left_out`. One the forge doesn't even name is only counted in `files`, so a client can say that some are missing. rho refuses an answer with more files than `files`.
+- **`patch`.** Each file starts with its `diff --git a/<path> b/<path>` line. rho looks for that line, so a forge that gives only the hunks needs it written, with `rename from` and `rename to` lines for a renamed file. A binary file, a pure rename or an empty file is in the patch with its header alone.
+- **`why`.** `no_text` when the forge gives no text for a file, as for one that is too large, or when its text isn't UTF-8, which JSON can't hold. `limit` when it doesn't fit in the 8 MiB of an answer. Leave out whole files, and count what JSON's escapes add. rho cuts the patch further when a client asks for less.
+- **`head_oid`.** When the forge's diff doesn't say which commit it is of, read the head before and after, and read again if it moved.
+- **Several repositories.** For a pull request with [`repos`](#pull-requests-across-repositories), print the changes in `repo`, and its head there.
+
+What some forges give:
+
+| Forge | The patch | The files and their counts |
+| --- | --- | --- |
+| GitLab | `merge_requests/<number>/raw_diffs`. GitLab's diff limits apply to it, so compare its files with the count. | `diffStatsSummary` and `diffStats` in GraphQL. `diffs` marks a file without text as `too_large` or `collapsed`. |
+| Gitea, Forgejo | `pulls/<number>.diff`, which is git's own. | `pulls/<number>/files`, by page. |
+| Bitbucket Cloud | `pullrequests/<number>/diff`, after a redirect. | `pullrequests/<number>/diffstat`, by page. |
 
 ### `status`
 
@@ -618,4 +655,5 @@ Nothing else was tried:
 - No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
 - On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
 - [Custom actions](#custom-actions) were tried only with the test adapters in rho's own tests, not on a forge.
+- [`diff`](#diff) was tried only with the test adapters in rho's own tests. The calls its table names were read once each on gitlab.com, codeberg.org and bitbucket.org.
 - [Lookups by commit](#by-commit) were tried only with the test adapters in rho's own tests, not on a forge.

@@ -12,7 +12,7 @@ use super::{
     gh::ReadError,
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
@@ -216,6 +216,19 @@ fn trouble(
             message: message.clone(),
         },
     })
+}
+
+impl From<&wire::PullRequestId> for PrId {
+    fn from(id: &wire::PullRequestId) -> Self {
+        Self {
+            repo: RepoId {
+                host: id.host.clone(),
+                owner: id.owner.clone(),
+                name: id.name.clone(),
+            },
+            number: id.number,
+        }
+    }
 }
 
 impl From<&PrId> for wire::PullRequestId {

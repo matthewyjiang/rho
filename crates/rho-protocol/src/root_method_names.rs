@@ -50,6 +50,8 @@ pub use crate::methods::DEVICE_REVOKE_EVERYWHERE;
 pub use crate::methods::DEVICE_VOUCH;
 pub use crate::methods::FORGE_ACT;
 pub use crate::methods::FORGE_DEADLINE_SECS;
+pub use crate::methods::FORGE_DIFF;
+pub use crate::methods::FORGE_DIFF_MAX_BYTES;
 pub use crate::methods::FORGE_FETCH;
 pub use crate::methods::FORGE_FETCH_MAX_BYTES;
 pub use crate::methods::FORGE_FETCH_MAX_REDIRECTS;

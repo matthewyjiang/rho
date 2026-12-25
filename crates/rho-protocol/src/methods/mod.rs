@@ -757,6 +757,7 @@ protocol! {
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
+        ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,

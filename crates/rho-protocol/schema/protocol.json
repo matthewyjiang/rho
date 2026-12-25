@@ -5523,6 +5523,11 @@
           "type": "string"
         },
         {
+          "const": "forge_diff",
+          "description": "It serves [`super::FORGE_DIFF`], which reads what a pull request\nchanges. A daemon that names [`Self::Forges`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens the\nchanges in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeDiff feature gate; every daemon serves rho/forge/diff.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -6759,6 +6764,95 @@
     },
     "ForgeActResponse": {
       "description": "Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge\nserves the pull request's host, the call gets\n[`crate::ErrorCode::HostCallFailed`] saying why, for people.",
+      "type": "object"
+    },
+    "ForgeDiff": {
+      "anyOf": [
+        {
+          "description": "The patch streams. Each file the pull request changes is in it, or in\n`left_out`, or only counted in `files`: `files` less those two are\nfiles nothing names, as past the 3,000 that GitHub lists.",
+          "properties": {
+            "files": {
+              "description": "How many files the pull request changes. One that turns into a\nlink, or back, is one file, though git writes it as two patches.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_oid": {
+              "description": "The pull request's head commit it was read at.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "patch",
+              "type": "string"
+            },
+            "left_out": {
+              "description": "The files that are not in the patch, in the forge's order.",
+              "items": {
+                "$ref": "#/$defs/LeftOutFile"
+              },
+              "type": "array"
+            },
+            "stream": {
+              "$ref": "#/$defs/HostStreamId",
+              "description": "The changes since the pull request left its base, in git's patch\nformat: whole files only, the bytes as the forge gives them. It\nends [`super::HostStreamEnd::Truncated`] when `limit` left out a\nfile."
+            }
+          },
+          "required": [
+            "kind",
+            "head_oid",
+            "files",
+            "left_out",
+            "stream"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The forge's adapter can't read what a pull request changes.",
+          "properties": {
+            "kind": {
+              "const": "unsupported",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FORGE_DIFF`]. When the forge fails, or none serves the pull\nrequest's host, the call gets [`crate::ErrorCode::HostCallFailed`] saying\nwhy, for people. Protocol minors may add outcomes, none of which carries\na stream a client did not ask for: one that reads it as `Unknown` could\nnot close it."
+    },
+    "ForgeDiffParams": {
+      "description": "Params of [`FORGE_DIFF`].",
+      "properties": {
+        "limit": {
+          "description": "The most bytes of patch to stream, at most [`FORGE_DIFF_MAX_BYTES`].\nPast it the stream holds the leading whole files that fit, and\n[`ForgeDiff::Patch::left_out`] names the rest.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it. It may be\nmerged or closed."
+        }
+      },
+      "required": [
+        "pull_request",
+        "limit"
+      ],
       "type": "object"
     },
     "ForgeFetchParams": {
@@ -11237,6 +11331,57 @@
         "outcome"
       ],
       "type": "object"
+    },
+    "LeftOutFile": {
+      "description": "A file a pull request changes that is not in [`ForgeDiff::Patch`]'s\nstream.",
+      "properties": {
+        "additions": {
+          "description": "How many lines are added in it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "description": "How many lines are deleted in it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Its path in the repository, the new one if it was renamed. What is\nnot UTF-8 in it reads as U+FFFD.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/LeftOutWhy"
+        }
+      },
+      "required": [
+        "path",
+        "additions",
+        "deletions",
+        "why"
+      ],
+      "type": "object"
+    },
+    "LeftOutWhy": {
+      "anyOf": [
+        {
+          "const": "no_text",
+          "description": "The forge gave no text for it, as GitHub for one that is too large.",
+          "type": "string"
+        },
+        {
+          "const": "limit",
+          "description": "It, or a file before it, did not fit: in [`ForgeDiffParams::limit`],\nor in what the forge's adapter may answer.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a file's changes were left out of a patch. Protocol minors may add\nreasons."
     },
     "LimitsFailure": {
       "anyOf": [
@@ -33381,6 +33526,14 @@
       },
       "result": {
         "$ref": "#/$defs/ForgeActResponse"
+      }
+    },
+    "rho/forge/diff": {
+      "params": {
+        "$ref": "#/$defs/ForgeDiffParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeDiff"
       }
     },
     "rho/forge/fetch": {
