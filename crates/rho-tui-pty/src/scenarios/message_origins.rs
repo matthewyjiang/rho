@@ -106,19 +106,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         harness.set_phase("sent_live");
         harness.submit_text(&send_back(&session))?;
-        // The batch's turn ends below the card, with its `Worked for` line,
-        // and the rail shows the started session finished: then nothing
-        // moves the card's row.
+        // The batch's turn ends, and the rail shows the started session
+        // finished: then nothing moves the card's row.
         harness.wait_for_screen("the sent message's card, settled", STREAM, |screen| {
             let rows = screen.rows_text();
-            let ended = rows.iter().rposition(|line| line.contains("Worked for"));
-            let complete = rows
-                .iter()
-                .rposition(|line| line.contains("sessions calls complete: 2"));
             card_row(screen).is_some()
-                && complete
-                    .zip(ended)
-                    .is_some_and(|(complete, ended)| ended > complete)
+                && screen.turn_ended_after("sessions calls complete: 2")
                 && rows.iter().any(|line| line.contains("1 finished"))
         })?;
         ensure_once(&harness, "sent message card", is_card)?;

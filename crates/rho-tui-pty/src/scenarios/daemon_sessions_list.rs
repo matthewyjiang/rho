@@ -121,10 +121,7 @@ const ACTIONS_STEPS: &[Step] = &[
         text: "reply completed after release",
         timeout: STREAM,
     },
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Phase("delete"),
     Step::Key(Key::Ctrl('t')),
     Step::WaitText {
@@ -361,8 +358,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.inject_key(&Key::Ctrl('t'))?;
         harness.wait_for_text_gone("Search  >", SETTLE)?;
         super::fixture_release::release_fixture(&mut harness, ".rho-fixture-release-reply")?;
-        harness.wait_for_text("reply completed after release", STREAM)?;
-        harness.wait_for_text("Worked for", STREAM)?;
+        harness.wait_for_turn_end("reply completed after release", STREAM)?;
 
         harness.set_phase("double_click_opens");
         harness.inject_key(&Key::Ctrl('t'))?;

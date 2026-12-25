@@ -1005,7 +1005,10 @@ fn refresh_follows_the_run_status_to_completion() {
     // The running elapsed time counts from the wall clock; skip that row.
     assert_eq!(
         [&running[0], &running[2]],
-        ["rho  attach abc123 · explorer · running", "assistant text"]
+        [
+            "rho  attach abc123 · explorer · running",
+            crate::title::WRITING
+        ]
     );
     assert!(
         !app.refresh().unwrap(),

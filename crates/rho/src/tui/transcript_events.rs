@@ -412,7 +412,7 @@ impl App {
                     self.history.last(),
                     Some(Entry::Assistant(previous))
                         if previous.receipt.is_none() && assistant.receipt.is_none()
-                );
+                ) && !self.turn.last_row_closed(self.history.len());
                 if can_append {
                     let added = assistant.text;
                     if let Some(Entry::Assistant(previous)) = self.history.last_mut() {

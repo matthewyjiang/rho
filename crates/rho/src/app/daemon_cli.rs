@@ -15,10 +15,11 @@ use {
         config_repository::ConfigRepository,
         daemon_host::{DaemonHost, JobRecords, Startup, UNLOAD_IDLE_AFTER},
         daemon_http,
+        daemon_listen::Network,
         daemon_start_report::StartReport,
     },
     crate::daemon::{
-        self, ConnectAs, DaemonPaths, Ending, Executable, Served, Shutdown, StopRequests,
+        self, ConnectAs, DaemonPaths, Ending, Executable, Handed, Served, Shutdown, StopRequests,
         DAEMON_RESTART_TIMEOUT,
     },
     crate::logging::{self, LogSink},
@@ -403,14 +404,26 @@ async fn run_foreground(
         default_hook(info);
     }));
 
-    let (lock, inherited, startup) = match handoff {
-        None => (daemon::acquire_lock(paths)?, None, Startup::Fresh),
-        Some(handoff) => {
-            let (lock, inherited) = daemon::take_handoff(paths, handoff)
-                .context("could not take over the restarted daemon's lock and socket")?;
-            (lock, inherited, Startup::RestartedInPlace)
-        }
+    let (handed, startup) = match handoff {
+        None => (
+            Handed {
+                lock: daemon::acquire_lock(paths)?,
+                socket: None,
+                network: Vec::new(),
+            },
+            Startup::Fresh,
+        ),
+        Some(handoff) => (
+            daemon::take_handoff(paths, handoff)
+                .context("could not take over the restarted daemon's lock and socket")?,
+            Startup::RestartedInPlace,
+        ),
     };
+    let Handed {
+        lock,
+        socket: inherited,
+        network: handed_network,
+    } = handed;
     // Listen before the socket exists so an early request to stop still
     // shuts down cleanly.
     let mut stops = StopRequests::listen(paths)?;
@@ -444,15 +457,19 @@ async fn run_foreground(
     }
 
     let shutdown = Shutdown::default();
-    let host = Arc::new(DaemonHost::new(
-        jobs,
-        &paths.home,
-        paths.socket.clone(),
-        bound.started_at(),
-        shutdown.clone(),
-        store_environment,
-        crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
-    ));
+    let network = Network::read(&paths.state_dir, handed_network);
+    let host = Arc::new(
+        DaemonHost::new(
+            jobs,
+            &paths.home,
+            paths.socket.clone(),
+            bound.started_at(),
+            shutdown.clone(),
+            store_environment,
+            crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
+        )
+        .with_network(network.as_ref().map(Network::state)),
+    );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
     // Not awaited: a credential store that waits, as a keychain asking to
@@ -517,6 +534,12 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         move || host.begin_stop()
     });
+    let (pipes, pipe_listener) = daemon::pipes();
+    let listening = network.and_then(|network| {
+        let own_store = || crate::credential_store::current_selection(store_environment).backend;
+        network.listen(paths, pipes, own_store, &shutdown)
+    });
+    let listened = listening.is_some();
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -531,6 +554,7 @@ async fn run_foreground(
                 .serve(
                     Arc::clone(&host),
                     shutdown.clone(),
+                    pipe_listener,
                     reverse,
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
@@ -562,7 +586,19 @@ async fn run_foreground(
     // Still holding the lock, so no other daemon starts, and `rho daemon
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
-    let drained = host.stop_sessions(stop_requested).await;
+    let (drained, network) = tokio::join!(host.stop_sessions(stop_requested), async {
+        let sockets = match listening {
+            Some(listening) => listening.close().await,
+            None => Vec::new(),
+        };
+        // Asked only with something to hand on, as it runs the binary.
+        match &executable {
+            Some(executable) if !sockets.is_empty() && executable.takes_network_sockets().await => {
+                sockets
+            }
+            _ => Vec::new(),
+        }
+    });
     unloads.abort();
     links.stop();
     kept_up.abort();
@@ -581,21 +617,23 @@ async fn run_foreground(
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
             let args = |handoff| rerun_args(unload_idle_after, handoff);
             restarting
-                .relaunch(&executable, args)
+                .relaunch(&executable, network, args)
                 .context("could not re-execute the rho daemon")
         }
         // A turn stuck past the drain budget holds processes only exiting
         // ends, as a stop does; the next client starts a new daemon.
         (served, ..) => served.release().map_err(Into::into),
     };
-    if host.abandoned_reads() {
+    // The network's own reads of the credential store are on no connection
+    // the host hears of, and one can hang, as on a keychain that asks.
+    if host.abandoned_reads() || listened {
         exit_past_abandoned_reads(i32::from(ended.is_err()));
     }
     ended
 }
 
-/// How long a stopped daemon's process may take to end once it gave up on a
-/// request that only reads.
+/// How long a stopped daemon's process may take to end where a read it no
+/// longer waits for may still run.
 //
 // Tripwire: ending the runtime drops every task at once and then waits for
 // its blocking threads, which finish in milliseconds unless one runs such a
@@ -729,6 +767,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
             format!("\n  upgrade      pending to {version} ({waiting_for} in progress)")
         }
     };
+    let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
     let (store, chosen) = crate::credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),
@@ -749,7 +788,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         })
         .collect();
     format!(
-        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{network}{worktrees}\n",
         socket.display()
     )
 }

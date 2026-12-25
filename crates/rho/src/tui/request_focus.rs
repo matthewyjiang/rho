@@ -247,6 +247,17 @@ impl InputUi {
         self.composer().is_request() || self.request_above_message().is_some()
     }
 
+    /// Whether a key pressed at `now` in the message box may still be one
+    /// held down for a request that just closed. Each such key starts the
+    /// pause again.
+    pub(in crate::tui) fn key_meant_for_closed_request(&mut self, now: Instant) -> bool {
+        let held = self.request_focus().hold.holds(now);
+        if held {
+            self.request_focus_mut().hold.key_ignored(now);
+        }
+        held
+    }
+
     /// The frame begun at `now` shows the open request, if one is on screen.
     pub(in crate::tui) fn mark_request_drawn(&mut self, now: Instant) {
         if self.request_on_screen() {
@@ -360,6 +371,9 @@ impl App {
             interrupted,
             hold: _,
         } = std::mem::take(self.input_ui.request_focus_mut());
+        if beside.is_some() || self.input_ui.composer().is_request() {
+            self.input_ui.request_focus_mut().hold = KeyHold::opened(Instant::now());
+        }
         if beside.is_some() {
             // `/side` comes back once the list of sessions closes.
             if self.sessions_view_open() {
@@ -560,13 +574,12 @@ impl App {
             && self.request_ends_at_tab(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
     }
 
-    /// `Tab` in the message box goes to the request above it. An open
+    /// `Tab` in the message box goes to the request above it, and nowhere
+    /// while it may still be held down for one that closed. An open
     /// palette keeps its `Tab`, and so does `!` shell mode, which completes
     /// paths with it: the `Enter` after that must not answer.
-    pub(super) fn handle_request_tab(&mut self, key: KeyEvent) -> bool {
-        let waits = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && self.input_ui.request_or_composer().is_request();
-        if !waits
+    pub(super) fn handle_request_tab(&mut self, key: KeyEvent, now: Instant) -> bool {
+        if !matches!(self.input_ui.composer(), ComposerMode::Input)
             || key.code != KeyCode::Tab
             || !key.modifiers.is_empty()
             || self.input_ui.shell_mode().is_some()
@@ -574,8 +587,11 @@ impl App {
         {
             return false;
         }
-        self.go_to_waiting_request(Instant::now());
         self.ctrl_c_streak = 0;
+        if !self.input_ui.request_or_composer().is_request() {
+            return self.input_ui.key_meant_for_closed_request(now);
+        }
+        self.go_to_waiting_request(now);
         true
     }
 

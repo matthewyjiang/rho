@@ -1,12 +1,18 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionChange, SessionConfigureParams};
+use rho_protocol::{
+    ContentBlock, PromptAuthor, SessionChange, SessionConfigureParams, SessionPromptParams,
+};
 use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
 use crate::{
+    agent::AgentRuntime,
     app::{
         daemon_host::{
             jobs::{
@@ -25,7 +31,7 @@ use crate::{
         session_runtime::HangUntilCancel,
     },
     caller_context::{Access, Scope, Workspaces},
-    session::{SessionOrigin, SessionProvenance},
+    session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
     workspace::{HooksSaid, ProjectTrust},
 };
 
@@ -562,4 +568,211 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
             "{why:?}"
         );
     }
+}
+
+/// A session saved in `workspace` that no client has open, which opened
+/// with `opening` and runs in its mode. Another runtime's, as it reopens
+/// with no model of Rho's. The store is `home`'s.
+fn closed_session(
+    home: &Path,
+    workspace: &Path,
+    opening: SavedOpening,
+) -> (Arc<Sessions>, SessionId) {
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home).unwrap())),
+        home,
+        ScriptedForge::new(),
+    );
+    let id = SessionId::new();
+    let runtime = AgentRuntime::ClaudeCli;
+    let (saved, _) = Session::create_on_agent(
+        workspace,
+        id.as_str(),
+        SavedAgent::named(runtime.session_agent().unwrap(), "any"),
+        runtime,
+        SessionOrigin::Daemon.into(),
+        opening.permission_mode.0.into(),
+    )
+    .unwrap();
+    let model = rho_sdk::model::ModelIdentity::new("claude-code", "claude-code", "opus");
+    saved.save_engine_prompt("remember this", model).unwrap();
+    let job = JobRecord::new_session(JobId::generate(), workspace.to_owned(), id.clone());
+    sessions
+        .jobs
+        .register(JobRecord {
+            opening: Some(opening),
+            ..job
+        })
+        .unwrap();
+    (sessions, id)
+}
+
+/// Prompts session `id` under `grant` and `limit`; how that failed, as a
+/// turn that started does too, with no `claude` to run.
+async fn prompt_closed(
+    sessions: &Sessions,
+    id: &SessionId,
+    grant: CallerContext,
+    limit: Option<&SessionLimit>,
+) -> Option<ErrorCode> {
+    let params = SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: session_to_wire(id.clone()),
+        content: vec![ContentBlock::Text {
+            text: "go on".into(),
+        }],
+        timeout_ms: None,
+        environment: environment(&[("PROMPTER", "here")]),
+        idempotency_key: None,
+        grant: Some(grant.into()),
+    };
+    let answer = sessions.prompt_within(params.into(), limit).await;
+    answer.err().and_then(|error| error.error_code())
+}
+
+// Covers: a session closed since a client opened it, prompted through session
+// control, reopens with the setup it had, in the prompt's environment and
+// trust with nothing of the first client's; a client's own prompt, which
+// says nothing of a setup, reopens it with none, and so does any whose
+// children only its client's host could run. A miss costs the session its
+// tools and its provider's prompt cache, or hands one session's variables,
+// or its trust in a project, to another.
+// Owner: daemon session reopening.
+#[tokio::test]
+async fn a_prompt_from_session_control_reopens_a_session_with_the_setup_it_had() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let had = SessionSetup {
+        mcp_servers: Vec::new(),
+        ..setup()
+    };
+    let on_its_host = SessionSetup {
+        child_threads: ChildThreads::Host,
+        ..had.clone()
+    };
+    let agent = CallerContext {
+        depth: 1,
+        ..CallerContext::ROOT
+    };
+    let cases = [
+        (had.clone(), agent.clone(), had.clone()),
+        (had, CallerContext::ROOT, SessionSetup::default()),
+        (on_its_host, agent, SessionSetup::default()),
+    ];
+    for (opened_with, prompter, expected) in cases {
+        let workspace = TempDir::new().unwrap();
+        let opening = SavedOpening::of_setup(&opened_with, TRUSTED, PermissionMode::Plan);
+        let (sessions, id) = closed_session(&home, workspace.path(), opening);
+        let first_client = OpenWith::under(
+            CallerContext::ROOT,
+            &environment(&[("FIRST_CLIENT", "s3cret")]),
+            opened_with.clone(),
+        )
+        .unwrap();
+        sessions
+            .pull_requests
+            .keep_opening_for_tests(&id, first_client);
+
+        prompt_closed(&sessions, &id, prompter.clone(), /*limit*/ None).await;
+
+        let session = sessions.loaded().get(&id).cloned().expect("it reopened");
+        let ambient = session.environment.current();
+        assert_eq!(
+            (
+                &session.setup,
+                ambient.read("PROMPTER"),
+                ambient.read("FIRST_CLIENT"),
+                session.environment.project_trust(),
+            ),
+            (
+                &expected,
+                Some("here".into()),
+                None,
+                ProjectTrusts::UNTRUSTED,
+            ),
+            "opened with {opened_with:?}, prompted under {prompter:?}"
+        );
+    }
+}
+
+// Covers: a prompt from session control whose grant, or whose linked
+// machine, allows no mode as permissive as the session was last in is
+// refused with the session still closed, as its job saved it, and a linked
+// machine with the code of its limit. A miss opens it with the idle turns it
+// had, which the daemon then runs in that mode for a refused prompter.
+// Owner: daemon session reopening.
+#[tokio::test]
+async fn a_prompt_below_the_mode_a_session_was_last_in_leaves_it_closed() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let plan = PermissionMode::Plan;
+    let linked = SessionLimit {
+        peer: rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+        machine: "there".into(),
+        call: "rho/session/prompt",
+        max_mode: plan,
+        workspaces: Workspaces::Any,
+        sender: None,
+    };
+    let cases = [
+        (None, ErrorCode::InvalidParams),
+        (Some(&linked), ErrorCode::NotForLinkedMachines),
+    ];
+    for (limit, expected) in cases {
+        let workspace = TempDir::new().unwrap();
+        let opening = SavedOpening::of_setup(&setup(), TRUSTED, PermissionMode::Bypass);
+        let (sessions, id) = closed_session(&home, workspace.path(), opening);
+        let job = || match sessions.jobs.session_job(&id) {
+            SessionJob::Last(job) => job,
+            SessionJob::Busy(_) | SessionJob::New => panic!("its job, with no turn under way"),
+        };
+        let before = job();
+        let mut grant = CallerContext {
+            depth: 1,
+            ..CallerContext::ROOT
+        };
+        grant.scope.max_mode = Some(ModeCap(plan));
+
+        let refused = prompt_closed(&sessions, &id, grant, limit).await;
+
+        let loaded = sessions.loaded().contains_key(&id);
+        assert_eq!((refused, loaded, job()), (Some(expected), false, before));
+    }
+}
+
+// Covers: the MCP servers a session's client brought, which are never saved,
+// come back with a prompt from session control while the daemon keeps the
+// opening, which stays kept until the session reopens; without it the rest
+// of the setup still does. A miss costs a session that watches a pull
+// request its client's servers at the first such prompt.
+// Owner: daemon session reopening.
+#[tokio::test]
+async fn a_kept_opening_gives_back_its_clients_mcp_servers() {
+    let (home, root) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Waking).await;
+    let id = &session.id;
+    let opening = SavedOpening::of_setup(&setup(), TRUSTED, PermissionMode::Supervised);
+    sessions.jobs.set_opening(&session.job, opening);
+    let kept = OpenWith::under(CallerContext::ROOT, &environment(&[]), setup()).unwrap();
+    sessions.pull_requests.keep_opening_for_tests(id, kept);
+
+    let while_kept = [sessions.last_setup(id), sessions.last_setup(id)];
+    sessions.pull_requests.drop_opening(id);
+    let once_dropped = sessions.last_setup(id);
+
+    let without_servers = SessionSetup {
+        mcp_servers: Vec::new(),
+        ..setup()
+    };
+    assert_eq!(
+        (while_kept, once_dropped),
+        ([setup(), setup()], without_servers)
+    );
 }

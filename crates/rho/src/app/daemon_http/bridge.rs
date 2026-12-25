@@ -29,7 +29,6 @@
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    fmt,
     future::Future,
     io,
     pin::Pin,
@@ -52,8 +51,7 @@ use rho_protocol::{
         RUNTIME_LIST, RUNTIME_LOGIN, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT,
         SESSION_FORK, SESSION_NEW, SESSION_PROMPT, SKILLS_FILE_GET, SKILLS_LIST,
     },
-    ClientEnvironment, DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response,
-    MAX_LINE_BYTES,
+    ClientEnvironment, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
 use serde_json::{Map, Value};
 use tokio::{
@@ -72,7 +70,10 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::{client_variables, workspace::TRUST_PROJECT_HOOKS_ENV};
+use crate::{
+    app::server_log::ServerLog, client_variables, daemon::Opener,
+    workspace::TRUST_PROJECT_HOOKS_ENV,
+};
 
 /// Frames queued toward one WebSocket client before the bridge stops reading
 /// the daemon, so a slow client slows its own daemon connection instead of
@@ -232,10 +233,10 @@ pub(super) async fn relay_frames<S, D>(
                     .await
                     .is_err()
                 {
-                    eprintln!(
-                        "rho daemon serve: closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
+                    relayed.log.warn(format_args!(
+                        "closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
                         relayed.opener
-                    );
+                    ));
                 }
                 Some(close)
             }
@@ -642,6 +643,8 @@ fn too_large(what: &str) -> CloseFrame {
 
 /// What the bridge adds to what a WebSocket's client sends the daemon.
 pub(super) struct Relayed<'a> {
+    /// Where the server that relays says what went wrong.
+    pub(super) log: ServerLog,
     /// The server's environment, the base of the client's.
     pub(super) host_env: &'a Map<String, Value>,
     /// Whose token authenticated the WebSocket, which every `rho/hello`
@@ -668,29 +671,6 @@ pub(super) enum Flow {
     /// offers none (`crate::app::mesh::supervisor`), and a binary frame
     /// closes the relay.
     Answers,
-}
-
-/// Whose token opened a WebSocket.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Opener {
-    /// A paired device, by its token's name: its hellos carry
-    /// `bridge_device`.
-    Device(String, String),
-    /// A linked machine, by its daemon's id and the name this machine calls
-    /// it: its hellos carry `bridge_peer`, as an agent's with no
-    /// capability, and its sessions get this machine's environment alone.
-    Machine(DaemonIdentity),
-}
-
-impl fmt::Display for Opener {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Device(name, _) => write!(formatter, "daemon token {name:?}"),
-            Self::Machine(peer) => {
-                write!(formatter, "linked machine {:?} ({})", peer.name, peer.id)
-            }
-        }
-    }
 }
 
 /// One client frame, ready for the daemon.

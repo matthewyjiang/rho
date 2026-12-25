@@ -26,7 +26,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 );
 
 // Covers: quitting must not cancel a daemon turn, and reopening it mid-reply
-// shows it responding, its clock counting from the turn's start; a newly
+// shows it still writing, its clock counting from the turn's start; a newly
 // saved session's receipt must identify the session the user can resume,
 // while an untouched session must not advertise a nonexistent saved
 // conversation.
@@ -75,7 +75,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         let quit_at = Instant::now();
 
-        // Reopened mid-reply, the turn shows busy and responding, as it did
+        // Reopened mid-reply, the turn shows busy and writing, as it did
         // before the quit, and quitting again leaves it running. Its clock
         // keeps the time before the quit: one counting from the reopen
         // always reads less than the time since the quit.
@@ -83,7 +83,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("reopen_running_turn");
         harness.wait_for_text("reply waiting for release", STREAM)?;
         harness.wait_for_screen(
-            "responding, with the turn's clock from before the quit",
+            "writing, with the turn's clock from before the quit",
             SETTLE,
             |screen| turn_clock(screen).is_some_and(|clock| clock >= quit_at.elapsed()),
         )?;
@@ -121,10 +121,10 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     })
 }
 
-/// The running turn's clock, as its `responding · 4.2s` activity row shows it.
+/// The running turn's clock, as its `writing · 4.2s` activity row shows it.
 fn turn_clock(screen: &ScreenModel) -> Option<Duration> {
     screen.rows_text().iter().find_map(|row| {
-        let (_, rest) = row.split_once("responding · ")?;
+        let (_, rest) = row.split_once("writing · ")?;
         let seconds = rest.split_once('s')?.0.trim();
         seconds.parse().ok().map(Duration::from_secs_f64)
     })

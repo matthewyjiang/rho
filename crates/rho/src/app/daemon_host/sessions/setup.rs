@@ -19,8 +19,10 @@
 //! The opening client owns its MCP servers, whose `env` and `headers` may
 //! hold secrets, whether it shows questions and draws surfaces, and whether
 //! its own threads run the session's children, which goes with the MCP server they go
-//! through: a reopen takes them from its own request alone, so a prompt,
-//! which brings no setup, reopens a session without them.
+//! through: a reopen takes them from its own request alone, so a client's
+//! prompt, which brings no setup, reopens a session without them. One from
+//! session control brings what the session last opened with
+//! ([`Sessions::last_setup`](super::Sessions::last_setup)).
 
 use std::path::Path;
 

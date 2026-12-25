@@ -130,10 +130,7 @@ const STEPS: &[Step] = &[
         timeout: STREAM,
     },
     // `/new` is refused during a turn, whose reply shows before its end.
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::SubmitText("/new"),
     Step::WaitTextGone {
         text: "fixture response: resume delete target",

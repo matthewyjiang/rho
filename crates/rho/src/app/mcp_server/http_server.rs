@@ -58,9 +58,13 @@ use crate::{
         http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
         http_newcomers::{Newcomers, Progress},
         http_upgrade::{adopted_listener, Drain, Upgrade},
+        server_log::ServerLog,
         session_control::Limits,
     },
 };
+
+/// The log of `rho mcp serve --http`.
+const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");
 
 /// The longest the MCP HTTP server waits for calls under way before
 /// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
@@ -186,7 +190,7 @@ pub(crate) async fn serve_http(
         config,
     );
     let server = Arc::new(HttpServer {
-        tokens: SharedReads::new("rho mcp serve", Accounts::rho()),
+        tokens: SharedReads::new(LOG, Accounts::rho()),
         service,
         sessions,
         refusals,
@@ -220,7 +224,7 @@ async fn accept_until(
     replaced: impl Future<Output = String>,
 ) -> std::io::Result<String> {
     let mut accepting = Accepting::new(|notice| eprintln!("rho mcp serve: {notice}"));
-    let newcomers = Newcomers::new("rho mcp serve");
+    let newcomers = Newcomers::new(LOG);
     tokio::pin!(replaced);
     loop {
         let (stream, peer) = tokio::select! {

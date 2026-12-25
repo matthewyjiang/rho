@@ -33,10 +33,7 @@ pub(super) const TODO_PROGRESS_SCENARIO: Scenario = Scenario::new(
             text: "todo checklist complete",
             timeout: STREAM,
         },
-        Step::WaitText {
-            text: "Worked for",
-            timeout: STREAM,
-        },
+        super::TURN_IDLE,
         Step::SubmitText("fixture todo update"),
         Step::WaitText {
             text: "waiting to update checklist",
