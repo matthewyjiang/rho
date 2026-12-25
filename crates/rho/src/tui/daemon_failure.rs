@@ -6,9 +6,14 @@
 
 use std::{fmt, sync::Arc};
 
-use rho_protocol::{methods::Method, ClientError, ErrorCode, TurnOutcome};
+use rho_protocol::{
+    methods::Method, ClientError, ErrorCode, TurnError, TurnErrorKind, TurnOutcome,
+};
 
-use crate::app::daemon_client::{Daemon, DaemonError, Link};
+use crate::app::{
+    client_says_how_to_sign_in,
+    daemon_client::{Daemon, DaemonError, Link},
+};
 
 impl Link {
     /// Sends `M` on this connection.
@@ -125,6 +130,27 @@ impl fmt::Display for DaemonFailure {
                 Some(_) | None => unreachable.fmt(formatter),
             },
         }
+    }
+}
+
+/// Why a turn on `provider` failed, as the TUI shows it: the daemon's words,
+/// which every client shows, and the command that signs in again here.
+pub(super) fn failed_turn(error: TurnError, provider: &str) -> String {
+    let TurnError { kind, message } = error;
+    if kind == TurnErrorKind::Authentication {
+        with_login_command(message, provider)
+    } else {
+        message
+    }
+}
+
+/// `message`, that `provider` needs a sign-in, with the command that signs in
+/// here, when the message leaves that to its client.
+pub(super) fn with_login_command(message: String, provider: &str) -> String {
+    if client_says_how_to_sign_in(provider) {
+        format!("{message}. To sign in, run /login {provider}")
+    } else {
+        message
     }
 }
 

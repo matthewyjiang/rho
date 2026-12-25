@@ -2,7 +2,13 @@ use std::sync::Arc;
 
 use tracing::Instrument;
 
-use super::agent_binding::{AgentRole, BoundAgent};
+use rho_protocol::TurnErrorKind;
+
+use super::{
+    agent_binding::{AgentRole, BoundAgent},
+    automation::with_shell_login,
+    session_runtime::failure_kind,
+};
 
 #[path = "cli_config_draft.rs"]
 mod draft;
@@ -169,27 +175,7 @@ pub(super) async fn refresh_model_cache(
         return Ok(ProviderRefreshStatus::NotAttempted);
     };
     let explicit_selection = cli.provider.is_some() || cli.model.is_some() || cli.auth.is_some();
-    // A host not logged in is never probed: naming it fails with the login
-    // hint, and a saved selection is reported unavailable when it builds.
-    if let Err(error) = config.providers.require_endpoint_login(provider) {
-        if explicit_selection {
-            return Err(error.into());
-        }
-        return Ok(ProviderRefreshStatus::NotAttempted);
-    }
-    if cli.provider.is_none()
-        && cli.model.is_none()
-        && cli.auth.is_none()
-        && !config
-            .conversation_model
-            .as_ref()
-            .is_some_and(|chosen| provider_model_capabilities_need_refresh(provider, &chosen.model))
-    {
-        return Ok(ProviderRefreshStatus::NotAttempted);
-    }
-    let endpoint = config.resolved_provider_endpoint(provider);
-    let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
-    let auth = match cli.auth.as_deref() {
+    let auth = || match cli.auth.as_deref() {
         Some(auth) => auth.to_string(),
         // Probe with the auth the overrides will select, so a keyed host is
         // not probed anonymously.
@@ -210,6 +196,27 @@ pub(super) async fn refresh_model_cache(
             )
         }
     };
+    // A host not logged in is never probed: naming it fails with the login
+    // hint, and a saved selection is reported unavailable when it builds.
+    if let Err(error) = config.providers.require_endpoint_login(provider) {
+        if explicit_selection {
+            return Err(naming_login(error.into(), provider, &auth()));
+        }
+        return Ok(ProviderRefreshStatus::NotAttempted);
+    }
+    if cli.provider.is_none()
+        && cli.model.is_none()
+        && cli.auth.is_none()
+        && !config
+            .conversation_model
+            .as_ref()
+            .is_some_and(|chosen| provider_model_capabilities_need_refresh(provider, &chosen.model))
+    {
+        return Ok(ProviderRefreshStatus::NotAttempted);
+    }
+    let endpoint = config.resolved_provider_endpoint(provider);
+    let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
+    let auth = auth();
     let attempted = refresh_model_list_for_provider(
         provider,
         &auth,
@@ -218,7 +225,8 @@ pub(super) async fn refresh_model_cache(
         store,
         model_endpoint,
     )
-    .await?;
+    .await
+    .map_err(|error| naming_login(error, provider, &auth))?;
     Ok(if attempted {
         ProviderRefreshStatus::Attempted {
             provider: provider.to_string(),
@@ -226,6 +234,16 @@ pub(super) async fn refresh_model_cache(
     } else {
         ProviderRefreshStatus::NotAttempted
     })
+}
+
+/// `error`, which stops this command before a session opens, with the shell
+/// command that signs in to `auth` when it is an authentication failure of
+/// `provider` that leaves that to its client.
+pub(super) fn naming_login(error: anyhow::Error, provider: &str, auth: &str) -> anyhow::Error {
+    if failure_kind(&error) != TurnErrorKind::Authentication {
+        return error;
+    }
+    anyhow::anyhow!(with_shell_login(format!("{error:#}"), provider, auth))
 }
 
 /// Drops cached model lists of built-in hosts that await their endpoint login,

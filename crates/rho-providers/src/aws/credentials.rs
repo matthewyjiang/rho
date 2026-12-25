@@ -191,12 +191,7 @@ impl AwsCliCredentials {
             async move {
                 export(cli.as_ref(), &env, profile.as_deref())
                     .await
-                    .map_err(|AwsCliFailure { message, kind }| match kind {
-                        AwsCliFailureKind::NotRun => message,
-                        AwsCliFailureKind::SsoSessionExpired | AwsCliFailureKind::Failed => {
-                            format!("{message}. Run /login aws-bedrock to sign in again")
-                        }
-                    })
+                    .map_err(|failure| sign_in_failure(failure, profile.as_deref()))
             }
             .boxed()
         };
@@ -210,6 +205,23 @@ impl AwsCliCredentials {
     /// request exports again.
     pub(crate) fn forget(&self) {
         self.flight.forget();
+    }
+}
+
+/// What a request that got no credentials for `profile` fails with. Every
+/// client shows it, so it names no way to sign in that only one of them has.
+fn sign_in_failure(
+    AwsCliFailure { message, kind }: AwsCliFailure,
+    profile: Option<&str>,
+) -> String {
+    match kind {
+        AwsCliFailureKind::NotRun => message,
+        AwsCliFailureKind::SsoSessionExpired => {
+            let of_profile =
+                profile.map_or_else(String::new, |profile| format!(" of profile `{profile}`"));
+            format!("the AWS login{of_profile} expired. Sign in to AWS Bedrock again")
+        }
+        AwsCliFailureKind::Failed => format!("{message}. Sign in to AWS Bedrock again"),
     }
 }
 

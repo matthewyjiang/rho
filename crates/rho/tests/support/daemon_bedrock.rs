@@ -8,13 +8,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{AuthKey, AuthLogin, JobList, SessionPrompt},
     AuthKeyParams, AuthLoginParams, Client, ClientEnvironment, ClientError, ContentBlock,
-    DaemonNotification, ErrorCode, JobListParams, JobState, LoginOutcome, SessionId,
-    SessionPromptParams,
+    DaemonNotification, ErrorCode, JobListParams, JobState, LoginOutcome, SessionEvent, SessionId,
+    SessionPromptParams, TurnError, TurnErrorKind, TurnOutcome,
 };
 
 use super::{
     acp_sessions::{fake_claude_playing, new_claude_session},
-    sessions::Sandbox,
+    sessions::{Follower, Sandbox},
 };
 
 /// What the stand-in prints as an error, as a `credential_process` might.
@@ -155,6 +155,44 @@ async fn what_the_aws_cli_prints_as_an_error_reaches_nobody() {
     assert_eq!(files_holding(&rho_home, PRINTED), Vec::<PathBuf>::new());
     assert!(!sandbox.isolated.daemon_log().contains(PRINTED));
     assert!(!format!("{job:?}").contains(PRINTED));
+}
+
+// Covers: a turn whose AWS login expired tells its clients so, as an
+// authentication failure, in words that name no terminal command.
+// Owner: AWS CLI errors, end to end
+#[tokio::test]
+async fn an_expired_aws_login_asks_any_client_to_sign_in_again() {
+    let sandbox = Sandbox::new();
+    let environment = client_with_aws(
+        &sandbox,
+        "echo 'Error when retrieving token from sso: Token has expired and refresh failed' >&2; exit 255",
+    );
+    start_bedrock_daemon(&sandbox).await;
+    let client = sandbox.connect().await;
+    let session = sandbox
+        .new_session_with_environment(&client, environment.clone())
+        .await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let ended = follower
+        .events
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded { outcome, .. } => Some(outcome),
+            _ => None,
+        });
+    assert_eq!(
+        ended,
+        Some(TurnOutcome::Failed {
+            error: TurnError {
+                kind: TurnErrorKind::Authentication,
+                message: "aws-bedrock could not sign the request: the AWS login of profile `work` expired. Sign in to AWS Bedrock again".into(),
+            },
+        })
+    );
 }
 
 // Covers: a Bedrock key saved before any region is chosen is refused,

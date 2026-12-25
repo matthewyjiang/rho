@@ -36,7 +36,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::daemon_client::{Daemon, Part, Routed, StreamPosition},
     hooks::MissingHookView,
-    tui::approval::ApprovalPrompt,
+    tui::{approval::ApprovalPrompt, daemon_failure::failed_turn},
 };
 
 /// Why the aside denies an approval, which the model hears and the overlay
@@ -104,6 +104,8 @@ pub(super) fn spawn_side_chat(launch: ForkLaunch) -> SideChatHandle {
 /// The fork the worker follows.
 struct Fork {
     id: SessionId,
+    /// The provider its model runs on, the session's when it was forked.
+    provider: String,
     routed: mpsc::UnboundedReceiver<Routed>,
     position: StreamPosition,
     /// Whether a turn the aside started still runs.
@@ -252,6 +254,7 @@ async fn open(
         Ok(answer) => {
             let fork = Fork {
                 position: StreamPosition::attached(&answer.response),
+                provider: answer.response.options.model.current.provider,
                 id,
                 routed,
                 running: false,
@@ -337,7 +340,7 @@ async fn apply(
                 TurnOutcome::Cancelled => SideChatEvent::Cancelled,
                 TurnOutcome::Failed { error } => SideChatEvent::Failed(format!(
                     "could not complete side chat: {}",
-                    error.message
+                    failed_turn(error, &fork.provider)
                 )),
                 TurnOutcome::TimedOut { .. } => {
                     SideChatEvent::Failed("could not complete side chat: it timed out".into())

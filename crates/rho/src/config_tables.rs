@@ -179,7 +179,7 @@ fn apply(
         }
         (EditableTable::Providers, TableChange::Put { key, value }) if key == AWS_BEDROCK => {
             let item = entries::to_item(value)?;
-            decode_table::<PartialBedrockConfig>(&item)?;
+            decode_table::<PartialBedrockConfig>(&item)?.check()?;
             doc.set_item_at(&table.entry_path(key), Some(item));
             Ok(())
         }

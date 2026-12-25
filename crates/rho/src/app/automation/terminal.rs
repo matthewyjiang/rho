@@ -93,6 +93,30 @@ pub(in crate::app) fn outcome_exit(outcome: &TurnOutcome) -> Result<(), Automati
     }
 }
 
+impl AutomationExit {
+    /// Adds how to sign in again from a shell, when a turn on `provider` with
+    /// `auth` failed for want of it and its message leaves that to its client.
+    pub(in crate::app) fn naming_login(mut self, provider: &str, auth: &str) -> Self {
+        if self.end.reason == TerminalReason::Authentication {
+            self.end.message = self
+                .end
+                .message
+                .map(|message| with_shell_login(message, provider, auth));
+        }
+        self
+    }
+}
+
+/// `message`, an authentication failure on `provider`, with the shell command
+/// that signs in to `auth`, when it leaves that to its client.
+pub(in crate::app) fn with_shell_login(message: String, provider: &str, auth: &str) -> String {
+    if session_runtime::client_says_how_to_sign_in(provider) {
+        format!("{message}. To sign in, run `rho login {auth}`")
+    } else {
+        message
+    }
+}
+
 /// The exit of a turn that failed as `turn` says.
 fn failed(turn: TurnError) -> AutomationExit {
     let TurnError { kind, message } = turn;

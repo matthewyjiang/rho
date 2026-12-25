@@ -114,7 +114,7 @@ pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
-pub(crate) use failure::{failure_kind, turn_error};
+pub(crate) use failure::{client_says_how_to_sign_in, failure_kind, turn_error};
 pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;

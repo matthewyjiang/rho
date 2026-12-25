@@ -77,6 +77,27 @@ async fn cold_cache_refresh_uses_the_cli_auth_profile_credentials() {
     );
 }
 
+// Covers: naming Bedrock before it is set up stops `rho` ahead of any session,
+// so this failure names the shell command to sign in itself.
+// Owner: CLI startup selection
+#[tokio::test]
+async fn naming_a_provider_that_awaits_its_login_names_the_shell_command() {
+    // The refresh drops cached lists of hosts that await their login.
+    let cache = tempfile::tempdir().unwrap();
+    set_provider_models_cache_dir_for_tests(Some(cache.path().into()));
+    let cli = Cli {
+        provider: Some("aws-bedrock".into()),
+        ..test_cli()
+    };
+    let refresh = refresh_model_cache(&cli, &Config::default(), &RecordingStore::default()).await;
+    set_provider_models_cache_dir_for_tests(None);
+    let error = refresh.err().expect("Bedrock is not set up");
+    assert!(
+        error.to_string().contains("`rho login aws-login`"),
+        "{error}"
+    );
+}
+
 // Covers: a provider with a descriptor default (Mistral, MiniMax, Meta) must
 // still refresh an empty cache when the CLI names another model, or
 // `rho --model mistral/mistral-small-latest run` fails as unavailable; naming

@@ -58,17 +58,26 @@ fn exports_the_configured_profile_or_leaves_the_choice_to_the_cli() {
     );
 }
 
-// Covers: a turn whose export fails says why and how to sign in, without
-// what the CLI printed, such as a token a `credential_process` put in its
+// Covers: a turn whose export fails says why and to sign in again, in words
+// any client can show, without what the CLI printed, such as a token a `credential_process` put in its
 // error.
 // Owner: AWS credentials
 #[tokio::test]
-async fn a_failed_export_says_how_to_sign_in_without_the_clis_words() {
+async fn a_failed_export_says_to_sign_in_again_without_the_clis_words() {
     let refused = AwsCliOutput::new(Some(255), Vec::new(), b"token hunter2 was refused");
+    let expired = AwsCliOutput::new(
+        Some(255),
+        Vec::new(),
+        b"Error when retrieving token from sso: Token has expired and refresh failed",
+    );
     for (answer, expected) in [
         (
             Ok(refused),
-            "`aws configure export-credentials --profile work` exited with status 255. Run /login aws-bedrock to sign in again",
+            "`aws configure export-credentials --profile work` exited with status 255. Sign in to AWS Bedrock again",
+        ),
+        (
+            Ok(expired),
+            "the AWS login of profile `work` expired. Sign in to AWS Bedrock again",
         ),
         (
             Err(AwsCliError::NotFound),
