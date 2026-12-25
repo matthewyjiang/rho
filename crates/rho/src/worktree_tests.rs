@@ -82,14 +82,12 @@ async fn a_workspace_outside_git_is_refused() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_worktree_that_could_not_be_added_is_not_left() {
-    use std::os::unix::fs::PermissionsExt as _;
     let home = TempDir::new().unwrap();
     let origin = crate::paths::canonicalize(&repository(home.path())).unwrap();
     let root = home.path().join("worktrees");
     let hook = origin.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&hook, "#!/bin/sh\nexit 1\n");
 
     let refused = add(&root, &origin, Start::Head).await;
 

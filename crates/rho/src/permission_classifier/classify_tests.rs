@@ -811,16 +811,7 @@ async fn shell_approval_with_fake_rtk(command: &str) -> ApprovalRequest {
     let root = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let rtk = bin.path().join("rtk");
-    // A child process writes the script: a write fd held by this test binary
-    // can be inherited across a concurrent test's fork, and exec of the fresh
-    // script would then fail with ETXTBSY.
-    let written = std::process::Command::new("/bin/sh")
-        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
-        .arg(FAKE_RTK)
-        .arg(&rtk)
-        .status()
-        .unwrap();
-    assert!(written.success());
+    crate::executable::write_program(&rtk, FAKE_RTK);
     let path = format!(
         "{}:{}",
         bin.path().display(),

@@ -11,7 +11,7 @@ use std::{
     io::Write,
     os::unix::{
         ffi::OsStrExt,
-        fs::{symlink, OpenOptionsExt, PermissionsExt},
+        fs::{symlink, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -74,8 +74,7 @@ impl Install {
             env!("CARGO_BIN_EXE_rho")
         );
         let staged = self.dir.path().join("rho.new");
-        fs::write(&staged, script).unwrap();
-        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&staged, &script);
         fs::rename(&staged, &self.path).unwrap();
     }
 }
@@ -357,12 +356,10 @@ async fn an_upgrade_waits_for_a_session_being_opened() {
     let release = fifo(install.dir.path().join("checkout.fifo"));
     let hook = sandbox.workspace.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(
+    rho_tui_pty::write_program(
         &hook,
-        format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
+    );
     let (daemon, client) = sandbox
         .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
         .await;
@@ -774,5 +771,37 @@ async fn a_stuck_read_holds_neither_a_restart_nor_a_stop() {
         ),
         "daemon log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a title request stuck reading the credentials it signs in with,
+// as while a keychain asks the user, keeps no stopped daemon's process
+// alive: nobody asked for that read, so nothing else ends the wait.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let held = sandbox.hold_credentials().await;
+
+    sandbox.prompt(&client, &session).await.unwrap();
+    sandbox.credentials_asked().await;
+    let mut stop = sandbox.rho("fixed");
+    stop.args(["daemon", "stop"]);
+    tokio::task::spawn_blocking(move || stop.status().unwrap())
+        .await
+        .unwrap();
+    let exited = sandbox
+        .poll_until("the stopped daemon's process to end", async || {
+            daemon.try_wait().unwrap()
+        })
+        .await;
+    drop(held);
+
+    let log = sandbox.isolated.daemon_log();
+    assert!(
+        exited.success() && log.contains("gave up naming a session"),
+        "{exited}; daemon log:\n{log}"
     );
 }

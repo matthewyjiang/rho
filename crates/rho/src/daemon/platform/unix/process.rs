@@ -142,6 +142,16 @@ impl StopRequests {
             _ = self.terminate.recv() => "SIGTERM",
         }
     }
+
+    /// Lets a signal that asked to stop end this process from now on, as it
+    /// does one that never listened: with nobody receiving, tokio's handler,
+    /// which stays installed, would swallow it.
+    pub(crate) fn end_the_process() {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            // SAFETY: the default action runs no code of this process.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
+    }
 }
 
 /// Whether stderr is the journal stream systemd describes in `JOURNAL_STREAM`

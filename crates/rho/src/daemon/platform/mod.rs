@@ -14,7 +14,7 @@
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
-//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
+//! | Restart | [`relaunch`], [`take_handoff`], [`STARTS_BESIDE_A_STOPPED_ONE`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //!
 //! What each must guarantee:
@@ -51,7 +51,9 @@
 //!   `Listener::hold_for_restart` leaves no connection open to a client
 //!   that nothing will serve. On Windows `wait_for_exit` returns once the
 //!   process it names is gone, at once if it is already, and fails after
-//!   `PREDECESSOR_EXIT_TIMEOUT`.
+//!   `PREDECESSOR_EXIT_TIMEOUT`. [`STARTS_BESIDE_A_STOPPED_ONE`] says
+//!   whether any daemon can start before the process of a stopped one is
+//!   gone, which decides how long that one may finish a save.
 //! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
 //!   free to the system where the allocator keeps it otherwise; it may do
 //!   nothing.
@@ -85,6 +87,7 @@ pub(crate) use imp::{
     login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
     session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError,
     FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,
