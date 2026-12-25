@@ -177,6 +177,8 @@ struct FeedState {
     /// The session's browser, as the last browser event sent it; `None`
     /// until the session's browser tools first ran.
     browser: Option<wire::SessionBrowser>,
+    /// The person's likely next message, being asked for or shown.
+    suggestion: suggestion::Suggested,
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
@@ -325,6 +327,7 @@ impl Feed {
                 saved_usage: None,
                 activity: None,
                 browser: None,
+                suggestion: Default::default(),
                 subscribers: Vec::new(),
                 closed: None,
             }),
@@ -585,6 +588,7 @@ impl Feed {
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
+        state.suggestion_conversation_moved();
         for event in change() {
             state.push(event);
         }
@@ -729,6 +733,7 @@ impl Feed {
     pub(super) fn close(&self, reason: DetachReason) {
         let mut state = self.state();
         let reason = *state.closed.get_or_insert(reason);
+        state.withdraw_suggestion();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
@@ -814,6 +819,9 @@ impl FeedState {
             return;
         };
         pushed.at = Some(unix_ms());
+        if suggestion::outdated_by(&pushed.event) {
+            self.withdraw_suggestion();
+        }
         // A turn starting makes a settled session active, and clients hear
         // that first, so it carries the last save's entry.
         if self.activity == Some(wire::SessionActivity::Settled)
@@ -953,6 +961,9 @@ mod spells;
 pub(super) use spells::Spell;
 #[path = "feed_subscribers.rs"]
 mod subscribers;
+#[path = "feed_suggestion.rs"]
+mod suggestion;
+pub(super) use suggestion::SuggestionAsk;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

@@ -17,7 +17,7 @@ use rho_sdk::{
 };
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
-pub(crate) use self::newest::NewestTurns;
+pub(crate) use self::newest::{text_of, NewestTurns};
 pub(crate) use self::surfaces::{OwedSurfaces, SavedSurfaces, WholeSurfaces};
 use self::{
     entries::TurnEntries,
