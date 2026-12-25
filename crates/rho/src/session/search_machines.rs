@@ -112,8 +112,8 @@ impl Request {
 }
 
 /// The arguments with which a linked machine is asked for a read, or each
-/// machine for a search, whose answers [`merge`] puts together. The dates are exact times, so a day is
-/// this machine's day everywhere.
+/// machine for a search, whose answers [`merge`] puts together. The dates are
+/// exact times, so a day is this machine's day everywhere.
 pub(crate) fn for_each_machine(request: &Request) -> anyhow::Result<Map<String, Value>> {
     let arguments = match request {
         Request::Search {

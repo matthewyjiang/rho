@@ -44,7 +44,10 @@ use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOut
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    jobs::{Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd},
+    jobs::{
+        Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd,
+        WordChange,
+    },
     subagents::Subagents,
     wire::state_event,
 };
@@ -704,6 +707,8 @@ impl LoadedSession {
         // as one whose end interrupts this turn, tells it again as the
         // starter loads (see `peer_wake`).
         let starter = told.notice();
+        let owes_another =
+            !told.reports.is_empty() && matches!(told.word, WordChange::Answered { .. });
         self.keep_reports(told.reports);
         let ended = outcome
             .clone()
@@ -727,6 +732,9 @@ impl LoadedSession {
             )
         });
         self.tell_ended(&turn, told.owed, told.end);
+        if owes_another {
+            self.tell_earlier_reports();
+        }
         if let Some((owed, end)) = prompted {
             self.tell_ended(&turn, Some(owed), Some(end));
         }

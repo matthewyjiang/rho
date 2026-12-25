@@ -83,10 +83,10 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionPromptQueried, SessionSteerQueried},
+    methods::{JobList, SessionCancel, SessionPromptQueried},
     ClientEnvironment, ClientError, ContentBlock, ControlFailureKind, DaemonId, ErrorCode, JobKind,
     JobListParams, JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId,
-    SessionPromptParams, SessionPromptQuery, SessionSteerParams, SessionSteerQuery,
+    SessionPromptParams, SessionPromptQuery,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -111,6 +111,7 @@ mod act;
 mod answer;
 mod catalog;
 mod check;
+mod delivery;
 mod dispatch;
 mod driven;
 mod evidence;
@@ -120,6 +121,7 @@ mod list;
 mod new;
 mod params;
 mod policy;
+mod prompt;
 mod router;
 mod transcript;
 
@@ -127,6 +129,7 @@ pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
+pub(crate) use delivery::{messaged, unanswered};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 pub(crate) use evidence::{Covered, HistoryOn};
@@ -135,8 +138,8 @@ pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKe
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
 pub(crate) use list::EVERY_MACHINE;
 pub(crate) use params::{
-    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
-    SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
+    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
+    ReadResult, SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
 };
 use params::{
     AnswerParams, CancelParams, ListParams, NewParams, PromptParams, ReadParams, SteerParams,
@@ -167,6 +170,18 @@ pub(crate) enum ControlError {
     /// it is starting, ending, or running a command.
     #[error("session {0} has no running turn to steer; `prompt` starts one")]
     NotSteerable(SessionId),
+    /// Neither a prompt nor a steer got `session` to take a message, which
+    /// so was not sent; `why` is the daemon's last refusal of the prompt.
+    #[error("the message was not sent: session {session} is busy ({why}) and no turn of it took the message, as while one starts, is queued, or runs a command, or when the message is itself a command; `wait` for it, then prompt again")]
+    NotTaken { session: SessionId, why: String },
+    /// `session` was sent a message, and no answer says whether it took it;
+    /// `why` is what failed, and `kind` its kind.
+    #[error("whether session {session} got the message is unknown: {why}; it may have arrived, so look with `read` or `wait` before sending it again")]
+    MaybeSent {
+        session: SessionId,
+        why: String,
+        kind: ControlFailureKind,
+    },
     /// The daemon refused a prompt that would take a peer conversation past
     /// its budget; `message` names the sessions, the limit, the hops asked
     /// and the setting.
@@ -198,6 +213,8 @@ impl ControlError {
             | Self::Invalid(_)
             | Self::Folder(_)
             | Self::NotSteerable(_)
+            | Self::NotTaken { .. }
+            | Self::MaybeSent { .. }
             | Self::PeerConversationLimit { .. }
             | Self::Machine(_)
             | Self::Daemon(_)
@@ -215,7 +232,8 @@ impl ControlError {
             Self::Refused(_) => ControlFailureKind::Refused,
             Self::UnknownSession(_) => ControlFailureKind::UnknownSession,
             Self::Invalid(_) => ControlFailureKind::Invalid,
-            Self::NotSteerable(_) => ControlFailureKind::NotSteerable,
+            Self::NotSteerable(_) | Self::NotTaken { .. } => ControlFailureKind::NotSteerable,
+            Self::MaybeSent { kind, .. } => *kind,
             Self::PeerConversationLimit { .. } => ControlFailureKind::PeerConversationLimit,
             Self::Machine(
                 MachineError::NoLinks { .. }
@@ -270,6 +288,39 @@ impl From<Unreachable> for ControlError {
     }
 }
 
+/// What a call did.
+pub(crate) struct Ran {
+    /// Its result, as JSON.
+    pub(crate) result: Value,
+    pub(crate) news: News,
+}
+
+/// What the calling session hears of the turn its call started or joined,
+/// without asking (see `app::peer_sessions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum News {
+    /// The call has no turn to tell of, or its caller is told of none here.
+    None,
+    /// It started a turn, which tells of its end and its questions.
+    Started,
+    /// It joined a turn, which tells of its end.
+    Joined,
+    /// It joined a turn, which does not tell of its end on this call's
+    /// account.
+    JoinedUntold,
+}
+
+impl News {
+    /// What `caller` hears of a turn it starts on `target`. Another
+    /// machine's daemon tells this one, which the result does not promise.
+    fn started(caller: &Caller, target: &Target) -> Self {
+        match (&caller.told, target) {
+            (Some(_), Target::Local) => Self::Started,
+            _ => Self::None,
+        }
+    }
+}
+
 /// The core. One per process ([`shared`]); every caller shares it.
 pub(crate) struct SessionControl {
     /// The daemon, only while it runs.
@@ -303,13 +354,11 @@ pub(crate) fn shared() -> &'static SessionControl {
 
 impl SessionControl {
     /// Runs a checked call: admits a start or prompt under the per-holder
-    /// session cap, then acts, and returns its result as JSON.
-    pub(crate) async fn run(
-        &self,
-        caller: &Caller,
-        checked: Checked,
-    ) -> Result<Value, ControlError> {
-        match checked.call {
+    /// session cap, then acts, and returns its result as JSON, with what the
+    /// caller hears next.
+    pub(crate) async fn run(&self, caller: &Caller, checked: Checked) -> Result<Ran, ControlError> {
+        let mut news = News::None;
+        let result = match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
             CheckedCall::Read { params, at } => {
                 let read = self.read(&at, params).await?;
@@ -319,10 +368,24 @@ impl SessionControl {
                 params,
                 target,
                 workspace,
-            } => json(self.new_session(caller, params, target, workspace).await?),
+            } => {
+                news = News::started(caller, &target);
+                json(self.new_session(caller, params, target, workspace).await?)
+            }
             CheckedCall::Prompt { params, at } => {
-                let prompted = self.prompt(caller, &at, params).await?;
-                self.titled(&at, prompted).await
+                let (turn, heard) = self.prompt(caller, &at, params).await?;
+                news = heard;
+                let (title, state) = self.now(&at).await;
+                let prompted = PromptResult {
+                    session: at.shown(),
+                    turn,
+                    waiting_for_input: turn == PromptedTurn::Joined
+                        && state == Some(JobState::WaitingForInput),
+                };
+                json(Titled {
+                    result: prompted,
+                    title,
+                })
             }
             CheckedCall::Steer { params, at } => {
                 let steered = self.steer(caller, &at, params).await?;
@@ -345,22 +408,23 @@ impl SessionControl {
                 let answered = self.answer(&at, request, answer, by).await?;
                 self.titled(&at, answered).await
             }
-        }
+        }?;
+        Ok(Ran { result, news })
     }
 
     /// `result` of an action on the session `at` names, as JSON, with the
     /// session's title as it is now.
     async fn titled(&self, at: &Routed, result: impl Serialize) -> Result<Value, ControlError> {
-        let title = self.title_now(at).await;
+        let (title, _) = self.now(at).await;
         json(Titled { result, title })
     }
 
     /// The title now of the session `at` names: the one its daemon follows
     /// while it has the session loaded, else the saved one, as `list` gives
     /// it; `None` before its first title. A lookup that fails costs the
-    /// title, not the call. What it hears of a remote child of this
-    /// machine's sessions, it records.
-    async fn title_now(&self, at: &Routed) -> Option<String> {
+    /// title, not the call. With it, the state of the session's job. What it
+    /// hears of a remote child of this machine's sessions, it records.
+    async fn now(&self, at: &Routed) -> (Option<String>, Option<JobState>) {
         let session = &at.session;
         let looked_up = async {
             let reached = self.reached(&at.target)?;
@@ -383,13 +447,13 @@ impl SessionControl {
                 .flatten(),
             };
             reached.heard(session, title.clone(), state);
-            Ok::<_, ControlError>(title)
+            Ok::<_, ControlError>((title, state))
         };
         match looked_up.await {
-            Ok(title) => title,
+            Ok(now) => now,
             Err(error) => {
                 tracing::warn!(%error, session = %at.shown(), "could not look up the session's title; answering without it");
-                None
+                (None, None)
             }
         }
     }
@@ -407,57 +471,6 @@ impl SessionControl {
         Ok(ReadResult {
             note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
             ..ReadResult::window(at.shown(), &text, window)
-        })
-    }
-
-    /// Starts a turn on a session that has none in progress.
-    async fn prompt(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: PromptParams,
-    ) -> Result<PromptResult, ControlError> {
-        let content = prompt_content(&params.prompt)?;
-        let _admitted = self.admit(caller, Some(at)).await?;
-        let reached = self.reached(&at.target)?;
-        self.start_turn(&caller.on(&at.target), at, &reached, content)
-            .await?;
-        Ok(PromptResult {
-            session: at.shown(),
-        })
-    }
-
-    /// Stages text for the running turn's next model request, as sent by
-    /// the calling session. The daemon answers as soon as the turn staged
-    /// it, and refuses at once a session with no turn taking input.
-    async fn steer(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: SteerParams,
-    ) -> Result<SteerResult, ControlError> {
-        let reached = self.reached(&at.target)?;
-        let mut query = SessionSteerQuery::from(SessionSteerParams {
-            session: at.session.clone(),
-            text: params.prompt,
-        });
-        match reached.sender(caller) {
-            Sender::Here(from) => query.from = from,
-            Sender::There(from) => query = query.sent_from(from),
-            // The other machine takes it as this machine's: it names no
-            // session there to tell of the turn.
-            Sender::Machine { .. } | Sender::Nobody => {}
-        }
-        let steered = reached
-            .request::<SessionSteerQueried>(&query)
-            .await
-            .map_err(|error| match error_code(&error) {
-                Some(ErrorCode::NotSteerable) => ControlError::NotSteerable(at.shown()),
-                _ => error,
-            })?;
-        Ok(SteerResult {
-            id: steered.id,
-            session: at.shown(),
         })
     }
 
@@ -562,16 +575,7 @@ impl SessionControl {
         reached
             .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
             .await
-            .map_err(|error| match (error_code(&error), &error) {
-                (
-                    Some(ErrorCode::PeerConversationLimit),
-                    ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })),
-                ) => ControlError::PeerConversationLimit {
-                    session: at.shown(),
-                    message: error.message.clone(),
-                },
-                _ => error,
-            })?;
+            .map_err(|error| at.message_error(error))?;
         drop(registration);
         if let Some(expecting) = expecting {
             expecting.started();

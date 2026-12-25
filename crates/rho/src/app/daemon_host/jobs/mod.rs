@@ -417,7 +417,8 @@ pub(super) struct TurnRecord {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) continues_after_restart: bool,
     /// The session whose `sessions` call started the turn, at any depth,
-    /// or the interrupted turn this one continues, while the turn owes it
+    /// or the interrupted turn this one continues, or the first whose
+    /// message joined it when no session's call started it, while the turn owes it
     /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once a
     /// turn of the starter took that notice ([`JobRegistry::delivered`]).
     /// The notice lives in the daemon's memory until then, so a turn whose
@@ -433,10 +434,10 @@ pub(super) struct TurnRecord {
     /// ([`JobRecord::reports`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::app::starter_report::ReportKind>,
-    /// The session whose `sessions` call started the turn, when its session
-    /// reports to another one, `starter` above, while the turn owes it the
-    /// notice of its end too, as `starter` is owed (see
-    /// `sessions/peer_wake.rs`). Cleared once a turn of it took that
+    /// A second session, whose message joined the turn, or whose `sessions`
+    /// call started it when its session reports to another one, `starter`
+    /// above, while the turn owes it the notice of its end too, as `starter`
+    /// is owed (see `sessions/peer_wake.rs`). Cleared once a turn of it took that
     /// notice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prompter: Option<Addressed>,

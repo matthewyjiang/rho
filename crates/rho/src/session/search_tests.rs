@@ -503,17 +503,18 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
         .find(|s| s["id"] == sessions[2].id())
         .unwrap();
     let args = json!({"action":"read","session":foreign["session"],"anchor":foreign["excerpts"][0]["anchor"]});
+    let mut narrow = args.clone();
+    narrow["scope"] = json!("repo");
     assert!(execute(
         root.path(),
         caller(project.path(), current.id()),
-        serde_json::from_value(args.clone()).unwrap(),
+        serde_json::from_value(narrow).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
         &CancellationToken::new()
     )
     .is_err());
-    let mut args = args;
-    args["scope"] = json!("all");
+    // A hit reads as it is, whichever repository it is from.
     assert_eq!(
         run(root.path(), project.path(), current.id(), args)["text"],
         "scopeword"

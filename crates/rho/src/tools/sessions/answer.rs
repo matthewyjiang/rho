@@ -8,14 +8,15 @@ use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
 use crate::app::session_control::{
-    Action, CancelResult, ListResult, NewResult, ReadResult, SteerResult, Titled, WaitResult,
+    Action, CancelResult, ListResult, NewResult, News, PromptResult, ReadResult, SteerResult,
+    Titled, WaitResult,
 };
 
-/// `action`'s `result` as the tool's output, `told` the line that follows
-/// its JSON, if any. Its data is never dropped for its size, as other tools'
-/// is: a `list`'s and a `read`'s own limits bound it, and a long list is
-/// what a script is for.
-pub(super) fn output(action: Action, result: Value, told: Option<&str>) -> ToolOutput {
+/// `action`'s `result` as the tool's output, a line after its JSON saying
+/// what the caller hears of the turn, if there is one. Its data is never
+/// dropped for its size, as other tools' is: a `list`'s and a `read`'s own
+/// limits bound it, and a long list is what a script is for.
+pub(super) fn output(action: Action, result: Value, news: News) -> ToolOutput {
     let mut text = match action {
         Action::List => {
             let mut shown = result.clone();
@@ -28,11 +29,22 @@ pub(super) fn output(action: Action, result: Value, told: Option<&str>) -> ToolO
         }
         _ => result.to_string(),
     };
-    if let Some(told) = told {
+    if let Some(told) = told(news) {
         text.push('\n');
         text.push_str(told);
     }
     ToolOutput::text(text).with_structured_content(result)
+}
+
+/// The line that says what the caller hears of the turn its call started or
+/// joined.
+fn told(news: News) -> Option<&'static str> {
+    match news {
+        News::None => None,
+        News::Started => Some("rho tells you when this turn ends or asks a question, or, if the session reports to you, when it reports, stops or asks one."),
+        News::Joined => Some("The turn reads this at its next model request, unless it is cancelled, fails or is interrupted first. rho tells you when it ends, or, if the session reports to you, when it reports or stops."),
+        News::JoinedUntold => Some("The turn reads this at its next model request, unless it is cancelled, fails or is interrupted first. This message adds no notice of the turn's end: call `wait` to hear of it."),
+    }
 }
 
 /// The list a `list` call's result `content` holds, each worktree's `path`
@@ -69,8 +81,9 @@ pub(super) fn schema() -> Value {
         of::<NewResult>("new"),
         of::<Titled<ReadResult>>("read without an anchor"),
         of::<Titled<WaitResult>>("wait"),
+        of::<Titled<PromptResult>>("prompt"),
         of::<Titled<SteerResult>>("steer"),
-        of::<Titled<CancelResult>>("prompt, cancel, answer"),
+        of::<Titled<CancelResult>>("cancel, answer"),
     ]})
 }
 

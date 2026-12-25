@@ -55,7 +55,9 @@ pub(crate) enum Request {
     Read {
         session: String,
         anchor: String,
-        #[serde(default)]
+        /// Every scope a search finds another session in is within `All`, so
+        /// a hit reads as it is.
+        #[serde(default = "Scope::every_session")]
         scope: Scope,
         #[serde(default)]
         start: usize,
@@ -598,7 +600,7 @@ fn read(
     );
     let row = connection.query_row(&sql, params![session,scope_value,current,anchor], |row| {
         Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,usize>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?))
-    }).optional()?.ok_or_else(|| anyhow::anyhow!("session anchor not found in requested scope; read with the scope the search used, or search again if the transcript changed"))?;
+    }).optional()?.ok_or_else(|| anyhow::anyhow!("session anchor not found in requested scope; read one of this conversation with scope `current`, or search again if the transcript changed"))?;
     let (rowid, role, text, omitted, id, cwd) = row;
     // SQLite text length/substr stop at NUL. Rust windows preserve raw tool
     // errors containing NUL and use the same Unicode offsets as search.

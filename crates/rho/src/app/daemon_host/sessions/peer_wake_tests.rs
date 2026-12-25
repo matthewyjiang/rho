@@ -825,7 +825,7 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
             .await
             .expect("the prompt starts a turn");
         let starter = opened_waking(&sessions, &root).await;
-        // As `carry_starter` records it while the starter is not loaded.
+        // As `carry_owed` records it while the starter is not loaded.
         sessions
             .jobs
             .owe_starter(&worker.job, &turn, &starter.address());
@@ -1046,6 +1046,8 @@ enum Does {
     Marks(ReportKind),
     /// The model ends on this message; the turn may go on.
     Replies(&'static str),
+    /// A message of the starter joins the turn.
+    AskedMore,
 }
 
 /// How a turn's answer ends.
@@ -1064,14 +1066,16 @@ fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOut
 // answer for the safety net, unless it reported since it was last prompted.
 // A report marked but never written tells nothing. Any end but an answer
 // tells as it is, and stops what it owes. A session that does not report
-// tells every end and owes no word. A miss tells the starter a later
+// tells every end and owes no word. A report made, or being written, before
+// the starter's message joined the turn does not answer that message: the
+// session still owes a report. A miss tells the starter a later
 // message as the report, wakes it for progress, never for a failure, or
 // warns it of a session that already reported.
 // Owner: daemon wake for started sessions (the reporting-turn rule).
 #[test]
 fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
     use wire::AnswerStop::{EndTurn, MaxTokens, Refusal};
-    use Does::{Marks, Replies};
+    use Does::{AskedMore, Marks, Replies};
     use ReportKind::{Blocked, Done, NeedsDecision};
     let failed = || (TurnEnd::Failed("provider down".into()), None);
     let failure = || {
@@ -1148,6 +1152,37 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
                 failure(),
                 WordChange::Reported,
             ),
+        ),
+        (
+            "a report, then its starter asked for more",
+            owes,
+            &[Marks(Done), Replies("merged"), AskedMore],
+            answers("on it", EndTurn),
+            (
+                &[(Done, "merged", EndTurn)],
+                None,
+                WordChange::Answered {
+                    answer: "on it".into(),
+                },
+            ),
+        ),
+        (
+            "a report being written as its starter asked for more, then another",
+            owes,
+            &[Marks(Blocked), AskedMore, Replies("no access"), Marks(Done)],
+            answers("merged", EndTurn),
+            (
+                &[(Blocked, "no access", EndTurn), (Done, "merged", EndTurn)],
+                None,
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "a report marked, then marked again once its starter asked for more",
+            owes,
+            &[Marks(Blocked), AskedMore, Marks(Done)],
+            answers("merged", EndTurn),
+            (&[(Done, "merged", EndTurn)], None, WordChange::Reported),
         ),
         (
             "a report never written",
@@ -1249,6 +1284,7 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
             match (&report, does) {
                 (Some(report), Marks(kind)) => report.mark(*kind),
                 (Some(report), Replies(text)) => report.replied(text),
+                (Some(report), AskedMore) => report.asked_more(),
                 (None, _) => {}
             }
         }

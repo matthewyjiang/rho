@@ -42,26 +42,28 @@ fn answers_lose_no_field() {
         }]}}],
     });
     let steer = json!({"id": "steer-1", "session": "s-1", "title": "Fix it"});
+    let prompt = json!({"session": "s-1", "turn": "joined", "waiting_for_input": true});
     let named = json!({"session": "s-1"});
     let validator = jsonschema::validator_for(&schema()).unwrap();
 
-    for (action, result, shown, told) in [
-        (Action::List, &whole, &shown, None),
-        (Action::List, &empty, &empty, None),
-        (Action::New, &new, &new, Some("told")),
-        (Action::Read, &read, &read, None),
-        (Action::Wait, &wait, &wait, None),
-        (Action::Steer, &steer, &steer, None),
-        (Action::Prompt, &named, &named, Some("told")),
+    for (action, result, shown, news) in [
+        (Action::List, &whole, &shown, News::None),
+        (Action::List, &empty, &empty, News::None),
+        (Action::New, &new, &new, News::Started),
+        (Action::Read, &read, &read, News::None),
+        (Action::Wait, &wait, &wait, News::None),
+        (Action::Steer, &steer, &steer, News::None),
+        (Action::Prompt, &prompt, &prompt, News::Joined),
+        (Action::Cancel, &named, &named, News::None),
     ] {
-        let answer = output(action, result.clone(), told);
+        let answer = output(action, result.clone(), news);
         let (text, line) = match answer.content().split_once('\n') {
             Some((text, line)) => (text, Some(line)),
             None => (answer.content(), None),
         };
         assert_eq!(
             (serde_json::from_str(text).ok().as_ref(), line),
-            (Some(shown), told)
+            (Some(shown), told(news))
         );
         assert_eq!(answer.structured_content(), Some(result));
         assert!(validator.is_valid(result), "{result}");
