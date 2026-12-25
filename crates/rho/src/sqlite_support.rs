@@ -164,7 +164,7 @@ pub(crate) fn extended_code(error: &anyhow::Error) -> Option<i32> {
         .chain()
         .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
         .and_then(rusqlite::Error::sqlite_error)
-        .map(|failure| failure.extended_code)
+        .map(|failure| failure.extended_code.get())
 }
 
 pub(crate) fn is_lock_contention(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -270,30 +270,22 @@ pub(crate) fn set_sidecar_permissions(path: &Path) -> Result<(), std::io::Error>
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::ErrorCode;
+    use rusqlite::ffi;
 
-    fn sqlite_failure(code: ErrorCode) -> rusqlite::Error {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code,
-                extended_code: 0,
-            },
-            None,
-        )
+    fn sqlite_failure(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(ffi::Error::new(code), None)
     }
 
     // Covers: busy and locked codes are contention; other sqlite errors are not.
     // Owner: sqlite support
     #[test]
     fn lock_contention_detects_busy_and_locked() {
+        assert!(super::is_lock_contention(&sqlite_failure(ffi::SQLITE_BUSY)));
         assert!(super::is_lock_contention(&sqlite_failure(
-            ErrorCode::DatabaseBusy
-        )));
-        assert!(super::is_lock_contention(&sqlite_failure(
-            ErrorCode::DatabaseLocked
+            ffi::SQLITE_LOCKED
         )));
         assert!(!super::is_lock_contention(&sqlite_failure(
-            ErrorCode::ConstraintViolation
+            ffi::SQLITE_CONSTRAINT
         )));
     }
 
@@ -302,7 +294,7 @@ mod tests {
     // Owner: sqlite support
     #[test]
     fn extended_code_is_found_under_context() {
-        let busy_snapshot = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(517), None);
+        let busy_snapshot = sqlite_failure(517);
         let error = anyhow::Error::new(busy_snapshot).context("could not list");
         assert_eq!(super::extended_code(&error), Some(517));
         assert_eq!(super::extended_code(&anyhow::anyhow!("not sqlite")), None);
