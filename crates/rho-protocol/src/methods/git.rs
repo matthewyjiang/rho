@@ -88,8 +88,9 @@ pub struct GitFolder {
     /// `<project>/src/<repo>`, most recently used first. Hidden folders and
     /// symlinks are passed over, and a repository's own folders are not
     /// searched. A bare one, which has no files checked out, is left out and
-    /// its worktrees there are held like any other. A client asks [`GIT_DIFF`] of each for its changes. Absent
-    /// otherwise, and from a daemon before it.
+    /// its worktrees there are held like any other. A client asks
+    /// [`GIT_DIFF`] of each for its changes. Absent otherwise, and from a
+    /// daemon before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<GitFolderRepo>,
     /// Whether the daemon's search for `repos` stopped at its time limit,

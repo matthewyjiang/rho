@@ -205,12 +205,10 @@ fn checkout(
             .ok_or(AskGit)?;
     }
     let head = head(&git_dir, &common_dir)?;
-    let config_path = common_dir.join("config");
-    // Git reads a repository with no config as one with an empty one.
-    let config = match stat(&config_path)? {
-        None => Config::default(),
-        Some(_) => read_config(&config_path)?,
-    };
+    let config = read_config(&common_dir.join("config"))?;
+    if config.unsure {
+        return Err(AskGit);
+    }
     let not_bare = config.bare.as_deref().is_none_or(|bare| {
         ["false", "no", "off", "0"].contains(&bare.to_ascii_lowercase().as_str())
     });
@@ -248,7 +246,8 @@ fn checkout(
 /// its `.git`. A linked worktree of a bare one is not.
 //
 // Read whatever git's environment and platform, unlike [`Files`]: it takes no
-// more than the config saying so.
+// more than the config saying so. Git shows no files in one marked bare by
+// mistake either.
 pub(super) fn is_bare(top: &Path) -> bool {
     let Some(git_dir) = git_dir_at(top) else {
         return false;
@@ -259,20 +258,29 @@ pub(super) fn is_bare(top: &Path) -> bool {
     let Ok(config) = read_config(&git_dir.join("config")) else {
         return false;
     };
-    // Where `extensions.worktreeConfig` moves both.
-    let own = match config.extensions {
-        true => read_config(&git_dir.join("config.worktree")).unwrap_or_default(),
-        false => Config::default(),
+    // Which may set both, over the config.
+    let own = match config.worktree_config.as_deref().is_some_and(is_true) {
+        true => read_config(&git_dir.join("config.worktree")),
+        false => Ok(Config::default()),
     };
-    let bare = own.bare.or(config.bare).is_some_and(|bare| {
-        ["true", "yes", "on", "1"].contains(&bare.to_ascii_lowercase().as_str())
-    });
-    bare && own.work_tree.or(config.work_tree).is_none()
+    let Ok(own) = own else {
+        return false;
+    };
+    let bare = own.bare.or(config.bare);
+    bare.as_deref().is_some_and(is_true) && own.work_tree.or(config.work_tree).is_none()
+}
+
+/// Whether a config `value` is one git takes for true.
+fn is_true(value: &str) -> bool {
+    ["true", "yes", "on", "1"].contains(&value.to_ascii_lowercase().as_str())
 }
 
 /// The config file at `path`, when git surely reads it as [`parse_config`]
-/// does.
+/// does. Git reads a missing one as an empty one.
 fn read_config(path: &Path) -> Result<Config, AskGit> {
+    if stat(path)?.is_none() {
+        return Ok(Config::default());
+    }
     let (file, metadata) = open_regular(path).map_err(|_| AskGit)?.ok_or(AskGit)?;
     if metadata.len() > CONFIG_BYTES {
         return Err(AskGit);
@@ -394,13 +402,20 @@ struct Config {
     work_tree: Option<String>,
     /// Whether it has an `[extensions]` section.
     extensions: bool,
+    /// `extensions.worktreeConfig`.
+    worktree_config: Option<String>,
     /// `remote.origin.url`.
     origin_url: Option<String>,
+    /// Whether another value, `origin_url`'s among them, is one git reads
+    /// otherwise than it is written, such as a quoted one.
+    unsure: bool,
 }
 
 /// A config file's `text` as git reads it, as far as [`Config`] goes;
 /// `None` for any line this does not read as git surely would, such as an
-/// include, a quoted or escaped value, or a legacy `[section.sub]` header.
+/// include, a value continued on the next line, or a legacy `[section.sub]`
+/// header, and for a quoted or escaped value of a key that says what the
+/// repository is.
 fn parse_config(text: &str) -> Option<Config> {
     let mut config = Config::default();
     let mut section: Option<(String, Option<&str>)> = None;
@@ -445,11 +460,14 @@ fn parse_config(text: &str) -> Option<Config> {
         let rest = rest.trim_start_matches([' ', '\t']);
         // `key` alone is true: for one of these keys, git's to read. Git
         // refuses anything else after a key but `=`, a comment included.
-        let value = if rest.is_empty() {
-            None
-        } else {
-            Some(plain_value(rest.strip_prefix('=')?)?)
+        let written = match rest.is_empty() {
+            true => None,
+            false => Some(rest.strip_prefix('=')?),
         };
+        let value = written.and_then(plain_value);
+        if value.is_none() && rest.ends_with('\\') {
+            return None;
+        }
         let slot = match (
             name.as_str(),
             *subsection,
@@ -458,8 +476,16 @@ fn parse_config(text: &str) -> Option<Config> {
             ("core", None, "repositoryformatversion") => &mut config.format_version,
             ("core", None, "bare") => &mut config.bare,
             ("core", None, "worktree") => &mut config.work_tree,
-            ("remote", Some("origin"), "url") => &mut config.origin_url,
-            _ => continue,
+            ("extensions", None, "worktreeconfig") => &mut config.worktree_config,
+            ("remote", Some("origin"), "url") => {
+                config.unsure |= value.is_none();
+                config.origin_url = value;
+                continue;
+            }
+            _ => {
+                config.unsure |= written.is_some() && value.is_none();
+                continue;
+            }
         };
         *slot = Some(value?);
     }

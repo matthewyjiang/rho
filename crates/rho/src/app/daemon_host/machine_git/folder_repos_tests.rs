@@ -169,7 +169,9 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
 // worktrees are, wherever they stand up to two below the folder: beside a
 // bare `.git`, beside a `.git` file that names a bare one, inside a bare
 // repository's own folder, or with `core.bare` moved to its worktree config.
-// Otherwise a client lists a repository with no files to show in place of
+// A quoted value elsewhere in its config, as git writes for a Windows path or
+// a branch with a `#`, changes nothing. One whose worktree config makes it
+// not bare, in a way only git reads, is held. Otherwise a client lists a repository with no files to show in place of
 // the ones a person works in.
 // Owner: daemon host (`folder_repos`), filesystem and git.
 #[tokio::test]
@@ -189,12 +191,25 @@ async fn a_bare_repositorys_worktrees_are_held_and_it_is_not() {
     };
     let [beside, pointed, moved] = ["beside", "pointed", "moved"].map(|name| root.join(name));
     bare(&beside.join(".git"));
+    git(&beside, &["config", "remote.origin.url", r"C:\seed"]);
+    git(
+        &beside,
+        &["config", "branch.one.merge", "refs/heads/fix#12"],
+    );
     bare(&pointed.join(".bare"));
     std::fs::write(pointed.join(".git"), "gitdir: ./.bare\n").unwrap();
     bare(&moved.join(".git"));
     git(&moved, &["config", "extensions.worktreeConfig", "true"]);
     git(&moved, &["config", "--unset", "core.bare"]);
     git(&moved, &["config", "--worktree", "core.bare", "true"]);
+    let checked_out = root.join("checked-out");
+    bare(&checked_out.join(".git"));
+    git(
+        &checked_out,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let own = checked_out.join(".git/config.worktree");
+    std::fs::write(own, "[core]\n\tbare = \"false\"\n").unwrap();
     let named = root.join("named.git");
     bare(&named);
     bare(&root.join("src/alone/.git"));
@@ -204,6 +219,7 @@ async fn a_bare_repositorys_worktrees_are_held_and_it_is_not() {
         worktree(&pointed, "three"),
         worktree(&moved, "four"),
         worktree(&named, "five"),
+        checked_out,
     ];
     expected.sort();
 

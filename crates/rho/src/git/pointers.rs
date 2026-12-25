@@ -103,15 +103,17 @@ pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
 }
 
 /// The folders `GIT_CEILING_DIRECTORIES` with `value` names, as git reads
-/// it: symlinks are resolved in those before an empty one.
+/// it: relative ones are none, and symlinks are resolved in those before an
+/// empty one.
 fn ceilings_of(value: &OsStr) -> Vec<PathBuf> {
     let mut as_written = false;
     std::env::split_paths(value)
         .filter_map(|ceiling| {
             as_written |= ceiling.as_os_str().is_empty();
-            match as_written {
-                true => ceiling.is_absolute().then_some(ceiling),
-                false => ceiling.canonicalize().ok(),
+            match (ceiling.is_absolute(), as_written) {
+                (false, _) => None,
+                (true, true) => Some(ceiling),
+                (true, false) => ceiling.canonicalize().ok(),
             }
         })
         .collect()

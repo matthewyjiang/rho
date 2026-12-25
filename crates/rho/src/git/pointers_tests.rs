@@ -27,6 +27,10 @@ fn a_ceiling_ends_the_search_where_it_ends_gits() {
         value.push(path);
         value
     };
+    // Up from the test's own folder to the root, then down to the repository.
+    let up = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let mut relative: std::path::PathBuf = up.components().skip(1).map(|_| "..").collect();
+    relative.push(top.strip_prefix("/").unwrap());
     let cases = [
         ("none", OsString::new(), true),
         ("above", at(&root), true),
@@ -36,9 +40,14 @@ fn a_ceiling_ends_the_search_where_it_ends_gits() {
         ("a symlink", at(&link), false),
         ("a symlink as written", after_empty(&link), true),
         ("after an empty one", after_empty(&top), false),
+        ("relative", at(&relative), true),
     ];
     for (name, value, finds) in cases {
-        let gits = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        for name in crate::git::LOCATION_ENV {
+            command.env_remove(name);
+        }
+        let gits = command
             .env("GIT_CEILING_DIRECTORIES", &value)
             .arg("-C")
             .arg(&folder)
