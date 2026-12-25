@@ -7,6 +7,9 @@ You own one PR for an orchestrator or lead. Read your brief and every
 file it names first. Stay in scope; ask before touching another worker's
 files. Implement, validate and review your diff per repository instructions.
 Open the PR and fill in its template.
+Keep a notes file outside the repository, beside your brief if you can
+write there. Add each decision and measurement that comes later, as it
+comes, and read the file again after a compaction. Never commit it.
 
 ## Watch
 
