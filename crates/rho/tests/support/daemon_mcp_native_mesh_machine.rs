@@ -21,6 +21,9 @@ use rmcp::{
 use serde_json::{json, Map, Value};
 
 #[cfg(unix)]
+use std::collections::BTreeSet;
+
+#[cfg(unix)]
 use rho_protocol::{
     methods::{MeshList, SessionObserve},
     MeshListParams, SessionObserveParams, TurnId,
@@ -292,8 +295,6 @@ async fn an_outside_agents_sessions_wait_for_the_linked_machines_budget() {
 // Owner: session control's wait over a link, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
-    /// The longest a call waits (`MAX_WAIT_SECS`).
-    const WAIT: std::time::Duration = std::time::Duration::from_secs(50);
     let linked = Linked::start_with(
         LinkGrant::default(),
         Caller::Token(TOKEN),
@@ -307,9 +308,8 @@ async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
             .await,
     );
 
-    let asked = std::time::Instant::now();
     let (waited, ()) = tokio::join!(
-        linked.ask(json!({"action": "wait", "session": running, "timeout_secs": WAIT.as_secs()})),
+        linked.ask(json!({"action": "wait", "session": running, "timeout_secs": 50})),
         async {
             linked
                 .b
@@ -324,10 +324,10 @@ async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
                 .status()
                 .await
                 .unwrap();
+            // It fails once the daemon outlives it by 5 s, the call waits 50.
             assert!(stopped.success(), "rho daemon stop");
         }
     );
-    let took = asked.elapsed();
 
     let waited = waited.expect("the wait answers");
     assert_eq!(
@@ -336,14 +336,14 @@ async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
         "a's log:\n{}",
         linked.a.isolated.daemon_log()
     );
-    assert!(took < WAIT, "the stop waited for the call: {took:?}");
 }
 
 // Covers: a daemon asked to stop does not wait for a linked machine that went
 // quiet, as a suspended laptop, to answer a call that only reads: the call
 // says the daemon stops, not that the machine did not answer. So does a
-// prompt whose session it was still looking up, and that prompt never
-// reaches the machine once it is back, so trying again sends it once.
+// prompt whose session it was still looking up. Neither that prompt nor a
+// `new` whose session cap it was still checking reaches the machine once it
+// is back, so trying again sends each once.
 // Owner: session control's reads over a link, through two linked daemons.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -369,29 +369,41 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
     );
     linked.done(&ended).await;
     let turn = last_turn(&linked.b, &on_b(&ended)).await;
+    let sessions = job_sessions(&linked.b_client).await;
     let bridge = libc::pid_t::try_from(linked.bridge.id().unwrap()).unwrap();
     // SAFETY: signals this test's own child, which is not reaped yet.
     assert_eq!(unsafe { libc::kill(bridge, libc::SIGSTOP) }, 0);
 
-    let (waited, read, listed, prompted, ()) = tokio::join!(
+    let (waited, read, listed, prompted, opened, ()) = tokio::join!(
         linked.ask(json!({"action": "wait", "session": running, "timeout_secs": 50})),
         linked.ask(json!({"action": "read", "session": running})),
         linked.ask(json!({"action": "list", "machine": "b"})),
         linked.ask(json!({"action": "prompt", "session": ended, "prompt": "again"})),
+        linked.ask(
+            json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"})
+        ),
         async {
             linked
                 .a
                 .poll_until("the daemon to take the calls", async || {
                     let log = linked.a.isolated.daemon_log();
-                    ["wait", "read", "list", "prompt"]
-                        .into_iter()
-                        .all(|action| {
-                            log.lines().any(|line| {
-                                line.contains("session control for a front end")
-                                    && line.contains(&format!("action=\"{action}\""))
-                            })
-                        })
-                        .then_some(())
+                    // The two sessions above were `new`s too.
+                    [
+                        ("wait", 1),
+                        ("read", 1),
+                        ("list", 1),
+                        ("prompt", 1),
+                        ("new", 3),
+                    ]
+                    .into_iter()
+                    .all(|(action, calls)| {
+                        let taken = log.lines().filter(|line| {
+                            line.contains("session control for a front end")
+                                && line.contains(&format!("action=\"{action}\""))
+                        });
+                        taken.count() >= calls
+                    })
+                    .then_some(())
                 })
                 .await;
             let stopped = tokio::process::Command::from(linked.a.rho("tool-call"))
@@ -434,7 +446,25 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
                 .then_some(())
         })
         .await;
-    assert_eq!(last_turn(&linked.b, &on_b(&ended)).await, turn);
+    // In other words when the stop came as it still asked `a`'s own jobs.
+    assert!(opened.is_err(), "{opened:?}");
+    assert_eq!(
+        (
+            last_turn(&linked.b, &on_b(&ended)).await,
+            job_sessions(&linked.b_client).await
+        ),
+        (turn, sessions)
+    );
+}
+
+/// The sessions `client`'s daemon has a job for.
+#[cfg(unix)]
+async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    jobs.jobs
+        .into_iter()
+        .filter_map(|job| Some(job.session?.as_str().to_owned()))
+        .collect()
 }
 
 /// The last turn of `session`, one of `sandbox`'s, on a connection of its
