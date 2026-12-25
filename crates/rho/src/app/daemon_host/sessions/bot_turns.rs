@@ -72,6 +72,16 @@ enum Next {
     Over(OverWork),
 }
 
+impl Next {
+    /// No turn can be for it: it waits no more, and Rho says so.
+    fn give_up(&self, bot: &Bots, channel: ChannelId) {
+        match self {
+            Self::Ask(ask) => bot.cannot_answer(channel, ask),
+            Self::Over(over) => bot.cannot_tell(over),
+        }
+    }
+}
+
 impl LoadedSession {
     /// The commands the person's prompts may be.
     pub(super) fn commands(&self) -> CommandSet {
@@ -217,7 +227,7 @@ impl Sessions {
             None => bot.next_ask(channel)?.map(Next::Ask),
         };
         bot.say_owed(channel).await?;
-        let Some(next) = next else {
+        let Some(mut next) = next else {
             return Ok(false);
         };
         let ask = match &next {
@@ -228,31 +238,26 @@ impl Sessions {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
-                match &next {
-                    Next::Ask(ask) => bot.cannot_answer(channel, ask),
-                    Next::Over(over) => bot.cannot_tell(over),
-                }
+                next.give_up(bot, channel);
                 return Ok(true);
             }
             Err(error) => return Err(error),
         };
         // Once a turn under way, or a compaction, let go of it.
         drop(session.engine.lock().await);
-        let asked = match &next {
-            Next::Over(over) => AskedTurn {
-                prompt: over.prompt(),
-                origin: over.origin(),
-            },
-            Next::Ask(ask) => match bot.read_ask(channel, ask).await {
-                Ok(Some(asked)) => asked,
-                Ok(None) => return Ok(true),
-                Err(error) if error.is_lasting() => {
-                    tracing::warn!(%channel, %error, "could not read an @");
-                    bot.cannot_answer(channel, ask);
-                    return Ok(true);
-                }
-                Err(error) => return Err(error.into()),
-            },
+        let read = match &mut next {
+            Next::Over(over) => bot.read_over(channel, over).await.map(Some),
+            Next::Ask(ask) => bot.read_ask(channel, ask).await,
+        };
+        let asked = match read {
+            Ok(Some(asked)) => asked,
+            Ok(None) => return Ok(true),
+            Err(error) if error.is_lasting() => {
+                tracing::warn!(%channel, %error, "could not read what a turn is for");
+                next.give_up(bot, channel);
+                return Ok(true);
+            }
+            Err(error) => return Err(error.into()),
         };
         let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
             let answers = session.id.as_str();

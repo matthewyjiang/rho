@@ -429,13 +429,17 @@ impl World {
             ["channels", id, "messages"] if method == "post" => {
                 let place = ChannelId(id.parse().unwrap());
                 let post: Value = serde_json::from_slice(body).unwrap();
-                self.posted.push((place, post.clone()));
                 let messages = self.messages.entry(place).or_default();
+                let is_same = |old: &&Value| old["nonce"] == post["nonce"];
+                if let Some(old) = messages.iter().find(is_same) {
+                    return (200, old.clone());
+                }
+                self.posted.push((place, post.clone()));
                 let last = messages.first().map_or(0, id_of);
                 let message = json!({
                     "id": (last + 1).to_string(), "channel_id": place, "type": 0,
                     "author": { "id": BOT, "username": name_of(BOT), "bot": true },
-                    "content": post["content"], "mentions": [],
+                    "content": post["content"], "mentions": [], "nonce": post["nonce"],
                     "referenced_message": messages
                         .iter()
                         .find(|to| to["id"] == post["message_reference"]["message_id"]),

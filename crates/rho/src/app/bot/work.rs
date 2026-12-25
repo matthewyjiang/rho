@@ -18,7 +18,7 @@ use super::{
     answering::AskedTurn,
     approvals::{shown, stopped_line, Had, There, Work, WorkSession},
     folders,
-    ids::{AccountId, ChannelId},
+    ids::{AccountId, ChannelId, MessageId},
     owed::{Answering, Say, Sentence},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused},
@@ -129,6 +129,8 @@ pub(crate) struct OverWork {
     pub(crate) session: String,
     task: String,
     answer: Option<String>,
+    /// As [`Say::after`], once [`Bots::read_over`] found it.
+    after: Option<MessageId>,
 }
 
 /// Work under way.
@@ -194,7 +196,7 @@ impl OverWork {
     }
 
     /// The work's session, whose last answer the turn reads.
-    pub(crate) fn origin(&self) -> MessageOrigin {
+    fn origin(&self) -> MessageOrigin {
         let id = SessionId::new(&*self.session);
         match &self.machine {
             Some(machine) => {
@@ -206,7 +208,7 @@ impl OverWork {
     }
 
     /// What the turn reads.
-    pub(crate) fn prompt(&self) -> String {
+    fn prompt(&self) -> String {
         let task = fence_context("task", "", &self.task);
         let (how, answer) = match &self.answer {
             Some(answer) => (
@@ -250,7 +252,7 @@ impl Channel {
     }
 
     pub(super) fn say(&mut self, ask: Ask, what: Sentence) {
-        let say = Say { ask, what };
+        let say = Say::new(ask, what);
         if !self.to_say.contains(&say) {
             self.to_say.push(say);
         }
@@ -593,9 +595,28 @@ impl Bots {
                     session: started.session.clone(),
                     task: started.work.task.clone(),
                     answer,
+                    after: None,
                 })
             });
             Ok(next)
+        })
+    }
+
+    /// What the turn that tells of `over` reads. Notes how far the place it
+    /// posts in goes until then, so that its words can be told from older ones.
+    pub(crate) async fn read_over(
+        &self,
+        channel: ChannelId,
+        over: &mut OverWork,
+    ) -> Result<AskedTurn, Refused> {
+        let place = over.ask.thread.unwrap_or(channel);
+        let newest = self.api().await?.messages(place, /*before*/ None).await?;
+        // None is seen where the bot may not read older messages: then nothing
+        // is known of what stands there.
+        over.after = newest.first().map(|message| message.id);
+        Ok(AskedTurn {
+            prompt: over.prompt(),
+            origin: over.origin(),
         })
     }
 
@@ -633,6 +654,7 @@ impl Bots {
                 owed: true,
                 wanted: Vec::new(),
                 tells: Some(over.sentence()),
+                after: over.after,
             });
             Ok(true)
         })

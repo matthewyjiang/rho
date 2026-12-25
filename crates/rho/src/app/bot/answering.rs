@@ -106,7 +106,7 @@ impl Bots {
             let by_bot = channel.accounts.get(&ask.asker);
             if !by_bot.is_some_and(|account| account.bot) {
                 let (ask, what) = (ask.clone(), Sentence::NotAnswered);
-                channel.to_say.push(Say { ask, what });
+                channel.to_say.push(Say::new(ask, what));
             }
         });
     }
@@ -305,7 +305,7 @@ impl Bots {
     }
 
     async fn say(&self, channel: ChannelId, me: AccountId, say: &Say) -> Result<(), Refused> {
-        let Say { ask, what } = say;
+        let Say { ask, what, after } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
         let text = what.to_string();
@@ -313,16 +313,21 @@ impl Bots {
             let to = message.referenced_message.as_ref().map(|to| to.id);
             message.author.id == me
                 && to == Some(ask.message)
-                && (what.is_for_an_answer() || message.content == text)
+                && match after {
+                    Some(after) => message.id > *after,
+                    None => what.is_for_an_answer() || message.content == text,
+                }
         };
         let newest = api.messages(place, /*before*/ None).await?;
         if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
-        // An @ gets one sentence for an answer at most, and each other once.
-        let nonce = match what.is_for_an_answer() {
-            true => ask.message.to_string(),
-            false => format!("{}-{}", ask.message, *what as u8),
+        // An @ gets one sentence for an answer at most, and each other once,
+        // but how work ended for each work whose turn began.
+        let nonce = match (what.is_for_an_answer(), after) {
+            (true, _) => ask.message.to_string(),
+            (false, None) => format!("{}-{}", ask.message, *what as u8),
+            (false, Some(after)) => format!("{after}+{}", *what as u8),
         };
         let post = Post::sentence(*what, nonce);
         let place = Place {
