@@ -54,7 +54,7 @@ impl App {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::Sent(card) => {
+                DaemonView::LineCard(card) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::Tool(
                         ToolEntry::new(

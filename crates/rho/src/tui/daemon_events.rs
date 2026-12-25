@@ -89,9 +89,10 @@ pub(super) enum DaemonView {
     InputsReset,
     /// A user message the person wrote, as the transcript shows it.
     User(String),
-    /// A user message another session sent or rho wrote, as the card that
-    /// names who wrote it ([`super::sent_message`]).
-    Sent(Box<rho_protocol::display::NotificationCard>),
+    /// A card that shows as its title until opened: a user message another
+    /// session sent or rho wrote ([`super::sent_message`]), or a card
+    /// that fits its title ([`Self::on_one_line`]).
+    LineCard(Box<rho_protocol::display::NotificationCard>),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to

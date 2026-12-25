@@ -21,7 +21,7 @@ fn shown(view: DaemonView) -> Shown {
     match view {
         DaemonView::User(text) => Shown::User(text),
         DaemonView::Notice(text) => Shown::Notice(text),
-        DaemonView::Sent(card) => Shown::Card {
+        DaemonView::LineCard(card) => Shown::Card {
             title: card.title,
             subtitle: card.subtitle,
             body: card.body,

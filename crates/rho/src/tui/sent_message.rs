@@ -102,7 +102,7 @@ fn card(sender: Option<Sender>, text: &str, body: String) -> DaemonView {
         None => (first, None),
     };
     // The line card shows only the title, subtitle and body.
-    DaemonView::Sent(Box::new(NotificationCard {
+    DaemonView::LineCard(Box::new(NotificationCard {
         title,
         sender: String::new(),
         recipient: String::new(),
