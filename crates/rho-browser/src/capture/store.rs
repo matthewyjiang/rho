@@ -6,6 +6,7 @@
 
 use super::console::{Console, Entries, Report};
 use super::requests::{Arrival, Gap, Network, Request, RequestId, Requests};
+use super::under_way::UnderWay;
 use super::Redact;
 use crate::cdp::log::{EntryAdded, MessageAdded};
 use crate::cdp::page::FrameNavigated;
@@ -183,6 +184,10 @@ impl Store {
 
     pub(super) fn network(&self, after: u64) -> Network {
         self.requests.read(after, self.documents.clone(), self.lost)
+    }
+
+    pub(super) fn under_way(&self) -> UnderWay {
+        UnderWay::of(&self.requests, self.current())
     }
 
     pub(super) fn request(&self, id: RequestId) -> Option<Request> {

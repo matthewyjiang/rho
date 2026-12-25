@@ -30,13 +30,16 @@ pub(super) struct Look {
     /// something. Before that, more text may follow, or a stylesheet hides
     /// what there is.
     pub(super) is_drawn: bool,
-    /// How many characters of text the page shows.
-    pub(super) text: usize,
-    /// How many of them are outside links, controls, menus and banners.
+    /// How many characters the page shows outside links, controls, menus,
+    /// banners and frames.
     pub(super) content: usize,
-    /// How long the text has not been longer than ever before, so that text
-    /// that turns or ticks is steady.
-    pub(super) steady: Duration,
+    /// How long the page's text, all of it, has not been longer than ever
+    /// before, so that text that turns or ticks is steady.
+    pub(super) page_steady: Duration,
+    /// How many characters the page and its frames show.
+    pub(super) text: usize,
+    /// As `page_steady`, for `text`.
+    pub(super) text_steady: Duration,
     /// How long no request that can bring text, such as a script or a data
     /// request, has been open. `None` while one is, or may be.
     pub(super) quiet: Option<Duration>,
@@ -51,9 +54,9 @@ pub(super) enum Verdict {
 
 /// Whether to return on the page as it is or to wait on.
 pub(super) fn verdict(look: Look) -> Verdict {
-    let has_content = look.content >= CONTENT && look.steady >= CONTENT_STEADY;
+    let has_content = look.content >= CONTENT && look.page_steady >= CONTENT_STEADY;
     let has_all_it_gets = look.text > 0
-        && look.steady >= LITTLE_STEADY
+        && look.text_steady >= LITTLE_STEADY
         && look.quiet.is_some_and(|quiet| quiet >= LITTLE_STEADY);
     if look.is_drawn && (has_content || has_all_it_gets) {
         Verdict::Return

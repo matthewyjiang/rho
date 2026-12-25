@@ -2,12 +2,13 @@
 //! and run with `cargo test -p rho-browser --test live_browser -- --ignored`.
 
 use pretty_assertions::assert_eq;
+use rho_browser::capture::{Capture, OpenRequest, Resource};
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
 use rho_browser::screencast::{Fit, Screencast};
-use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, Effect, LoadError, Step, StillLoading, Tab, Viewport};
 use rho_browser::{guard, proxy, Browser, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -266,6 +267,69 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
             (effect, within(tab.info()).await.unwrap().url),
             (Ok(expected), url),
             "y {y}"
+        );
+    }
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a page whose scripts or pictures never come holding up a wait to its
+// limit although its text is there; the wait then stopping them, or not saying
+// what is missing.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            "/article" => format!(
+                "<p>{}</p><script defer src={HANG}></script>",
+                "word ".repeat(400)
+            ),
+            // Its only text is in a frame.
+            "/framed" => format!(
+                "<iframe src=/inside></iframe>{}",
+                format!("<img src={HANG}>").repeat(3)
+            ),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let hanging = |resource| OpenRequest {
+        resource,
+        url: format!("http://{server}{HANG}"),
+    };
+    let cases = [
+        ("/article", vec![hanging(Resource::Script)]),
+        ("/framed", vec![hanging(Resource::Image); 3]),
+        ("/finishes", Vec::new()),
+    ];
+    for (path, requests) in cases {
+        let loaded = tab.load(&format!("http://{server}{path}"), LIMIT).await;
+        let expected = (!requests.is_empty()).then_some(StillLoading { requests });
+        assert_eq!(
+            (loaded, tab.take_still_loading()),
+            (Ok(()), expected),
+            "{path}"
         );
     }
     within(browser.close()).await.expect("the exit status");

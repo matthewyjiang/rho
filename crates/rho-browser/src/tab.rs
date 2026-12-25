@@ -5,7 +5,12 @@
 //! (no more than two requests open for 500 ms), whichever comes first, so a
 //! page that keeps loading ads or a stream does not hold the caller until
 //! its limit.
+//!
+//! One that is neither, because something it asked for never answers, may
+//! still be readable: [`early`] says when a wait for it ends all the same, its
+//! loading left to go on. [`Tab::take_still_loading`] then says what for.
 
+use crate::capture::UnderWay;
 use crate::cdp::emulation::SetDeviceMetricsOverride;
 use crate::cdp::page::{
     self, DialogKind, FrameStartedLoading, FrameStoppedLoading, GetFrameTree, GetNavigationHistory,
@@ -19,6 +24,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 mod early;
+mod still_loading;
+
+pub use still_loading::StillLoading;
 
 /// A tab's size in CSS pixels, whatever the browser's window size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +87,9 @@ pub struct Tab {
     /// Dialogs the page opened, and the tab answered, since the last
     /// [`Tab::take_dialogs`].
     dialogs: Arc<Mutex<Dialogs>>,
+    /// What the page waited for at the last look during the latest wait for
+    /// one, unless that ended with the page ready.
+    still_loading: Arc<Mutex<Option<StillLoading>>>,
 }
 
 /// How many answered dialogs a tab keeps until they are taken; it counts
@@ -168,6 +179,7 @@ impl Tab {
             page,
             frame,
             dialogs,
+            still_loading: Arc::default(),
         })
     }
 
@@ -198,7 +210,8 @@ impl Tab {
         &self.frame
     }
 
-    /// Loads `url` and waits until the page is ready, for at most `limit`
+    /// Loads `url` and waits until the page is ready, or can be read while it
+    /// [goes on loading](Tab::take_still_loading), for at most `limit`
     /// in all: `Page.navigate` itself answers only once the server does. A
     /// move within the current document, such as to an anchor, is ready at
     /// once.
@@ -263,6 +276,7 @@ impl Tab {
         limit: Duration,
         load: impl std::future::Future<Output = Result<T, LoadError>>,
     ) -> Result<T, LoadError> {
+        self.set_still_loading(None);
         let mut unfinished = StopOnDrop(Some(self.page.clone()));
         let loaded = tokio::time::timeout(limit, load).await;
         let page = unfinished.0.take().expect("set above");
@@ -276,28 +290,81 @@ impl Tab {
     }
 
     /// Waits on `events` until `ready` is reached, or for a started
-    /// navigation, until it stops with no new document.
+    /// navigation, until it stops with no new document. Ends early on a page
+    /// that is still loading but can be read.
     async fn settle(&self, mut events: EventStream, mut ready: Ready) -> Result<Effect, LoadError> {
+        let loader = loop {
+            if let Some(loader) = ready.loader() {
+                break loader.to_owned();
+            }
+            if let Some(effect) = self.next(&mut events, &mut ready).await? {
+                return Ok(effect);
+            }
+        };
+        let readable = still_loading::readable(self, &loader);
+        tokio::pin!(readable);
         loop {
-            match events.recv().await {
-                Ok(event) => {
-                    if let Some(effect) = ready.ends(&event, &self.frame) {
+            tokio::select! {
+                biased;
+                ended = self.next(&mut events, &mut ready) => {
+                    if let Some(effect) = ended? {
+                        self.set_still_loading(None);
                         return Ok(effect);
                     }
                 }
-                // The page sent thousands of events since the load began,
-                // so it is well under way; waiting longer could only end at
-                // the limit.
-                Err(StreamEnd::Lagged) => return Ok(Effect::Navigated),
-                Err(StreamEnd::Closed) => return Err(LoadError::Closed),
+                () = &mut readable => return Ok(Effect::Navigated),
             }
         }
+    }
+
+    /// How the wait for `ready` ends at the next of `events`, if it does.
+    async fn next(
+        &self,
+        events: &mut EventStream,
+        ready: &mut Ready,
+    ) -> Result<Option<Effect>, LoadError> {
+        match events.recv().await {
+            Ok(event) => Ok(ready.ends(&event, &self.frame)),
+            // The page sent thousands of events since the load began, so it is
+            // well under way; waiting longer could only end at the limit.
+            Err(StreamEnd::Lagged) => Ok(Some(Effect::Navigated)),
+            Err(StreamEnd::Closed) => Err(LoadError::Closed),
+        }
+    }
+
+    /// What the page waits for, if the tab is captured.
+    fn under_way(&self) -> Option<UnderWay> {
+        let capture = self.connection.capture_cell().get()?;
+        Some(capture.tab(self.page.target_id())?.under_way())
+    }
+
+    fn note_still_loading(&self, now: StillLoading) {
+        self.set_still_loading(Some(now));
+    }
+
+    fn set_still_loading(&self, to: Option<StillLoading>) {
+        *self
+            .still_loading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = to;
+    }
+
+    /// What the page still waited for when the latest wait for one ended, by
+    /// [`Tab::load`], [`Tab::go`] or [`Watch::settle`]: early, as it could be
+    /// read, or at its limit. `None` if the page was ready, if none was waited
+    /// for, or on a second call.
+    pub fn take_still_loading(&self) -> Option<StillLoading> {
+        self.still_loading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     /// Starts watching for a navigation an input sets off, such as a click
     /// on a link. Call it before sending the input, then wait with
     /// [`Watch::settle`].
     pub fn watch(&self) -> Watch {
+        self.set_still_loading(None);
         Watch {
             events: self.page.events(),
             tab: self.clone(),
@@ -356,7 +423,7 @@ pub enum Effect {
     /// that becomes a download does, so the page stayed where it was.
     Stopped,
     /// The tab navigated, within its document or to a new one, which is
-    /// ready to read.
+    /// ready to read, if maybe [still loading](Tab::take_still_loading).
     Navigated,
 }
 
@@ -442,12 +509,12 @@ impl Ready {
         Self::Started { loader: None }
     }
 
-    /// Whether this waits for a new document that has not begun yet.
-    fn awaits_document(&self) -> bool {
-        matches!(
-            self,
-            Self::NextDocument { loader: None } | Self::Started { loader: None }
-        )
+    /// The loader of the document this waits for, once that has begun.
+    fn loader(&self) -> Option<&str> {
+        match self {
+            Self::Loader(loader) => Some(loader),
+            Self::NextDocument { loader } | Self::Started { loader } => loader.as_deref(),
+        }
     }
 
     /// How the wait ends at `event`, if it does: at the page being ready,
@@ -470,7 +537,7 @@ impl Ready {
     /// and of the document the frame is leaving, do not.
     fn reached(&mut self, event: &Event, frame: &FrameId) -> bool {
         if let Some(Ok(moved)) = event.parse::<NavigatedWithinDocument>() {
-            return moved.frame_id == *frame && self.awaits_document();
+            return moved.frame_id == *frame && self.loader().is_none();
         }
         let Some(Ok(step)) = event.parse::<LifecycleEvent>() else {
             return false;

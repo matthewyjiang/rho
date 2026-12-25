@@ -9,9 +9,10 @@ const LONG: Duration = Duration::from_secs(20);
 /// An article whose pictures never come.
 const ARTICLE: Look = Look {
     is_drawn: true,
-    text: 4000,
     content: 3800,
-    steady: LONG,
+    page_steady: LONG,
+    text: 4000,
+    text_steady: LONG,
     quiet: Some(LONG),
 };
 
@@ -42,7 +43,8 @@ fn a_wait_ends_early_only_once_the_text_is_there() {
         (
             "article that still grows",
             Look {
-                steady: SHORT,
+                page_steady: SHORT,
+                text_steady: SHORT,
                 ..ARTICLE
             },
             Wait,
@@ -75,7 +77,8 @@ fn a_wait_ends_early_only_once_the_text_is_there() {
         (
             "short page that still changes",
             Look {
-                steady: SHORT,
+                page_steady: SHORT,
+                text_steady: SHORT,
                 ..SHORT_PAGE
             },
             Wait,
@@ -88,6 +91,22 @@ fn a_wait_ends_early_only_once_the_text_is_there() {
                 ..SHORT_PAGE
             },
             Wait,
+        ),
+        (
+            "short page around a frame that still fills",
+            Look {
+                text_steady: SHORT,
+                ..SHORT_PAGE
+            },
+            Wait,
+        ),
+        (
+            "article around a frame that turns its text",
+            Look {
+                text_steady: SHORT,
+                ..ARTICLE
+            },
+            Return,
         ),
         (
             "shell with no text",

@@ -192,7 +192,8 @@ the field as it was.
 Each action returns once the page, and the frame that got it, has acted on it;
 a frame that no longer shows is waited for up to 1 second. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
-next page loads, at most 30 seconds. A navigation the page starts later, from
+next page loads, or can be read while it goes on
+[loading](#the-browser), at most 30 seconds. A navigation the page starts later, from
 a timer, is not waited for; use `wait` or read the page again.
 
 ### Frames
@@ -279,9 +280,16 @@ and follow it as you resize it. Once you hand the browser back they return to th
 which the panel shows scaled to fit.
 
 Each session may have 10 tabs open. A tab a page opens past that is closed,
-and the reply says so. A load gives up after 30 seconds and
-stops loading, so the tab shows what had loaded by then. Any other call to
-the browser gives up after 10 seconds.
+and the reply says so.
+
+A page that keeps loading, such as for a picture whose server never answers,
+does not hold up the agent once its text is there: when it shows 1,000
+characters outside links, menus, banners and frames and got no longer for 3
+seconds, or when only pictures, media, fonts, stylesheets and beacons are
+missing and its text got no longer for 5. The page goes on loading, and the
+reply counts what is still missing and names up to two hosts it is from. Any
+other load gives up after 30 seconds and stops, so the tab shows what had
+loaded by then. Any other call to the browser gives up after 10 seconds.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each

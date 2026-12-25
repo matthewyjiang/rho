@@ -406,6 +406,8 @@ pub(super) struct Requests {
     bytes: usize,
     begun: u64,
     dropped: u64,
+    /// The document of the last one dropped before it ended.
+    dropped_open: Option<u64>,
     /// Counts changes, so one number says where a read got to.
     changes: u64,
     /// How many restarts there were.
@@ -483,6 +485,16 @@ impl Requests {
                 self.change(id, |request| request.gap = Some(gap));
             }
         }
+    }
+
+    /// Those kept, oldest first.
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Request> {
+        self.kept.iter()
+    }
+
+    /// Whether one of `document` was dropped before it ended.
+    pub(super) fn dropped_open_of(&self, document: u64) -> bool {
+        self.dropped_open == Some(document)
     }
 
     pub(super) fn documents(&self) -> impl Iterator<Item = u64> + '_ {
@@ -766,6 +778,9 @@ impl Requests {
             let oldest = self.kept.pop_front().expect("they have bytes");
             self.bytes -= oldest.bytes();
             self.dropped += 1;
+            if oldest.is_under_way() {
+                self.dropped_open = Some(oldest.document);
+            }
             if self.latest(&oldest.browser_id) == Some(oldest.id) {
                 self.hops.remove(&oldest.browser_id);
             }
