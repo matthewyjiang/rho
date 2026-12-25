@@ -253,11 +253,11 @@ impl Painter<'_> {
             .iter()
             .map(|item| self.natural(&item.node, width))
             .collect::<Vec<_>>();
-        let kept: Vec<_> = items
+        let small: Vec<_> = items
             .iter()
-            .map(|item| self.keeps_width(&item.node))
+            .map(|item| self.is_small_picture(&item.node))
             .collect();
-        let Some(sizes) = shares(items, natural, &kept, space, justify) else {
+        let Some(sizes) = shares(items, natural, &small, space, justify) else {
             let mut stacked = Block::default();
             let mut above: Option<&Node> = None;
             for item in items {
@@ -305,17 +305,9 @@ impl Painter<'_> {
         Block::beside(cells, align)
     }
 
-    /// Whether an item without a weight keeps its natural width in a row that
-    /// is too narrow for all of them.
-    fn keeps_width(&self, node: &Node) -> bool {
-        match node {
-            Node::Icon(_) | Node::VerticalRule => true,
-            Node::Media {
-                kind: MediaKind::Image(Some(PictureSize::Small)),
-                ..
-            } => self.keeps_picture(node),
-            _ => false,
-        }
+    fn is_small_picture(&self, node: &Node) -> bool {
+        let small = MediaKind::Image(Some(PictureSize::Small));
+        matches!(node, Node::Media { kind, .. } if *kind == small) && self.keeps_picture(node)
     }
 
     /// The columns between two items of a row, besides the item's own gutter.
@@ -331,11 +323,12 @@ impl Painter<'_> {
 
 /// The width of each child, or `None` where they have to stack. Unweighted
 /// children keep their natural widths beside weighted ones if that leaves
-/// those enough room, and share the width with them otherwise.
+/// those enough room, and share the width with them otherwise. `small` marks
+/// the small pictures, which keep their widths if that leaves enough room.
 fn shares(
     items: &[RowItem],
     natural: Vec<usize>,
-    kept: &[bool],
+    small: &[bool],
     space: usize,
     justify: Justify,
 ) -> Option<Vec<usize>> {
@@ -345,15 +338,19 @@ fn shares(
     if !stretched && natural.iter().sum::<usize>() <= space {
         return Some(natural);
     }
-    let beside = weighted.then(|| divide(items, &natural, kept, space, /*unweighted*/ 0.));
+    let beside = weighted.then(|| divide(items, &natural, small, space, /*unweighted*/ 0.));
     beside
         .flatten()
-        .or_else(|| divide(items, &natural, kept, space, /*unweighted*/ 1.))
+        .or_else(|| divide(items, &natural, small, space, /*unweighted*/ 1.))
+        .or_else(|| {
+            let kept = vec![false; items.len()];
+            divide(items, &natural, &kept, space, /*unweighted*/ 1.)
+        })
 }
 
 /// Divides `space` by weight, where a child without one counts `unweighted`.
-/// A child of weight 0 keeps its natural width, as each one in `kept` does
-/// unless it has a weight.
+/// A child of weight 0 keeps its natural width. Without a weight, so do icons,
+/// rules and each one in `kept`.
 fn divide(
     items: &[RowItem],
     natural: &[usize],
@@ -364,7 +361,10 @@ fn divide(
     let weights: Vec<f64> = items
         .iter()
         .zip(kept)
-        .map(|(item, kept)| item.weight.unwrap_or(if *kept { 0. } else { unweighted }))
+        .map(|(item, kept)| {
+            let kept = *kept || matches!(item.node, Node::Icon(_) | Node::VerticalRule);
+            item.weight.unwrap_or(if kept { 0. } else { unweighted })
+        })
         .collect();
     let mut sizes = natural.to_vec();
     let whole = weights

@@ -28,9 +28,10 @@ impl Painter<'_> {
     ) -> Block {
         let Some((image, PictureBox { rows, columns })) = self.boxed(kind, url, width) else {
             let mut lines = media_lines(kind, description, url, width);
-            if let Some(Picture::NoRoom) = self.picture(url) {
+            let drawable = matches!(kind, MediaKind::Image(Some(_)));
+            if drawable && self.picture(url) == Some(&Picture::NoRoom) {
                 let most = MAX_MARKDOWN_IMAGE_CACHE_BYTES / (1024 * 1024);
-                let why = format!("Not drawn: newer open pictures take {most} MiB, the most.");
+                let why = format!("Not drawn: other open pictures take {most} MiB, the most.");
                 lines.extend(wrapped(&why, width, secondary()));
             }
             return Block::plain(self.lead(lines, /*focus*/ None, /*at*/ 0));

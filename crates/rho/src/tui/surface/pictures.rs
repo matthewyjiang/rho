@@ -33,7 +33,7 @@ pub(super) struct Wanted {
 pub(super) enum Picture {
     Reading,
     Ready(FeedImage),
-    /// Newer pictures take all of [`MAX_MARKDOWN_IMAGE_CACHE_BYTES`].
+    /// Others before it take all of [`MAX_MARKDOWN_IMAGE_CACHE_BYTES`].
     NoRoom,
 }
 
@@ -102,6 +102,13 @@ impl SurfacePictures {
                 image,
             });
         }
+        if !before.is_empty() {
+            for open in &mut self.0 {
+                if matches!(open.read, Read::NoRoom) {
+                    open.read = Read::Waiting;
+                }
+            }
+        }
     }
 
     pub(super) fn has_pending(&self) -> bool {
@@ -133,17 +140,7 @@ impl SurfacePictures {
             open.image = decoded.map(|image| image.to_feed_image(picker));
             changed = true;
         }
-        let mut held = 0;
-        for open in &mut self.0 {
-            let bytes = open.image.as_ref().map_or(0, FeedImage::estimated_bytes);
-            if held + bytes > MAX_MARKDOWN_IMAGE_CACHE_BYTES {
-                open.image = None;
-                open.read = Read::NoRoom;
-                changed = true;
-            } else {
-                held += bytes;
-            }
-        }
+        changed |= self.fit(MAX_MARKDOWN_IMAGE_CACHE_BYTES);
         for open in &mut self.0 {
             if running == MAX_CONCURRENT_IMAGE_READS {
                 break;
@@ -154,6 +151,24 @@ impl SurfacePictures {
             }
         }
         changed
+    }
+
+    /// Lets go of the last pictures that don't fit in `most` bytes, and says
+    /// whether there were any.
+    fn fit(&mut self, most: usize) -> bool {
+        let mut held = 0;
+        let mut let_go = false;
+        for open in &mut self.0 {
+            let bytes = open.image.as_ref().map_or(0, FeedImage::estimated_bytes);
+            if held + bytes > most {
+                open.image = None;
+                open.read = Read::NoRoom;
+                let_go = true;
+            } else {
+                held += bytes;
+            }
+        }
+        let_go
     }
 
     /// What `surface` draws, or `None` when it names no file that can be read.

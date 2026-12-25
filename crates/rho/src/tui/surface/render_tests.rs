@@ -588,6 +588,18 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
             vec![(1..5, 4..17), (1..5, 63..76)],
         ),
         (
+            "small ones share a row that is a cell too narrow",
+            row(vec![image(PictureSize::Small); 5]),
+            80,
+            vec![
+                (1..5, 4..17),
+                (1..5, 19..32),
+                (1..5, 34..47),
+                (1..5, 49..62),
+                (1..5, 64..76),
+            ],
+        ),
+        (
             "at the bottom of its row",
             Node::Row {
                 items: [text("a\n\nb\n\nc\n\nd"), image(PictureSize::Small)]

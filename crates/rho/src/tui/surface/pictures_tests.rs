@@ -98,6 +98,48 @@ async fn a_picture_is_read_while_its_item_is_open() {
     assert!(pictures.has_pending(), "opening it again tries again");
 }
 
+// Covers: past the limit the newest surface keeps its picture, and the other
+// is read again once there is room.
+// Owner: which files a surface reads
+#[tokio::test]
+async fn the_newest_picture_is_kept_when_two_do_not_fit() {
+    let folder = tempfile::tempdir().unwrap();
+    let picker = Picker::halfblocks();
+    let wanted = |surface: &str| {
+        let path = folder.path().join(surface);
+        Wanted {
+            surface: surface.into(),
+            call: ToolCallId::from_string("call").unwrap(),
+            url: surface.into(),
+            path,
+        }
+    };
+    let names = ["new.png", "old.png"];
+    for name in names {
+        write_picture(&folder.path().join(name), [255, 0, 0]);
+    }
+    let mut pictures = SurfacePictures::default();
+    pictures.keep(names.map(wanted).into());
+    assert!(read_all(&mut pictures, &picker).await);
+    let shown = |pictures: &SurfacePictures, name: &str| {
+        let shown = pictures.shown(name, &picker).unwrap();
+        shown.get(name).cloned().unwrap()
+    };
+    let Picture::Ready(image) = shown(&pictures, "new.png") else {
+        panic!("the picture was read");
+    };
+
+    assert!(pictures.fit(image.estimated_bytes()));
+    assert_eq!(shown(&pictures, "new.png"), Picture::Ready(image));
+    assert_eq!(shown(&pictures, "old.png"), Picture::NoRoom);
+
+    pictures.keep(names.map(wanted).into());
+    assert!(!pictures.has_pending(), "there is no more room than before");
+
+    pictures.keep(vec![wanted("old.png")]);
+    assert!(pictures.has_pending());
+}
+
 // Covers: an address on the web, on another computer or with the picture in
 // it must not be looked for on this machine.
 // Owner: which files a surface reads
