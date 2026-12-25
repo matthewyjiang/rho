@@ -5,8 +5,8 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, ApprovalAsk, ApprovalSource, InputAnswer, Operation, PathScope,
-    SessionControlAction,
+    self as wire, ApprovalAsk, ApprovalSource, BotAction, BotApproval, BotWork, InputAnswer,
+    Operation, PathScope, SessionControlAction,
 };
 
 use super::{approval_answer, mode_id, parse_mode_id, permission_request, plan_answer, Card};
@@ -75,7 +75,7 @@ fn permission_request_offers_three_options_on_the_asking_card() {
 // Covers: the policy's reason titles the prompt, but a policy that asks
 // without one (supervised mode) must not blank the host's card title (v1)
 // or its question (v2, which falls back to its default when unset); a reason
-// that hides the command or session it is for
+// that hides the command or session it is for, or the bot's card on one line
 // Owner: acp permission mapper
 #[test]
 fn approval_reason_titles_the_prompt_only_when_given() {
@@ -100,13 +100,18 @@ fn approval_reason_titles_the_prompt_only_when_given() {
         workspace: "/repo".into(),
         text: Some("say hello".into()),
     };
-    for (operation, title) in [
-        (run, "ci (Every hour)"),
-        (start, "new session in /repo (Every hour)"),
+    let work = BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
+    let bot = Operation::Bot(BotApproval::new(BotAction::StartWork(work), None));
+    // What the bot asks is all in its reason, in lines.
+    let card = "john asks for work.\nTask:\n    Fix it";
+    for (operation, reason, title) in [
+        (run, "Every hour", "ci (Every hour)"),
+        (start, "Every hour", "new session in /repo (Every hour)"),
+        (bot, card, card),
     ] {
         let ask = ApprovalAsk {
             operation,
-            ..write_ask("Every hour")
+            ..write_ask(reason)
         };
         let request = permission_request(&session_id(), &ask, &Card::Call(&call));
         assert_eq!(request.tool_call.fields.title.as_deref(), Some(title));
