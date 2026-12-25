@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use crate::{
     session_environment::{Ambient, SessionEnvironment},
-    workspace::{ProjectTrust, ProjectTrusts},
+    workspace::{known_project_root, ProjectTrust, ProjectTrusts},
 };
 
 pub(crate) use catalog::{
@@ -476,9 +476,9 @@ pub fn discover_for_cwd(
     trust: ProjectTrusts,
     report: &mut dyn FnMut(String),
 ) -> HookCatalog {
-    let project_root = project_root(cwd);
+    let project_root = known_project_root(cwd);
     let rho_home = crate::paths::rho_dir().ok();
-    let catalog = HookCatalog::discover(rho_home.as_deref(), Some(&project_root), trust.hooks);
+    let catalog = HookCatalog::discover(rho_home.as_deref(), project_root.as_deref(), trust.hooks);
     if let Some(skipped) = catalog.skipped_untrusted() {
         report(format!(
             "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
@@ -492,7 +492,9 @@ pub fn discover_for_cwd(
 /// hook of its hooks file, or miss one that may block tools because the file
 /// is wrong.
 pub(crate) fn project_may_have_hooks(cwd: &std::path::Path) -> bool {
-    let root = project_root(cwd);
+    let Some(root) = known_project_root(cwd) else {
+        return false;
+    };
     let catalog = HookCatalog::discover(None, Some(&root), ProjectTrust::Trusted);
     !catalog.is_empty() || catalog.may_miss_a_block().is_some()
 }
@@ -505,17 +507,8 @@ pub(crate) fn configured_for_cwd(
     trust: ProjectTrusts,
 ) -> Vec<rho_protocol::HooksFile> {
     let rho_home = crate::paths::rho_dir().ok();
-    let project_root = cwd.map(project_root);
+    let project_root = cwd.and_then(known_project_root);
     configured::configured_files(rho_home.as_deref(), project_root.as_deref(), trust.hooks)
-}
-
-/// The project whose `.rho/hooks.toml` applies to `cwd`: its repository's
-/// root, else `cwd` itself.
-pub(crate) fn project_root(cwd: &std::path::Path) -> std::path::PathBuf {
-    crate::workspace::project_ancestor_dirs(cwd)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| cwd.to_path_buf())
 }
 
 #[cfg(test)]

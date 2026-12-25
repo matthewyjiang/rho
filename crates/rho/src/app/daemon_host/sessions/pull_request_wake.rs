@@ -65,6 +65,14 @@ pub(super) struct PullRequestWake {
     kept: Mutex<HashMap<SessionId, Kept>>,
 }
 
+/// What a turn's end reads its session's pull requests through.
+#[derive(Clone)]
+pub(super) struct AtTurnEnd {
+    pub(super) service: PullRequests,
+    /// As [`PullRequestWake::folder_repos`].
+    pub(super) folder_repos: Arc<FolderRepos>,
+}
+
 /// What the daemon keeps to reopen one unloaded session for news or a run.
 #[derive(Default)]
 struct Kept {
@@ -89,6 +97,14 @@ impl PullRequestWake {
     /// The inbox of session `id`, which works in `cwd`.
     pub(super) fn inbox(&self, id: &SessionId, cwd: &Path) -> PullRequestInbox {
         self.service.inbox(id, cwd)
+    }
+
+    /// What a turn holds for its end.
+    pub(super) fn at_turn_end(&self) -> AtTurnEnd {
+        AtTurnEnd {
+            service: self.service.clone(),
+            folder_repos: Arc::clone(&self.folder_repos),
+        }
     }
 
     /// The service itself, which clients list and show sessions' pull
