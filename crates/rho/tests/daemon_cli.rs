@@ -877,9 +877,7 @@ fn kill(pid: u32) {
         libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output();
+    rho_tui_pty::end_process(pid).unwrap();
 }
 
 #[path = "support/daemon_uploads.rs"]
