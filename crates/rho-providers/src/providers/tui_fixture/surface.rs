@@ -29,7 +29,7 @@ label = Text("Signup is closed.")
 root = Card(label)"#;
 
 /// A form whose `ui` call waits for the user's action.
-const FORM: &str = r#"$/name = "Ada"
+const FORM: &str = r#"$/name = ""
 $/notify = false
 $/plan = ["free"]
 $/seats = 3
@@ -42,7 +42,7 @@ root = Card(Column([
   Slider(label="Seats", min=1, max=10, value=$/seats),
   Row([
     Button(Text("Cancel"), action=Event("cancel")),
-    Button(Text("Submit"), "primary", Event("submit", {name: $/name, notify: $/notify, plan: $/plan, seats: $/seats}))
+    Button(Text("Submit"), "primary", Event("submit", {name: $/name, notify: $/notify, plan: $/plan, seats: $/seats}), checks=[?required($/name, "a name is required")])
   ])
 ]))"#;
 
