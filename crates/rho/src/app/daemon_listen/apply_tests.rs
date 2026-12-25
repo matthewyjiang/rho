@@ -30,6 +30,7 @@ use crate::{
     app::{
         daemon_http::{bridge_store, tokens::DaemonTokenSet},
         mcp_server::{
+            running_http,
             token_store::Accounts,
             watch::{self, WatchStore},
         },
@@ -376,7 +377,8 @@ fn watches_are_free(home: &Path) -> bool {
 // Covers: the MCP server and its webhook watches come with the first address
 // that serves MCP and go with the last, whatever the bridge beside it does;
 // while an address stays as it is, its store and MCP settings stay too, said
-// on it, and what acts on the bridge's devices keeps reading that store.
+// on it, and what acts on the bridge's devices, or on the MCP server's
+// tokens, is told that store.
 // Owner: daemon_listen's `Services`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
@@ -415,6 +417,12 @@ async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
     assert_eq!(notes(&status), [waits.clone(), waits]);
     let recorded = bridge_store::recorded(&daemon.paths.state_dir).unwrap();
     assert_eq!(recorded.unwrap().backend, CredentialStoreBackend::File);
+    let servers = running_http(&daemon.paths.home.join(watch::DIR)).unwrap();
+    let stores: Vec<_> = servers
+        .iter()
+        .map(|server| server.credential_store)
+        .collect();
+    assert_eq!(stores, [Some(CredentialStoreBackend::File)]);
 
     let status = daemon.set(on("file", 3, &[&bridge])).await;
     assert_eq!(notes(&status), [None]);

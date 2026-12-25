@@ -103,6 +103,7 @@ fn the_report_shows_servers_tokens_and_webhooks_without_secrets() {
         ServerRecord {
             transport: RecordedTransport::Http {
                 url: "http://127.0.0.1:8765/mcp".to_owned(),
+                credential_store: None,
             },
             pid: 43,
             started_at: 2_000,

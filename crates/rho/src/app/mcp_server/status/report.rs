@@ -59,7 +59,7 @@ fn response(
         .map(|server| {
             let transport = match &server.transport {
                 RecordedTransport::Stdio => McpServeTransport::Stdio,
-                RecordedTransport::Http { url } => McpServeTransport::http(url),
+                RecordedTransport::Http { url, .. } => McpServeTransport::http(url),
             };
             McpServeServer::new(transport, server.pid, server.started_at)
         })
