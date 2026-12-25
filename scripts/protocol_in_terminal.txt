@@ -41,6 +41,7 @@ event/started_session_defaults gap: choosing what a session's child sessions run
 event/started_sessions_source gap: choosing what a session's child sessions run with
 event/state tui
 event/steering_delivered tui
+event/suggestion gap: a suggested next message in the empty box
 event/thought_chunk tui
 event/title_changed tui
 event/tool_call tui
