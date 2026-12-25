@@ -22,8 +22,11 @@
 //! continues one. A session session control opened has no client to
 //! attach, so its turn stays interrupted, even one the daemon takes turns
 //! for since it reports to its starter; the session that started that
-//! turn is told so (see `peer_wake`). A continuing turn tells the session that
-//! started the interrupted one of its end, as that turn would have.
+//! turn is told so (see `peer_wake`). A turn of a session a prompt
+//! reopened, with the setup of a client that had closed it, stays interrupted
+//! too, unless a client followed the session as the turn started. A
+//! continuing turn tells the session that started the interrupted one of its
+//! end, as that turn would have.
 //!
 //! A session's idle watcher, which starts as the attach adds the session,
 //! can find a result waiting before the attach takes the turn lock, such as
