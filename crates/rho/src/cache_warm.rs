@@ -55,19 +55,30 @@ pub(crate) const FALLBACK_PING_BUDGET: u32 = 5;
 /// premium) at 4, and GPT-6.1 Sol (0.05x reads) at 12. Unknown read prices use
 /// [`FALLBACK_PING_BUDGET`].
 pub(crate) fn ping_budget(metadata: Option<&ModelMetadata>) -> u32 {
-    let prices = metadata
-        .and_then(|metadata| metadata.cost_default)
-        .and_then(|cost| {
-            let read = cost.cache_read_micros_per_m.filter(|read| *read > 0)?;
-            let write = cost.cache_write_micros_per_m.or(cost.input_micros_per_m)?;
-            Some((read, write))
-        });
-    match prices {
-        Some((read, write)) => {
+    match cache_prices(metadata) {
+        Some(CachePrices { read, write }) if read > 0 => {
             u32::try_from(write.saturating_sub(read) / read.saturating_mul(2)).unwrap_or(u32::MAX)
         }
-        None => FALLBACK_PING_BUDGET,
+        Some(_) | None => FALLBACK_PING_BUDGET,
     }
+}
+
+/// What a model's provider asks for a million tokens of a cached prefix, in
+/// micro-dollars.
+#[derive(Clone, Copy)]
+pub(crate) struct CachePrices {
+    pub(crate) read: u64,
+    /// The input price on hosts with no write premium.
+    pub(crate) write: u64,
+}
+
+/// The prices in the catalog row `metadata`, if it has both.
+pub(crate) fn cache_prices(metadata: Option<&ModelMetadata>) -> Option<CachePrices> {
+    let cost = metadata?.cost_default?;
+    Some(CachePrices {
+        read: cost.cache_read_micros_per_m?,
+        write: cost.cache_write_micros_per_m.or(cost.input_micros_per_m)?,
+    })
 }
 
 /// The route's cache lifetime and the current model's ping budget.

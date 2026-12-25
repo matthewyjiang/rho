@@ -10,7 +10,7 @@ use rho_protocol::{
     methods::SessionPullRequestList, SessionId, SessionPullRequestListParams, SessionPullRequests,
 };
 
-use super::pull_requests::{is_looking, LOOKING_EVERY};
+use super::{pull_request_set::is_looking, pull_requests::LOOKING_EVERY};
 use crate::app::daemon_client::Daemon;
 
 #[derive(Debug)]

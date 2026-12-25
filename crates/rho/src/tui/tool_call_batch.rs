@@ -3,9 +3,10 @@ use std::time::Instant;
 
 use rho_sdk::ToolCallId;
 
-use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact};
+use rho_protocol::display::{ToolCard, ToolCardStatus};
 
 use super::{live_started_at, ToolEntry};
+use crate::presentation::close_running_card;
 
 #[derive(Clone)]
 pub(super) enum LiveToolKey {
@@ -95,10 +96,7 @@ impl ToolCallBatch {
                 | rho_protocol::display::Presentation::SummaryCard(card) =
                     &mut entry.presentation
                 {
-                    card.status = ToolCardStatus::Interrupted;
-                    // It was there for the clock.
-                    card.facts
-                        .retain(|fact| !matches!(fact, ToolFact::Timeout { seconds: None }));
+                    close_running_card(card, ToolCardStatus::Interrupted);
                 }
                 // The clock stops with the call; interrupted rows are retained
                 // in the feed and must not keep counting on every repaint.

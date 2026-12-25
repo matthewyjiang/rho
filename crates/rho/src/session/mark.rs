@@ -5,11 +5,12 @@
 //! The mark is the `mark` column of the session's index row, beside its
 //! title: neither can be rebuilt from the transcript, so each write is made
 //! durable, and a re-summary of the transcript keeps both. A session's
-//! `updated_at` is its newest transcript entry's time, so a mark, which
-//! writes no entry, never moves it; clients lean on that to tell a session
-//! marked done from one that was active since. Deleting a session removes
-//! its row and its mark with it, and a fork is a new session with a row of
-//! its own, so it starts with none.
+//! `updated_at` is the time of its newest transcript entry that is activity
+//! (`SessionEntry::active_at`), so a mark, which writes no entry, never
+//! moves it; clients lean on that to tell a session marked done from one
+//! that was active since. Deleting a session removes its row and its mark
+//! with it, and a fork is a new session with a row of its own, so it starts
+//! with none.
 
 use std::path::Path;
 
