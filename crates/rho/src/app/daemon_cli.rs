@@ -15,7 +15,7 @@ use {
         config_repository::ConfigRepository,
         daemon_host::{DaemonHost, HostedService, JobRecords, Startup, UNLOAD_IDLE_AFTER},
         daemon_http,
-        daemon_listen::Network,
+        daemon_listen::NetworkHandle,
         daemon_restart, daemon_service_cli,
         daemon_start_report::StartReport,
     },
@@ -510,7 +510,9 @@ async fn run_foreground(
     }
 
     let shutdown = Shutdown::default();
-    let network = Network::read(&paths.state_dir, handed_network);
+    let (pipes, pipe_listener) = daemon::pipes();
+    let own_store = move || crate::credential_store::current_selection(store_environment).backend;
+    let network = NetworkHandle::read(paths, handed_network, pipes, own_store, &shutdown);
     let host = Arc::new(
         DaemonHost::new(
             jobs,
@@ -521,7 +523,7 @@ async fn run_foreground(
             store_environment,
             crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
         )
-        .with_network(network.as_ref().map(Network::state))
+        .with_network(network.clone())
         .with_service(HostedService::new(paths.clone())),
     );
     // Connections made meanwhile wait: serving starts after.
@@ -601,11 +603,7 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         move || host.begin_stop()
     });
-    let (pipes, pipe_listener) = daemon::pipes();
-    let listening = network.and_then(|network| {
-        let own_store = || crate::credential_store::current_selection(store_environment).backend;
-        network.listen(paths, pipes, own_store, &shutdown)
-    });
+    network.start();
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -653,10 +651,7 @@ async fn run_foreground(
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
     let (drained, network) = tokio::join!(host.stop_sessions(stop_requested), async {
-        let sockets = match listening {
-            Some(listening) => listening.close().await,
-            None => Vec::new(),
-        };
+        let sockets = network.close().await;
         // Asked only with something to hand on, as it runs the binary.
         match &executable {
             Some(executable) if !sockets.is_empty() && executable.takes_network_sockets().await => {

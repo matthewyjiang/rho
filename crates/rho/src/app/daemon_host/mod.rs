@@ -40,7 +40,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{
-        daemon_listen::NetworkState,
+        daemon_listen::NetworkHandle,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
     },
@@ -165,8 +165,8 @@ pub(super) struct DaemonHost {
     push: Arc<crate::app::push::Push>,
     /// Which daemon this is, as every hello and status names it.
     this_machine: ThisMachine,
-    /// Where it listens on the network itself, if it was set to.
-    network: Option<Arc<NetworkState>>,
+    /// Where it listens on the network itself; `None` in tests.
+    network: Option<NetworkHandle>,
     /// rho's own service, which a test's host has none of.
     service: Option<Arc<HostedService>>,
     /// The rho a restart runs in place of the one at the daemon's path, once
@@ -270,9 +270,9 @@ impl DaemonHost {
     }
 
     /// The host, whose status says how listening on `network` goes.
-    pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
-        self.machine.mcp_status.network.clone_from(&network);
-        self.network = network;
+    pub(super) fn with_network(mut self, network: NetworkHandle) -> Self {
+        self.machine.mcp_status.network = Some(network.clone());
+        self.network = Some(network);
         self
     }
 
@@ -392,7 +392,7 @@ impl Service for DaemonHost {
         // The asking connection is one of them.
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
         let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
-        answer.network = self.network.as_ref().map(|network| network.report());
+        answer.network = self.network.as_ref().and_then(NetworkHandle::report);
         if let Some(service) = &self.service {
             answer.service = service.status().await;
         }
