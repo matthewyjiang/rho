@@ -143,81 +143,62 @@ fn compute_replacements(
     Ok(replacements)
 }
 
-enum OutputLine<'a> {
-    Original(&'a SourceLine<'a>),
-    Replacement(&'a str),
-}
-
-fn apply_replacements<'a>(
-    lines: &'a [SourceLine<'a>],
-    replacements: &'a [(usize, usize, Vec<String>)],
+/// The text with `replacements` applied, and where each went. A final newline
+/// stays, or stays missing, whichever line is last.
+fn apply_replacements(
+    lines: &[SourceLine<'_>],
+    replacements: &[(usize, usize, Vec<String>)],
     preferred_ending: &str,
     trailing_newline: bool,
 ) -> (String, Vec<Splice>) {
-    let source_starts = starts(
-        lines
-            .iter()
-            .map(|line| line.content.len() + line.ending.len()),
-    );
-    let mut output_lines = Vec::new();
-    // Which output lines each replacement made.
-    let mut made = Vec::with_capacity(replacements.len());
-    let mut source_index = 0;
-    for (start, old_len, replacement) in replacements {
-        output_lines.extend(lines[source_index..*start].iter().map(OutputLine::Original));
-        made.push(output_lines.len()..output_lines.len() + replacement.len());
-        output_lines.extend(
-            replacement
-                .iter()
-                .map(|line| OutputLine::Replacement(line.as_str())),
-        );
-        source_index = start + old_len;
-    }
-    output_lines.extend(lines[source_index..].iter().map(OutputLine::Original));
-
+    let removed: usize = replacements.iter().map(|(_, old_len, _)| old_len).sum();
+    let added: usize = replacements.iter().map(|(_, _, new)| new.len()).sum();
+    // Lines not written yet.
+    let mut left = lines.len() - removed + added;
     let mut output = String::new();
-    let mut output_starts = Vec::with_capacity(output_lines.len() + 1);
-    let last = output_lines.len().saturating_sub(1);
-    for (index, line) in output_lines.into_iter().enumerate() {
-        let has_following_line = index < last;
-        output_starts.push(output.len());
-        match line {
-            OutputLine::Original(line) => {
-                output.push_str(line.content);
-                if has_following_line && line.ending.is_empty() {
-                    output.push_str(preferred_ending);
-                } else {
-                    output.push_str(line.ending);
-                }
-            }
-            OutputLine::Replacement(line) => {
-                output.push_str(line);
-                if has_following_line || trailing_newline {
-                    output.push_str(preferred_ending);
-                }
+    let mut splices = Vec::with_capacity(replacements.len());
+    let mut source_index = 0;
+    let mut source_offset = 0;
+    for (start, old_len, replacement) in replacements {
+        let kept = &lines[source_index..*start];
+        push_source_lines(&mut output, kept);
+        left -= kept.len();
+        source_offset += byte_len(kept);
+        source_index = start + old_len;
+        let old_end = source_offset + byte_len(&lines[*start..source_index]);
+
+        let new_start = output.len();
+        // The source's last line may lack an ending, which it needs now.
+        if !replacement.is_empty() && !output.is_empty() && !output.ends_with(['\n', '\r']) {
+            output.push_str(preferred_ending);
+        }
+        for line in replacement {
+            output.push_str(line);
+            left -= 1;
+            if left > 0 || trailing_newline {
+                output.push_str(preferred_ending);
             }
         }
+        splices.push(Splice {
+            old: source_offset..old_end,
+            new: new_start..output.len(),
+        });
+        source_offset = old_end;
     }
-    output_starts.push(output.len());
-    let splices = replacements
-        .iter()
-        .zip(made)
-        .map(|((start, old_len, _), made)| Splice {
-            old: source_starts[*start]..source_starts[start + old_len],
-            new: output_starts[made.start]..output_starts[made.end],
-        })
-        .collect();
+    push_source_lines(&mut output, &lines[source_index..]);
     (output, splices)
 }
 
-/// Where each item starts when items of these lengths follow each other, and
-/// where the last one ends.
-fn starts(lengths: impl Iterator<Item = usize>) -> Vec<usize> {
-    let mut starts = vec![0];
-    let mut end = 0;
-    for length in lengths {
-        end += length;
-        starts.push(end);
+fn push_source_lines(output: &mut String, lines: &[SourceLine<'_>]) {
+    for line in lines {
+        output.push_str(line.content);
+        output.push_str(line.ending);
     }
-    starts
+}
+
+fn byte_len(lines: &[SourceLine<'_>]) -> usize {
+    lines
+        .iter()
+        .map(|line| line.content.len() + line.ending.len())
+        .sum()
 }

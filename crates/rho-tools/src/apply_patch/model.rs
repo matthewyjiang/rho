@@ -52,6 +52,15 @@ pub(super) enum FileChange {
     },
 }
 
+/// What the result says about one applied change.
+pub(super) struct Applied {
+    /// Its line in the list of files.
+    pub(super) summary: String,
+    pub(super) path: String,
+    /// Numbered lines, or empty when there is nothing the model must see.
+    pub(super) detail: String,
+}
+
 impl FileChange {
     pub(super) fn into_file_changes(self) -> Vec<ToolFileChange> {
         match self {
@@ -82,23 +91,6 @@ impl FileChange {
                 ],
                 None => vec![ToolFileChange::modified(target, old_content, new_content)],
             },
-        }
-    }
-
-    /// The change's line in the result; `receipt` is what
-    /// [`Self::record_saved`] returned for it.
-    pub(super) fn summary_line(&self, receipt: Option<&Receipt>) -> String {
-        let length = receipt.map_or("", |receipt| receipt.length.as_str());
-        match self {
-            Self::Add { display_path, .. } => format!("A {display_path} ({length})"),
-            Self::Delete { display_path, .. } => format!("D {display_path}"),
-            Self::Update { display_path, .. } => {
-                let changed = receipt
-                    .map(|receipt| receipt.changed.as_str())
-                    .filter(|changed| !changed.is_empty())
-                    .unwrap_or("text unchanged");
-                format!("M {display_path} ({length}): {changed}")
-            }
         }
     }
 
@@ -145,23 +137,47 @@ impl FileChange {
         }
     }
 
-    /// Describes the file this change wrote. `saved` is the text a host holds
+    /// Describes this change, now applied. `saved` is the text a host holds
     /// after writing it, which it may have formatted: the diff and the file
-    /// changes use that text from here on. `None` for a deletion.
-    pub(super) fn record_saved(&mut self, saved: Option<String>) -> Option<Receipt> {
-        let (places, new_content) = match self {
-            Self::Add { new_content, .. } => (&[][..], new_content),
-            Self::Update {
-                places,
+    /// changes use that text from here on.
+    pub(super) fn applied(&mut self, saved: Option<String>) -> Applied {
+        let (action, places, path, new_content) = match self {
+            Self::Delete { display_path, .. } => {
+                return Applied {
+                    summary: format!("D {display_path}"),
+                    path: display_path.clone(),
+                    detail: String::new(),
+                };
+            }
+            Self::Add {
+                display_path,
                 new_content,
                 ..
-            } => (&places[..], new_content),
-            Self::Delete { .. } => return None,
+            } => ('A', None, display_path, new_content),
+            Self::Update {
+                display_path,
+                new_content,
+                places,
+                ..
+            } => ('M', Some(&places[..]), display_path, new_content),
         };
         let saved = saved.unwrap_or_else(|| new_content.clone());
-        let receipt = Receipt::new(places, new_content, &saved);
+        let receipt = Receipt::new(places.unwrap_or_default(), new_content, &saved);
         *new_content = saved;
-        Some(receipt)
+        let mut summary = format!("{action} {path} ({})", receipt.length);
+        match places {
+            None => {}
+            Some([]) => summary.push_str(": the patch changed no lines"),
+            Some(_) => {
+                summary.push_str(": ");
+                summary.push_str(&receipt.changed);
+            }
+        }
+        Applied {
+            summary,
+            path: path.clone(),
+            detail: receipt.detail,
+        }
     }
 
     pub(super) fn write_target(&self) -> Option<(&Path, &str)> {

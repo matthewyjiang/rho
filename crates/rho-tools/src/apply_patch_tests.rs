@@ -415,6 +415,43 @@ async fn preserves_untouched_ending_before_deleted_final_line() {
     assert_eq!(std::fs::read(path).unwrap(), b"one\r\n");
 }
 
+// Covers: a patch at the end of a file without a final newline, or one that
+// changes nothing, is described as what it did.
+// Owner: apply_patch content derivation
+#[tokio::test]
+async fn describes_edits_at_an_unterminated_end() {
+    let (_dir, ctx) = test_context();
+    // (chunk, new text, the file's line in the result)
+    let cases = [
+        ("@@ }\n+}", "x\n}\n}", "M f (3 lines): line 3"),
+        ("@@ }\n+", "x\n}\n", "M f (2 lines): line 2"),
+        ("@@\n x\n-}", "x", "M f (1 line): after line 1"),
+        (
+            "@@\n x\n }",
+            "x\n}",
+            "M f (2 lines): the patch changed no lines",
+        ),
+    ];
+    for (chunk, expected, summary) in cases {
+        let path = ctx.cwd.join("f");
+        std::fs::write(&path, "x\n}").unwrap();
+        let outcome = apply(
+            &format!("*** Begin Patch\n*** Update File: f\n{chunk}\n*** End Patch"),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                std::fs::read_to_string(&path).unwrap().as_str(),
+                outcome.content.lines().nth(1),
+            ),
+            (expected, Some(summary)),
+            "{chunk}"
+        );
+    }
+}
+
 // Covers: one transaction applies add/update/delete and returns current metadata/output shapes.
 // Owner: apply_patch application
 #[tokio::test]

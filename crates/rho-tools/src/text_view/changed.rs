@@ -40,6 +40,12 @@ struct LineChange {
     new: Range<usize>,
 }
 
+/// The lines one splice touched, or several that share a line.
+struct Region {
+    lines: LineChange,
+    splices: usize,
+}
+
 /// Lines of a new text that differ from the old one, from 0. Empty where
 /// lines were only removed: then it is the line that follows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +53,9 @@ pub(crate) struct Place {
     lines: Range<usize>,
     /// How many old lines were here.
     removed: usize,
+    /// Whether the model sent every line between the first and the last, which
+    /// it didn't when replacements that share a line make up one place.
+    middle_sent: bool,
 }
 
 /// The parts of an edit tool's result that describe one saved file.
@@ -73,7 +82,7 @@ impl Receipt {
             if sent != saved {
                 detail.push_str("The editor changed only line endings as it saved the file.\n");
             }
-            detail.push_str(&rows(&saved_lines, places, Middle::AsSent));
+            detail.push_str(&rows(&saved_lines, places, MAX_SENT_ROWS));
             return Self {
                 length,
                 changed: line_list(places),
@@ -82,22 +91,33 @@ impl Receipt {
         }
 
         let changes = line_changes(&sent_lines, &saved_lines);
-        let edited: Vec<_> = places.iter().map(|place| moved(place, &changes)).collect();
+        let edited = moved(places, &changes);
         let differing: Vec<_> = changes
             .into_iter()
             .map(|change| Place {
                 lines: change.new,
                 removed: change.old.len(),
+                middle_sent: false,
             })
             .collect();
+        // One long stretch is all that is known then.
+        let within = if too_long_to_compare(&sent_lines, &saved_lines) {
+            "somewhere in "
+        } else {
+            ""
+        };
         let detail = format!(
-            "The editor changed the text as it saved the file. It differs from what you sent: {}\n{}",
+            "The editor changed the text as it saved the file. It differs from what you sent: {within}{}\n{}",
             line_list(&differing),
-            rows(&saved_lines, &differing, Middle::Shown)
+            rows(&saved_lines, &differing, MAX_HOST_ROWS)
         );
         Self {
             length,
-            changed: line_list(&edited),
+            changed: if edited.is_empty() {
+                String::new()
+            } else {
+                format!("{within}{}", line_list(&edited))
+            },
             detail: detail.trim_end_matches('\n').to_string(),
         }
     }
@@ -107,36 +127,46 @@ impl Receipt {
 /// as they were, at either end of it, don't count.
 pub(crate) fn changed_places(old: &str, new: &str, splices: &[Splice]) -> Vec<Place> {
     let (old, new) = (Lines::of(old), Lines::of(new));
-    let mut regions: Vec<LineChange> = Vec::with_capacity(splices.len());
+    let mut regions: Vec<Region> = Vec::with_capacity(splices.len());
     for splice in splices {
-        let tight = without_common_lines(&old, &new, splice);
-        let region = LineChange {
-            old: old.holding(&tight.old),
-            new: new.holding(&tight.new),
-        };
+        let lines = touched_lines(&old, &new, &without_common_lines(&old, &new, splice));
         match regions.last_mut() {
-            Some(last) if region.old.start < last.old.end || region.new.start < last.new.end => {
-                last.old.end = last.old.end.max(region.old.end);
-                last.new.end = last.new.end.max(region.new.end);
+            Some(last)
+                if lines.old.start < last.lines.old.end || lines.new.start < last.lines.new.end =>
+            {
+                last.lines.old.end = last.lines.old.end.max(lines.old.end);
+                last.lines.new.end = last.lines.new.end.max(lines.new.end);
+                last.splices += 1;
             }
-            _ => regions.push(region),
+            _ => regions.push(Region { lines, splices: 1 }),
         }
     }
-    regions
-        .into_iter()
-        .filter_map(|region| {
-            let (before, after) = common_ends(
-                &old.pieces(region.old.clone()),
-                &new.pieces(region.new.clone()),
-            );
-            let old_lines = old.content(region.old.start + before..region.old.end - after);
-            let new_lines = new.content(region.new.start + before..region.new.end - after);
-            (!old_lines.is_empty() || !new_lines.is_empty()).then_some(Place {
+    let mut places: Vec<Place> = Vec::with_capacity(regions.len());
+    for Region { lines, splices } in regions {
+        let old_pieces = old.pieces(lines.old.clone());
+        let new_pieces = new.pieces(lines.new.clone());
+        let (before, after) = common_ends(&old_pieces, &new_pieces, same_line);
+        let mut old_lines = old.content(lines.old.start + before..lines.old.end - after);
+        let mut new_lines = new.content(lines.new.start + before..lines.new.end - after);
+        if old_lines.is_empty() && new_lines.is_empty() && old_pieces != new_pieces {
+            // Only the newline at the end of the text came or went.
+            old_lines = old.content(lines.old);
+            new_lines = new.content(lines.new);
+        }
+        match places.last_mut() {
+            _ if old_lines.is_empty() && new_lines.is_empty() => {}
+            // Lines removed one after the other leave one seam.
+            Some(last) if last.lines.is_empty() && last.lines == new_lines => {
+                last.removed += old_lines.len();
+            }
+            _ => places.push(Place {
                 lines: new_lines,
                 removed: old_lines.len(),
-            })
-        })
-        .collect()
+                middle_sent: splices == 1,
+            }),
+        }
+    }
+    places
 }
 
 /// Lists the 1-indexed lines that hold the bytes `starts` of `text`, in order.
@@ -146,6 +176,7 @@ pub(crate) fn lines_holding(text: &str, starts: impl Iterator<Item = usize>) -> 
         .map(|start| Place {
             lines: lines.holding(&(start..start)),
             removed: 0,
+            middle_sent: false,
         })
         .collect();
     places.dedup();
@@ -166,6 +197,10 @@ impl<'t> Lines<'t> {
             text,
             starts: std::iter::once(0).chain(after_newlines).collect(),
         }
+    }
+
+    fn starts_line(&self, offset: usize) -> bool {
+        self.starts.binary_search(&offset).is_ok()
     }
 
     /// The lines that hold `bytes`, including the one its end is in.
@@ -190,12 +225,26 @@ impl<'t> Lines<'t> {
     }
 }
 
+/// The lines `splice` touched, which start and end together in both texts.
+fn touched_lines(old: &Lines, new: &Lines, splice: &Splice) -> LineChange {
+    let mut lines = LineChange {
+        old: old.holding(&splice.old),
+        new: new.holding(&splice.new),
+    };
+    // It ends before the line that follows it, and left that one alone.
+    if old.starts_line(splice.old.end) && new.starts_line(splice.new.end) {
+        lines.old.end -= 1;
+        lines.new.end -= 1;
+    }
+    lines
+}
+
 /// `splice` without the lines at its ends that it sent back as they were,
 /// such as the context lines of a patch.
 fn without_common_lines(old: &Lines, new: &Lines, splice: &Splice) -> Splice {
     let old_pieces: Vec<_> = old.text[splice.old.clone()].split_inclusive('\n').collect();
     let new_pieces: Vec<_> = new.text[splice.new.clone()].split_inclusive('\n').collect();
-    let (before, after) = common_ends(&old_pieces, &new_pieces);
+    let (before, after) = common_ends(&old_pieces, &new_pieces, str::eq);
     let bytes = |pieces: &[&str]| pieces.iter().map(|piece| piece.len()).sum::<usize>();
     let start = bytes(&old_pieces[..before]);
     let end = bytes(&old_pieces[old_pieces.len() - after..]);
@@ -206,8 +255,8 @@ fn without_common_lines(old: &Lines, new: &Lines, splice: &Splice) -> Splice {
 }
 
 /// How many items `old` and `new` share at their start, and then at their end.
-fn common_ends(old: &[&str], new: &[&str]) -> (usize, usize) {
-    let same = |(old, new): &(&&str, &&str)| old == new;
+fn common_ends(old: &[&str], new: &[&str], same: impl Fn(&str, &str) -> bool) -> (usize, usize) {
+    let same = |(old, new): &(&&str, &&str)| same(old, new);
     let before = old.iter().zip(new).take_while(same).count();
     let (old, new) = (&old[before..], &new[before..]);
     let after = old
@@ -219,12 +268,23 @@ fn common_ends(old: &[&str], new: &[&str]) -> (usize, usize) {
     (before, after)
 }
 
+/// Whether two whole lines are the same, but for a newline that the last line
+/// of a text may lack.
+fn same_line(old: &str, new: &str) -> bool {
+    fn content(line: &str) -> &str {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.strip_suffix('\r').unwrap_or(line)
+    }
+    let one_is_last = old.ends_with('\n') != new.ends_with('\n');
+    old == new || one_is_last && !old.is_empty() && !new.is_empty() && content(old) == content(new)
+}
+
 /// The stretches of lines in which `new` differs from `old`. Texts too long
-/// to compare line by line get one stretch, from the first to the last.
+/// to compare line by line ([`too_long_to_compare`]) get one stretch, from the
+/// first to the last.
 fn line_changes(old: &[&str], new: &[&str]) -> Vec<LineChange> {
-    let bytes = |lines: &[&str]| lines.iter().map(|line| line.len() + 1).sum::<usize>();
-    if bytes(old) + bytes(new) > MAX_DIFF_INPUT_BYTES {
-        let (before, after) = common_ends(old, new);
+    if too_long_to_compare(old, new) {
+        let (before, after) = common_ends(old, new, str::eq);
         return vec![LineChange {
             old: before..old.len() - after,
             new: before..new.len() - after,
@@ -240,8 +300,14 @@ fn line_changes(old: &[&str], new: &[&str]) -> Vec<LineChange> {
         .collect()
 }
 
-/// Where `place` is after `changes` to its text.
-fn moved(place: &Place, changes: &[LineChange]) -> Place {
+fn too_long_to_compare(old: &[&str], new: &[&str]) -> bool {
+    let bytes = |lines: &[&str]| lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    bytes(old) + bytes(new) > MAX_DIFF_INPUT_BYTES
+}
+
+/// Where `places` are after `changes` to their text. Places that one change
+/// covers become one.
+fn moved(places: &[Place], changes: &[LineChange]) -> Vec<Place> {
     let locate = |line: usize| {
         let passed = changes.partition_point(|change| change.old.end <= line);
         match changes.get(passed) {
@@ -255,33 +321,31 @@ fn moved(place: &Place, changes: &[LineChange]) -> Place {
             }
         }
     };
-    let start = locate(place.lines.start).start;
-    let end = match place.lines.clone().last() {
-        Some(last) => locate(last).end,
-        None => start,
-    };
-    Place {
-        lines: start..end,
-        removed: place.removed,
+    let mut moved: Vec<Place> = Vec::with_capacity(places.len());
+    for place in places {
+        let start = locate(place.lines.start).start;
+        let end = match place.lines.clone().last() {
+            Some(last) => locate(last).end,
+            None => start,
+        };
+        match moved.last_mut() {
+            Some(last) if start < last.lines.end || last.lines == (start..end) => {
+                last.lines.end = last.lines.end.max(end);
+            }
+            _ => moved.push(Place {
+                lines: start..end,
+                ..place.clone()
+            }),
+        }
     }
-}
-
-/// What to do with the lines between the first and last of a changed place.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Middle {
-    /// Name them: they are what the model sent.
-    AsSent,
-    Shown,
+    moved
 }
 
 /// The numbered lines of `places` and around them, one row a line, each row
 /// ending with a newline. Names every line of a place that it leaves out.
-fn rows(lines: &[&str], places: &[Place], middle: Middle) -> String {
+fn rows(lines: &[&str], places: &[Place], max_rows: usize) -> String {
     let mut out = String::new();
-    let mut left = match middle {
-        Middle::AsSent => MAX_SENT_ROWS,
-        Middle::Shown => MAX_HOST_ROWS,
-    };
+    let mut left = max_rows;
     // The first line not written yet.
     let mut next = 0;
     for (index, place) in places.iter().enumerate() {
@@ -291,7 +355,7 @@ fn rows(lines: &[&str], places: &[Place], middle: Middle) -> String {
             .get(index + 1)
             .map_or(lines.len(), |following| following.lines.start)
             .min(end + CONTEXT_LINES);
-        let hidden = if middle == Middle::AsSent && end - start > 3 {
+        let hidden = if place.middle_sent && end - start > 3 {
             start + 1..end - 1
         } else {
             end..end
@@ -375,7 +439,7 @@ fn line_list(places: &[Place]) -> String {
     let after = if only_removed { "after " } else { "" };
     let more = match places.len() - names.len() {
         0 => String::new(),
-        more => format!(" and {more} more below"),
+        more => format!(" and {more} more, which grep finds"),
     };
     format!("{after}{noun} {}{more}", names.join(", "))
 }

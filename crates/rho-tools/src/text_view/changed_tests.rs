@@ -124,6 +124,22 @@ fn shows_the_edges_of_what_an_edit_changed() {
             "1:a\n2:b\n[1 line removed]",
         ),
         (
+            "removed last lines of a text without a final newline",
+            "a\nb\nc\nd",
+            "\nc\nd",
+            "",
+            "after line 2",
+            "1:a\n2:b\n[2 lines removed]",
+        ),
+        (
+            "a final newline added",
+            "a\nb",
+            "b",
+            "b\n",
+            "line 2",
+            "1:a\n2:b",
+        ),
+        (
             "nothing left",
             "a\nb\n",
             "a\nb\n",
@@ -146,6 +162,30 @@ fn shows_the_edges_of_what_an_edit_changed() {
             "y",
             "lines 2, 3",
             "1:a\n2:y\n3:y\n4:b",
+        ),
+        (
+            "ends of neighboring lines",
+            "a;\nb;\nc;\nd;\ne;\n",
+            ";\n",
+            "\n",
+            "lines 1, 2, 3, 4, 5",
+            "1:a\n2:b\n3:c\n4:d\n5:e",
+        ),
+        (
+            "blank lines between others",
+            "a\n\nb\n\nc\n",
+            "\n\n",
+            "\n",
+            "after lines 1, 2",
+            "1:a\n[1 line removed]\n2:b\n[1 line removed]\n3:c",
+        ),
+        (
+            "matches that share a line, with text between them",
+            "x foo x bar x\n",
+            "x",
+            "1\n2",
+            "lines 1-4",
+            "1:1\n2:2 foo 1\n3:2 bar 1\n4:2",
         ),
         (
             "far apart, one removed line each",
@@ -198,7 +238,7 @@ fn names_the_places_it_does_not_show() {
         receipt,
         Receipt {
             length: "2000 lines".into(),
-            changed: format!("lines {listed} and 150 more below"),
+            changed: format!("lines {listed} and 150 more, which grep finds"),
             detail: format!(
                 "{places}\n[195 of 200 changed places not shown in full, from line 58 on; re-read with offset/limit]"
             ),
@@ -288,6 +328,7 @@ fn shows_what_a_host_changed() {
             .map(|line| Place {
                 lines: line..line + 1,
                 removed: 1,
+                middle_sent: true,
             })
             .into_iter()
             .collect();
@@ -301,4 +342,19 @@ fn shows_what_a_host_changed() {
             "{name}"
         );
     }
+}
+
+// Covers: edits a host joined into one line are named once.
+// Owner: text view
+#[test]
+fn names_edits_a_host_joined_once() {
+    let sent = "f(\n  a,\n  b,\n)\n";
+    let places: Vec<_> = [1, 2]
+        .map(|line| Place {
+            lines: line..line + 1,
+            removed: 1,
+            middle_sent: true,
+        })
+        .into();
+    assert_eq!(Receipt::new(&places, sent, "f(a, b)\n").changed, "line 1");
 }
