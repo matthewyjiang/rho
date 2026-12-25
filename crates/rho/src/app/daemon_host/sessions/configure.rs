@@ -112,6 +112,20 @@ impl Sessions {
         if params.change.for_started_sessions() {
             return self.configure_children(params).await;
         }
+        let id = params.session.clone();
+        let applied = self.apply_wire_change(params, setting.clone()).await;
+        if let Some(setting) = &setting {
+            let error = applied.as_ref().err();
+            self.setting_ended(&parse_session(&id)?, setting, error);
+        }
+        applied.map(|(options, _)| SessionConfigureResponse { options })
+    }
+
+    async fn apply_wire_change(
+        &self,
+        params: SessionConfigureParams,
+        setting: Option<Arc<wire::SessionChange>>,
+    ) -> Result<Changed, RpcError> {
         // A model change that waits on a `/compact`, which the turn under
         // way or last done must be.
         let after_compaction = matches!(
@@ -122,10 +136,8 @@ impl Sessions {
         if let Change::AddDirectory(dir) = &change {
             self.keep_added_dirs(std::slice::from_ref(dir));
         }
-        let (options, _) = self
-            .apply_change(&params.session, change, after_compaction, setting)
-            .await?;
-        Ok(SessionConfigureResponse { options })
+        self.apply_change(&params.session, change, after_compaction, setting)
+            .await
     }
 
     /// Rewinds `params`' loaded session's workspace as its preview showed,
@@ -190,8 +202,8 @@ impl Sessions {
 
     /// Applies `change` to session `id`, once the turn under way and the
     /// changes queued before it are done, and answers with the session's
-    /// options and, for a rewind, what it did. A `setting` is kept with the
-    /// session's queue until it applied (see `queue/settings.rs`).
+    /// options and, for a rewind, what it did. A `setting` waits with the
+    /// session's queue from here on, until [`Self::setting_ended`].
     async fn apply_change(
         &self,
         id: &wire::SessionId,
@@ -228,14 +240,7 @@ impl Sessions {
             Counted::under(&session, &mut turn, change, after_compaction)
         };
         super::line::took_place(id);
-        let applied = match counted {
-            Ok(counted) => self.apply_counted(&session, counted).await,
-            Err(error) => Err(error),
-        };
-        if let Some(setting) = &setting {
-            self.setting_ended(&session.id, setting, applied.as_ref().err());
-        }
-        applied
+        self.apply_counted(&session, counted?).await
     }
 
     /// Applies `counted`'s change to `session`, once what queued before it
@@ -368,6 +373,8 @@ impl Sessions {
                 notice,
                 response,
             }) => {
+                // Its files changed, wherever the conversation is.
+                session.feed.outdate_suggestion();
                 if moved {
                     super::turn::restart_transcript(session, runtime).await;
                 }

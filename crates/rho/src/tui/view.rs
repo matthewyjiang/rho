@@ -99,6 +99,8 @@ impl App {
         }
         self.sync_path_workspace();
         self.settle_draft();
+        // Only a drawn transcript measures more of itself.
+        self.history.set_older_rows_due(false);
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();
@@ -505,7 +507,7 @@ impl App {
                     Paragraph::new(overlay.lines).style(Theme::surface()),
                     overlay.outer,
                 );
-                Some(overlay.cursor)
+                overlay.cursor
             }),
             // Single-pane overlays share pointer feedback. The copy notice is
             // painted with the composer, under the overlay, so repaint it on top.
@@ -897,7 +899,10 @@ impl App {
     fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {
         match self.streams.current_stream_kind {
             None => false,
-            Some(StreamKind::Assistant) => matches!(self.history.last(), Some(Entry::Assistant(_))),
+            Some(StreamKind::Assistant) => {
+                matches!(self.history.last(), Some(Entry::Assistant(_)))
+                    && !self.turn.last_row_closed(self.history.len())
+            }
             Some(StreamKind::Reasoning) => {
                 (!require_work_chrome || self.info.runtime.shows_work_chrome())
                     && matches!(

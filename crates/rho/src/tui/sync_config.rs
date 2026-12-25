@@ -17,6 +17,7 @@ use super::{
     machines::shown,
     picker::{PickerDetail, PickerScope},
     settings_screen::{applies_status, status_label, ConfigPage},
+    sync_machines::SyncRow,
     sync_state::{
         allowed, share_kept_choice, shared_status, sharing_allows, Attention, SyncTrouble,
     },
@@ -95,7 +96,13 @@ impl Synced<'_> {
     fn text(&self, value: &SharedValue) -> String {
         let member = self.view.value_in(value, &self.spec.key);
         // It may be another machine's.
-        shown(&self.settings.display_value(self.spec, member))
+        shown(&self.settings.display_value(self.spec, member.as_ref()))
+    }
+
+    /// What resetting this row's own member for `scope` leaves it at.
+    fn reset_text(&self, scope: ConfigScope) -> String {
+        let value = (self.value(scope)).and_then(|now| self.view.reset_in(now, &self.spec.key));
+        shown(&self.settings.display_value(self.spec, value.as_ref()))
     }
 
     /// The whole value `scope` shows and changes: this machine's too while no
@@ -275,6 +282,7 @@ impl Synced<'_> {
         let current = self.view.value_in(value, key);
         let is_set = (value.iter())
             .any(|member| member.key() == key && matches!(member, SettingChange::Set { .. }));
+        let current = current.as_ref();
         let rows = self.settings.value_rows_at(namespace, key, current, is_set);
         // The first to share one of a group shares the others with it.
         let along = match (scope, &self.setting.standing) {
@@ -536,7 +544,8 @@ impl App {
                                 .is_some_and(|spec| !spec.per_machine))
                 })
             }
-            ConfigPage::Machines
+            ConfigPage::ChildSessions(_)
+            | ConfigPage::Machines
             | ConfigPage::Machine { .. }
             | ConfigPage::MachineAccess { .. }
             | ConfigPage::LinkMachine
@@ -579,11 +588,31 @@ impl App {
     ) -> Option<SettingValue> {
         let settings = self.daemon_settings.as_ref()?;
         match (self.scope(), settings.synced(namespace, key)) {
-            (Some(scope), Some(synced)) => (synced.value(scope))
-                .and_then(|value| synced.view.value_in(value, key))
-                .cloned(),
+            (Some(scope), Some(synced)) => {
+                (synced.value(scope)).and_then(|value| synced.view.value_in(value, key))
+            }
             _ => settings.value(namespace, key).cloned(),
         }
+    }
+
+    /// What resetting `key` leaves it at, when rho chooses that: for `scope`
+    /// while it syncs, else on this machine.
+    pub(super) fn automatic_text(
+        &self,
+        namespace: SettingsNamespace,
+        key: &SettingKey,
+    ) -> Option<String> {
+        let settings = self.daemon_settings.as_ref()?;
+        if !settings.is_automatic(namespace, key) {
+            return None;
+        }
+        Some(match (self.scope(), settings.synced(namespace, key)) {
+            (Some(scope), Some(synced)) => synced.reset_text(scope),
+            _ => settings.display_value(
+                settings.spec(namespace, key)?,
+                settings.automatic_value(key).as_ref(),
+            ),
+        })
     }
 
     /// Opens the page that settles how `key` stands, when Enter on its row
@@ -724,9 +753,14 @@ impl App {
             scope == ConfigScope::AllMachines && synced.setting.standing == Standing::NotShared;
         let now = synced.value(scope);
         let unchanged = match &change {
+            // The number in use while unset moves with the rest of its group,
+            // so choosing that very number still changes the setting.
+            SettingChange::Set { key, .. } if synced.settings.is_automatic(namespace, key) => {
+                now.is_some_and(|now| now.contains(&change))
+            }
             // One at its default is shared as that, not as the value.
             SettingChange::Set { key, value } => {
-                now.and_then(|now| synced.view.value_in(now, key)) == Some(value)
+                now.and_then(|now| synced.view.value_in(now, key)).as_ref() == Some(value)
             }
             SettingChange::Reset { .. } => now.is_some_and(|now| now.contains(&change)),
         };
@@ -737,6 +771,9 @@ impl App {
         let shown = match &change {
             SettingChange::Set { value, .. } => {
                 synced.settings.display_value(synced.spec, Some(value))
+            }
+            SettingChange::Reset { key } if synced.settings.is_automatic(namespace, key) => {
+                synced.reset_text(scope)
             }
             SettingChange::Reset { .. } => {
                 let default = synced.spec.default.as_ref();
@@ -755,7 +792,7 @@ impl App {
         };
         // Nobody was asked about these, as nobody kept them.
         let along = match unshared && !synced.setting.kept_unshared() {
-            true => synced.view.beside(&synced.setting, change.key()),
+            true => synced.view.beside(&synced.setting, &change),
             false => Vec::new(),
         };
         if !along.is_empty() {
@@ -817,6 +854,67 @@ impl App {
         );
         self.settle(setting, Decision::UseShared, done, /*elsewhere*/ None);
     }
+}
+
+/// Whether Enter on the row selected in `fresh` would share settings with all
+/// machines, though in `stale`, the page before, that row said something else
+/// or shared nothing.
+pub(super) fn shares_unseen(stale: &UiPicker, fresh: &UiPicker) -> bool {
+    // Only the person's own Tab leaves this machine's scope.
+    let own = shown_scope(stale) == Some(ConfigScope::ThisMachine);
+    let text = sharing_text(fresh);
+    !own && text.is_some() && text != sharing_text(stale)
+}
+
+/// What the row selected in `page` says, when Enter on it shares settings with
+/// all machines. The detail names a permission mode that goes along.
+fn sharing_text(page: &UiPicker) -> Option<(&str, Option<&PickerDetail>)> {
+    let row = page.items.get(page.selected)?;
+    let shares = match ConfigRow::parse(&row.value)? {
+        ConfigRow::Sync(SyncRow::Share) => true,
+        ConfigRow::Set { .. } | ConfigRow::Reset { .. } => {
+            shown_scope(page) == Some(ConfigScope::AllMachines)
+        }
+        // A switch shares the value it flips to, and no permission mode along
+        // with it. The others open something or change this machine alone.
+        ConfigRow::ChildPage { .. }
+        | ConfigRow::ChildEdit { .. }
+        | ConfigRow::SessionModel
+        | ConfigRow::SessionReasoning
+        | ConfigRow::SessionFastMode
+        | ConfigRow::SessionPersistentReasoning
+        | ConfigRow::SessionPermissionMode
+        | ConfigRow::SetPermissionMode { .. }
+        | ConfigRow::Theme
+        | ConfigRow::ClearPromptHistory
+        | ConfigRow::Category { .. }
+        | ConfigRow::Setting { .. }
+        | ConfigRow::Machine(_)
+        | ConfigRow::EnterValue { .. }
+        | ConfigRow::UseShared { .. }
+        | ConfigRow::Sync(
+            SyncRow::SetUp
+            | SyncRow::Finish
+            | SyncRow::Answer { .. }
+            | SyncRow::Settings
+            | SyncRow::Stop,
+        )
+        | ConfigRow::EnableAdvisor { .. } => false,
+    };
+    shares.then_some((row.label.as_str(), row.detail.as_ref()))
+}
+
+/// The machines that the changes on `page` go to, where Tab switches them.
+fn shown_scope(page: &UiPicker) -> Option<ConfigScope> {
+    let PickerScope::Either { scopes, .. } = page.scope()? else {
+        return None;
+    };
+    // In the order of [`App::with_config_scope`].
+    let [(_, all_machines), _] = scopes;
+    Some(match all_machines {
+        true => ConfigScope::AllMachines,
+        false => ConfigScope::ThisMachine,
+    })
 }
 
 impl ConfigScope {

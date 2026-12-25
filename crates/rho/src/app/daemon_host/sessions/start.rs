@@ -187,8 +187,8 @@ impl Sessions {
                 format!("could not read the prompt: {error}"),
             )
         })?;
-        // A prompt carries no setup, so a session it reopens opens with what
-        // its file keeps alone.
+        // A client's prompt carries no setup, so it reopens a session with
+        // only what its file keeps.
         let mut with = OpenWith::under(
             grant::asked(params.grant, &params.environment)?,
             &params.environment,
@@ -204,6 +204,15 @@ impl Sessions {
                 (None, None) => Owner::Agent,
             },
         };
+        // Behind session control's there is no client to choose one, so the
+        // session reopens able to do what it could.
+        if !with.grant.is_root() {
+            let id = parse_session(&params.session)?;
+            if let Some(cap) = with.grant.scope.max_mode {
+                self.refuse_closed_above(&id, cap, limit)?;
+            }
+            with.setup = self.last_setup(&id);
+        }
         let written_by = match &owner {
             Owner::Session(session) => self.written_by(session, limit),
             Owner::Person | Owner::Machine(_) | Owner::Agent => None,
@@ -422,8 +431,10 @@ impl Sessions {
         // lose. A session the daemon takes turns for though no client
         // asked, as one that reports to its starter, has no client to attach
         // and continue it, so its starter is told it was interrupted instead
-        // (see `peer_wake`).
-        let client_takes_turns = session.setup.idle_wake == IdleWake::Turn;
+        // (see `peer_wake`). So does one a prompt reopened with the setup of
+        // a client that closed it, unless a client follows it by now.
+        let client_takes_turns = session.setup.idle_wake == IdleWake::Turn
+            && (!session.reopened_by_prompt || session.feed.followed());
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()
                 && client_takes_turns

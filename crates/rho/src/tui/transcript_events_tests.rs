@@ -3,14 +3,12 @@ use std::time::Duration;
 use rho_sdk::model::{ContextUsage, ModelUsage};
 use rho_sdk::ProviderStreamResetReason;
 
+use crate::presentation::{
+    compaction::CompactionUiOutcome,
+    view_model_event::{compact_finished_event, ViewModelEvent},
+};
 use crate::tui::{
-    activity::ProviderRetryHint,
-    app_state::SessionUiPhase,
-    cache_stats::CacheRebilled,
-    compaction_display::CompactionUiOutcome,
-    event_adapter::{compact_finished_event, ViewModelEvent},
-    tests::test_app,
-    turn_end::TurnReceipt,
+    app_state::SessionUiPhase, cache_stats::CacheRebilled, tests::test_app, turn_end::TurnReceipt,
     App,
 };
 
@@ -62,10 +60,9 @@ fn provider_stream_reset_preserves_completed_model_performance() {
         metrics: model_call_metrics(),
     });
 
-    app.record_agent_event(ViewModelEvent::ProviderStreamReset(ProviderRetryHint {
-        reason: ProviderStreamResetReason::InvalidResponse,
-        wait: None,
-    }));
+    app.record_agent_event(ViewModelEvent::ProviderStreamReset(
+        ProviderStreamResetReason::InvalidResponse,
+    ));
 
     let summary = app.usage.model_performance.summary(&profile);
     assert_eq!(
@@ -172,7 +169,7 @@ fn cache_stats_count_a_miss_from_usage_then_model_call_completed() {
     assert_eq!(app.usage.cache_stats.rebilled().miss_count, 1);
 }
 
-// Covers: a completed turn stamps duration on this turn's assistant row, not
+// Covers: a turn cut short stamps its receipt on this turn's assistant row, not
 // an earlier reply or a later notice.
 // Owner: pure unit (turn receipt attachment)
 #[test]
@@ -184,7 +181,7 @@ fn attach_turn_receipt_stamps_current_turn_assistant() {
     app.push_transcript_entry(crate::tui::Entry::Assistant("answer".into()));
     app.push_transcript_entry(crate::tui::Entry::Notice("after".into()));
 
-    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_secs(15)));
+    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(15)));
 
     assert!(matches!(
         app.history.entries(),
@@ -195,11 +192,11 @@ fn attach_turn_receipt_stamps_current_turn_assistant() {
             crate::tui::Entry::Notice(_)
         ] if previous.receipt.is_none()
             && answer.text == "answer"
-            && answer.receipt == Some(TurnReceipt::worked(Duration::from_secs(15)))
+            && answer.receipt == Some(TurnReceipt::token_limit(Duration::from_secs(15)))
     ));
 }
 
-// Covers: a completed tool-only turn still gets a duration receipt.
+// Covers: a turn cut short without a reply row still gets its receipt.
 // Owner: pure unit (turn receipt attachment)
 #[test]
 fn attach_turn_receipt_inserts_summary_when_turn_has_no_assistant() {
@@ -207,13 +204,13 @@ fn attach_turn_receipt_inserts_summary_when_turn_has_no_assistant() {
     app.push_transcript_entry(crate::tui::Entry::User("prompt".into()));
     app.turn.set_current_turn_start(Some(app.history.len()));
 
-    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_millis(1_500)));
+    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_millis(1_500)));
 
     assert!(matches!(
         app.history.entries(),
         [crate::tui::Entry::User(_), crate::tui::Entry::Assistant(assistant)]
             if assistant.text.is_empty()
-                && assistant.receipt == Some(TurnReceipt::worked(Duration::from_millis(1_500)))
+                && assistant.receipt == Some(TurnReceipt::token_limit(Duration::from_millis(1_500)))
     ));
 }
 
@@ -224,7 +221,7 @@ fn attach_turn_receipt_without_turn_start_inserts_summary() {
     let mut app = test_app();
     app.push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
 
-    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_secs(4)));
+    app.attach_turn_receipt(TurnReceipt::token_limit(Duration::from_secs(4)));
 
     assert!(matches!(
         app.history.entries(),
@@ -234,6 +231,6 @@ fn attach_turn_receipt_without_turn_start_inserts_summary() {
         ] if previous.text == "previous"
             && previous.receipt.is_none()
             && summary.text.is_empty()
-            && summary.receipt == Some(TurnReceipt::worked(Duration::from_secs(4)))
+            && summary.receipt == Some(TurnReceipt::token_limit(Duration::from_secs(4)))
     ));
 }

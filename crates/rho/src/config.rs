@@ -9,10 +9,15 @@ use std::{
 };
 
 use {
-    crate::compaction::CompactionConfig, crate::model_aliases::ModelAliases, crate::paths,
-    crate::permission::PermissionMode, crate::tools::mcp::config::McpConfig,
-    rho_providers::credentials::CredentialStoreBackend, rho_providers::model::catalog,
-    rho_providers::provider, rho_providers::reasoning::ReasoningLevel,
+    crate::compaction::{CompactionConfig, CompactionLevels},
+    crate::model_aliases::ModelAliases,
+    crate::paths,
+    crate::permission::PermissionMode,
+    crate::tools::mcp::config::McpConfig,
+    rho_providers::credentials::CredentialStoreBackend,
+    rho_providers::model::catalog,
+    rho_providers::provider,
+    rho_providers::reasoning::ReasoningLevel,
 };
 
 #[path = "provider_config.rs"]
@@ -72,12 +77,13 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 #[path = "config_setting.rs"]
 mod setting;
 pub(crate) use setting::{
-    any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta, MODEL_LEAVES,
+    any_value, load_settings, unknown_keys, AnySetting, Apply, Choice, ConfigError, IntegerSpec,
+    Setting, SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
 mod registry;
+pub(crate) use registry::DEFAULT_PUSH_GRACE_SECS;
 
 #[path = "config_wire.rs"]
 mod wire;
@@ -86,7 +92,7 @@ pub(crate) use wire::default_fits_kind;
 pub(crate) use wire::{
     agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
-    write_changes,
+    unset_value, write_changes,
 };
 
 #[path = "config_value_text.rs"]
@@ -187,7 +193,7 @@ pub const DEFAULT_MAX_PEER_CONVERSATION_HOPS: u32 = 20;
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
 /// This type is not part of the SDK contract. Convert it through
-/// `app::sdk_config::SdkBootstrapOptions`, then acquire credentials separately
+/// `sdk_config::SdkBootstrapOptions`, then acquire credentials separately
 /// through the application credential adapter. Credentials are never stored
 /// in these fields.
 ///
@@ -211,8 +217,10 @@ pub struct Config {
     /// model selected and sends `grok-4.7-build-fast`.
     pub fast_mode: bool,
     pub auto_compact: bool,
-    pub compact_threshold_percent: u8,
-    pub compact_target_percent: u8,
+    /// The person's own numbers, if any: [`Self::compaction_levels`] is what
+    /// applies.
+    pub compact_threshold_percent: Option<u8>,
+    pub compact_target_percent: Option<u8>,
     /// Optional model selections for reserved internal agents, keyed by stable agent ID.
     pub internal_agents: BTreeMap<String, InternalAgentModelConfig>,
     /// Internal agent entries that fill in from the conversation model,
@@ -251,6 +259,9 @@ pub struct Config {
     /// Offer `keep_warm` on `process start`, letting the model keep the
     /// provider prompt cache warm while it waits on a long background command.
     pub keep_cache_warm: bool,
+    /// Ask a model for the person's likely next message after a reply to
+    /// them, for clients to show (off by default).
+    pub suggest_next_message: bool,
     /// Start a new session worktree from the `origin` remote's default
     /// branch, fetched first, instead of the checkout's `HEAD` (on by
     /// default). See [`crate::worktree::Start`].
@@ -322,8 +333,8 @@ impl Default for Config {
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
             auto_compact: compaction.auto_compact,
-            compact_threshold_percent: compaction.threshold_percent,
-            compact_target_percent: compaction.target_percent,
+            compact_threshold_percent: None,
+            compact_target_percent: None,
             internal_agents: BTreeMap::new(),
             waiting_internal_agents: BTreeMap::new(),
             favorite_models: Vec::new(),
@@ -338,8 +349,9 @@ impl Default for Config {
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,
+            suggest_next_message: false,
             worktree_from_remote: true,
-            push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
+            push_grace_secs: DEFAULT_PUSH_GRACE_SECS,
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
             trust_project_hooks: None,
@@ -898,6 +910,10 @@ impl Config {
         take_permission_classifier_models(&mut self.internal_agents, from);
     }
 
+    pub(crate) fn compaction_levels(&self) -> CompactionLevels {
+        CompactionLevels::from_settings(self.compact_threshold_percent, self.compact_target_percent)
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
@@ -949,22 +965,15 @@ impl From<&Config> for CompactionConfig {
             .and_then(|selection| {
                 // The compaction agent cannot delegate, so config load keeps
                 // every selection on Rho's stack.
-                let rho = selection.rho()?;
-                Some(crate::agent::ResolvedRhoModel {
-                    providers: config.providers.clone(),
-                    provider: rho.provider.clone(),
-                    model: rho.model.clone(),
-                    auth: rho.auth.clone(),
-                    reasoning: crate::agent::effective_internal_agent_reasoning(
-                        crate::agent::COMPACTION_AGENT_ID,
-                        selection,
-                    ),
-                })
+                crate::agent::ResolvedRhoModel::for_agent(
+                    crate::agent::COMPACTION_AGENT_ID,
+                    &config.providers,
+                    selection,
+                )
             });
         Self {
             auto_compact: config.auto_compact,
-            threshold_percent: config.compact_threshold_percent,
-            target_percent: config.compact_target_percent,
+            levels: config.compaction_levels(),
             summarizer,
         }
     }

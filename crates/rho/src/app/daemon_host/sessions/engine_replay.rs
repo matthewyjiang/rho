@@ -151,7 +151,7 @@ pub(super) async fn read(
             return Err(unknown_engine(id));
         }
     };
-    sessions.seed_unloaded(id, &feed).await?;
+    sessions.seed_unopened(id, workspace, &feed).await?;
     feed.close(DetachReason::NotLoaded);
     Ok(attach_response(
         workspace,

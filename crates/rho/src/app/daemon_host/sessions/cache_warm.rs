@@ -16,7 +16,7 @@
 //! just before its cache runs out (see [`quiet`]).
 
 use std::{
-    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -31,7 +31,7 @@ use crate::{
     app::session_runtime::SessionRuntime,
     cache_warm::{
         halt_notice, ping_budget, CacheWarmOutcome, CacheWarmPing, CacheWarmer, PingResult,
-        WarmGate, WarmHalt, WarmLimits, WarmProgress, WarmStep, FALLBACK_PING_BUDGET,
+        WarmGate, WarmHalt, WarmLimits, WarmProgress, WarmStep, FALLBACK_PING_BUDGET, PING_MARGIN,
     },
     config::{Config, ProviderConfigs},
     tools::process::CacheWarmRoute,
@@ -58,8 +58,11 @@ pub(super) struct KeepWarm {
     route: CacheWarmRoute,
     /// Whether the host pings, and so steps the session from its start.
     pings: bool,
-    /// Whether the daemon marked the session to be compacted when quiet.
-    compacts_quiet: AtomicBool,
+    /// The shortest cache lifetime the session is compacted under when
+    /// quiet, once the daemon marked it for that.
+    compacts_quiet: OnceLock<Duration>,
+    /// Stops the compaction under way, if one is. Set under the turn lock.
+    compacting: Mutex<Option<CancellationToken>>,
     warming: Mutex<Warming>,
     /// Wakes the watcher when a hold may have started.
     changed: Arc<Notify>,
@@ -138,7 +141,8 @@ impl KeepWarm {
             }),
             route,
             pings: runtime.cache_is_warmed(),
-            compacts_quiet: AtomicBool::new(false),
+            compacts_quiet: OnceLock::new(),
+            compacting: Mutex::default(),
             changed: Arc::new(Notify::new()),
             dropped: CancellationToken::new(),
         })
@@ -290,8 +294,12 @@ async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
                 tokio::select! {
                     () = changed.notified() => {}
                     // A duration, not `sleep_until`: a stepped clock stands
-                    // still while tokio's runs on.
-                    () = tokio::time::sleep(next.saturating_duration_since(now())) => {}
+                    // still while tokio's runs on. In parts within the
+                    // margin, since tokio's stands still while the machine
+                    // sleeps.
+                    () = tokio::time::sleep(
+                        next.saturating_duration_since(now()).min(PING_MARGIN / 2),
+                    ) => {}
                 }
             }
             // Nothing holds the cache or is due; only a turn changes that.

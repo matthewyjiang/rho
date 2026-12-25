@@ -1,3 +1,5 @@
+use std::task::Poll;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{ModelRef, PermissionMode as Mode, SessionConfigureParams};
 use tempfile::TempDir;
@@ -34,7 +36,10 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
         auth: None,
         setup: false,
     };
-    for (change, applies) in [(plan(), true), (unknown, false)] {
+    let refused_at_once = SessionChange::Reasoning {
+        level: rho_protocol::ReasoningLevel::Unknown,
+    };
+    for (change, applies) in [(plan(), true), (unknown, false), (refused_at_once, false)] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let (sessions, session) = answered(&root, &home).await;
         // As a turn that is about to end holds it.
@@ -44,14 +49,19 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
             change: change.clone(),
         });
         tokio::pin!(configure);
-        assert!(futures_util::poll!(configure.as_mut()).is_pending());
         let waits = message("waits", Owner::Person);
         session.queue.add(&waits, Place::Last).unwrap();
+        let mut configured = futures_util::poll!(configure.as_mut());
         sessions.run_queue(&session).await;
         assert!(session.queue.holds_any(), "{change:?}");
 
         drop(turn);
-        let configured = timeout(TEST_BUDGET, configure).await.unwrap();
+        if configured.is_pending() {
+            configured = Poll::Ready(timeout(TEST_BUDGET, configure).await.unwrap());
+        }
+        let Poll::Ready(configured) = configured else {
+            unreachable!("awaited above");
+        };
 
         assert_eq!(configured.is_ok(), applies, "{change:?}");
         if applies {

@@ -29,13 +29,16 @@ mod executable_copy;
 mod lock;
 mod login_session;
 mod paths;
+mod pipe;
 mod platform;
 pub(crate) mod reverse;
+mod served_here;
 mod server;
 mod service;
 mod shutdown;
 mod spawn;
 mod spawn_env;
+mod stop;
 #[cfg(debug_assertions)]
 pub(crate) mod test_owner;
 #[cfg(test)]
@@ -53,6 +56,7 @@ pub(crate) use lock::{
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
+pub(crate) use pipe::{pipes, Opener, Pipes};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
 pub(crate) use platform::uploads::Dir as UploadDir;
@@ -76,7 +80,7 @@ pub(crate) use platform::{
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
-pub(crate) use server::{bind, rebind, take_handoff, Served};
+pub(crate) use server::{bind, rebind, take_handoff, Handed, Served};
 #[cfg(any(target_os = "macos", test))]
 pub(crate) use service::xml_unescape;
 pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
@@ -90,3 +94,4 @@ pub(crate) use spawn::{
     connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnError, SpawnFuture,
 };
 pub(crate) use spawn_env::{differing_variables, VariableKind};
+pub(crate) use stop::{stop, AfterStop};

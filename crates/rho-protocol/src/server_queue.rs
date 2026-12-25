@@ -15,7 +15,8 @@ use crate::{
 };
 
 /// Reads and removes the messages that wait in a session's queue
-/// ([`SessionPromptQuery::queue`]). Each method answers
+/// ([`SessionPromptQuery::queue`]), and stops a turn without reaching the
+/// next message's. Each method answers
 /// [`ErrorCode::MethodNotFound`] unless overridden; a daemon that queues
 /// messages names [`DaemonFeature::PromptQueue`]. An implementor holds each
 /// call to the messages its caller may reach
@@ -37,6 +38,18 @@ pub trait QueueService: Send + Sync {
     ) -> impl Future<Output = Result<SessionQueueRemoveResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_QUEUE_REMOVE)
+    }
+
+    /// Handles `rho/session/cancel` for one turn
+    /// ([`SessionCancelQuery::turn`]). Without a turn it is
+    /// [`crate::Service::cancel_session`].
+    fn stop_turn(
+        &self,
+        params: SessionCancelParams,
+        turn: TurnId,
+    ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
+        let _ = (params, turn);
+        unsupported(SESSION_CANCEL)
     }
 }
 

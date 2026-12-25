@@ -30,8 +30,10 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`]; the messages a session keeps while a
-//! turn runs are in [`queue`].
+//! open files is in [`open_files`], and one that listens on the network
+//! itself in [`network`]; the job of a session only looked at is in
+//! [`unused_jobs`]; the messages a session keeps while a turn runs are in
+//! [`queue`].
 
 use std::{
     fs::File,
@@ -131,6 +133,9 @@ mod input_ids;
 
 #[path = "support/daemon_seen.rs"]
 mod seen;
+
+#[path = "support/daemon_unused_jobs.rs"]
+mod unused_jobs;
 
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]
@@ -322,6 +327,9 @@ mod serve_again;
 #[path = "support/serve_http.rs"]
 mod serve_http;
 
+#[path = "support/daemon_network.rs"]
+mod network;
+
 // Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_start_config.rs"]
@@ -384,6 +392,9 @@ mod key_checking_provider;
 
 #[path = "support/scripted_host.rs"]
 mod scripted_host;
+
+#[path = "support/daemon_suggestion.rs"]
+mod suggestion;
 
 use sessions::Sandbox;
 

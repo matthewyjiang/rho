@@ -308,7 +308,12 @@ pub(super) fn load(store: &dyn CredentialStore, now: u64) -> CredentialResult<Op
             delete(store).map(|_| None)
         }
         Err(error) => {
-            tracing::warn!(%error, "deleting a sync journal that does not parse");
+            // The place of the damage, never what was stored.
+            tracing::warn!(
+                line = error.line(),
+                column = error.column(),
+                "deleting a sync journal that does not parse"
+            );
             delete(store).map(|_| None)
         }
     }

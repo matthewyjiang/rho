@@ -23,7 +23,9 @@ use crate::{
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
     server_device::DeviceService as _,
+    server_effect::Effect,
     server_host::{Caller, HostService},
+    server_in_flight::Calls,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
     server_session_order::SessionOrder,
@@ -64,7 +66,7 @@ pub(crate) async fn read_requests<R, Svc>(
     service: Arc<Svc>,
     outbox: &Outbox,
     shutdown: impl Future<Output = ()>,
-    calls: &mut JoinSet<()>,
+    Calls { tasks, in_flight }: &mut Calls,
     forwarders: &Arc<Forwarders>,
 ) -> Result<Stopped, FrameError>
 where
@@ -172,33 +174,36 @@ where
                     }
                     Ok(Route::Call(call, caller)) => {
                         let schedule = call.schedule();
+                        let effect = call.effect();
+                        let unanswered = in_flight.track(method, effect);
                         let answered = answer(
                             *call,
                             caller,
-                            Responder::new(id, outbox, context),
+                            Responder::new(id, outbox, context, unanswered),
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
+                        let answered = in_flight.run(effect, answered);
                         match schedule {
                             Schedule::Lane => {
-                                lane.push(Box::pin(answered), calls, accepted.clone());
+                                lane.push(Box::pin(answered), tasks, accepted.clone());
                             }
                             // Lined up here, in read order, rather than
                             // once its task runs.
                             Schedule::InTurn(session) => {
-                                calls.spawn(
+                                tasks.spawn(
                                     service
                                         .session_order()
                                         .line_up(&session, Box::pin(answered)),
                                 );
                             }
                             Schedule::OwnTask => {
-                                calls.spawn(answered);
+                                tasks.spawn(answered);
                             }
                             Schedule::InPlace => answered.await,
                         }
                         // A finished call stays in the set until joined.
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Export(call, caller)) => {
@@ -221,18 +226,22 @@ where
                             ));
                             continue;
                         }
-                        let responder = Responder::new(id, outbox, context).while_connected(credit);
+                        // Changes, so never abandoned: it ends by itself once
+                        // the reader's `exports` drop.
+                        let unanswered = in_flight.track(method, Effect::Changes);
+                        let responder =
+                            Responder::new(id, outbox, context, unanswered).while_connected(credit);
                         match call {
                             Ok(call) => exports.dispatch(
                                 call,
                                 caller,
                                 responder,
                                 Arc::clone(&service),
-                                calls,
+                                tasks,
                             ),
                             Err(error) => responder.send(Err(error)),
                         }
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Upload(call, params, caller))
@@ -254,26 +263,29 @@ where
                         )
                     }
                     Ok(Route::Upload(call, params, caller)) => {
-                        let responder = Responder::new(id, outbox, context);
+                        let unanswered = in_flight.track(method, Effect::Changes);
+                        let responder = Responder::new(id, outbox, context, unanswered);
                         uploads.dispatch(
                             call,
                             params,
                             caller,
                             responder,
                             Arc::clone(&service),
-                            calls,
+                            tasks,
                         );
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Stream(request)) => {
-                        let responder = Responder::new(id, outbox, context);
+                        let effect = request.effect();
+                        let unanswered = in_flight.track(method, effect);
+                        let responder = Responder::new(id, outbox, context, unanswered);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
+                        tasks.spawn(in_flight.run(effect, async move {
                             server_streams::serve(&*service, request, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
+                        }));
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Detach(SessionDetachParams { session })) => {

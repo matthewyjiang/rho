@@ -506,6 +506,27 @@ pub enum SessionEvent {
         // Boxed so the largest event stays small on every queue.
         browser: Box<super::SessionBrowser>,
     },
+    /// What the person is likely to type next, `text`, a guess to show in an
+    /// empty message box and never to send or act on by itself: one line of
+    /// plain text, checked by the daemon. Absent `text` withdraws the last
+    /// one, as when a turn starts. Replaces the last one this stream gave,
+    /// and only a daemon with the `behavior.suggest_next_message` setting on
+    /// sends any. No saved conversation holds it. An attach or observe of a
+    /// loaded session that has one replays it just before the trailing
+    /// [`Self::Activity`], counted in
+    /// [`super::SessionAttachResponse::replay_events`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.
+    ///
+    /// `SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a
+    /// major change; until then the replay carries the suggestion as this
+    /// event.
+    Suggestion {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// How a turn of the saved conversation ended, after its last saved row
     /// and in that row's entry. Only a replay and a
     /// [`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from
@@ -845,8 +866,10 @@ pub enum CompactionTrigger {
     /// A `/compact` prompt: the turn runs the compaction and no model
     /// request, and its reply says again what the compaction did.
     Command,
-    /// The session, within a model turn: the context reached its threshold,
-    /// or a request overflowed the model's window.
+    /// The session itself. Within a model turn: the context reached its
+    /// threshold, or a request overflowed the model's window. Or between
+    /// turns, with none under way: the session was quiet, and its provider's
+    /// prompt cache was about to run out. A prompt sent meanwhile waits.
     Automatic,
     /// A handoff: a change of the session's model or runtime that hands
     /// the conversation over, or a `/handoff` prompt asking to start over

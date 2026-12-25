@@ -180,6 +180,8 @@ struct FeedState {
     /// The session's browser, as the last browser event sent it; `None`
     /// until the session's browser tools first ran.
     browser: Option<wire::SessionBrowser>,
+    /// The person's likely next message, being asked for or shown.
+    suggestion: suggestion::Suggested,
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
@@ -335,6 +337,7 @@ impl Feed {
                 saved_usage: None,
                 activity: None,
                 browser: None,
+                suggestion: Default::default(),
                 subscribers: Vec::new(),
                 closed: None,
             }),
@@ -457,18 +460,6 @@ impl Feed {
         if state.background != work {
             state.push(wire::SessionEvent::Background { work });
         }
-    }
-
-    /// Runs `change`, which returns what waits in the session's queue after
-    /// it, and tells attached clients that, unless they know it. Under the
-    /// feed's lock, as [`Self::publish_change`].
-    pub(super) fn update_queue<T>(&self, change: impl FnOnce() -> (T, wire::SessionQueue)) -> T {
-        let mut state = self.state();
-        let (changed, queue) = change();
-        if state.queue != queue {
-            state.push(wire::SessionEvent::Queue(Box::new(queue)));
-        }
-        changed
     }
 
     /// Tells attached clients the session's pull requests are now what
@@ -607,6 +598,7 @@ impl Feed {
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
+        state.suggestion_conversation_moved();
         for event in change() {
             state.push(event);
         }
@@ -752,6 +744,7 @@ impl Feed {
     pub(super) fn close(&self, reason: DetachReason) {
         let mut state = self.state();
         let reason = *state.closed.get_or_insert(reason);
+        state.withdraw_suggestion();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
@@ -808,6 +801,11 @@ impl FeedState {
     /// session an agent runtime runs defers none, as no read could find
     /// its items once it unloads.
     fn defers(&self) -> bool {
+        self.run_by_rho()
+    }
+
+    /// Whether Rho's own loop runs the session, not another agent runtime.
+    fn run_by_rho(&self) -> bool {
         self.engine
             .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }
@@ -837,6 +835,9 @@ impl FeedState {
             return;
         };
         pushed.at = Some(unix_ms());
+        if suggestion::outdated_by(&pushed.event) {
+            self.withdraw_suggestion();
+        }
         // A turn starting makes a settled session active, and clients hear
         // that first, so it carries the last save's entry.
         if self.activity == Some(wire::SessionActivity::Settled)
@@ -970,6 +971,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
 mod guest;
 #[path = "feed_history.rs"]
 mod history;
+#[path = "feed_queue.rs"]
+mod queue;
 #[path = "feed_replay.rs"]
 mod replay;
 #[path = "feed_spells.rs"]
@@ -977,6 +980,9 @@ mod spells;
 pub(super) use spells::Spell;
 #[path = "feed_subscribers.rs"]
 mod subscribers;
+#[path = "feed_suggestion.rs"]
+mod suggestion;
+pub(super) use suggestion::SuggestionAsk;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

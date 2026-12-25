@@ -42,6 +42,9 @@ pub(in crate::session) fn display_through(
         .into_iter()
         .map(|(origin, row)| ProjectedMessage {
             turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
+            in_turn: tree
+                .node(&origin.node)
+                .is_some_and(|node| node.turn().in_turn()),
             origin: Some(origin),
             saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
             message: row.message,
@@ -61,6 +64,7 @@ pub(in crate::session) fn display_through(
             saved_at: None,
             key: None,
             turn_end: None,
+            in_turn: true,
             subagent: None,
             message_origin: None,
             output: None,

@@ -694,9 +694,12 @@ impl ServiceCall {
             Self::PromptSent(params) => {
                 answer::<SessionPromptSent, _>(|| service.prompt_sent(params))
             }
-            Self::CancelSession(query) => {
-                answer::<SessionCancel, _>(|| service.cancel_session_query(query))
-            }
+            Self::CancelSession(SessionCancelQuery { params, turn }) => match turn {
+                Some(turn) => {
+                    answer::<SessionCancel, _>(|| service.host().queue().stop_turn(params, turn))
+                }
+                None => answer::<SessionCancel, _>(|| service.cancel_session(params)),
+            },
             Self::SteerSession(mut query) => {
                 query.role = caller.role;
                 answer::<SessionSteer, _>(|| service.steer_session_query(query))

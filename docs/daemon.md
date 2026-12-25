@@ -73,7 +73,7 @@ The daemon tracks each piece of work as a job: a session's turns, a subagent run
 | `timed_out` | The last turn hit its time limit, such as `rho run --detach --timeout`. |
 | `interrupted` | The daemon stopped before the last turn ended. After `rho daemon restart`, a TUI session's turn continues once the TUI attaches again ([Updates](#upgrading-in-place)). |
 
-The daemon keeps every session's job, and the newest 1000 ended subagent and workflow runs. When it forgets an older ended run, it deletes the record and logs `forgot the oldest ended subagent and workflow runs beyond the newest 1000` with how many it forgot. A run that a kept job belongs to stays too. A run it forgot no longer shows in `rho daemon status`, but its session stays saved.
+The daemon keeps every session's job, and the newest 1000 ended subagent and workflow runs. When it forgets an older ended run, it deletes the record and logs `forgot the oldest ended subagent and workflow runs beyond the newest 1000` with how many it forgot. A run that a kept job belongs to stays too. A run it forgot no longer shows in `rho daemon status`, but its session stays saved. A session opened only to look at it, that no job ran before, has a job while it is loaded. The job is kept once a turn runs or anything else is recorded on it. Otherwise it goes when the session unloads or the daemon stops.
 
 A turn that waits for an approval or an answer waits until someone answers or cancels it. Rho never denies it because no client is attached. Any connected client can answer, and the first answer wins. The exception is a question whose model gave a fallback answer for every required question, unless you set [`[questionnaire] timeout_seconds`](/configuration#questionnaire-timeout) to `0`. Rho answers it with the fallback once the timeout passes (5 minutes by default), counted from when it becomes the session's oldest open request, which clients show first. The TUI does not open a subagent's question while no turn runs and you have a draft or a picker open, so such a question can still expire before you see it.
 
@@ -102,6 +102,8 @@ The daemon creates a branch `rho/<repository>-<id>` and checks it out at `~/.rho
 ```
 
 The daemon removes a worktree once its session has sat unused for a day, the worktree has no uncommitted changes, ones hidden from `git status` included, and your checkout or the remote's default branch already has its commits. It keeps the branch, and it recreates the worktree if you reopen the session. It cleans up other worktrees under `~/.rho/worktrees` the same way, such as one from a foreground `rho run --worktree`, once no process works in it. Worktrees it can't remove are marked stale after 14 days. `rho worktrees status` shows what each one takes on disk. [Cleaning up worktrees](/automation-cli#cleaning-up-worktrees) covers the rules and `rho worktrees prune`, and [`rho worktrees delete`](/automation-cli#deleting-worktrees) deletes one a prune keeps, uncommitted changes included. If the daemon ends partway through removing or deleting one, the next one finishes it or puts the worktree back.
+
+A folder in `~/.rho/worktrees` that isn't a worktree itself but holds some, of one repository or several, counts as one: the daemon removes it when every worktree in it could go and it holds no other files, and otherwise keeps all of it and says which worktree is the reason. `rho worktrees delete` says what is lost by worktree. If the folder was a session's, reopening the session brings back every worktree in it whose repository was there when it went. When one can't come back, for example because its repository moved, the session doesn't open and the message says why. The worktrees already back stay, and opening the session again adds the rest.
 
 To open a worktree session from a TUI started anywhere, select it in the list of sessions (`Ctrl+T`) and press `Enter`. The TUI moves into the worktree. You can also run `rho attach <id>`.
 
@@ -145,7 +147,7 @@ A Kiro session gets the same tools through the same stdio server, `await` includ
 
 An agent can start other sessions with its `sessions` tool. Each started session gets no more permissions than the turn that started it, whoever prompts it later. Its turns use the same budget as subagents.
 
-The `sessions` tool opens a session as a client that takes no daemon turns (`idle_wake: never`) would, and a prompt that reopens it carries no setup, so its prompts wait for the work they start and it has no [pull request](#pull-requests) tools. A session started as an agent whose definition sets `starter_hears: reports` ([definition schema](/subagents/definition-schema)) runs as one whose client takes daemon turns (`idle_wake: turn`) does, whatever its client asked: its prompts end while their work runs on, and the daemon wakes it for that work's results, for news of the pull requests it watches, and for the turns it starts in other sessions. So it can carry its own pull request and the sessions it starts with no client attached. Its file decides this on every open, so it keeps those turns when pull request news reopens it after an idle unload, and when a prompt reopens it, after a daemon restart too. It reports to the session that started it rather than tell it of each turn, as below. Since such a session may be in a turn of its own at any time, a `prompt` to it can find it busy, as it can any session's; `steer` reaches a turn under way. A prompt that reopens it, after an idle unload or a daemon restart, starts its turn before any the daemon would start, and that turn takes the notices and results waiting for the session. A session you open or fork yourself as such an agent runs as its client asked.
+The `sessions` tool opens a session as a client that takes no daemon turns (`idle_wake: never`) would, so its prompts wait for the work they start and it has no [pull request](#pull-requests) tools. When the tool prompts a session that isn't loaded, the session reopens with the [setup](/protocol#a-session-s-setup) it last opened with, in the prompting session's environment and with no more rights than the prompt has. So a session your app opened with `idle_wake: turn` keeps its tools once you close it, and its prompts end while their work runs on: the prompting session is told when that turn ends, and not of the turns the daemon then starts for the work's results. MCP servers the app brought aren't saved, so a session that had some can come back without them. A session started as an agent whose definition sets `starter_hears: reports` ([definition schema](/subagents/definition-schema)) runs as one whose client takes daemon turns (`idle_wake: turn`) does, whatever its client asked: its prompts end while their work runs on, and the daemon wakes it for that work's results, for news of the pull requests it watches, and for the turns it starts in other sessions. So it can carry its own pull request and the sessions it starts with no client attached. Its file decides this on every open, so it keeps those turns when pull request news reopens it after an idle unload, and when a prompt reopens it, after a daemon restart too. It reports to the session that started it rather than tell it of each turn, as below. Since such a session may be in a turn of its own at any time, a `prompt` to it can find it busy, as it can any session's; `steer` reaches a turn under way. A prompt that reopens it, after an idle unload or a daemon restart, starts its turn before any the daemon would start, and that turn takes the notices and results waiting for the session. A session you open or fork yourself as such an agent runs as its client asked.
 
 A message one session sends another with `prompt` or `steer` is marked as that session's, not yours. Clients are told which session sent it and its title as it was then ([who wrote a user message](/protocol#who-wrote-a-user-message)), live and on every replay. The model reads it with a line of its own under the date stamp, `[from session <id> (<title>)]`, or `[from session <id>]` while the sender has no title, so agents need not label their messages. A session on [Claude Code, Antigravity, or Kiro](#external-agent-sessions) reads the same line, but its clients are not told who sent the message. A command sent as a prompt, such as `/compact`, shows as yours. A prompt from your own client stays yours, even one that names a sender. A message saved before rho marked senders stays unmarked, except rho's own: the note a restart's turn begins with and a background result, such as a session notification, are marked as rho's.
 
@@ -235,7 +237,7 @@ The daemon keeps waiting messages in `<rho home>/daemon/queues/`, one file per s
 
 After a session sits idle for 60 seconds, the daemon unloads it. It stops the session's MCP servers and releases the session file, so another program, such as a foreground `rho run`, can open it. The next prompt or attach reopens it within moments. A reopened session has a new event stream, so a client's cursor from before no longer resumes it; a client that sends the last saved entry its stream marked resumes from there instead of replaying the whole conversation ([resuming from a saved entry](/protocol#resuming-from-a-saved-entry)). Its input requests' ids go on from where they left off, after a daemon restart too, so an answer a client sends to a request from before, such as from a push notification, is refused as no longer open rather than taken by a newer request ([answering a turn's requests](/protocol#answering-a-turn-s-requests)).
 
-A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session.
+A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session. A lead, or another session that is [compacted once it is quiet](/configuration/compaction#quiet-sessions), stays loaded until that is done.
 
 A session that never saved anything is discarded instead of unloaded, and can't be reopened. If the daemon made a folder for that session, it removes the folder too, if it is empty and nothing else uses it. When the daemon stops or restarts, it does the same for each unsaved session no client is following; a folder whose session a client still follows stays, since the client may open a new session there.
 
@@ -253,46 +255,23 @@ To change the idle period, run the daemon yourself with `rho daemon run --unload
 
 ### Guest links
 
-A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or was installed by hand. It notes the pack's release in `guest/rho-ui-guest-v1.release`, which Rho doesn't read.
+A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or has no release noted in `guest/rho-ui-guest-v1.release`, a file Rho doesn't read.
 
-**To install or upgrade it by hand**, work on the session host, not the laptop controlling it. Choose a Rho UI release that includes `rho-ui-guest-v1.zip`. Download only that asset and `SHA256SUMS` from the **same tag**. Run as the daemon user in a private Rho home, set `RHO_HOME` if needed and replace `TAG` below. The checksum detects corruption, not a compromised release. Do not extract the archive. A running link keeps its original bytes until it ends.
+**To install or upgrade it by hand**, run one line on the machine running the session, not the one controlling it, as the user who runs Rho there. If Rho uses another home than `~/.rho`, first set it in the same terminal: `export RHO_HOME=/path`, or `$env:RHO_HOME = "C:\path"` in PowerShell.
 
-On Linux or macOS with GitHub CLI:
+On Linux or macOS:
 
 ```sh
-(
-  set -eu
-  umask 077
-  dir=${RHO_HOME:-"$HOME/.rho"}/guest
-  mkdir -p "$dir"
-  tmp=$(mktemp -d "$dir/.install.XXXXXXXX")
-  trap 'rm -rf "$tmp"' EXIT
-  asset=rho-ui-guest-v1.zip
-  gh release download TAG -R matthewyjiang/rho-ui -D "$tmp" -p "$asset" -p SHA256SUMS
-  (cd "$tmp" && awk -v name="$asset" '$2==name {print; n++} END {exit n!=1}' SHA256SUMS > check && shasum -a 256 -c check)
-  rm -f "$dir/rho-ui-guest-v1.release"
-  mv -f "$tmp/$asset" "$dir/$asset"
-)
+curl -fsSL https://matthewyjiang.github.io/rho-ui/install-guest.sh | sh
 ```
 
-On Windows with PowerShell 7 and GitHub CLI, use a user-private directory (check its inherited ACLs):
+On Windows, in PowerShell:
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$dir = Join-Path ($env:RHO_HOME ?? "$HOME\.rho") guest
-$tmp = New-Item -Type Directory -Force (Join-Path $dir ([guid]::NewGuid().ToString()))
-$asset = 'rho-ui-guest-v1.zip'
-try {
-  gh release download TAG -R matthewyjiang/rho-ui -D $tmp.FullName -p $asset -p SHA256SUMS
-  if ($LASTEXITCODE) { throw 'Release download failed' }
-  $source = Join-Path $tmp.FullName $asset
-  $lines = @(Get-Content (Join-Path $tmp.FullName SHA256SUMS) | Where-Object { $_ -match '^[a-f0-9]{64}\s+rho-ui-guest-v1\.zip$' })
-  if ($lines.Count -ne 1 -or (Get-FileHash $source -Algorithm SHA256).Hash -ne $lines[0].Substring(0,64)) { throw 'Checksum mismatch' }
-  $record = Join-Path $dir rho-ui-guest-v1.release
-  if (Test-Path -LiteralPath $record) { Remove-Item -Force -LiteralPath $record }
-  [IO.File]::Move($source, (Join-Path $dir $asset), $true)
-} finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force }
+irm https://matthewyjiang.github.io/rho-ui/install-guest.ps1 | iex
 ```
+
+This installs the newest Rho UI release's pack, checks it against the release's checksum and notes the release. A running link keeps the pack it started with until it ends. For an older release, or a machine without internet, see [Rho UI's guide to guest links](https://matthewyjiang.github.io/rho-ui/guide/guest-links).
 
 Use a **dedicated HTTPS origin** on a trusted reverse proxy forwarding to `127.0.0.1:8788` on that host. Preserve `Origin`, paths, bodies and gzip; disable request/response body logging, caching, redirects and automatic POST retries. Never forward the daemon socket, bridge or owner web app. End desktop shares and stop any previous forward first. A port conflict refuses creation. For local testing only, use `http://127.0.0.1:8788`. Keep the daemon and proxy running after logout (see [machines](guide/machines.md)).
 
@@ -397,7 +376,7 @@ You don't need to restart the daemon after you edit `config.toml`. Each new sess
 
 Some settings reach open sessions sooner:
 
-- `agent_concurrency` applies at once.
+- `agent_concurrency` and [`suggest_next_message`](/configuration#suggested-next-message) apply at once. A model chosen for `prompt-suggestion` applies from the next suggestion.
 - Advisor, compaction, codemode, and session-title settings apply at each session's next turn.
 - Custom providers and `[providers.ollama]` apply at the next turn. A session whose provider you removed fails each turn until you add it back or switch models.
 
@@ -416,7 +395,7 @@ The daemon reads these from its own environment only when it starts: `RHO_LOG`, 
 
 When you update Rho, the running daemon notices the new executable and switches to it once nothing is running. It doesn't interrupt your work. While it waits, `rho daemon status` shows `upgrade  pending to <version> (<N> in progress)`. Running turns, subagents, workflow runs, background processes, active session uploads, [messages about to run](#queued-messages), logins and [runtime installs](/protocol#installing-a-runtime) in progress, and questions waiting for an answer all keep it waiting.
 
-`rho daemon restart` switches right away and interrupts running turns. Each TUI turn continues once the TUI reattaches to its session, which it does by itself: the daemon shows a notice and starts a turn that tells the model the restart cut its last turn short. That message is saved as the turn's user message, marked as rho's ([who wrote a user message](/protocol#who-wrote-a-user-message)), so a reopened Rho session can show it as rho's notice rather than as yours; a reopened [Claude Code session](#external-agent-sessions) shows the notice instead. A Claude Code turn the restart cut short before Claude got your prompt continues with that prompt rather than the note. The daemon waits for that attach because a session's environment and credentials come only from its client; if [pull request news](#pull-requests) opens the session first, the turn continues then, in your login shell's environment. A prompt the restart cut off before the daemon saved it, while the TUI still waited for its answer, doesn't continue either: the daemon refuses it as stopping, and the TUI sends it again to the restarted daemon. Only sessions whose client takes turns the daemon starts, as the TUI does, continue, and only turns without a time limit: a `rho run --detach` session stays `interrupted`. So does a session no TUI reattaches to and no news opens, and every turn that a stop, a crash, or a cancel ends. A session an agent opened with `sessions new` doesn't continue either, since no client attaches to it to continue its turn, even one started as an agent with `starter_hears: reports`, which takes the daemon's turns otherwise. Instead, the session whose `sessions` call started the interrupted turn is told it was `interrupted`, as it is told of any started turn's end, once a client that takes the daemon's turns opens that session again, as the TUI or Rho UI do when they show it. That holds after a stop or a crash too. Its agent can then prompt the session again.
+`rho daemon restart` switches right away and interrupts running turns. Each TUI turn continues once the TUI reattaches to its session, which it does by itself: the daemon shows a notice and starts a turn that tells the model the restart cut its last turn short. That message is saved as the turn's user message, marked as rho's ([who wrote a user message](/protocol#who-wrote-a-user-message)), so a reopened Rho session can show it as rho's notice rather than as yours; a reopened [Claude Code session](#external-agent-sessions) shows the notice instead. A Claude Code turn the restart cut short before Claude got your prompt continues with that prompt rather than the note. The daemon waits for that attach because a session's environment and credentials come only from its client; if [pull request news](#pull-requests) opens the session first, the turn continues then, in your login shell's environment. A prompt the restart cut off before the daemon saved it, while the TUI still waited for its answer, doesn't continue either: the daemon refuses it as stopping, and the TUI sends it again to the restarted daemon. Only sessions whose client takes turns the daemon starts, as the TUI does, continue, and only turns without a time limit: a `rho run --detach` session stays `interrupted`. So does a session no TUI reattaches to and no news opens, and every turn that a stop, a crash, or a cancel ends. A session an agent opened with `sessions new` doesn't continue either, since no client attaches to it to continue its turn, even one started as an agent with `starter_hears: reports`, which takes the daemon's turns otherwise. Nor does a turn in a session you had closed, which an agent's prompt reopened, unless a client followed the session when the turn started. Instead, the session whose `sessions` call started the interrupted turn is told it was `interrupted`, as it is told of any started turn's end, once a client that takes the daemon's turns opens that session again, as the TUI or Rho UI do when they show it. That holds after a stop or a crash too. Its agent can then prompt the session again.
 
 If you install with mise or Homebrew, the new version lands at a different path, and the daemon can't see it. Run `rho daemon restart` from the new version once your work is done.
 

@@ -32,7 +32,7 @@ flowchart TD
    This holds on both runtimes: a Claude Code advisor session gets an empty
    tool list, and Rho rejects any permission request it sends.
 4. While the request is in flight, the advisor tool card shows live status on
-   the first line (`waiting for provider`, `thinking`, `responding`, or
+   the first line (`waiting for provider`, `thinking`, `writing`, or
    `retrying provider`) and streams guidance text into the card body as it
    arrives. Reasoning content stays hidden; only the phase changes to
    `thinking`.
@@ -183,7 +183,7 @@ on the right, for example `advisor: anthropic/claude-fable-5`, or
 `advisor: claude-code/opus` when the advisor runs on Claude Code. It stays off
 that divider while the mode is off. An in-flight `advisor` call uses an
 agent-style card:
-`advisor  responding` on the header with streamed guidance below. Finished
+`advisor  writing` on the header with streamed guidance below. Finished
 advice stays on the same card as `advisor  completed`, collapsed past the
 [tool output limit](/configuration#tool-output-limit) and expandable with
 `ctrl+o`. `/info` also reports whether advisor mode is on.

@@ -241,6 +241,10 @@ fn describe_agent_notification(request: &ModelRequest<'_>, prompt: &str) -> Stri
                 "background agent completion received with delegated result (delivery {deliveries})"
             )
         }
+    } else if prompt.contains("(worker): ok")
+        && prompt.contains("streamed write completed successfully")
+    {
+        format!("delegated write result received (delivery {deliveries})")
     } else if prompt.contains("(claude-planner): ok") && prompt.contains("rho-claude-e2e-ok") {
         format!("claude-background-delivery-{deliveries}: delegated result received")
     } else if prompt.contains("(antigravity-worker): ok")

@@ -283,6 +283,27 @@ pub struct JobSummary {
     /// prompted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_by: Option<PromptedBy>,
+    /// The agent the session of a [`JobKind::Session`] job runs as, by id,
+    /// whoever started it: as it last opened or an `/agent:` rebind moved
+    /// it. A started session's is its [`ChildInfo::agent`] too. Absent for
+    /// other jobs, for a job an earlier daemon recorded until its session
+    /// reopens, and from a daemon of an earlier minor: a client reads a
+    /// session's from [`super::SESSION_LIST_DETAILED`] then.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the session's turns, known whenever [`Self::agent`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
+    /// What the session of a [`JobKind::Session`] job shows as, whoever
+    /// started it, by the rules of a started session's
+    /// [`ChildInfo::title`]: it stays once the session unloads or the
+    /// daemon restarts, unlike [`JobLive::title`]. Absent until the
+    /// session's first prompt, for a session whose prompt has no text, and
+    /// where [`Self::agent`] says a daemon does not know or send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]

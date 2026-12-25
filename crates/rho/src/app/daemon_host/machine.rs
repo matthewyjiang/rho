@@ -9,6 +9,7 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use rho_protocol::{
@@ -22,8 +23,8 @@ use rho_protocol::{
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
     RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionQueueMessageParams,
-    SessionQueueReadResponse, SessionQueueRemoveResponse, ShellService, TriggerRunAnswer,
-    TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    SessionQueueReadResponse, SessionQueueRemoveResponse, ShellService, SlowClose,
+    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
     TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
     TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
     WorktreeListResponse,
@@ -82,6 +83,17 @@ pub(super) struct Machine {
     /// the sessions, so a folder has one at a time.
     folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
+    /// Whether a closing connection gave up on a call that only reads
+    /// ([`HostService::closing_slowly`]).
+    abandoned_reads: AtomicBool,
+}
+
+impl super::DaemonHost {
+    /// Whether the daemon stopped serving without waiting for a request
+    /// that only reads, which may still run on a blocking thread.
+    pub(in crate::app) fn abandoned_reads(&self) -> bool {
+        self.machine.abandoned_reads.load(Ordering::Relaxed)
+    }
 }
 
 impl Machine {
@@ -207,6 +219,7 @@ impl Machine {
             // Its own; the daemon's machine shares the sessions' searches.
             folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
+            abandoned_reads: AtomicBool::new(false),
             login,
         }
     }
@@ -355,6 +368,15 @@ impl rho_protocol::QueueService for Machine {
         self.sessions()?
             .remove_queued(&params.session, &params.turn, &asker)
     }
+
+    async fn stop_turn(
+        &self,
+        params: rho_protocol::SessionCancelParams,
+        turn: rho_protocol::TurnId,
+    ) -> Result<rho_protocol::SessionCancelResponse, RpcError> {
+        let query = rho_protocol::SessionCancelQuery::of_turn(params, turn);
+        self.sessions()?.cancel(query).await
+    }
 }
 
 /// Who asks for one queued message: the session it names, else a person's
@@ -411,6 +433,26 @@ impl HostService for Machine {
 
     fn uploads(&self) -> &impl rho_protocol::UploadService {
         &self.uploads
+    }
+
+    // By method alone, never a request's params.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let SlowClose {
+            abandoned, waiting, ..
+        } = slow;
+        if !abandoned.is_empty() {
+            self.abandoned_reads.store(true, Ordering::Relaxed);
+            tracing::warn!(
+                methods = ?abandoned,
+                "gave up on requests that only read, to stop serving"
+            );
+        }
+        if !waiting.is_empty() {
+            tracing::warn!(
+                methods = ?waiting,
+                "still waiting for requests that may change something, to stop serving"
+            );
+        }
     }
 
     fn restart_asked(&self, caller: &Caller) {

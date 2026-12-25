@@ -54,6 +54,13 @@ impl TextSelection {
         self.focus = position;
     }
 
+    /// Stays on the same rows after others came in above, or went.
+    pub(super) fn move_rows(&mut self, by: isize) {
+        for position in [&mut self.anchor, &mut self.focus] {
+            position.line = position.line.saturating_add_signed(by);
+        }
+    }
+
     pub(super) fn has_moved(self) -> bool {
         self.anchor != self.focus
     }

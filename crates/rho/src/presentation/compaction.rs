@@ -1,4 +1,4 @@
-//! Shared compact card and view events.
+//! The compact card the TUI and run journals show.
 //!
 //! Main-loop compact (`/compact`, pre-turn auto-compact) and in-run auto-compact
 //! both show this card. They differ only in who owns the session: idle work vs
@@ -7,26 +7,26 @@
 use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
 use rho_sdk::ToolCallId;
 
-use super::usage_cost::{format_token_count, format_usd};
+use super::number::{format_token_count, format_usd};
 
 /// Stable synthetic call id so live compaction can occupy the tool-call batch.
-pub(super) fn compaction_call_id() -> ToolCallId {
+pub(crate) fn compaction_call_id() -> ToolCallId {
     ToolCallId::from_string("rho:compact").expect("static compaction call id")
 }
 
 /// Facts available after compaction completes. All fields come from
 /// [`rho_sdk::CompactionOutcome`] so the layout stays provider-neutral.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CompactionDisplayFacts {
-    pub(super) previous_messages: usize,
-    pub(super) current_messages: usize,
-    pub(super) previous_tokens: u64,
-    pub(super) current_tokens: u64,
-    pub(super) cost_usd_micros: Option<u64>,
+pub(crate) struct CompactionDisplayFacts {
+    pub(crate) previous_messages: usize,
+    pub(crate) current_messages: usize,
+    pub(crate) previous_tokens: u64,
+    pub(crate) current_tokens: u64,
+    pub(crate) cost_usd_micros: Option<u64>,
 }
 
 impl CompactionDisplayFacts {
-    pub(super) fn from_outcome(outcome: &rho_sdk::CompactionOutcome) -> Self {
+    pub(crate) fn from_outcome(outcome: &rho_sdk::CompactionOutcome) -> Self {
         Self {
             previous_messages: outcome.previous_messages(),
             current_messages: outcome.current_messages(),
@@ -37,7 +37,7 @@ impl CompactionDisplayFacts {
     }
 
     /// The counts a daemon session reports for a completed compaction.
-    pub(super) fn from_wire(counts: rho_protocol::CompactionCounts) -> Self {
+    pub(crate) fn from_wire(counts: rho_protocol::CompactionCounts) -> Self {
         Self {
             previous_messages: usize::try_from(counts.previous_messages).unwrap_or(usize::MAX),
             current_messages: usize::try_from(counts.current_messages).unwrap_or(usize::MAX),
@@ -53,18 +53,18 @@ impl CompactionDisplayFacts {
         self.current_messages < self.previous_messages || self.removed_tokens() > 0
     }
 
-    pub(super) fn removed_tokens(self) -> u64 {
+    pub(crate) fn removed_tokens(self) -> u64 {
         self.previous_tokens.saturating_sub(self.current_tokens)
     }
 
-    pub(super) fn removed_messages(self) -> usize {
+    pub(crate) fn removed_messages(self) -> usize {
         self.previous_messages.saturating_sub(self.current_messages)
     }
 }
 
 /// Terminal presentation state for a compaction tool block.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CompactionUiOutcome {
+pub(crate) enum CompactionUiOutcome {
     Completed(CompactionDisplayFacts),
     Unchanged { detail: String },
     Failed { detail: String },
@@ -72,13 +72,13 @@ pub(super) enum CompactionUiOutcome {
 }
 
 impl CompactionUiOutcome {
-    pub(super) fn from_sdk_outcome(outcome: &rho_sdk::CompactionOutcome) -> Self {
+    pub(crate) fn from_sdk_outcome(outcome: &rho_sdk::CompactionOutcome) -> Self {
         Self::from_facts(CompactionDisplayFacts::from_outcome(outcome))
     }
 
     /// A compaction that ran to its end: completed when it reduced the
     /// context, unchanged otherwise.
-    pub(super) fn from_facts(facts: CompactionDisplayFacts) -> Self {
+    pub(crate) fn from_facts(facts: CompactionDisplayFacts) -> Self {
         if facts.reduced_context() {
             Self::Completed(facts)
         } else {
@@ -86,19 +86,19 @@ impl CompactionUiOutcome {
         }
     }
 
-    pub(super) fn unchanged() -> Self {
+    pub(crate) fn unchanged() -> Self {
         Self::Unchanged {
             detail: "compaction ran but did not reduce context".into(),
         }
     }
 
-    pub(super) fn failed(detail: impl Into<String>) -> Self {
+    pub(crate) fn failed(detail: impl Into<String>) -> Self {
         Self::Failed {
             detail: detail.into(),
         }
     }
 
-    pub(super) fn card(&self) -> ToolCard {
+    pub(crate) fn card(&self) -> ToolCard {
         match self {
             Self::Completed(facts) => completed_card(*facts),
             Self::Unchanged { detail } => unchanged_card(detail.clone()),
@@ -107,7 +107,7 @@ impl CompactionUiOutcome {
         }
     }
 
-    pub(super) fn status_label(&self) -> &'static str {
+    pub(crate) fn status_label(&self) -> &'static str {
         match self {
             Self::Completed(_) => "context compacted",
             Self::Unchanged { .. } => "context not compacted",
@@ -118,7 +118,7 @@ impl CompactionUiOutcome {
 }
 
 /// Running compaction card.
-pub(super) fn running_card() -> ToolCard {
+pub(crate) fn running_card() -> ToolCard {
     ToolCard::new(
         ToolCardStatus::Running,
         ToolFamily::Default,
@@ -130,7 +130,7 @@ pub(super) fn running_card() -> ToolCard {
 }
 
 /// Finished compaction card driven only by available facts.
-pub(super) fn completed_card(facts: CompactionDisplayFacts) -> ToolCard {
+pub(crate) fn completed_card(facts: CompactionDisplayFacts) -> ToolCard {
     ToolCard::new(
         ToolCardStatus::Ok,
         ToolFamily::Default,
@@ -142,7 +142,7 @@ pub(super) fn completed_card(facts: CompactionDisplayFacts) -> ToolCard {
 /// What a finished compaction did, as card facts: tokens and messages
 /// before and after, and its cost when priced. The handoff card shows the
 /// same.
-pub(super) fn completed_facts(facts: CompactionDisplayFacts) -> Vec<ToolFact> {
+pub(crate) fn completed_facts(facts: CompactionDisplayFacts) -> Vec<ToolFact> {
     let mut lines = Vec::new();
     let has_token_signal = facts.previous_tokens > 0 || facts.current_tokens > 0;
     if has_token_signal {
@@ -171,7 +171,7 @@ pub(super) fn completed_facts(facts: CompactionDisplayFacts) -> Vec<ToolFact> {
 }
 
 /// Failed compact card.
-pub(super) fn failed_card(detail: impl Into<String>) -> ToolCard {
+pub(crate) fn failed_card(detail: impl Into<String>) -> ToolCard {
     ToolCard::new(
         ToolCardStatus::Error,
         ToolFamily::Default,
@@ -188,7 +188,7 @@ pub(super) fn failed_card(detail: impl Into<String>) -> ToolCard {
 }
 
 /// Cancelled compact card.
-pub(super) fn cancelled_card() -> ToolCard {
+pub(crate) fn cancelled_card() -> ToolCard {
     ToolCard::new(
         ToolCardStatus::Interrupted,
         ToolFamily::Default,
@@ -200,7 +200,7 @@ pub(super) fn cancelled_card() -> ToolCard {
 }
 
 /// Unchanged / not-enough-history finished card.
-pub(super) fn unchanged_card(detail: impl Into<String>) -> ToolCard {
+pub(crate) fn unchanged_card(detail: impl Into<String>) -> ToolCard {
     ToolCard::new(
         ToolCardStatus::Ok,
         ToolFamily::Default,

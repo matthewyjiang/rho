@@ -32,6 +32,7 @@ use super::{
     composer_buffer::{ComposerBuffer, ComposerEditKey, EditOutcome},
     overlay_panel::{PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
+    pull_request_set::still_looking,
     pull_requests::{is_current, same_heads, tone, SHOW_EVERY},
     request_focus::KeyHold,
     Theme,
@@ -53,7 +54,7 @@ pub(super) use act::Ended;
 pub(super) use app::Shown;
 use list::{List, ListKey};
 pub(super) use list_app::ListRead;
-use listed::{listed, only, Listed};
+use listed::{listed, only, Checkout, Listed};
 use prompt::{Asked, Confirm, Enter, Linker, Mode};
 use tree::Tree;
 
@@ -76,18 +77,18 @@ enum Notice {
     Failed(String),
 }
 
-/// Whose pull requests `/pr` has.
+/// Whose pull requests `/pr` has, and whether it lists them.
 #[derive(Debug)]
 enum Scope {
-    /// The daemon has yet to say whether the session started any others.
-    /// Keys do nothing until then, as each means something else to a list.
-    Deciding {
-        /// Why it could not yet.
-        unread: Option<String>,
-    },
-    /// The session's own.
+    /// The daemon has yet to say whether the session started any others, or
+    /// how many pull requests it has. Keys do nothing until then, as each
+    /// means something else to a list.
+    ///
+    /// Has the session's tree, or why it could not be read, once asked for.
+    Deciding(Option<Result<Tree, String>>),
+    /// The session's own, one at a time.
     Own,
-    /// Those of the sessions under it too.
+    /// A list of its own and of those of the sessions under it.
     Family(Box<Family>),
 }
 
@@ -98,6 +99,12 @@ struct Family {
     /// list itself shows.
     opened: Option<SessionId>,
 }
+
+/// The most pull requests a session is shown one at a time with; more are
+/// listed. As many as the row of numbers has room for at 80 columns, whatever
+/// the repository's name: 69 columns of text, at least 35 of them for the
+/// numbers, and 10 for one of five digits.
+const AT_A_GLANCE: usize = 3;
 
 /// The `/pr` overlay.
 #[derive(Debug)]
@@ -200,25 +207,29 @@ impl PullRequestView {
     /// How to ask the daemon for the one on screen.
     fn target(&self) -> PullRequestTarget {
         let (all, at) = self.listed();
-        match all.get(at).and_then(|shown| shown.link) {
-            Some(link) => PullRequestTarget::Linked {
+        let shown = all.get(at);
+        match shown.map(|shown| (shown.link, shown.checkout)) {
+            Some((Some(link), _)) => PullRequestTarget::Linked {
                 pull_request: link.url.clone(),
             },
-            None => PullRequestTarget::Branch,
+            Some((None, Some(Checkout::Repo(folder)))) => PullRequestTarget::Repo {
+                folder: folder.clone(),
+            },
+            Some((None, Some(Checkout::Folder) | None)) | None => PullRequestTarget::Branch,
         }
     }
 
     fn family(&self) -> Option<&Family> {
         match &self.scope {
             Scope::Family(family) => Some(family),
-            Scope::Deciding { .. } | Scope::Own => None,
+            Scope::Deciding(_) | Scope::Own => None,
         }
     }
 
     fn family_mut(&mut self) -> Option<&mut Family> {
         match &mut self.scope {
             Scope::Family(family) => Some(family),
-            Scope::Deciding { .. } | Scope::Own => None,
+            Scope::Deciding(_) | Scope::Own => None,
         }
     }
 
@@ -240,35 +251,53 @@ impl PullRequestView {
 
     /// Whether what shows goes by the daemon's jobs.
     fn follows_jobs(&self) -> bool {
-        matches!(self.scope, Scope::Deciding { .. }) || self.list().is_some()
+        matches!(self.scope, Scope::Deciding(_)) || self.list().is_some()
     }
 
     /// Takes the session's tree as it is now, or why the jobs could not be
-    /// read, and lists it when there is more than the session itself.
-    /// Returns whether anything changed.
+    /// read. Returns whether anything changed.
     fn show_tree(&mut self, tree: Result<Tree, String>) -> bool {
         match (&mut self.scope, tree) {
             (Scope::Family(family), Ok(tree)) => family.list.show_tree(tree),
-            (Scope::Deciding { .. }, Ok(tree)) => {
-                self.scope = if tree.has_children() {
-                    Scope::Family(Box::new(Family {
-                        list: List::new(tree),
-                        opened: None,
-                    }))
-                } else {
-                    Scope::Own
-                };
-                self.open_linked();
-                true
-            }
-            // They are asked for again.
-            (Scope::Deciding { unread }, Err(why)) => {
-                let changed = unread.as_ref() != Some(&why);
-                *unread = Some(why);
-                changed
+            // A failed read is asked for again.
+            (Scope::Deciding(held), tree) => {
+                let read = Some(tree);
+                let changed = *held != read;
+                *held = read;
+                self.decide() || changed
             }
             (Scope::Family(_), Err(_)) | (Scope::Own, _) => false,
         }
+    }
+
+    /// Lists the pull requests where the session started others or has more
+    /// than [`AT_A_GLANCE`], once that is known. What is open stays as it is
+    /// when more come. Returns whether it decided.
+    fn decide(&mut self) -> bool {
+        let Scope::Deciding(Some(Ok(tree))) = &self.scope else {
+            return false;
+        };
+        let set = &self.set;
+        let count = listed(set).len();
+        let lists = tree.has_children()
+            || count > AT_A_GLANCE
+            // The list says that they are missing.
+            || set.repos_left_out > 0;
+        // Not for one slow lookup that changes nothing.
+        let may_list = set.branch.is_none() || count + still_looking(set) > AT_A_GLANCE;
+        if !lists && may_list && self.unread.is_none() {
+            return false;
+        }
+        self.scope = if lists {
+            Scope::Family(Box::new(Family {
+                list: List::new(tree.clone(), set.clone()),
+                opened: None,
+            }))
+        } else {
+            Scope::Own
+        };
+        self.open_linked();
+        true
     }
 
     /// Opens `id` of `session` over the list.
@@ -288,7 +317,7 @@ impl PullRequestView {
     /// Opens the one just linked, once there is something to open it over.
     fn open_linked(&mut self) {
         let list = match &self.scope {
-            Scope::Deciding { .. } => return,
+            Scope::Deciding(_) => return,
             Scope::Own => {
                 if let Some(id) = self.linked.take() {
                     self.go_to(Some(id));
@@ -344,7 +373,7 @@ impl PullRequestView {
                 Some(session) => family.list.linkers(shown.id, session),
                 None => Vec::new(),
             },
-            Scope::Deciding { .. } => Vec::new(),
+            Scope::Deciding(_) => Vec::new(),
             Scope::Own => shown
                 .link
                 .map(|link| Linker {
@@ -745,7 +774,7 @@ impl PullRequestView {
     }
 
     fn key(&mut self, key: KeyEvent, now: Instant) -> PanelKeyOutcome {
-        if matches!(self.scope, Scope::Deciding { .. }) && key.code != KeyCode::Esc {
+        if matches!(self.scope, Scope::Deciding(_)) && key.code != KeyCode::Esc {
             return PanelKeyOutcome::Handled;
         }
         if self.hold.holds(now) {
@@ -806,7 +835,7 @@ impl PanelBody for PullRequestView {
             return "".into();
         }
         match (&self.scope, self.list()) {
-            (Scope::Deciding { .. }, _) => "Esc close".into(),
+            (Scope::Deciding(_), _) => "Esc close".into(),
             (_, Some(list)) => list.footer().into(),
             (_, None) => hints::of(self, width).into(),
         }
@@ -817,13 +846,13 @@ impl PanelBody for PullRequestView {
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
-        if let Scope::Deciding { unread } = &self.scope {
-            return match unread {
-                Some(why) => {
+        if let Scope::Deciding(tree) = &self.scope {
+            return match tree {
+                Some(Err(why)) => {
                     let text = format!("could not list the sessions: {why}");
                     indented_wrapped_lines(&text, 1, width, Theme::warning())
                 }
-                None => vec![Line::from(Span::styled(" Loading", Theme::dim()))],
+                Some(Ok(_)) | None => vec![Line::from(Span::styled(" Loading", Theme::dim()))],
             };
         }
         if let Some(list) = self.list() {
@@ -855,7 +884,7 @@ impl PanelBody for PullRequestView {
         let unread = self.unread(shown, now);
         let linkers = match self.scope {
             Scope::Family(_) => self.linkers(),
-            Scope::Deciding { .. } | Scope::Own => Vec::new(),
+            Scope::Deciding(_) | Scope::Own => Vec::new(),
         };
         lines.extend(body::linked_by(&linkers, width));
         lines.extend(body::body_lines(

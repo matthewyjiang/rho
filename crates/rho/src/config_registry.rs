@@ -10,8 +10,8 @@ use std::num::NonZeroUsize;
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
-    any_value, AnySetting, Apply, ConversationModelSetting, IntegerSpec, ModelSetting, ModelSpec,
-    Setting, SettingMeta,
+    any_value, AnySetting, Apply, AutomaticPercent, ConversationModelSetting, IntegerSpec,
+    ModelSetting, ModelSpec, Setting, SettingMeta,
 };
 use super::{
     AuthOrigin, CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
@@ -43,6 +43,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
+    &SUGGEST_NEXT_MESSAGE,
     &AUTO_COMPACT,
     &COMPACT_THRESHOLD,
     &COMPACT_TARGET,
@@ -444,6 +445,21 @@ static KEEP_CACHE_WARM: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+static SUGGEST_NEXT_MESSAGE: Setting<Config, bool> = Setting {
+    key: "behavior.suggest_next_message",
+    meta: meta(
+        "agent",
+        Some("Workspace"),
+        "Suggest next message",
+        "Shows your likely next message. Uses tokens after each reply.",
+        Apply::Immediately,
+    ),
+    spec: (),
+    get: |config| config.suggest_next_message,
+    set: |config, enabled| config.suggest_next_message = enabled,
+    validate: any_value,
+};
+
 static AUTO_COMPACT: Setting<Config, bool> = Setting {
     key: "compaction.auto_compact",
     meta: meta(
@@ -459,33 +475,39 @@ static AUTO_COMPACT: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static COMPACT_THRESHOLD: Setting<Config, u64> = Setting {
+static COMPACT_THRESHOLD: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_threshold_percent",
     meta: meta(
         "context",
         None,
         "Compact threshold",
-        "Percent of the effective context window that triggers auto compaction.",
+        "Automatic: 40% of windows from 450k tokens, 60% from 100k, 85% below.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_threshold_percent),
-    set: |config, percent| config.compact_threshold_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_threshold_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.threshold),
+    },
+    set: |config, percent| config.compact_threshold_percent = percent.own,
     validate: any_value,
 };
 
-static COMPACT_TARGET: Setting<Config, u64> = Setting {
+static COMPACT_TARGET: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_target_percent",
     meta: meta(
         "context",
         None,
         "Compact target",
-        "Post-compaction target percent for text-summary compaction; must be below the threshold.",
+        "Automatic: 6% of windows from 450k tokens, 15% from 100k, 50% below. Must stay below the threshold.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_target_percent),
-    set: |config, percent| config.compact_target_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_target_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.target),
+    },
+    set: |config, percent| config.compact_target_percent = percent.own,
     validate: any_value,
 };
 
@@ -741,6 +763,14 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+/// Default for `push.grace_secs`, how long a request waits on the person
+/// before the daemon pushes it.
+//
+// A guess: long enough for a person at the desk to answer before their
+// phone buzzes, short enough that one away from it hears soon. To measure
+// on the device (M7).
+pub(crate) const DEFAULT_PUSH_GRACE_SECS: u64 = 10;
+
 static PUSH_GRACE: Setting<Config, u64> = Setting {
     key: "push.grace_secs",
     meta: daemon_wide(meta(
@@ -791,7 +821,7 @@ static TRUST_PROJECT_HOOKS: Setting<Config, Option<bool>> = Setting {
             "agent",
             None,
             "Trust projects' hooks",
-            "",
+            "Lets projects run commands as you.",
             Apply::NextSession,
         ))),
         "rho/hooks/trust/set",

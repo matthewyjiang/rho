@@ -67,3 +67,9 @@ pub(crate) fn journal_format(
 > {
     builder.with_ansi(false).without_time()
 }
+
+#[cfg(test)]
+#[path = "logging_test_support.rs"]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::journal_lines;

@@ -89,6 +89,76 @@ fn malformed_oauth_tokens_are_not_available_auth() {
     assert!(provider_has_credentials(&store, "xai-oauth").is_err());
 }
 
+// Covers: the error of a damaged sign-in says which one and where, and holds
+// nothing that was stored.
+// Owner: `load_sign_in`.
+#[test]
+fn a_damaged_sign_in_is_said_without_quoting_it() {
+    type Load = fn(&dyn CredentialStore) -> Option<CredentialError>;
+    // Each with a field that must be text, and one that must not be, or for
+    // Codex, which has only text, the whole of it.
+    let sign_ins: [(&str, &str, Load, &str, &str); 5] = [
+        (
+            "openai-codex",
+            CODEX_TOKENS_ACCOUNT,
+            |store| load_codex_tokens(store).err(),
+            "access_token",
+            "\n\"sEcret\"",
+        ),
+        (
+            "kimi-code",
+            provider::KIMI_TOKENS_ACCOUNT,
+            |store| load_kimi_tokens(store).err(),
+            "access_token",
+            "{\n\"expires_at_unix\": \"sEcret\"}",
+        ),
+        (
+            "meta-muse",
+            provider::META_MUSE_TOKENS_ACCOUNT,
+            |store| load_meta_tokens(store).err(),
+            "identity_token",
+            "{\n\"api_key_expires_at_unix\": \"sEcret\"}",
+        ),
+        (
+            "xai-oauth",
+            XAI_TOKENS_ACCOUNT,
+            |store| load_xai_tokens(store).err(),
+            "access_token",
+            "{\n\"expires_at_unix\": \"sEcret\"}",
+        ),
+        (
+            "github-copilot",
+            GITHUB_COPILOT_TOKENS_ACCOUNT,
+            |store| load_github_copilot_tokens(store).err(),
+            "github_access_token",
+            "{\n\"github_expires_at_unix\": \"sEcret\"}",
+        ),
+    ];
+    for (login, account, load, text, text_for_other) in sign_ins {
+        assert!(
+            provider::resolve_auth_mode(login).is_some()
+                || provider::provider_descriptor(login).is_some(),
+            "{login}"
+        );
+        for damaged in [
+            text_for_other.to_owned(),
+            format!("{{\n\"{text}\": 918273}}"),
+            format!("{{\n\"{text}\": \"sEcret"),
+        ] {
+            let store = MemoryCredentialStore::default();
+            store.set_secret(account, &damaged).unwrap();
+            let error = load(&store).expect("a damaged sign-in does not load");
+            assert!(matches!(error, CredentialError::InvalidData(_)), "{error}");
+            let said = format!("{error} {error:?}");
+            assert!(
+                !said.contains("sEcret") && !said.contains("918273"),
+                "{said}"
+            );
+            assert!(said.contains("line 2") && said.contains(login), "{said}");
+        }
+    }
+}
+
 #[test]
 fn empty_oauth_tokens_are_not_available_auth() {
     let store = MemoryCredentialStore::default();

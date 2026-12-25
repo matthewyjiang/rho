@@ -25,9 +25,9 @@ use crate::{
 ///
 /// Calls overlap within and across connections, save those
 /// [`Self::session_order`] lines up, so implementors synchronize their own
-/// state. A call should resolve once its answer is known: a connection waits
-/// for its calls before it closes, even at shutdown, so work that outlives a
-/// request belongs in a task the implementor owns.
+/// state. A call should resolve once its answer is known: a closing connection
+/// waits for it, though at shutdown only [`crate::serve_connection`]'s second
+/// if it only reads, so work that outlives a request belongs in its own task.
 ///
 /// A fallible method's error is sent to the client as is; use the
 /// [`crate::ErrorCode`] that names the failure.
@@ -130,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -273,21 +273,6 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_CANCEL)
-    }
-
-    /// Handles `rho/session/cancel` with the full query. By default, refuses
-    /// one that names its turn ([`SessionCancelQuery::turn`]) with
-    /// [`crate::ErrorCode::InvalidParams`] rather than stop another, and
-    /// otherwise calls [`Self::cancel_session`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and Service::cancel_session_query.
-    fn cancel_session_query(
-        &self,
-        query: SessionCancelQuery,
-    ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
-        async move { self.cancel_session(query.unguarded()?).await }
     }
 
     /// Handles `rho/session/steer`: queue input for the running turn,

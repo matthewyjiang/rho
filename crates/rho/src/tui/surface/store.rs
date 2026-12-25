@@ -55,7 +55,9 @@ impl SurfaceStore {
         self.replay = previous
             .local
             .drain()
-            .filter_map(|(id, state)| {
+            .filter_map(|(id, mut state)| {
+                // The replay takes back what the user entered.
+                state.touched.clear();
                 if state.sections.is_empty() && state.answers.is_empty() {
                     return None;
                 }
@@ -92,6 +94,7 @@ impl SurfaceStore {
                 !local.answers.is_empty()
                     || local.sections.keys().any(|t| t.scope.index().is_some())
                     || local.selections.keys().any(|t| t.scope.index().is_some())
+                    || local.touched.keys().any(|t| t.scope.index().is_some())
             })
             .and_then(|_| Snapshot::read(&self.processor, surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
@@ -214,6 +217,23 @@ impl SurfaceStore {
             .or_default()
             .selections
             .insert(target.clone(), value);
+    }
+
+    /// The control at `index` of the keyboard's stops on `surface`.
+    pub(super) fn stop(&self, surface: &str, index: usize) -> Option<tree::Focusable> {
+        self.tree(surface)?.focusables.into_iter().nth(index)
+    }
+
+    /// Remembers that the user edited or left `stop`, if it is a field.
+    pub(super) fn touch(&mut self, surface: &str, stop: tree::Focusable) {
+        let tree::Control::Field { binding, .. } = stop.control else {
+            return;
+        };
+        self.local
+            .entry(surface.to_owned())
+            .or_default()
+            .touched
+            .insert(stop.target, binding);
     }
 
     /// Runs `action` of `target`, which the user just activated.

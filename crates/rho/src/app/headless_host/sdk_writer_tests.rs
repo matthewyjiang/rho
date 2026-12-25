@@ -5,12 +5,12 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    run_artifacts::{AttachmentEvent, AttachmentReader},
-    subagent,
-    tui::compaction_display::{
+    presentation::compaction::{
         compaction_call_id, completed_card, running_card, CompactionDisplayFacts,
         CompactionUiOutcome,
     },
+    run_artifacts::{AttachmentEvent, AttachmentReader},
+    subagent,
 };
 
 #[test]

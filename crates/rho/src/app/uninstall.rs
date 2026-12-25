@@ -2,11 +2,9 @@
 //! The running daemon is stopped, and a saved `rho mcp serve --http` service
 //! is stopped and its files removed, before anything they run from goes.
 
-use crate::app::{
-    daemon_install::{self, RunningDaemon},
-    stop_for_uninstall,
-};
+use super::daemon_http::setup::stop_for_uninstall;
 use crate::daemon::{find_services, ServiceFiles, ServiceManager};
+use crate::daemon_install::{self, RunningDaemon};
 use crate::installation::{ManagedInstallation, ScoopInstallScope};
 use anyhow::{bail, Context, Result};
 use std::{

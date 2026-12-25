@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use tokio::time::Instant;
 
-use super::{Logged, RefusalLog, REFUSALS_LOGGED, WINDOW};
+use super::{Logged, RefusalLog, ServerLog, REFUSALS_LOGGED, WINDOW};
 
 // Covers: a flood of refused pairings logs at most REFUSALS_LOGGED lines a
 // window plus one naming the limit, and the next window logs again,
@@ -10,7 +10,7 @@ use super::{Logged, RefusalLog, REFUSALS_LOGGED, WINDOW};
 // Owner: http_refusal_log (pure).
 #[test]
 fn a_flood_of_refusals_logs_a_window_s_worth_and_counts_the_rest() {
-    let log = RefusalLog::new("rho daemon serve", "refused pairings");
+    let log = RefusalLog::new(ServerLog::Stderr("rho daemon serve"), "refused pairings");
     let start = Instant::now();
     let flood: Vec<Logged> = (0..REFUSALS_LOGGED + 3).map(|_| log.admit(start)).collect();
     let mut expected: Vec<Logged> = (0..REFUSALS_LOGGED)

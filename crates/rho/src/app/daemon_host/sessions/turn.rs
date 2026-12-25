@@ -30,6 +30,7 @@ use super::{
     options::available_auths,
     queue::Message,
     start::StartedTurn,
+    suggestion::PersonTurn,
     LoadedSession,
 };
 use crate::{
@@ -93,7 +94,7 @@ pub(super) enum Ran {
 
 use rho_sdk::provider::PersistentReasoningTurn;
 
-enum TurnInput {
+pub(super) enum TurnInput {
     Prompt {
         message: Arc<Message>,
         /// The message's content, read.
@@ -184,6 +185,7 @@ impl TurnTask {
             pull_requests,
         } = self;
         let prompted_at = unix_ms();
+        let suggests = PersonTurn::started(&session, &id, &input);
         // Locked for the whole turn and released only after the turn's end
         // is recorded, so the daemon's stop, which waits for the lock, finds
         // every turn it waited for recorded. Free once the session's last
@@ -420,7 +422,11 @@ impl TurnTask {
             }
             _ => None,
         };
+        let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end);
+        if let Some(suggestion) = suggestion {
+            suggestion.begin(&session);
+        }
         // Its forge lookup delays no client's news of the end; still under
         // the runtime's lock, so the next prompt's turn starts after it.
         if let (Some(settle), Some(engine)) = (settle, &*runtime) {

@@ -11,7 +11,7 @@ use super::{Method, SessionCancelParams, SessionCancelResponse, TurnId, SESSION_
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and Service::cancel_session_query.
+/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery and SessionCancelQueried.
 ///
 /// `SessionCancelParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -39,9 +39,8 @@ impl SessionCancelQuery {
         }
     }
 
-    /// The cancel as a service that knows no turn guard serves it, or
-    /// [`crate::ErrorCode::InvalidParams`] for one with a guard, which that
-    /// service would otherwise drop.
+    /// The cancel as a linked machine sends it, which names no turn, or
+    /// [`crate::ErrorCode::InvalidParams`].
     pub(crate) fn unguarded(self) -> Result<SessionCancelParams, crate::RpcError> {
         match self.turn {
             None => Ok(self.params),
@@ -66,7 +65,7 @@ impl From<SessionCancelParams> for SessionCancelQuery {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and Service::cancel_session_query.
+/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery and SessionCancelQueried.
 pub struct SessionCancelQueried;
 
 impl Method for SessionCancelQueried {

@@ -36,10 +36,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
-    },
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -52,9 +49,13 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle, triggers::Triggers,
+    mesh::addressed::Addressed,
+    pull_requests::ForgeRegistry,
+    session_events::LiveEvents,
+    session_runtime::{SessionHandle, SessionRuntime},
+    triggers::Triggers,
 };
+use crate::quiet_compaction::AGENT_LIFETIME;
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
@@ -164,6 +165,7 @@ mod steer;
 mod steer_keys;
 mod stop;
 mod store;
+mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
@@ -185,6 +187,7 @@ pub(super) mod uploads;
 mod workflows;
 mod worktree;
 mod worktree_delete;
+mod worktree_folder;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -397,6 +400,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// Whether a prompt reopened it, rather than a client or the daemon: a
+    /// client whose setup it has may be gone (see [`restart_resume`]).
+    reopened_by_prompt: bool,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -568,6 +574,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            reopened_by_prompt: false,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -610,33 +617,6 @@ impl LoadedSession {
                 compacted_prompt: None,
             }),
         }
-    }
-
-    /// `Ok` when what runs the session can do `capability`, else the typed
-    /// refusal, decided without waiting for the turn under way.
-    fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.engine(), capability)
-    }
-
-    /// What runs the session, with what its adapter said as far as this
-    /// daemon knows now, which the session's clients are told of.
-    fn engine(&self) -> capabilities::SessionEngine {
-        let ambient = self.environment.current();
-        let adapter = super::runtimes::adapter(self.runtime, &ambient);
-        let engine = capabilities::SessionEngine {
-            runtime: self.runtime,
-            adapter,
-            turn_started: self.turn_started.load(Ordering::Acquire),
-        };
-        self.feed.update_engine(engine);
-        engine
-    }
-
-    /// Notes that a turn of the session an agent runs started its agent's
-    /// work, so its runtime options no longer change. Its clients hear of
-    /// it as the turn's run reports its adapter ([`Self::engine`]).
-    fn mark_turn_started(&self) {
-        self.turn_started.store(true, Ordering::Release);
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
@@ -858,6 +838,10 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
+        let compacts_quiet = opened
+            .engine
+            .as_rho()
+            .is_some_and(SessionRuntime::agent_compacts_when_quiet);
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
@@ -884,7 +868,10 @@ impl Sessions {
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
-            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+            FirstTurn::Prompt => {
+                entry.hold_wake_for_prompt();
+                entry.reopened_by_prompt = true;
+            }
         }
         let opening = JobOpening {
             agent,
@@ -915,6 +902,9 @@ impl Sessions {
                     self.watch_background(&entry);
                     watch_browser(&entry);
                     self.watch_cache_warm(&entry);
+                    if compacts_quiet {
+                        entry.compact_when_quiet(AGENT_LIFETIME);
+                    }
                     self.watch_child_questions(&entry);
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);

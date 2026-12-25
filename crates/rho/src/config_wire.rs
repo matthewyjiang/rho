@@ -39,11 +39,12 @@ const CATEGORIES: [(&str, &str); 7] = [
 /// Every agent setting, with the pages they sit on and the tables only a
 /// hand edit changes.
 pub(crate) fn agent_schema() -> ConfigSchemaAnswer {
-    let unlimited = AGENT_SETTINGS
-        .iter()
-        .filter(|setting| setting.takes_unlimited())
-        .map(|setting| SettingKey::new(setting.key()))
-        .collect();
+    let keys = |named: fn(&dyn AnySetting<Config>) -> bool| {
+        (AGENT_SETTINGS.iter())
+            .filter(|setting| named(**setting))
+            .map(|setting| SettingKey::new(setting.key()))
+            .collect()
+    };
     let schema = ConfigSchema {
         categories: CATEGORIES
             .iter()
@@ -58,7 +59,23 @@ pub(crate) fn agent_schema() -> ConfigSchemaAnswer {
             .collect(),
         file_only: load::file_only_tables(),
     };
-    ConfigSchemaAnswer::new(schema, unlimited)
+    let mut answer = ConfigSchemaAnswer::new(schema, keys(|setting| setting.takes_unlimited()));
+    answer.automatic = keys(|setting| setting.is_automatic());
+    answer
+}
+
+/// What this rho uses for the agent setting `key` when it is unset beside
+/// what `beside` sets; `None` when that is not one value.
+pub(crate) fn unset_value(key: &SettingKey, beside: &[SettingChange]) -> Option<SettingValue> {
+    let setting_of =
+        |key: &SettingKey| (AGENT_SETTINGS.iter()).find(|setting| setting.key() == key.as_str());
+    let mut config = Config::default();
+    for change in beside.iter().filter(|change| change.key() != key) {
+        if let SettingChange::Set { key, value } = change {
+            setting_of(key)?.change(&mut config, Some(value)).ok()?;
+        }
+    }
+    setting_of(key)?.wire_value(&config)
 }
 
 /// The agent settings `config` holds, each marked as set by `doc` or

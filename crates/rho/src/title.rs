@@ -7,7 +7,8 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
-use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget, ModelRequired};
+use crate::app::prompt_content::text_of;
+use crate::config::{Config, InternalAgentModelConfig, ModelRequired};
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \
@@ -33,36 +34,28 @@ const TITLE_MAX_CHARS: usize = 80;
 /// selection is ignored and the conversation model is used instead;
 /// [`ModelRequired`] when that is the one it needs and none is set up.
 pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoModel, ModelRequired> {
-    let configured = match config.internal_agents.get(SESSION_TITLE_AGENT_ID) {
-        Some(configured) => configured.clone(),
-        None => {
-            let chosen = config.require_conversation_model()?;
-            InternalAgentModelConfig::new(
-                chosen.provider.clone(),
-                chosen.model.clone(),
-                chosen.auth.clone(),
-            )
-        }
-    };
-    let reasoning = effective_internal_agent_reasoning(SESSION_TITLE_AGENT_ID, &configured);
-    let rho = match configured.target {
-        InternalAgentTarget::Rho(model) => model,
-        InternalAgentTarget::ClaudeCli { .. } => {
-            let chosen = config.require_conversation_model()?;
-            return Ok(ResolvedRhoModel {
-                providers: config.providers.clone(),
-                provider: chosen.provider.clone(),
-                model: chosen.model.clone(),
-                auth: chosen.auth.clone(),
-                reasoning,
-            });
-        }
-    };
+    let configured = config.internal_agents.get(SESSION_TITLE_AGENT_ID);
+    if let Some(title) = configured.and_then(|selection| {
+        ResolvedRhoModel::for_agent(SESSION_TITLE_AGENT_ID, &config.providers, selection)
+    }) {
+        return Ok(title);
+    }
+    let chosen = config.require_conversation_model()?;
+    let conversation = InternalAgentModelConfig::new(
+        chosen.provider.clone(),
+        chosen.model.clone(),
+        chosen.auth.clone(),
+    );
+    // A delegating selection still says how hard to think.
+    let reasoning = effective_internal_agent_reasoning(
+        SESSION_TITLE_AGENT_ID,
+        configured.unwrap_or(&conversation),
+    );
     Ok(ResolvedRhoModel {
         providers: config.providers.clone(),
-        provider: rho.provider,
-        model: rho.model,
-        auth: rho.auth,
+        provider: chosen.provider.clone(),
+        model: chosen.model.clone(),
+        auth: chosen.auth.clone(),
         reasoning,
     })
 }
@@ -70,14 +63,7 @@ pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoMode
 /// Title-agent input for a session, from the first message its user sent:
 /// the message's text, and its images as the model sees them.
 pub(crate) fn session_input(first_message: &[ContentBlock]) -> UserInput {
-    let text = first_message
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.as_str()),
-            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = text_of(first_message);
     let images = first_message.iter().filter_map(|block| match block {
         ContentBlock::Image(image) => Some(image.clone()),
         ContentBlock::Text(_) | ContentBlock::ToolCall(_) => None,
@@ -319,10 +305,17 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
     Some(format!("{}…", kept.trim_end()))
 }
 
-/// Short activity label shared by the activity rail and attach picker.
+/// What the terminal calls a model that reasons, and one that replies: on the
+/// activity line, the agent rail, `/attach` and the advisor's card alike.
+pub(crate) const THINKING: &str = "thinking";
+pub(crate) const WRITING: &str = "writing";
+
+/// Short label for a run's saved activity, shared by the agent rail, the
+/// attach picker and the attach view.
 pub(crate) fn activity_label(activity: Option<&str>) -> &str {
     match activity {
-        Some("assistant text") => "responding",
+        Some("assistant text") => WRITING,
+        Some("reasoning") => THINKING,
         Some(activity) => activity.strip_prefix("tool: ").unwrap_or(activity),
         None => "working",
     }

@@ -484,10 +484,15 @@ impl Links {
         }
     }
 
-    /// Takes a reverse channel this machine's bridge opened for `peer`,
-    /// which dialed it: once `peer`'s daemon answers on it as `peer`, it is
-    /// this daemon's connection to `peer`, unless one opened by a lower
-    /// daemon id is up and not given up.
+    /// Takes a reverse channel to `peer`, which dialed this machine. `peer`
+    /// must come from the token its `/peer` connection signed in with, never
+    /// from anything it sent, or a linked machine could pose as another:
+    /// what opened the channel vouches for it, a bridge with the daemon's
+    /// key (`daemon::reverse::sort`), or the daemon's own listener with the
+    /// pipe it asks for (`daemon::Pipes::open_reverse`). Once `peer`'s
+    /// daemon answers on it as `peer`, it is this daemon's connection to
+    /// `peer`, unless one opened by a lower daemon id is up and not given
+    /// up.
     pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: ReverseStream) {
         let links = self.clone();
         tokio::spawn(async move {
