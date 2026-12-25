@@ -3,8 +3,8 @@
 use super::{BackendNodeId, Command};
 use serde::{Deserialize, Serialize};
 
-/// `DOMSnapshot.captureSnapshot`: every document's nodes and the boxes of
-/// those that render, in one call.
+/// `DOMSnapshot.captureSnapshot`: the nodes of every document the session
+/// serves, and the boxes of those that render, in one call.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureSnapshot {
@@ -15,7 +15,7 @@ pub struct CaptureSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Snapshot {
-    /// The main frame's document first, then those of its frames.
+    /// The outermost frame's document first, then those of the frames inside.
     pub documents: Vec<DocumentSnapshot>,
 }
 
@@ -40,6 +40,7 @@ pub struct DocumentSnapshot {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeTreeSnapshot {
+    /// The document itself first.
     #[serde(default)]
     pub backend_node_id: Vec<BackendNodeId>,
 }
