@@ -861,6 +861,7 @@ fn begin_replay(
     if response.replay == rho_protocol::Replay::Reset {
         events.awaiting_persistent = true;
     }
+    views.push(DaemonView::BotTalk(events.bot()));
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));

@@ -330,7 +330,9 @@ impl App {
             } else if let Some(suggestion) = self.offered_suggestion() {
                 row.extend(suggestion_spans(suggestion, content_width(width)));
             } else {
-                row.push(Span::styled("Type a message", Theme::dim()));
+                let hint = self.info.runtime.input_hint();
+                let hint = truncate_one_line(&hint, content_width(width));
+                row.push(Span::styled(hint, Theme::dim()));
             }
         }
         lines.extend(text_lines);

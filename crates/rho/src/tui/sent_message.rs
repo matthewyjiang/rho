@@ -22,6 +22,9 @@ struct Sender {
     from: String,
 }
 
+/// What stands for the messages a turn didn't read.
+pub(super) const OLDER_LEFT_OUT: &str = "(older messages left out)";
+
 /// The view of a message `name`, whose account is `account`, wrote in
 /// `channel`, which ends `messages`: what they say in place of what the
 /// model gets.
@@ -34,7 +37,7 @@ fn discord_view(
 ) -> DaemonView {
     let asked = messages.last().map_or("", |asked| &asked.text);
     let lines = messages.iter().map(discord_line);
-    let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
+    let left_out = older_left_out.then(|| OLDER_LEFT_OUT.to_owned());
     let body: Vec<_> = left_out.into_iter().chain(lines).collect();
     let sender = Sender {
         name: format!("{name} in #{channel}"),

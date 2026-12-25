@@ -75,6 +75,6 @@ pub(crate) use lent::{Lent, NotLent};
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
 pub(crate) use record::Ask;
-pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
+pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;

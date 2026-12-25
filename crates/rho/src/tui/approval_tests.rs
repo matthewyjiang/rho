@@ -13,6 +13,7 @@ use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
     composer_pointer::ChoiceClick,
     request_focus::RequestKeys,
+    types::HistoryScroll,
     App,
 };
 
@@ -422,7 +423,7 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     assert!(!frame(&mut app));
     app.go_to_request();
     press(&mut app, KeyCode::Down);
-    // A page has a line at least.
+    // Each round shows at least one new line of the 60.
     let is_shown = (0..60).any(|_| {
         press(&mut app, KeyCode::Enter);
         assert_eq!(decision.try_recv().ok(), None);
@@ -444,6 +445,42 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     assert_eq!(decision.try_recv().ok(), None);
     app.click_approval_choice(ApprovalChoice::Deny, ChoiceClick::Double);
     assert!(decision.try_recv().is_ok());
+}
+
+// Covers: a jump in the history that answers an approval, or that does nothing
+// during a turn; one bound to a key of the approval, named as if it worked
+// Owner: approval prompt
+#[tokio::test]
+async fn jumps_leave_the_approval_and_its_own_keys_alone() {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut jump_with = |binding: &str, is_during_turn: bool| {
+        let binding: crate::keybindings::KeyBinding = binding.parse().unwrap();
+        let mut app = crate::tui::tests::test_app();
+        app.info.runtime.keybindings.jump_to_bottom = binding.clone();
+        let (reply, mut decision) = tokio::sync::oneshot::channel();
+        let composer = ApprovalComposer::new(bot_asks(), reply);
+        app.input_ui.set_composer(ComposerMode::Approval(composer));
+        app.history.scroll_chrome_mut().restore(HistoryScroll::Top);
+        let chip = app.jump_to_bottom_text(80, app.jump_chip_state());
+
+        // Between turns the history is asked first.
+        let key = binding.key();
+        if is_during_turn || !app.handle_history_key(key, &mut terminal).unwrap() {
+            assert!(app.handle_approval_key_on(key, &mut terminal).unwrap());
+        }
+        let is_at_end = app.history.scroll() == HistoryScroll::Bottom;
+        (chip, is_at_end, decision.try_recv().is_ok())
+    };
+    for is_during_turn in [false, true] {
+        for binding in ["ctrl+end", "ctrl+enter"] {
+            let chip = format!("↓ approval needed  {binding}");
+            assert_eq!(jump_with(binding, is_during_turn), (chip, true, false));
+        }
+        for own in ["pagedown", "enter"] {
+            let (chip, is_at_end, _) = jump_with(own, is_during_turn);
+            assert_eq!((chip.as_str(), is_at_end), ("↓ approval needed", false));
+        }
+    }
 }
 
 #[test]

@@ -130,8 +130,41 @@ fn saved(rho_home: &Path) -> Record {
     state_file::read(&file, "a bot's record").unwrap_or_default()
 }
 
+/// A session in which the machine's bot talks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedTalk {
+    pub(crate) place: BotPlace,
+    /// What the bot is called.
+    pub(crate) bot: String,
+    /// The name of its channel, while the bot has it.
+    pub(crate) channel: Option<String>,
+}
+
+/// The talk that `session` is, which works in `workspace`. A subagent of the
+/// chat works in its folder too and is none.
+pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
+    let rho_home = crate::paths::rho_dir().ok()?;
+    // The folder first, which spares other sessions the read.
+    let place = crate::paths::bot_place(workspace, &rho_home)?;
+    let record = saved(&rho_home);
+    let channel = match place {
+        BotPlace::Chat => None,
+        BotPlace::Channel(id) => record
+            .discord()
+            .ok()
+            .and_then(|discord| Some(discord.channels.get(&ChannelId(id))?.name.clone())),
+    };
+    let bot = record.bot?;
+    let is_talk = place != BotPlace::Chat || bot.chat.as_deref() == Some(session);
+    is_talk.then_some(SavedTalk {
+        place,
+        bot: bot.name,
+        channel,
+    })
+}
+
 /// Whether `session`, which works in `workspace`, is the private chat of this
-/// machine's bot. A subagent of the chat works there too and is not.
+/// machine's bot.
 pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
     let Ok(rho_home) = crate::paths::rho_dir() else {
         return false;

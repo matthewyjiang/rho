@@ -613,6 +613,7 @@ impl App {
             }
             Entry::User(_)
             | Entry::Assistant(_)
+            | Entry::Said(_)
             | Entry::Reasoning(_)
             | Entry::Notice(_)
             | Entry::Alert(_)
