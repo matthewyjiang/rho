@@ -29,9 +29,7 @@ use std::{
 
 use rho_protocol::{SessionId, TriggerTarget};
 use rho_sdk::{
-    tool::{
-        OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata, ToolOutput,
-    },
+    tool::{OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata},
     CapabilityRequest, CapabilitySource, PathScope, SessionControlAction, SessionControlTarget,
 };
 use serde_json::{json, Map, Value};
@@ -215,15 +213,11 @@ pub(super) async fn prepare<'a>(
                     Access::Write => run.await,
                 }
                 .map_err(tool_error)?;
-                let mut text = serde_json::to_string_pretty(&value)
-                    .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-                if told {
-                    text.push_str("\nrho tells you when this turn ends or asks a question.");
-                }
                 if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
                     inbox.resumed(call);
                 }
-                Ok(ToolOutput::text(text))
+                let told = told.then_some("rho tells you when this turn ends or asks a question.");
+                Ok(super::answer::output(action, value, told))
             })
         },
     ))
@@ -475,7 +469,7 @@ fn strip_inner_docs(fields: &mut Map<String, Value>) {
 
 /// Drops the [doc keywords](is_doc_keyword) of `schema` and every schema
 /// inside it.
-fn strip_docs(schema: &mut Value) {
+pub(super) fn strip_docs(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
             fields.retain(|key, _| !is_doc_keyword(key));

@@ -145,7 +145,7 @@ impl Opener {
 }
 
 /// Result of `list`.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ListResult {
     pub(crate) sessions: Vec<SessionEntry>,
     /// Whether more sessions matched than `limit` let through.
@@ -156,14 +156,14 @@ pub(crate) struct ListResult {
 }
 
 /// A machine a list of every machine could not list.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ListFailure {
     pub(crate) machine: String,
     pub(crate) error: String,
 }
 
 /// One session, as `list` reports it.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SessionEntry {
     pub(crate) session: SessionId,
     pub(crate) workspace: PathBuf,
@@ -263,7 +263,7 @@ impl ReadParams {
 
 /// Result of `read`: characters `start..end` of the transcript's
 /// `total_chars`.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ReadResult {
     pub(crate) session: SessionId,
     pub(crate) text: String,
@@ -459,7 +459,7 @@ impl WorktreeAsk {
 }
 
 /// Result of `new`: the session runs its first turn.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct NewResult {
     /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
@@ -501,7 +501,7 @@ pub(crate) struct SteerParams {
 }
 
 /// Result of `steer`: the running turn took the input.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SteerResult {
     pub(crate) id: SteerId,
     pub(crate) session: SessionId,
@@ -515,7 +515,7 @@ pub(crate) struct CancelParams {
 }
 
 /// Result of `cancel`: the turn in progress, if any, was asked to stop.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct CancelResult {
     pub(crate) session: SessionId,
 }
@@ -566,7 +566,7 @@ pub(crate) struct AnswerResult {
 /// is once the action ran, so whoever reads the result, a model or a card,
 /// can name the session without a `list`. Absent before the session's first
 /// title, and when looking it up failed.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Titled<T> {
     #[serde(flatten)]
     pub(crate) result: T,
@@ -605,7 +605,7 @@ impl WaitParams {
 }
 
 /// Result of `wait`. A hub reads it back from a remote's `wait`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct WaitResult {
     pub(crate) session: SessionId,
     pub(crate) state: JobState,

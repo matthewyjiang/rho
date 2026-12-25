@@ -27,9 +27,11 @@ use crate::{
     session_environment::SessionEnvironment,
 };
 
+mod answer;
 mod control;
 mod linked;
 
+pub(crate) use answer::listed;
 pub(crate) use control::queue_in_agent_budget;
 pub(super) use control::{ended_trigger_target, trigger_target};
 
@@ -288,6 +290,11 @@ impl Tool for Sessions {
         }
     }
 
+    /// The control actions' data: the history actions answer with text alone.
+    fn output_schema(&self) -> Option<serde_json::Value> {
+        Some(answer::schema())
+    }
+
     fn security(&self) -> ToolSecurity {
         ToolSecurity::built_in([CapabilityKind::Read, CapabilityKind::SessionControl])
     }
@@ -507,7 +514,7 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
 }
 
 /// What the control actions do, where the daemon hosts sessions.
-const CONTROL: &str = "\nControl, through a running rho daemon: `list` sessions; `new` starts one in a workspace (absolute path; a `lead` gets its own folder without one) with a first prompt, optionally as an `agent`, `model` or `runtime`, and returns its id; `prompt` starts its next turn; `steer` adds input to a running turn; `cancel` stops the turn; `wait` waits for it to settle or need input and returns its state and final answer; `read` without an anchor pages its transcript; `answer` answers or declines a question it asked, from `wait`'s inputs or your notification. `new` and `list` take a linked `machine` by name (`\"*\"` lists every machine); its sessions are `<machine>:<id>`, which every action takes, and a bare id is this machine's. The session reads your prompt as from this session, so don't label it. It runs one level deeper and may queue for the agent budget. Its approvals wait for a person. Answer only what your instructions settle.";
+const CONTROL: &str = "\nControl, through a running rho daemon: `list` sessions (a `worktree`'s `path` is its `workspace` unless named); `new` starts one in a workspace (absolute path; a `lead` gets its own folder without one) with a first prompt, optionally as an `agent`, `model` or `runtime`, and returns its id; `prompt` starts its next turn; `steer` adds input to a running turn; `cancel` stops the turn; `wait` waits for it to settle or need input and returns its state and final answer; `read` without an anchor pages its transcript; `answer` answers or declines a question it asked, from `wait`'s inputs or your notification. `new` and `list` take a linked `machine` by name (`\"*\"` lists every machine); its sessions are `<machine>:<id>`, which every action takes, and a bare id is this machine's. The session reads your prompt as from this session, so don't label it. It runs one level deeper and may queue for the agent budget. Its approvals wait for a person. Answer only what your instructions settle.";
 
 /// What a session the daemon tells of its turns learns of it.
 const TOLD: &str = "\nrho tells you in a [session notification] when a turn you started ends or asks a question, so end your turn instead of calling `wait`. A session that reports to its starter tells you only when it reports or stops, so a prompt you send it meanwhile tells you nothing. A question you leave unanswered when your turn ends goes up to the session that started you if you report to one, else to the person.";

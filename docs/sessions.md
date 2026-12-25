@@ -334,6 +334,16 @@ into the current turn, use [subagents](/subagents) instead.
 {"action":"wait","session":"<returned id>","timeout_secs":50}
 ```
 
+Every action answers in compact JSON. In a `list`, a session's `worktree`
+names its `path` only where that is not the session's `workspace`. A
+[`codemode` script](/tools-workspace/codemode) gets the whole result as `data`,
+so it can filter a long list and return only what matters:
+
+```python
+listed = call_tool("sessions", {"action": "list", "limit": 200})["data"]["sessions"]
+result = [entry["session"] for entry in listed if entry["state"] == "failed"]
+```
+
 In a daemon session whose client takes daemon turns, the agent need not
 `wait`: rho tells it when a turn it started with `new` or `prompt` ends or
 asks a question, in a turn of its own if it is idle (see
