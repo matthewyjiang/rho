@@ -10183,6 +10183,13 @@
     "JobSummary": {
       "description": "One job, as [`JOB_LIST`] reports it.",
       "properties": {
+        "agent": {
+          "description": "The agent the session of a [`JobKind::Session`] job runs as, by id,\nwhoever started it: as it last opened or an `/agent:` rebind moved\nit. A started session's is its [`ChildInfo::agent`] too. Absent for\nother jobs, for a job an earlier daemon recorded until its session\nreopens, and from a daemon of an earlier minor: a client reads a\nsession's from [`super::SESSION_LIST_DETAILED`] then.\n\nNEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -10199,6 +10206,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the session's turns, known whenever [`Self::agent`] is."
         },
         "error": {
           "description": "Why the job failed, when its state is [`JobState::Failed`].",
@@ -10334,6 +10352,13 @@
         },
         "state": {
           "$ref": "#/$defs/JobState"
+        },
+        "title": {
+          "description": "What the session of a [`JobKind::Session`] job shows as, whoever\nstarted it, by the rules of a started session's\n[`ChildInfo::title`]: it stays once the session unloads or the\ndaemon restarts, unlike [`JobLive::title`]. Absent until the\nsession's first prompt, for a session whose prompt has no text, and\nwhere [`Self::agent`] says a daemon does not know or send it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_ended_at_ms": {
           "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",

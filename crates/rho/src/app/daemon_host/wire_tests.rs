@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol as wire;
 
-use super::{child_role, ParentJob};
+use super::{child_role, job_summary, ParentJob};
 use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord},
+    app::daemon_host::jobs::{JobAgent, JobId, JobRecord},
     workflow::RunId,
 };
 
@@ -97,6 +97,74 @@ fn every_child_job_is_described_by_its_parent() {
             (ParentJob::Forgotten, Some(wire::ChildRole::Started)),
             (ParentJob::Agent, Some(wire::ChildRole::Runtime)),
             (ParentJob::Forgotten, Some(wire::ChildRole::Runtime)),
+        ]
+    );
+}
+
+// Covers: a session job says what it runs as and shows as whoever started
+// it, so a client can tell a lead from the job list alone, while `child`
+// still means that another job started it; a job whose agent no daemon
+// recorded names none, and a subagent's stay in `child`.
+// Owner: daemon job list (what each job runs as).
+#[test]
+fn every_session_job_names_what_it_runs_as() {
+    let named = |record: JobRecord, agent: &str| JobRecord {
+        agent: Some(JobAgent {
+            id: agent.into(),
+            engine: wire::AgentRuntime::ClaudeCli,
+        }),
+        title: Some("Ship it".into()),
+        ..record
+    };
+    let lead = named(session(), "lead");
+    let started = named(started_by(&lead), "worker");
+    let subagent = named(subagent_of(&lead), "explorer");
+    let unrecorded = session();
+    let records = [lead, started, subagent, unrecorded];
+
+    let parents = ParentJob::of(&records);
+    let listed: Vec<_> = records
+        .into_iter()
+        .zip(parents)
+        .map(|(record, parent)| {
+            let job = job_summary(
+                record,
+                parent,
+                /*queue*/ None,
+                &HashSet::new(),
+                /*live*/ None,
+                /*worktree_stale*/ false,
+            );
+            (job.agent, job.engine, job.title, job.child)
+        })
+        .collect();
+
+    let claude = wire::AgentRuntime::ClaudeCli;
+    let child = |role, agent: &str| {
+        Some(
+            wire::ChildInfo::new(role)
+                .running_as(agent, claude)
+                .titled("Ship it"),
+        )
+    };
+    let title = || Some("Ship it".to_owned());
+    assert_eq!(
+        listed,
+        [
+            (Some("lead".into()), Some(claude), title(), None),
+            (
+                Some("worker".into()),
+                Some(claude),
+                title(),
+                child(wire::ChildRole::Started, "worker"),
+            ),
+            (
+                None,
+                None,
+                None,
+                child(wire::ChildRole::Delegated, "explorer")
+            ),
+            (None, None, None, None),
         ]
     );
 }
