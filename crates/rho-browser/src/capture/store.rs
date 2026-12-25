@@ -6,6 +6,7 @@
 
 use super::console::{Console, Entries, Report};
 use super::requests::{Arrival, Gap, Network, Request, RequestId, Requests};
+use super::under_way::UnderWay;
 use super::Redact;
 use crate::cdp::log::{EntryAdded, MessageAdded};
 use crate::cdp::page::FrameNavigated;
@@ -105,6 +106,7 @@ impl Store {
     pub(super) fn lagged(&mut self, session: &PageSession) {
         self.lost.lagged += 1;
         self.requests.gap(session, Gap::Lag);
+        self.requests.may_miss_one_of(self.current());
     }
 
     /// Takes in `event` from `session`, whose page script's reports start
@@ -183,6 +185,10 @@ impl Store {
 
     pub(super) fn network(&self, after: u64) -> Network {
         self.requests.read(after, self.documents.clone(), self.lost)
+    }
+
+    pub(super) fn under_way(&self) -> UnderWay {
+        UnderWay::of(&self.requests, self.current())
     }
 
     pub(super) fn request(&self, id: RequestId) -> Option<Request> {

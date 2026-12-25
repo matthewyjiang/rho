@@ -40,11 +40,14 @@ pub use requests::{
 pub use restart::{RESTART_AFTER, RESTART_AT_LATEST};
 use store::Store;
 pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
+pub(crate) use under_way::UnderWay;
+pub use under_way::{OpenRequest, Resource};
 
 mod console;
 mod requests;
 mod restart;
 mod store;
+mod under_way;
 
 /// How many bytes of response bodies the browser keeps for a tab's
 /// documents, in all and for one response, for [`TabCapture::response_body`].
@@ -445,6 +448,11 @@ impl TabCapture {
     /// The tab's requests that began, or changed, after `after`.
     pub fn network(&self, after: u64) -> Network {
         self.lock().store.network(after)
+    }
+
+    /// What its page waits for now.
+    pub(crate) fn under_way(&self) -> UnderWay {
+        self.lock().store.under_way()
     }
 
     /// One request, if it is still kept.
