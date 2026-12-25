@@ -310,6 +310,39 @@ async fn the_current_value_can_be_the_first_one_shared() {
     .await;
 }
 
+// Covers: "Sync the other … settings" shares no permission mode that the
+// person didn't see: once the mode changed to Bypass, Enter does nothing until
+// they select the row again, which says so.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_that_became_bypass_is_not_shared_unseen() {
+    let mode = |mode: &str| SettingValue::Text(mode.into());
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.close("Config ·");
+    terminal.command("/machines", "Finish sync setup");
+    terminal.enter("Finish sync setup", "Sync the other");
+    terminal.0.type_into_field("Sync the other").unwrap();
+    terminal.sees("→ Sync the other");
+    terminal.sees("Supervised.");
+
+    let config = &machine.sandbox.isolated.config_path;
+    let own = std::fs::read_to_string(config).unwrap();
+    let bypass = own.replace("\"supervised\"", "\"bypass\"");
+    std::fs::write(config, bypass).unwrap();
+    // The daemon notices the edit when it is asked.
+    wait_held(&machine, MODE, mode("bypass"), SharedStatus::Separate).await;
+    terminal.gone("→ Sync the other");
+    terminal.key(Key::Enter);
+    // Selects it on the page, which that Enter left open.
+    terminal.key(Key::Down);
+    terminal.sees("→ Sync the other");
+    terminal.sees("Bypass.");
+    let separate = (Some(mode("bypass")), SharedStatus::Separate);
+    assert_eq!(held(&machine, MODE).await, separate);
+    terminal.key(Key::Enter);
+    wait_held(&machine, MODE, mode("bypass"), SharedStatus::Following).await;
+}
+
 // Covers: a setting that is kept for this machine alone is asked about
 // before its own value is shared, and stays kept after the yes.
 // Owner: the TUI over a real daemon.
