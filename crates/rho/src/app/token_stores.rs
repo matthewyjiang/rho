@@ -159,6 +159,25 @@ impl TokenStores {
         Ok((made, elsewhere))
     }
 
+    /// Has the MCP token `name`, made while its stores were `made_in`, also in
+    /// the store new tokens go to by now: once the daemon serves MCP clients,
+    /// that is the one it reads, which it does not say before.
+    pub(super) fn bring(&self, name: &str, made_in: &Self) -> anyhow::Result<()> {
+        if self.backends[0] == made_in.backends[0] {
+            return Ok(());
+        }
+        let mut made = TokenSet::load(&*made_in.store()?)?;
+        // Revoked since.
+        let Some(token) = made.named(name) else {
+            return Ok(());
+        };
+        self.update(|set: &mut TokenSet| {
+            set.tokens.retain(|there| there.name != name);
+            set.tokens.push(token.clone());
+            Ok(())
+        })
+    }
+
     /// Has `remove` take something out of the set in every store; whether it
     /// was in one. Fails where a store could not be changed, once it was
     /// taken out of the others.

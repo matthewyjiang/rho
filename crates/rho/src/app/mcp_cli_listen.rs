@@ -18,9 +18,14 @@ use crate::{
 };
 
 /// Has the daemon serve MCP clients and says on stderr where, or why not
-/// yet: the token is saved either way.
-pub(super) async fn serve_clients() {
-    match served_at().await {
+/// yet: the token is saved either way. `bring_token` puts it where the
+/// daemon, once it serves them, reads it.
+pub(super) async fn serve_clients(bring_token: impl FnOnce() -> anyhow::Result<()>) {
+    let served = match served_at().await {
+        Ok(Some(address)) => bring_token().map(|()| Some(address)),
+        nowhere => nowhere,
+    };
+    match served {
         Ok(Some(address)) => eprintln!("MCP clients connect to http://{address}/mcp"),
         Ok(None) => {}
         Err(why) => eprintln!("MCP clients can't connect yet: {why:#}"),

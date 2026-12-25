@@ -54,9 +54,11 @@ pub(in crate::app::daemon_host) struct Listening {
     paths: DaemonPaths,
     network: NetworkHandle,
     service: Arc<HostedService>,
-    /// Held by the call that turns listening on: a second one would find the
-    /// first's new address on the port and call it taken.
-    turning_on: tokio::sync::Mutex<()>,
+    /// Held by each call that turns listening or the service on or off: a
+    /// second one that turns listening on would find the first's new address
+    /// on the port and call it taken, and one that changes the record would
+    /// keep the first from undoing what it changed.
+    turning: tokio::sync::Mutex<()>,
 }
 
 impl Listening {
@@ -77,7 +79,7 @@ impl Listening {
             paths: service.paths.clone(),
             network,
             service,
-            turning_on: tokio::sync::Mutex::default(),
+            turning: tokio::sync::Mutex::default(),
         }
     }
 
@@ -100,6 +102,7 @@ impl Listening {
         caller: &Caller,
         params: DaemonServiceOnParams,
     ) -> Result<DaemonServiceOnResponse, RpcError> {
+        let _one = self.turning.lock().await;
         if let Some(store) = credential_store::environment_backend().map_err(store_error)? {
             let kept = self.network.change(move |record| {
                 changes::keep_store(record, store);
@@ -119,7 +122,7 @@ impl Listening {
         caller: &Caller,
         params: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
-        let _one = self.turning_on.lock().await;
+        let _one = self.turning.lock().await;
         let stopped = self
             .network
             .change(|record| Ok(changes::clear(record)))
@@ -141,7 +144,7 @@ impl Listening {
         &self,
         params: MeshListenParams,
     ) -> Result<MeshListenResponse, ListenFailed> {
-        let _one = self.turning_on.lock().await;
+        let _one = self.turning.lock().await;
         if let Some(listening) = listen::existing(&self.paths.home).await? {
             return Ok(listening);
         }
