@@ -91,7 +91,12 @@ impl Sessions {
             &available_auths(runtime.credentials()).await,
             &command_menu(&runtime, &opened.config),
         );
-        self.seed_unloaded(id, &feed).await?;
+        let starter = opened
+            .local_starter
+            .as_ref()
+            .map(|starter| starter.id().clone());
+        self.seed_opened_to_read(&feed, runtime.child_choice(), starter)
+            .await?;
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);
         feed.close(DetachReason::NotLoaded);
@@ -119,3 +124,7 @@ pub(super) enum Unloaded {
     /// Rho ran it: its feed, closed, which replays it as a reopen would.
     Saved { workspace: PathBuf, feed: Box<Feed> },
 }
+
+#[cfg(all(test, unix))]
+#[path = "unloaded_tests.rs"]
+mod tests;

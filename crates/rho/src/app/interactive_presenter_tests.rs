@@ -215,6 +215,39 @@ fn started_keeps_str_replace_kind_from_tool_name() {
     }
 }
 
+// Covers: the card of an edit about to run shows the file's own line numbers,
+// but a path that names another computer isn't read. `//` opens a local file on
+// Unix, so the numbers tell whether it was.
+// Owner: interactive presenter
+#[cfg(unix)]
+#[test]
+fn a_proposed_edit_reads_only_files_on_this_machine() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "first\nsecond\n").unwrap();
+    let absolute = dir.path().join("a.rs").display().to_string();
+
+    for (path, expected) in [
+        ("a.rs".to_owned(), Some(1)),
+        (absolute.clone(), Some(1)),
+        (format!("/{absolute}"), None),
+    ] {
+        let view = ToolView {
+            kind: ToolKind::Edit(rho_tools::EditFormat::StrReplace),
+            name: "str_replace".into(),
+            arguments: serde_json::json!({
+                "path": path,
+                "old_string": "second",
+                "new_string": "third",
+            }),
+            metadata: Default::default(),
+        };
+        let rho_protocol::display::ToolBody::Diff(rows) = start_card(&view, dir.path()).body else {
+            panic!("{path}: expected a diff");
+        };
+        assert_eq!(rows.iter().find_map(|row| row.line), expected, "{path}");
+    }
+}
+
 // Covers: below the edit limit, edit previews use the generic parse cadence;
 // past it, checkpoints grow geometrically with the buffer size
 // Owner: interactive presenter
