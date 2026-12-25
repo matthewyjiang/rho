@@ -19,9 +19,14 @@ use std::{io::Write, time::Duration};
 
 use rho_protocol::{methods, ClientError, PendingUpgrade, StatusParams};
 
-use crate::daemon::{
-    self, AfterStop, ConnectAs, ConnectError, DaemonPaths, Executable, LockHolder,
-    DAEMON_RESTART_TIMEOUT,
+use crate::{
+    daemon::{
+        self,
+        own_service::{Daemon, OwnService, Written},
+        AfterStop, ConnectAs, ConnectError, DaemonPaths, Executable, LockHolder,
+        DAEMON_RESTART_TIMEOUT,
+    },
+    daemon_service::{self, AfterUpdate, Which},
 };
 
 /// How long `rho update` waits for the daemon to notice the executable it
@@ -150,19 +155,29 @@ impl Watched {
         }
         let paths = DaemonPaths::of_this_process()?;
         match self.installed {
-            Installed::OverTheExecutable | Installed::MovingTheRunningAside => {}
-            Installed::AtAnotherPath => {
-                drop(self.daemon);
-                return retire(&paths, output).await;
+            // An installer that found nothing newer leaves this rho's file
+            // as it was, and the daemon as it is.
+            Installed::OverTheExecutable | Installed::MovingTheRunningAside => {
+                if self
+                    .updating
+                    .is_some_and(|updating| updating.replacement().is_none())
+                {
+                    return Ok(());
+                }
             }
-        }
-        // An installer that found nothing newer leaves this rho's file as
-        // it was, and the daemon as it is.
-        if self
-            .updating
-            .is_some_and(|updating| updating.replacement().is_none())
-        {
-            return Ok(());
+            Installed::AtAnotherPath => {
+                let after = self.updating.map_or(AfterUpdate::NotItsRho, |updating| {
+                    daemon_service::after_update(&paths, &updating)
+                });
+                match after {
+                    AfterUpdate::Follows => {}
+                    AfterUpdate::Unchanged => return Ok(()),
+                    AfterUpdate::NotItsRho => {
+                        drop(self.daemon);
+                        return retire(&paths, Next::Client, output).await;
+                    }
+                }
+            }
         }
         let daemon::Connection {
             client,
@@ -195,6 +210,11 @@ impl Watched {
                 )?;
                 Ok(())
             }
+            // The service is on, but a client started this daemon.
+            Noticed::Nothing if self.installed == Installed::AtAnotherPath => {
+                drop(client);
+                retire(&paths, Next::Service { pid }, output).await
+            }
             Noticed::Nothing => {
                 writeln!(
                     output,
@@ -206,11 +226,25 @@ impl Watched {
     }
 }
 
-/// Stops an idle daemon that cannot re-execute the updated rho, so the next
-/// client starts it; says what to run for one that is busy.
-async fn retire(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<()> {
-    // The next client starts the daemon of the updated rho.
-    match stop_if_idle(paths, AfterStop::Replacement).await? {
+/// What starts the updated rho once [`retire`] stopped the daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// The next client.
+    Client,
+    /// The service, which runs it, in place of the daemon that was `pid`.
+    Service { pid: u32 },
+}
+
+/// Stops an idle daemon that cannot re-execute the updated rho, so `next`
+/// starts it; says what to run for one that is busy.
+async fn retire(paths: &DaemonPaths, next: Next, output: &mut impl Write) -> anyhow::Result<()> {
+    let retired = stop_if_idle(paths, AfterStop::Replacement).await?;
+    if let (Retired::Stopped, Next::Service { pid }) = (&retired, next) {
+        if daemon_service::start(paths, Which::ThisOrNewer).await {
+            return restarted(paths, pid, output).await;
+        }
+    }
+    match retired {
         Retired::NotRunning => {}
         Retired::Stopped => writeln!(
             output,
@@ -322,11 +356,7 @@ async fn noticed(
 
 /// Waits for the daemon that began restarting to answer, and reports it.
 async fn restarted(paths: &DaemonPaths, pid: u32, output: &mut impl Write) -> anyhow::Result<()> {
-    let restarted = tokio::time::timeout(
-        DAEMON_RESTART_TIMEOUT,
-        daemon::connect_restarting(paths, ConnectAs::Command.hello()),
-    )
-    .await;
+    let restarted = tokio::time::timeout(DAEMON_RESTART_TIMEOUT, connect_once_up(paths)).await;
     match restarted {
         Ok(Ok(connection)) => {
             let daemon = connection.hello.daemon;
@@ -358,6 +388,21 @@ async fn restarted(paths: &DaemonPaths, pid: u32, output: &mut impl Write) -> an
     }
 }
 
+/// Connects to the daemon that took over, once it listens. Fails as soon as
+/// none runs any more, and starts none: that would be this rho, which the
+/// update replaced.
+async fn connect_once_up(paths: &DaemonPaths) -> Result<daemon::Connection, ConnectError> {
+    loop {
+        match daemon::connect_restarting(paths, ConnectAs::Command.hello()).await {
+            // It holds the lock before it listens.
+            Err(ConnectError::NotRunning) if daemon::lock_holder(paths) != LockHolder::Nobody => {
+                tokio::time::sleep(STATUS_POLL_INTERVAL).await;
+            }
+            connected => return connected,
+        }
+    }
+}
+
 /// The daemon `rho uninstall` has to stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RunningDaemon {
@@ -377,6 +422,20 @@ pub(crate) fn running_daemon() -> Option<RunningDaemon> {
             pid: Some(record.pid),
         }),
     }
+}
+
+/// What rho saved for its own service; none where this rho home cannot
+/// have it, or where a person wrote the file of its name.
+pub(crate) fn own_service() -> Option<Written> {
+    let paths = DaemonPaths::of_this_process().ok()?;
+    OwnService::of(&paths).ok()?.written().ok()?
+}
+
+/// Removes rho's own service. `daemon` is where the running daemon is: call
+/// it before the daemon stops, so nothing starts it again, and after, for
+/// what a daemon that ran in it left.
+pub(crate) fn remove_own_service(daemon: Daemon) -> anyhow::Result<()> {
+    daemon_service::turn_off(&DaemonPaths::of_this_process()?, daemon)
 }
 
 /// Stops this rho home's daemon as `rho daemon stop` does and waits for it

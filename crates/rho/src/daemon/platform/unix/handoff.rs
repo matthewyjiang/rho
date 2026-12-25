@@ -25,7 +25,7 @@ use std::{
 use tokio::net::UnixListener;
 
 use super::endpoint::Listener;
-use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting};
+use crate::daemon::{own_service, paths::DaemonPaths, platform::TakenOver, server::Restarting};
 
 /// The descriptors a re-executed daemon inherits, as the handoff token
 /// `<lock>:<socket>` names them, in the form its [`fmt::Display`] and
@@ -103,9 +103,10 @@ pub(in crate::daemon) fn relaunch(
         Ok(()) => {
             reap_exited_children();
             tracing::info!(executable = %executable.display(), "re-executing the rho daemon");
-            Command::new(executable)
-                .args(args(Some(handoff.to_string())))
-                .exec()
+            let mut command = Command::new(executable);
+            command.args(args(Some(handoff.to_string())));
+            own_service::pass_on(&mut command);
+            command.exec()
         }
         Err(error) => error,
     };
@@ -117,6 +118,15 @@ pub(in crate::daemon) fn relaunch(
     drop(network);
     restarting.release();
     Err(error)
+}
+
+/// Runs `copy`, a copy of this rho, as this process, with its arguments.
+/// Returns only if that failed.
+pub(in crate::daemon) fn run_copy(copy: &Path, _: &DaemonPaths) -> io::Result<()> {
+    let mut command = Command::new(copy);
+    command.args(std::env::args_os().skip(1));
+    own_service::pass_on(&mut command);
+    Err(command.exec())
 }
 
 /// Reaps the children that already exited, which the exec would leave as

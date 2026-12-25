@@ -17,15 +17,18 @@ use std::{
 
 use rho_protocol::{methods::Status, ClientError, StatusParams};
 
-use crate::daemon::{
-    self, ConnectError, DaemonPaths, LockHolder, LoginSession, ServiceManager, SocketFound,
-    VariableKind,
+use crate::{
+    daemon::{
+        self, ConnectError, DaemonPaths, LockHolder, LoginSession, ServiceFiles, ServiceManager,
+        SocketFound, VariableKind,
+    },
+    daemon_install,
 };
 
 use super::{
     daemon::{
         environment_check, process_check, service_check, socket_check, DaemonEnvironment,
-        DaemonProcess, DaemonService, DaemonSocket, InstalledService,
+        DaemonProcess, DaemonService, DaemonSocket, InstalledService, StartedBy,
     },
     daemon_store::{daemon_store_check, DaemonStore},
     report::DoctorCheck,
@@ -43,6 +46,7 @@ pub(crate) struct DaemonObservation {
     process: DaemonProcess,
     socket: DaemonSocket,
     service: DaemonService,
+    started_by: StartedBy,
     environment: DaemonEnvironment,
     store: DaemonStore,
 }
@@ -55,7 +59,7 @@ impl DaemonObservation {
             process_check(&self.process, env!("CARGO_PKG_VERSION")),
             socket_check(&self.socket),
             service_check(&self.service),
-            environment_check(&self.environment),
+            environment_check(&self.environment, self.started_by),
             daemon_store_check(&self.store),
         ]
     }
@@ -63,10 +67,18 @@ impl DaemonObservation {
 
 /// Observes the daemon from outside, never starting one.
 pub(super) async fn observe() -> DaemonObservation {
+    // One turned off is there only until its daemon ends.
+    let own = daemon_install::own_service().filter(|service| !service.off);
+    let started_by = match &own {
+        // Task Scheduler gives it the user's own environment.
+        Some(_) if !cfg!(windows) => StartedBy::Service,
+        Some(_) | None => StartedBy::Client,
+    };
     let service = match crate::paths::home_dir() {
         Some(home) => find_service(
             &home,
             std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+            own.map(|service| service.files),
         ),
         None => DaemonService::Unknown("could not determine the home directory".into()),
     };
@@ -132,6 +144,7 @@ pub(super) async fn observe() -> DaemonObservation {
         process,
         socket,
         service,
+        started_by,
         environment,
         store,
     }
@@ -235,11 +248,18 @@ fn inspect_socket(paths: &DaemonPaths) -> DaemonSocket {
     }
 }
 
-/// The services `docs/daemon.md` has the user save, systemd user units, then
+/// rho's `own` service, then those `docs/daemon.md` has the user save, systemd user units, then
 /// LaunchAgents, then the bridge's scheduled task, as their files show them
 /// (see [`daemon::find_services`]).
-fn find_service(home: &Path, xdg_config_home: Option<PathBuf>) -> DaemonService {
-    let found = daemon::find_services(home, xdg_config_home);
+fn find_service(
+    home: &Path,
+    xdg_config_home: Option<PathBuf>,
+    own: Option<ServiceFiles>,
+) -> DaemonService {
+    let found: Vec<_> = own
+        .into_iter()
+        .chain(daemon::find_services(home, xdg_config_home))
+        .collect();
     if found.is_empty() {
         return DaemonService::NotInstalled;
     }

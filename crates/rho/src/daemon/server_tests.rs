@@ -93,7 +93,7 @@ async fn daemon_serves_status_and_cleans_up_on_stop() {
     // description until it execs, so wait for the release rather than
     // sample it once.
     assert!(
-        lock::wait_until_released(&paths, SHUTDOWN_DEADLINE)
+        lock::wait_until_released(&paths, std::process::id(), SHUTDOWN_DEADLINE)
             .await
             .unwrap()
             .is_some(),

@@ -820,7 +820,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -841,7 +841,7 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so the identity
     /// travels here, optional, until then. [`crate::serve_connection`]
@@ -855,12 +855,23 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
     /// until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<super::NetworkStatus>,
+    /// Whether a service keeps rho running on the daemon's machine. Absent
+    /// from a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    ///
+    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
+    /// until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<super::ServiceStatus>,
 }
 
 impl DaemonStatusAnswer {
@@ -872,6 +883,7 @@ impl DaemonStatusAnswer {
             clients,
             identity: None,
             network: None,
+            service: None,
         }
     }
 }

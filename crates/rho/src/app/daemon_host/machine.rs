@@ -18,16 +18,17 @@ use rho_protocol::{
         GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
         RUNTIME_SIGN_IN_STATUS,
     },
-    Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
-    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
-    ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
-    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
-    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
-    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
-    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
-    WorktreeListResponse,
+    Caller, ClientEnvironment, DaemonServiceOffParams, DaemonServiceOffResponse,
+    DaemonServiceOnParams, DaemonServiceOnResponse, DaemonUpdateCheck, DaemonUpdateCheckParams,
+    DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams,
+    DeviceService, ErrorCode, ForgeService, FsService, GitService, HostInfo, HostInfoParams,
+    HostPath, HostService, HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams,
+    RuntimeInstallResponse, RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams,
+    RuntimeLoginResponse, RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
+    SlowClose, TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams,
+    TriggersPauseResponse, TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams,
+    TriggersSaveParams, TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse,
+    WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -39,6 +40,7 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
+    service::HostedService,
     sessions::{session_environment, GuestInstalls},
 };
 use crate::{
@@ -84,6 +86,8 @@ pub(super) struct Machine {
     /// Whether a closing connection gave up on a call that only reads
     /// ([`HostService::closing_slowly`]).
     abandoned_reads: AtomicBool,
+    /// Answers `rho/daemon/service/*`.
+    service: Option<std::sync::Arc<HostedService>>,
 }
 
 impl super::DaemonHost {
@@ -95,6 +99,16 @@ impl super::DaemonHost {
 }
 
 impl Machine {
+    pub(super) fn set_service(&mut self, service: std::sync::Arc<HostedService>) {
+        self.service = Some(service);
+    }
+
+    fn service(&self) -> Result<&HostedService, RpcError> {
+        self.service.as_deref().ok_or_else(|| {
+            RpcError::new(ErrorCode::MethodNotFound, "this daemon manages no service")
+        })
+    }
+
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices.push_with(push);
@@ -224,6 +238,7 @@ impl Machine {
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
             sessions: Default::default(),
+            service: None,
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             // Its own; the daemon's machine shares the sessions' searches.
             folder_repos: std::sync::Arc::default(),
@@ -470,6 +485,22 @@ impl HostService for Machine {
         // would. Read once per daemon, so only the first host call waits.
         let environment = self.login_environment().await;
         self.updates.start(caller, params, environment)
+    }
+
+    async fn service_on(
+        &self,
+        caller: Caller,
+        params: DaemonServiceOnParams,
+    ) -> Result<DaemonServiceOnResponse, RpcError> {
+        self.service()?.turn_on(&caller, params).await
+    }
+
+    async fn service_off(
+        &self,
+        caller: Caller,
+        params: DaemonServiceOffParams,
+    ) -> Result<DaemonServiceOffResponse, RpcError> {
+        self.service()?.turn_off(&caller, params).await
     }
 
     async fn update_result(

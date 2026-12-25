@@ -28,7 +28,7 @@ use windows_sys::Win32::{
 };
 
 use super::{files::open_lock_file, process::spawn_detached};
-use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting};
+use crate::daemon::{own_service, paths::DaemonPaths, platform::TakenOver, server::Restarting};
 
 /// How long a process that took over from another, a restarted daemon or
 /// an upgraded HTTP server, waits for that one to exit.
@@ -56,6 +56,13 @@ pub(in crate::daemon) fn relaunch(
     // Windows passes no socket on: the new process binds each address again.
     drop(network);
     let paths = restarting.paths.clone();
+    // The service's process may wait for the lock this releases, and would
+    // take it before the new process can, which alone continues the turns
+    // this restart interrupts. The new one forgets the stop as it starts.
+    let outside_service = !own_service::in_service();
+    if outside_service {
+        own_service::mark_stopped(&paths);
+    }
     restarting.release();
     tracing::info!(executable = %executable.display(), "starting the rho daemon again");
     let mut command = Command::new(executable);
@@ -64,13 +71,39 @@ pub(in crate::daemon) fn relaunch(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    spawn_detached(&mut command, &paths).inspect_err(|error| {
+    start_in_place(&mut command, &paths).inspect_err(|error| {
+        if outside_service {
+            let _ = own_service::clear_stop(&paths);
+        }
         tracing::error!(
             executable = %executable.display(),
             %error,
             "could not start the rho daemon again; exiting"
         );
     })
+}
+
+/// Starts `command`, which takes this daemon's place. In the service it
+/// shares this process's console, whose `conhost` the task runs for as long
+/// as a process uses it: the task then goes on, and starts no second daemon.
+fn start_in_place(command: &mut Command, paths: &DaemonPaths) -> io::Result<()> {
+    if !own_service::in_service() {
+        return spawn_detached(command, paths);
+    }
+    own_service::pass_on(command);
+    command.current_dir(&paths.home).spawn().map(drop)
+}
+
+/// Starts `copy`, a copy of this rho, with this process's arguments, to run
+/// the daemon in its place; this process then exits.
+pub(in crate::daemon) fn run_copy(copy: &Path, paths: &DaemonPaths) -> io::Result<()> {
+    let mut command = Command::new(copy);
+    command
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    start_in_place(&mut command, paths)
 }
 
 /// Waits for the daemon whose pid is `token` to exit, then opens the lock

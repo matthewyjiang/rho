@@ -189,40 +189,6 @@ fn this_manager() -> anyhow::Result<ServiceManager> {
     }
 }
 
-/// The `rho` the service runs: as this process was started, so a service
-/// keeps following a symlink an update moves, rather than the file it
-/// pointed to.
-fn installed_rho() -> anyhow::Result<PathBuf> {
-    let started = std::env::args_os().next().map(PathBuf::from);
-    // A bare name ran from the PATH, so find it there as the shell did.
-    if let Some(found) = started
-        .filter(|name| name.components().count() == 1)
-        .and_then(|name| which::which(name).ok())
-    {
-        return Ok(found);
-    }
-    let running = crate::daemon::started_path().context("could not find the rho executable")?;
-    // A daemon of a Scoop install runs a copy of rho, which no update
-    // replaces and a later daemon may delete; the service runs the rho
-    // Scoop runs, as setup from a terminal would.
-    if let Some(scoop_rho) = crate::update::scoop_rho_of_copy(&running)? {
-        return Ok(scoop_rho);
-    }
-    // A daemon, which `rho/mesh/listen` sets the bridge up from, runs the
-    // file its starter resolved; the `rho` on the PATH that is that file,
-    // as Homebrew's symlink, is the path an update keeps. A path a person
-    // typed, symlink or not, stays as typed.
-    if std::fs::canonicalize(&running).is_ok_and(|resolved| resolved == running) {
-        if let Some(on_path) = which::which("rho")
-            .ok()
-            .filter(|on_path| same_file::is_same_file(on_path, &running).unwrap_or(false))
-        {
-            return Ok(on_path);
-        }
-    }
-    Ok(running)
-}
-
 /// The variables the service runs with: this process's `PATH`, the shell's
 /// for setup and the daemon's for `rho/mesh/listen`, which the daemon's own
 /// lookups and the sessions of clients that send no environment look tools
@@ -261,7 +227,7 @@ pub(super) fn service_spec(plan: &Plan, config: Option<&Path>) -> anyhow::Result
         None => Vec::new(),
     };
     Ok(ServiceSpec {
-        program: installed_rho()?,
+        program: crate::daemon_service::installed_rho()?,
         args: config.into_iter().chain(serve_args(plan)).collect(),
         environment: service_environment(),
         pair_with: PairWith {

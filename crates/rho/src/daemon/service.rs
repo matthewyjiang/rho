@@ -1,7 +1,7 @@
 //! The service files `docs/daemon.md` has a user save for
-//! `rho mcp serve --http` and `rho daemon serve --http`, the processes that
-//! need a service: the daemon itself has no unit of its own, and no install
-//! method writes one. `rho doctor` reports them and `rho uninstall` removes
+//! `rho mcp serve --http` and `rho daemon serve --http`, where each service
+//! manager keeps a definition, and how it is encoded. rho's own service,
+//! which keeps the daemon running, is `own_service`'s. `rho doctor` reports them and `rho uninstall` removes
 //! them (#1666). On Windows the file is the task definition
 //! `rho daemon bridge setup` registers the bridge's scheduled task from.
 //!
@@ -88,7 +88,7 @@ pub(crate) struct ServiceFiles {
     /// Unit name (`rho-mcp.service`, `rho-daemon-http.service`), launchd
     /// label (`dev.rho.mcp`, `dev.rho.daemon-http`), or task name
     /// (`rho-daemon-http`).
-    pub(crate) unit: &'static str,
+    pub(crate) unit: String,
     /// The unit, the agent's property list, or the task's definition.
     pub(crate) definition: PathBuf,
     /// The links that make a target start the unit, which
@@ -127,9 +127,9 @@ impl ServiceFiles {
     /// Where `manager` keeps `unit`, a unit name or launchd label, in `home`,
     /// whether or not it is saved; see [`find_services`] for
     /// `xdg_config_home`.
-    fn locate(
+    pub(in crate::daemon) fn locate(
         manager: ServiceManager,
-        unit: &'static str,
+        unit: &str,
         home: &Path,
         xdg_config_home: Option<&Path>,
     ) -> Self {
@@ -170,7 +170,7 @@ impl ServiceFiles {
         };
         Self {
             manager,
-            unit,
+            unit: unit.to_owned(),
             definition,
             enabled_by,
         }
@@ -201,6 +201,25 @@ impl ServiceFiles {
         }
     }
 
+    /// Writes `text` as the definition, whole and readable only by this
+    /// user: it holds what they set for the daemon, a proxy's password say.
+    pub(in crate::daemon) fn save_private(&self, text: &str) -> io::Result<()> {
+        if let Some(dir) = self.definition.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        crate::config_writer::write_bytes_atomically(&self.definition, &self.encoded(text))
+    }
+
+    /// `text` as the manager reads a definition.
+    fn encoded(&self, text: &str) -> Vec<u8> {
+        match self.manager {
+            ServiceManager::Systemd | ServiceManager::Launchd => text.as_bytes().to_vec(),
+            // What `schtasks /create /xml` reads, as its own `/query /xml`
+            // writes it.
+            ServiceManager::TaskScheduler => utf16_bytes(text),
+        }
+    }
+
     /// Writes `text` as the service's definition and has its manager start
     /// it now and at every login, from that definition. Stop an earlier
     /// one first: systemd and launchd keep one that runs, where Task
@@ -211,13 +230,7 @@ impl ServiceFiles {
         if let Some(dir) = self.definition.parent() {
             fs::create_dir_all(dir)?;
         }
-        let bytes = match self.manager {
-            ServiceManager::Systemd | ServiceManager::Launchd => text.as_bytes().to_vec(),
-            // What `schtasks /create /xml` reads, as its own `/query /xml`
-            // writes it.
-            ServiceManager::TaskScheduler => utf16_bytes(text),
-        };
-        fs::write(&self.definition, bytes)?;
+        fs::write(&self.definition, self.encoded(text))?;
         self.start_with(Registration::Replace)
     }
 
@@ -230,7 +243,7 @@ impl ServiceFiles {
 
     fn start_with(&self, registration: Registration) -> io::Result<()> {
         platform::reload_services(self.manager)?;
-        platform::start_service(self.manager, self.unit, &self.definition, registration)
+        platform::start_service(self.manager, &self.unit, &self.definition, registration)
     }
 
     /// Every file of the service, the links before what they point to.
@@ -248,7 +261,7 @@ impl ServiceFiles {
     /// asked or refuses; the files can be deleted all the same, and the
     /// error says what is left to do by hand.
     pub(crate) fn stop(&self) -> io::Result<()> {
-        platform::stop_service(self.manager, self.unit)
+        platform::stop_service(self.manager, &self.unit)
     }
 
     /// Has the manager forget the service once its files are deleted, so it

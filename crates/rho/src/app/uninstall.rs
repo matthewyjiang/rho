@@ -3,7 +3,7 @@
 //! is stopped and its files removed, before anything they run from goes.
 
 use super::daemon_http::setup::stop_for_uninstall;
-use crate::daemon::{find_services, ServiceFiles, ServiceManager};
+use crate::daemon::{find_services, own_service::Daemon, ServiceFiles, ServiceManager};
 use crate::daemon_install::{self, RunningDaemon};
 use crate::installation::{ManagedInstallation, ScoopInstallScope};
 use anyhow::{bail, Context, Result};
@@ -32,6 +32,8 @@ struct Paths {
 struct Found {
     daemon: Option<RunningDaemon>,
     services: Vec<ServiceFiles>,
+    /// rho's own service.
+    own_service: Option<ServiceFiles>,
 }
 
 /// Preview local removal and ask for confirmation, then stop the saved
@@ -57,6 +59,7 @@ pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
             &paths.home,
             std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         ),
+        own_service: daemon_install::own_service().map(|service| service.files),
     };
     let Some(plan) = review(
         &paths,
@@ -71,8 +74,28 @@ pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
     };
     // The service first: its server would start the daemon again.
     remove_services(&found.services, &mut io::stdout().lock())?;
+    if let Some(service) = &found.own_service {
+        if let Err(error) = daemon_install::remove_own_service(Daemon::MayBeInService) {
+            println!(
+                "note: could not stop the service {:?} ({error:#}); stop it yourself if it still runs",
+                service.definition
+            );
+        }
+    }
     if found.daemon.is_some() {
         daemon_install::stop_for_uninstall().await?;
+    }
+    if let Some(service) = &found.own_service {
+        // A manager that could not be asked does not keep the files.
+        if daemon_install::remove_own_service(Daemon::Elsewhere).is_err() {
+            service.delete().with_context(|| {
+                format!(
+                    "could not remove the service files of {:?}",
+                    service.definition
+                )
+            })?;
+        }
+        println!("removed {:?}", service.definition);
     }
     execute(plan, &mut io::stdout().lock(), |path, kind| match kind {
         TargetKind::DataDirectory => fs::remove_dir_all(path),
@@ -194,7 +217,7 @@ fn review(
         None => {}
     }
     writeln!(output, "paths to remove:")?;
-    for service in &found.services {
+    for service in found.services.iter().chain(&found.own_service) {
         let manager = match service.manager {
             ServiceManager::Systemd => "systemd user unit",
             ServiceManager::Launchd => "launchd agent",
@@ -218,7 +241,7 @@ fn review(
         };
         writeln!(output, "  {:?} ({kind})", target.path)?;
     }
-    if plan.removals.is_empty() && found.services.is_empty() {
+    if plan.removals.is_empty() && found.services.is_empty() && found.own_service.is_none() {
         writeln!(output, "  none")?;
         if found.daemon.is_none() {
             return Ok(None);

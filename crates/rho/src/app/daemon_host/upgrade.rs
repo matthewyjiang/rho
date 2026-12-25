@@ -30,8 +30,8 @@ use std::{
 use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
-use super::{machine_update::Follow, DaemonHost};
-use crate::daemon::{Executable, FileIdentity, ProbeError};
+use super::{machine_update::Follow, service::MovingIn, DaemonHost};
+use crate::daemon::{own_service, Executable, FileIdentity, ProbeError};
 
 /// How often the daemon checks whether its executable was replaced and,
 /// once it was, whether it is idle.
@@ -165,6 +165,7 @@ impl DaemonHost {
         let mut checks = tokio::time::interval(UPGRADE_CHECK_INTERVAL);
         checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut watch = Watch::default();
+        let mut moving_in = MovingIn::default();
         loop {
             tokio::select! {
                 () = self.upgrades.next_check(&mut checks) => {}
@@ -176,13 +177,25 @@ impl DaemonHost {
                 watch: &mut watch,
             };
             match at_check(&mut watching).await {
-                None => {}
+                None => {
+                    if self.move_into_service(&mut moving_in).await {
+                        return;
+                    }
+                }
                 Some((Begin::Restart, follow)) => {
                     tracing::info!(?follow, "upgrading in place");
                     self.begin_restart();
                     return;
                 }
                 Some((Begin::Replace, follow)) => {
+                    if self.follow_in_place().await {
+                        tracing::info!(
+                            ?follow,
+                            "restarting onto the rho an update installed at another path"
+                        );
+                        self.begin_restart();
+                        return;
+                    }
                     tracing::info!(
                         ?follow,
                         "stopping for the rho an update installed at another path"
@@ -194,6 +207,27 @@ impl DaemonHost {
         }
     }
 
+    /// Has the restart run the rho an update put at another path, for a
+    /// daemon that no client may be there to start again: one the service
+    /// keeps running, whose definition then names that rho, or one that
+    /// listens for other machines. `false` for any other.
+    async fn follow_in_place(&self) -> bool {
+        let in_service = own_service::in_service();
+        let Some(service) = self
+            .service
+            .as_ref()
+            .filter(|_| in_service || self.network.is_some())
+        else {
+            return false;
+        };
+        let Some(landed) = self.machine.updates().landed() else {
+            return false;
+        };
+        let landed = service.follow(landed).await;
+        *lock(&self.moved_to) = Some(landed);
+        true
+    }
+
     /// Claims the daemon idle for an upgrade, unless anything would be cut
     /// short; once claimed, the restart follows at once. Closing the job
     /// registry is the claim: no turn starts after it. It closes only if no
@@ -202,7 +236,7 @@ impl DaemonHost {
     /// work those checks missed. Background work and subagents both start in
     /// a turn. A login, upload or settings change begun between the checks
     /// and the close can still be interrupted, as it would be by a stop.
-    fn claim_idle(&self) -> bool {
+    pub(super) fn claim_idle(&self) -> bool {
         let Some(idle) = self.jobs.idle() else {
             return false;
         };

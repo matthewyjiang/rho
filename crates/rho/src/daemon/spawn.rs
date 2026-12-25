@@ -333,8 +333,10 @@ fn is_unused_older_daemon(refusal: &ConnectError) -> bool {
 /// it, and a client that connected since is detached as from any stop.
 async fn stop_older(paths: &DaemonPaths) -> Result<(), SpawnError> {
     let asked = Instant::now();
-    lock::terminate_recorded_daemon(paths).map_err(SpawnError::StopOlder)?;
-    match lock::wait_until_released(paths, DRAIN_WAIT_TIMEOUT).await? {
+    let Some(pid) = lock::terminate_recorded_daemon(paths).map_err(SpawnError::StopOlder)? else {
+        return Ok(());
+    };
+    match lock::wait_until_released(paths, pid, DRAIN_WAIT_TIMEOUT).await? {
         Some(_) => Ok(()),
         None => Err(SpawnError::StillStopping {
             limit: DRAIN_WAIT_TIMEOUT,

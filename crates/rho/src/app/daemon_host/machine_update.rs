@@ -18,6 +18,7 @@
 
 use std::{
     future::Future,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -148,6 +149,8 @@ struct State {
     /// What the last settled update left the upgrade watch to do: never
     /// [`Follow::Held`].
     moving: Follow,
+    /// Where that update put the new rho, when not at the daemon's path.
+    landed: Option<PathBuf>,
     /// The upgrade watch committed the daemon to a move ([`Updates::commit`]):
     /// no update starts.
     committed: bool,
@@ -366,6 +369,11 @@ impl<I: Install> Updates<I> {
         lock(&self.shared.state).follow()
     }
 
+    /// Where the last update put the new rho, when not at the daemon's path.
+    pub(super) fn landed(&self) -> Option<PathBuf> {
+        lock(&self.shared.state).landed.clone()
+    }
+
     /// Commits the daemon to the move `follow` asks, as the upgrade watch
     /// found it at its check, once `claim` claimed the daemon idle where
     /// the move waits for that: unless an update started or settled since,
@@ -444,6 +452,10 @@ impl Shared {
                 Ok(UpdateOutcome::needs_terminal(latest, command))
             }
             Over::Done(Unattended::Installed { to, method, lands }) => {
+                state.landed = match &lands {
+                    Lands::AtItsPath => None,
+                    Lands::AtAnotherPath(at) => Some(at.clone()),
+                };
                 let (restarting, moving) =
                     next_move(lands, running.restart, (self.daemon.in_progress)());
                 tracing::info!(

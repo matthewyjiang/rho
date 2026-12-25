@@ -122,6 +122,23 @@ impl DaemonPaths {
         self.state_dir.join("bridge-bin")
     }
 
+    /// `<state dir>/stopped`: says the daemon was asked to stop and stay
+    /// stopped (`super::own_service`).
+    pub(super) fn stop_marker(&self) -> PathBuf {
+        self.state_dir.join("stopped")
+    }
+
+    /// `<state dir>/service.next`, held by the service's process while it
+    /// waits for the running daemon to end.
+    pub(super) fn successor_lock(&self) -> PathBuf {
+        self.state_dir.join("service.next")
+    }
+
+    /// `<state dir>/service.lock`, held while rho's own service is changed.
+    pub(super) fn service_lock(&self) -> PathBuf {
+        self.state_dir.join("service.lock")
+    }
+
     /// Creates the runtime directory, or verifies that an existing one is
     /// private to this user. Clients and the daemon both call this before
     /// touching the socket.

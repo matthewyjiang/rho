@@ -423,11 +423,13 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     SESSION_STEER,
 ];
 
-/// The methods only a client on the daemon's own socket may call: what
-/// they may do is what the caller names, which only a process of this
+/// The methods only a client on the daemon's own socket may call: mostly,
+/// what they may do is what the caller names, which only a process of this
 /// machine may. A linked machine never reaches them either, as none is in
 /// [`FOR_LINKED_MACHINES`].
 const LOCAL_ONLY: &[&str] = &[
+    // A device could otherwise keep the machine out of everyone's reach.
+    DAEMON_SERVICE_OFF,
     LIMITS_CLIPROXYAPI_ENABLE,
     LIMITS_CLIPROXYAPI_GET,
     LIMITS_CLIPROXYAPI_VALIDATE,

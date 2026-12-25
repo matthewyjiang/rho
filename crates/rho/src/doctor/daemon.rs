@@ -9,8 +9,6 @@ use rho_protocol::{ProtocolVersion, RestartCost, VersionFix, VersionMismatch};
 
 use super::report::{DoctorCheck, DoctorCheckId, DoctorStatus};
 
-const SERVICE_DOCS: &str = "https://matthewyjiang.github.io/rho/daemon#running-as-a-service";
-
 const PROCESS_LABEL: &str = "Daemon";
 const SOCKET_LABEL: &str = "Daemon socket";
 const SERVICE_LABEL: &str = "Service";
@@ -79,20 +77,29 @@ pub(crate) enum DaemonSocket {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstalledService {
     /// A systemd user unit; `enabled` when a target wants it.
-    Systemd { unit: &'static str, enabled: bool },
+    Systemd { unit: String, enabled: bool },
     /// A LaunchAgent plist. Only `launchctl` knows whether it is loaded.
-    Launchd { label: &'static str },
+    Launchd { label: String },
     /// The definition of a scheduled task setup registered. Only Task
     /// Scheduler knows whether it is registered and runs.
-    Task { name: &'static str },
+    Task { name: String },
 }
 
-/// Whether the services `docs/daemon.md` documents are installed. The daemon
-/// itself has no unit of its own: every client starts it on demand.
+/// What starts the daemon next, whose environment it then keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartedBy {
+    /// The next client, with its own.
+    Client,
+    /// rho's own service, with what `rho daemon service on` saved.
+    Service,
+}
+
+/// Whether rho's own service or those `docs/daemon.md` has a user save are
+/// installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DaemonService {
     NotInstalled,
-    /// One or more documented HTTP services are installed.
+    /// One or more are.
     Installed(Vec<InstalledService>),
     /// It could not be looked for. The text says why.
     Unknown(String),
@@ -233,9 +240,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
         DaemonService::NotInstalled => row(
             DoctorStatus::Info,
             "not installed".into(),
-            format!(
-                "the daemon needs none, clients start it on demand; to keep `rho mcp serve --http` or `rho daemon serve --http` always on see {SERVICE_DOCS}"
-            ),
+            "to keep rho running, also after a reboot: `rho daemon service on`".into(),
         ),
         DaemonService::Installed(services) => {
             let summaries: Vec<String> = services
@@ -259,7 +264,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                     InstalledService::Systemd {
                         unit,
                         enabled: false,
-                    } => Some(*unit),
+                    } => Some(unit.as_str()),
                     InstalledService::Systemd { enabled: true, .. }
                     | InstalledService::Launchd { .. }
                     | InstalledService::Task { .. } => None,
@@ -294,9 +299,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                 .collect();
             row(DoctorStatus::Ok, summaries.join("; "), hints.join("; "))
         }
-        DaemonService::Unknown(reason) => {
-            row(DoctorStatus::Warn, "unknown".into(), reason.clone())
-        }
+        DaemonService::Unknown(reason) => row(DoctorStatus::Warn, "unknown".into(), reason.clone()),
     }
 }
 
@@ -304,7 +307,14 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
 /// differ warn: what this shell sets is not what the daemon uses. Machine
 /// variables such as `PATH` differ between shells all the time, and sessions
 /// take the client's, so those alone are informational.
-pub(crate) fn environment_check(environment: &DaemonEnvironment) -> DoctorCheck {
+pub(crate) fn environment_check(
+    environment: &DaemonEnvironment,
+    started_by: StartedBy,
+) -> DoctorCheck {
+    let from_this_shell = match started_by {
+        StartedBy::Client => "a client",
+        StartedBy::Service => "`rho daemon service on`",
+    };
     let row = |status, summary: String, hint: &str| {
         DoctorCheck::new(
             DoctorCheckId::DaemonEnvironment,
@@ -332,13 +342,15 @@ pub(crate) fn environment_check(environment: &DaemonEnvironment) -> DoctorCheck 
         DaemonEnvironment::InGuiLogin => row(
             DoctorStatus::Ok,
             "in your GUI login".into(),
-            "its processes can use the login keychain; macOS does not show its variables, so `rho daemon stop` and a client run from this shell give it this shell's",
+            &format!(
+                "its processes can use the login keychain; macOS does not show its variables, so `rho daemon stop` and {from_this_shell} run from this shell give it this shell's"
+            ),
         ),
         DaemonEnvironment::Unknown(reason) => row(
             DoctorStatus::Info,
             "unknown".into(),
             &format!(
-                "{reason}; the daemon keeps the environment it started with, so `rho daemon stop` and a client run from this shell give it this one"
+                "{reason}; the daemon keeps the environment it started with, so `rho daemon stop` and {from_this_shell} run from this shell give it this one"
             ),
         ),
         DaemonEnvironment::Compared { acts, machine } => {
@@ -361,7 +373,9 @@ pub(crate) fn environment_check(environment: &DaemonEnvironment) -> DoctorCheck 
                 row(
                     DoctorStatus::Warn,
                     summary,
-                    "the daemon keeps the values it started with, so what this shell sets does not reach it; run `rho daemon stop`, then any client from this shell starts it with these",
+                    &format!(
+                        "the daemon keeps the values it started with, so what this shell sets does not reach it; `rho daemon stop` and {from_this_shell} run from this shell start it with these"
+                    ),
                 )
             }
         }

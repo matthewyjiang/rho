@@ -24,7 +24,7 @@ use windows_sys::Win32::{
 /// `what` names what it guards, in errors.
 pub(crate) fn account_lock_path(file_name: &str, what: &str) -> anyhow::Result<PathBuf> {
     let home = account_home()
-        .with_context(|| format!("could not look up the account profile for the {what} lock"))?
+        .with_context(|| format!("could not find the home of the {what} lock"))?
         .canonicalize()
         .context("could not resolve the account profile")?;
     if !home.is_dir() {
@@ -35,7 +35,11 @@ pub(crate) fn account_lock_path(file_name: &str, what: &str) -> anyhow::Result<P
 
 /// The profile directory of the account, as its token names it: `USERPROFILE`
 /// and `RHO_HOME` cannot redirect it.
-fn account_home() -> io::Result<PathBuf> {
+pub(in crate::daemon) fn account_home() -> anyhow::Result<PathBuf> {
+    profile_directory().context("could not look up the account's profile directory")
+}
+
+fn profile_directory() -> io::Result<PathBuf> {
     let mut token: HANDLE = ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo handle that needs no
     // closing, and `token` is a valid place for the handle.

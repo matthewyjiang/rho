@@ -152,6 +152,7 @@
         "crates/rho/src/config*",
         "crates/rho/src/credential_*",
         "crates/rho/src/daemon_install.rs",
+        "crates/rho/src/daemon_service.rs",
         "crates/rho/src/provider_config*",
         "crates/rho/src/sdk_config*",
         "crates/rho/src/update*"

@@ -6,7 +6,8 @@ use std::time::Duration;
 use rho_protocol::{methods, ClientError, DaemonFeature, ReplaceParams, StopParams};
 
 use super::{
-    connect, terminate_recorded_daemon, wait_until_released, ConnectAs, ConnectError, DaemonPaths,
+    connect, lock_holder, own_service, terminate_recorded_daemon, wait_until_released, ConnectAs,
+    ConnectError, DaemonPaths, LockHolder,
 };
 
 /// How long `rho daemon stop` waits for the daemon to exit after it
@@ -36,7 +37,11 @@ pub(crate) enum AfterStop {
 pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<()> {
     let pid = match connect(paths, ConnectAs::Command.hello()).await {
         Ok(connection) => {
-            ask_to_stop(&connection.client, after).await?;
+            mark_before(paths, after);
+            if let Err(error) = ask_to_stop(&connection.client, after).await {
+                own_service::clear_stop(paths)?;
+                return Err(error.into());
+            }
             connection.hello.daemon.pid
         }
         // An incompatible daemon cannot take requests. Asking it outside the
@@ -45,11 +50,24 @@ pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
         // it this way, still works. A signal ends it as a stop, whatever
         // `after` says.
         Err(error) if error.is_incompatible() => {
-            terminate_recorded_daemon(paths)?.ok_or(ConnectError::NotRunning)?
+            mark_before(paths, after);
+            match terminate_recorded_daemon(paths) {
+                Ok(asked) => asked.ok_or(ConnectError::NotRunning)?,
+                Err(error) => {
+                    own_service::clear_stop(paths)?;
+                    return Err(error);
+                }
+            }
+        }
+        Err(ConnectError::NotRunning) => {
+            if matches!(after, AfterStop::Nothing) {
+                stop_service_tries(paths).await?;
+            }
+            return Err(ConnectError::NotRunning.into());
         }
         Err(error) => return Err(error.into()),
     };
-    match wait_until_released(paths, DAEMON_STOP_TIMEOUT).await? {
+    match wait_until_released(paths, pid, DAEMON_STOP_TIMEOUT).await? {
         Some(_) => {
             println!("rho daemon stopped (pid {pid})");
             Ok(())
@@ -59,6 +77,36 @@ pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
             paths.log_file.display()
         ),
     }
+}
+
+/// Notes a stop before the daemon is asked: one from before the service does
+/// not note it itself, and the service's process may wait for its lock.
+fn mark_before(paths: &DaemonPaths, after: AfterStop) {
+    match after {
+        AfterStop::Nothing => own_service::mark_stopped(paths),
+        AfterStop::Replacement => {}
+    }
+}
+
+/// Ends the service's tries to start a daemon that fails at every start.
+async fn stop_service_tries(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let paths = paths.clone();
+    tokio::task::spawn_blocking(move || {
+        if lock_holder(&paths) != LockHolder::Nobody {
+            return;
+        }
+        let Ok(service) = own_service::OwnService::of(&paths) else {
+            return;
+        };
+        if matches!(service.state(), Ok(own_service::ServiceState::On { .. })) {
+            own_service::mark_stopped(&paths);
+            if let Err(error) = service.stop() {
+                tracing::warn!(%error, "could not stop the rho service");
+            }
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 /// Asks the daemon to stop, as one being replaced when `after` says so and
