@@ -139,6 +139,12 @@ impl Message {
             .or_else(|| self.shell_of.clone())
     }
 
+    /// Whether no person may be there for its turn: its client said so, or
+    /// it waited over a restart, which leaves nothing it brought.
+    pub(in crate::app::daemon_host::sessions) fn has_nobody_there(&self) -> bool {
+        self.unattended || self.brought.is_none()
+    }
+
     /// Who asked for its turn, for a session that answers in a channel; the
     /// bot says itself whom it answers.
     pub(in crate::app::daemon_host::sessions) fn asker(&self) -> bot::Asker {

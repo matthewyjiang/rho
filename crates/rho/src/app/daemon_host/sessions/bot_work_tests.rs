@@ -9,7 +9,7 @@ use crate::{
     app::{
         bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
                 feed::ResumeFrom,
                 test_sessions::{isolated_delete_home, load, load_on, prompts_shown, until, Load},
@@ -18,6 +18,7 @@ use crate::{
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
+    caller_context::CallerContext,
     git::test_git::git,
     session::Session as StoredSession,
 };
@@ -67,11 +68,26 @@ async fn work_begins_in_a_session_that_is_saved_already() {
     }
 }
 
+/// A person's message to `session`, which may wait.
+fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
+    SessionPromptQuery::from(SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: session_to_wire(session.id.clone()),
+        content: vec![ContentBlock::Text { text: "hi".into() }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    })
+    .queued()
+}
+
 // Covers: the channel told what a session answers its person, whose message
-// waits there for the end of the work
+// waits there for the end of the work; and work that is lost with a restart,
+// since a message was kept, which ends its record, before it began
 // Owner: daemon bot work
 #[tokio::test]
-async fn work_is_its_persons_once_their_message_waits() {
+async fn a_message_waits_for_work_only_once_that_began() {
     let root = tempfile::tempdir().unwrap();
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
@@ -87,24 +103,21 @@ async fn work_is_its_persons_once_their_message_waits() {
     let deciding = bots.decide(&question).unwrap();
     assert!(deciding.started(session.id.as_str()).unwrap());
     drop(deciding);
-    let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
-    tokio::select! {
-        () = sessions.follow_works(&bots) => panic!("it stopped following"),
-        () = begun => {}
-    }
-    assert_eq!(bots.works().len(), 1);
+    let turn = TurnRecord::starting(/*key*/ None);
+    let id = turn.id.clone();
+    let jobs = &sessions.jobs;
+    jobs.start_turn(&session.job, turn, CallerContext::ROOT)
+        .unwrap();
 
-    let prompt = SessionPromptQuery::from(SessionPromptParams {
-        author: PromptAuthor::Person,
-        session: session_to_wire(session.id.clone()),
-        content: vec![ContentBlock::Text { text: "hi".into() }],
-        timeout_ms: None,
-        environment: Default::default(),
-        idempotency_key: None,
-        grant: None,
-    });
-    let sent = Box::pin(sessions.prompt(prompt.queued())).await.unwrap();
+    let early = Box::pin(sessions.prompt(may_wait(&session))).await;
+    let refused = early.err().and_then(|error| error.error_code());
+    assert_eq!(
+        (refused, bots.works().len()),
+        (Some(ErrorCode::SessionBusy), 1)
+    );
 
+    jobs.turn_began(&session.job, &id, /*message*/ None);
+    let sent = Box::pin(sessions.prompt(may_wait(&session))).await.unwrap();
     assert_eq!((sent.queued, bots.works()), (true, vec![]));
 }
 

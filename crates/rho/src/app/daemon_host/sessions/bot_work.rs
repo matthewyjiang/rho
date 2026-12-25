@@ -28,7 +28,7 @@ use super::{
     open::config_for_new,
     reopen::{parse_session, saved_file},
     triggers::untrusting,
-    unattended::cannot_open,
+    unattended::{cannot_open, OpenedFor},
     LoadedSession, Sessions,
 };
 use crate::{
@@ -271,7 +271,7 @@ impl Sessions {
             SessionJob::Busy(_) => true,
             SessionJob::New => false,
         };
-        let loaded = self.session_unattended(&id).await?;
+        let loaded = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
         self.go_on_interrupted(&loaded);
         if !has_begun {
             self.start_bot_turn(&loaded, Asker::Other, || {
@@ -308,6 +308,17 @@ impl Sessions {
             SessionJob::Last(job) => job.turn.map(|turn| turn.id),
             SessionJob::New | SessionJob::Busy(_) => None,
         }
+    }
+
+    /// Whether `session` has work of the bot whose turn is yet to begin, as
+    /// while it waits for a slot. Until then only the bot's record holds the
+    /// work, so no message is kept that would run in its place after a
+    /// restart, or that would end the record.
+    pub(super) fn work_waits_to_begin(&self, session: &LoadedSession) -> bool {
+        let bot = self.bot.as_ref();
+        let has_work = bot.is_some_and(|bot| bot.first_message(session.id.as_str()).is_ok());
+        let turn = || self.jobs.get(&session.job)?.turn;
+        has_work && !turn().is_some_and(|turn| turn.began)
     }
 
     /// A person wrote in session `id`: how it ends is theirs to tell, if it is

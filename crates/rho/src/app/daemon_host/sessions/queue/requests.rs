@@ -34,7 +34,8 @@ impl Sessions {
     /// Starts `message`'s turn on `session`, whose turn lock `turn` is, or,
     /// when the session is busy and its client asked for that, keeps it for
     /// later, but for a command, which its sender decides on again once it
-    /// can run. Refused when `limit`, its linked machine's, or its own grant
+    /// can run, and but for one that would wait behind the bot's work that
+    /// is yet to begin. Refused when `limit`, its linked machine's, or its own grant
     /// does not reach the session.
     pub(in crate::app::daemon_host::sessions) fn take_prompt(
         &self,
@@ -62,8 +63,9 @@ impl Sessions {
             return Err(being_deleted());
         }
         // Again as it starts: what the chat misses may change by then.
-        session.check_chat_prompt(message.prompted_by(), message.unattended)?;
-        let may_wait = message.kept && !session.lists_command(message);
+        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
+        let may_wait =
+            message.kept && !session.lists_command(message) && !self.work_waits_to_begin(session);
         // One that may wait does so for a setting too, which holds it when it
         // does not apply.
         let waits = self.queue_due(session) || may_wait && session.queue.settings_wait();

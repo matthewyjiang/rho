@@ -410,7 +410,7 @@ impl Sessions {
         message: &Message,
         limit: Option<&SessionLimit>,
     ) -> Result<Entered, RpcError> {
-        session.check_chat_prompt(message.prompted_by(), message.unattended)?;
+        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
         // A turn the daemon starts may still queue behind a switch, which
         // refuses to move past it.
         Hold::admits_prompt(turn.hold)?;
