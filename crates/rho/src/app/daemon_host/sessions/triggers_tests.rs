@@ -57,7 +57,7 @@ async fn a_run_opens_its_closed_session_once_clients_had_time_to_come_back() {
         async move { sessions.run_triggers(RECONNECT).await }
     });
     let waiting = TriggerRunAnswer::Waiting { session: Some(id) };
-    assert_eq!(triggers.run("ci", None, By::Person).await, Ok(waiting));
+    assert_eq!(triggers.run("ci", None).await, Ok(waiting));
     let not_opened = async {
         loop {
             let changed = triggers.changed();

@@ -40,7 +40,7 @@ mod wording;
 
 pub(crate) use book::{Destination, Undelivered, START_GAP};
 pub(crate) use delivery::{RunBatch, TriggerInbox};
-pub(crate) use record::{By, HeldTrigger, Refused};
+pub(crate) use record::{By, HeldTrigger, Refused, Saved};
 pub(crate) use rights::{Act, Rights};
 pub(crate) use run::{Opened, RunTurn};
 pub(crate) use service::{TriggerHost, Triggers, CLOCK_LOOK};

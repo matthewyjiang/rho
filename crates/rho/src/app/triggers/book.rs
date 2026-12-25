@@ -8,11 +8,13 @@ use chrono::TimeZone;
 use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget, TurnId};
 use serde::{Deserialize, Serialize};
 
+use crate::caller_context::ModeCap;
+
 use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused},
-    rights::permit_limit,
+    record::{parse, runs_at, By, Check, Record, HeldTrigger, Refused, Saved},
+    rights::{permit_limit, Rights},
     run::{LastRun, Opened, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
@@ -70,6 +72,8 @@ pub(crate) enum Destination {
     New {
         folder: PathBuf,
         parent: Option<SessionId>,
+        /// The most permissive mode it may open in, if its trigger has one.
+        max_mode: Option<ModeCap>,
         /// The session of the run before.
         last: Option<SessionId>,
     },
@@ -118,14 +122,26 @@ impl Book {
     }
 
     /// The trigger `name`, as it was set.
-    pub(super) fn trigger(&self, name: &str) -> Result<Trigger, Refused> {
-        self.get(name).map(|record| record.trigger.clone())
+    pub(super) fn saved(&self, name: &str) -> Result<Saved, Refused> {
+        self.get(name).map(|record| Saved {
+            trigger: record.trigger.clone(),
+            added_by: record.added_by.clone(),
+            max_mode: record.max_mode,
+        })
     }
 
-    /// The session whose agent added the trigger `name`; `None` for a
-    /// person's.
-    pub(super) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
-        self.get(name).map(|record| record.added_by.clone())
+    /// The mode kept with the trigger `name` ([`Record::max_mode`]).
+    pub(super) fn max_mode(&self, name: &str) -> Option<ModeCap> {
+        self.get(name).ok()?.max_mode
+    }
+
+    /// Refuses once the trigger of `allowed`'s name is another than that.
+    pub(super) fn is_still(&self, allowed: &Saved) -> Result<(), Refused> {
+        let name = &allowed.trigger.name;
+        match self.get(name)?.is_still(allowed) {
+            true => Ok(()),
+            false => Err(Refused::Changed(name.clone())),
+        }
     }
 
     /// Refuses an agent a trigger woke, until a person speaks.
@@ -156,21 +172,22 @@ impl Book {
     }
 
     /// Adds `trigger`, or replaces the one of its name, whose check runs in
-    /// `folder` and `printed` that when it ran just now.
+    /// `folder` and `printed` that when it ran just now, for the agent with
+    /// the rights `adder`, or for a person.
     pub(super) fn save(
         &mut self,
         trigger: Trigger,
         folder: PathBuf,
-        by: By<'_>,
+        adder: Option<&Rights>,
         printed: Option<&str>,
         now: u64,
     ) -> Result<(), Refused> {
+        let by = adder.map_or(By::Person, |adder| By::Agent(&adder.session));
         self.admit(&trigger, by)?;
-        let added_by = by.agent().cloned();
         let same = |record: &Record| record.trigger.name == trigger.name;
         let old = self.triggers.iter().position(same);
         let old = old.map(|at| self.triggers.remove(at));
-        let mut record = Record::new(trigger, folder, added_by, now);
+        let mut record = Record::new(trigger, folder, adder, now);
         if let Some(old) = old {
             record.replace(old, now);
         }
@@ -366,6 +383,7 @@ impl Book {
                     (TriggerTarget::Workspace { path }, None) => Destination::New {
                         folder: path.clone(),
                         parent: record.added_by.clone(),
+                        max_mode: record.max_mode,
                         last: record.last_run.as_ref().map(|run| run.session.clone()),
                     },
                     _ => return None,

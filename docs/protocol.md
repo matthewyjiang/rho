@@ -1612,7 +1612,7 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 `rho/triggers/list` answers `triggers` by name, each item with its `trigger` and:
 
 - `next_run`, when it next runs by itself, in Unix seconds.
-- `last_run`, the last run a session took: `at`, its `session`, the `state` that session's [job](/daemon#sessions-and-jobs) is in now, and `due`, when it should have run, only if it was late.
+- `last_run`, the last run a session took: `at`, its `session`, the `state` that session's [job](/daemon#sessions-and-jobs) is in now, `due`, when it should have run, only if it was late, and `mode_limit`, the permission mode the [trigger's limit](/tools-workspace/triggers#what-an-agent-may-do) put that session in, only while the session waits in it for an approval.
 - `held`, what keeps it from running, by `kind`: `waiting` while a run waits for a busy session, `check_failed` and `not_opened` each with a `message`, or `limit` with the time it may run again, `until`.
 - `added_by`, the session whose agent added it. Absent for a person's, and for one added before the daemon recorded it.
 - `last_failure`, the last run whose turn failed, ran past its limit, or was cut off as the daemon stopped: `at`, as in `last_run`, and its `session`. A turn the daemon continues after a restart ends as the continuation does. It stays for a day, also when a later run went well.

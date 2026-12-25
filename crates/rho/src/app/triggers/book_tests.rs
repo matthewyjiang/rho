@@ -11,8 +11,13 @@ use super::{
         limits::{LimitReached, RUNS_A_DAY},
         record::{By, Refused},
         run::{Opened, RunTurn, LATE, TRIES},
+        test_support::rights_of,
     },
     Book, Checked, Destination, Step, Undelivered, START_GAP,
+};
+use crate::{
+    caller_context::{CallerContext, ModeCap},
+    permission::PermissionMode,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -42,7 +47,16 @@ fn fresh(name: &str) -> Trigger {
 }
 
 fn add(book: &mut Book, trigger: Trigger, by: By<'_>) -> Result<(), Refused> {
-    book.save(trigger, PathBuf::from("/work"), by, Some(""), NOW)
+    let adder = by
+        .agent()
+        .map(|session| rights_of(session, CallerContext::ROOT));
+    book.save(
+        trigger,
+        PathBuf::from("/work"),
+        adder.as_ref(),
+        Some(""),
+        NOW,
+    )
 }
 
 fn book_of(triggers: impl IntoIterator<Item = Trigger>) -> Book {
@@ -270,6 +284,7 @@ fn a_run_opens_its_session_once() {
         to: Destination::New {
             folder: PathBuf::from("/work"),
             parent: None,
+            max_mode: None,
             last: None,
         },
     };
@@ -374,7 +389,7 @@ fn a_check_that_moves_runs_first_again() {
     assert_eq!(book.admit(&checked("ci"), By::Person), Ok(false));
     assert_eq!(book.admit(&moved, By::Person), Ok(true));
     let there = PathBuf::from("/elsewhere");
-    book.save(moved, there, By::Person, Some("here\n"), NOW)
+    book.save(moved, there, /*adder*/ None, Some("here\n"), NOW)
         .unwrap();
     let late = book.checked(&running, Ok("there\n".into()), MAX_BYTES, NOW);
     assert_eq!(late, Ok(Checked::Nothing));
@@ -734,7 +749,7 @@ fn a_replaced_trigger_is_back_at_the_normal_limit() {
         let mut book = book_of([limited(Some(200))]);
         ran(&mut book, normal - 1);
         add(&mut book, limited(None), by).unwrap();
-        assert_eq!(book.trigger("ci"), Ok(limited(None)));
+        assert_eq!(book.saved("ci").unwrap().trigger, limited(None));
         assert_eq!(ran(&mut book, 100), 1, "{by:?}");
     }
 }
@@ -748,7 +763,7 @@ fn a_pause_keeps_the_daily_limit() {
     for by in [By::Person, By::Agent(&home)] {
         for paused in [true, false] {
             book.pause("ci", paused, by, NOW).unwrap();
-            let daily_limit = book.trigger("ci").unwrap().daily_limit;
+            let daily_limit = book.saved("ci").unwrap().trigger.daily_limit;
             assert_eq!(daily_limit, Some(60), "{by:?} {paused}");
         }
     }
@@ -778,4 +793,24 @@ fn a_normal_trigger_is_saved_and_listed_as_before_daily_limits() {
     let list = book.listed(NOW, &chrono::Utc, |_| None);
     let list = serde_json::to_value(list).unwrap();
     assert_eq!(list["triggers"][0]["trigger"], trigger);
+}
+
+// Covers: what a person allowed a run of counting for the same trigger, added
+// again by the same session in a more permissive mode while they were asked
+// Owner: pure unit
+#[test]
+fn an_approval_does_not_cover_a_more_permissive_mode() {
+    let mut book = Book::default();
+    let mut adder = rights_of(&session("home"), CallerContext::ROOT);
+    let mut add_as = |mode| {
+        adder.mode = ModeCap(mode);
+        let folder = PathBuf::from("/work");
+        book.save(fresh("ci"), folder, Some(&adder), None, NOW)
+            .unwrap();
+        book.saved("ci").unwrap()
+    };
+    let allowed = add_as(PermissionMode::Supervised);
+    let now = add_as(PermissionMode::Bypass);
+    assert_eq!(book.is_still(&allowed), Err(Refused::Changed("ci".into())));
+    assert_eq!(book.is_still(&now), Ok(()));
 }
