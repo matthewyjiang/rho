@@ -565,14 +565,30 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
 }
 
 /// Runs `title`, the job naming `session`, beside its turn (see
-/// [`report_title`]).
-pub(super) fn spawn_title(session: &Arc<LoadedSession>, title: TitleJob) {
-    tokio::spawn(report_title(
+/// [`report_title`]), until the daemon starts `stopping`: the session's
+/// first prompt once it is loaded again asks for the title again.
+pub(super) fn spawn_title(
+    session: &Arc<LoadedSession>,
+    title: TitleJob,
+    stopping: &CancellationToken,
+) {
+    let report = report_title(
         Arc::downgrade(session),
         Arc::clone(&session.jobs),
         session.job.clone(),
         title,
-    ));
+    );
+    let stopping = stopping.clone();
+    let job = session.job.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            biased;
+            () = stopping.cancelled() => {
+                tracing::info!(%job, "gave up naming a session, to stop");
+            }
+            () = report => {}
+        }
+    });
 }
 
 /// Generates the title the session's first prompt asked for, which saves

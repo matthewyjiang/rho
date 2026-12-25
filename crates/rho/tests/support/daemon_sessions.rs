@@ -301,6 +301,34 @@ impl Sandbox {
         .unwrap();
     }
 
+    /// Holds up every read and save of the sandbox's credentials, as a
+    /// keychain that asks the user does, until the returned file drops.
+    pub(super) async fn hold_credentials(&self) -> std::fs::File {
+        let lock = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(self.credentials_lock())
+            .unwrap();
+        self.poll_until("the credentials to be free", async || {
+            fs2::FileExt::try_lock_exclusive(&lock).ok()
+        })
+        .await;
+        lock
+    }
+
+    /// Changes each time a read or a save of the credentials begins, before
+    /// it waits for their lock: opening the lock file sets its mode.
+    pub(super) fn credentials_opened(&self) -> (i64, i64) {
+        use std::os::unix::fs::MetadataExt;
+        let lock = std::fs::metadata(self.credentials_lock()).unwrap();
+        (lock.ctime(), lock.ctime_nsec())
+    }
+
+    /// The file whose lock each read and save of the credentials takes.
+    fn credentials_lock(&self) -> PathBuf {
+        self.isolated.rho_home().join("credentials/secrets.lock")
+    }
+
     /// Calls `attempt` every [`POLL_INTERVAL`] until it returns `Some`, and
     /// fails with the daemon log once [`DEADLINE`] passes.
     pub(super) async fn poll_until<T>(

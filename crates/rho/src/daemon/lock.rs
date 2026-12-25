@@ -251,6 +251,14 @@ pub(crate) fn read_record(paths: &DaemonPaths) -> Option<DaemonRecord> {
     serde_json::from_slice(&contents).ok()
 }
 
+/// Whether another daemon runs, for one that stopped and removed its own
+/// record. It reads the record alone, which a daemon writes before it
+/// answers anyone: a probe of the lock could make a daemon that starts just
+/// then find it taken.
+pub(crate) fn successor_runs(paths: &DaemonPaths) -> bool {
+    read_record(paths).is_some_and(|record| record.pid != std::process::id())
+}
+
 /// Who holds the daemon lock now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LockHolder {

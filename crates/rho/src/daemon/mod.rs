@@ -55,8 +55,8 @@ pub(crate) use client::{
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
 pub(crate) use executable_copy::stage as stage_executable_copy;
 pub(crate) use lock::{
-    acquire as acquire_lock, holder as lock_holder, terminate_recorded_daemon, wait_until_released,
-    DaemonLock, LockHolder,
+    acquire as acquire_lock, holder as lock_holder, successor_runs, terminate_recorded_daemon,
+    wait_until_released, DaemonLock, LockHolder,
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};

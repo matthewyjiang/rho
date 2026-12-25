@@ -776,3 +776,40 @@ async fn a_stuck_read_holds_neither_a_restart_nor_a_stop() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a title request stuck reading the credentials it signs in with,
+// as while a keychain asks the user, keeps no stopped daemon's process
+// alive: nobody asked for that read, so nothing else ends the wait.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let held = sandbox.hold_credentials().await;
+    let before = sandbox.credentials_opened();
+
+    sandbox.prompt(&client, &session).await.unwrap();
+    sandbox
+        .poll_until("the title to read its credentials", async || {
+            (sandbox.credentials_opened() != before).then_some(())
+        })
+        .await;
+    let mut stop = sandbox.rho("fixed");
+    stop.args(["daemon", "stop"]);
+    tokio::task::spawn_blocking(move || stop.status().unwrap())
+        .await
+        .unwrap();
+    let exited = sandbox
+        .poll_until("the stopped daemon's process to end", async || {
+            daemon.try_wait().unwrap()
+        })
+        .await;
+    drop(held);
+
+    assert!(
+        exited.success(),
+        "{exited}; daemon log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

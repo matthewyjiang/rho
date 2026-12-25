@@ -68,6 +68,11 @@ impl DaemonView {
         }
     }
 
+    /// Cancelled once the daemon stops.
+    pub(in crate::app::daemon_host::sessions) fn stopping(&self) -> &CancellationToken {
+        &self.stopping
+    }
+
     /// Notes the prompt's user message among `shown`, the events the turn
     /// shows as it inserts it, which the prompt's request answers with once
     /// the turn began. A steer is no prompt's.
@@ -229,7 +234,7 @@ impl DaemonView {
             };
             let event = match event {
                 Some(SessionEvent::TitleRequested(title)) => {
-                    spawn_title(&self.session, *title);
+                    spawn_title(&self.session, *title, &self.stopping);
                     continue;
                 }
                 Some(event) => event,
