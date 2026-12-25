@@ -18,7 +18,10 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
+use crate::{
+    paths::BotPlace,
+    sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy},
+};
 
 use super::{
     folder_check::{self, Presence},
@@ -67,7 +70,7 @@ pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     Ok(database.into_connection())
 }
 
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, thiserror::Error)]
 enum OpenError {
@@ -108,7 +111,8 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
         // held evidence from format 1-3 sessions, which no longer open;
         // version 5 held every branch's evidence, without where replay
         // shows it or when it was saved; version 6 kept no count of a
-        // pending transcript's failed reads.
+        // pending transcript's failed reads; version 7 did not tell the
+        // sessions that answer in a bot's channel from others left out.
         transaction.execute_batch(
             "drop trigger if exists evidence_insert;
              drop trigger if exists evidence_delete;
@@ -124,7 +128,7 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
              key text primary key, path text not null, id text not null,
              cwd text not null, worktree text not null, repo text not null,
              size integer not null, stamp text not null, omitted integer not null,
-             person_facing integer not null);
+             person_facing integer not null, bot text);
          create index files_repo on files(repo);
          create unique index files_path on files(path);
          create index files_worktree on files(worktree);
@@ -571,8 +575,8 @@ fn index_file(
     };
     let key = hex::encode(Sha256::digest(path_string.as_bytes()));
     connection.execute(
-        "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![key, path_string, id, transcript.cwd.to_string_lossy(), workspace.worktree.to_string_lossy(), workspace.repo.to_string_lossy(), stamp.size, stamp.modified, transcript.omitted, transcript.person_facing],
+        "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing,bot) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![key, path_string, id, transcript.cwd.to_string_lossy(), workspace.worktree.to_string_lossy(), workspace.repo.to_string_lossy(), stamp.size, stamp.modified, transcript.omitted, transcript.person_facing, transcript.bot.map(in_index)],
     )?;
     let mut insert = connection.prepare(
         "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
@@ -608,11 +612,22 @@ struct Transcript {
     /// The workspace its header names; empty for one that does not load.
     cwd: PathBuf,
     person_facing: bool,
+    /// The place of the machine's bot whose folder it works in, whether the
+    /// bot is on or off: a search asks that.
+    bot: Option<BotPlace>,
     /// Its display rows along the active branch.
     rows: Vec<ProjectedMessage>,
     /// Records left out: a last one still being written, or the whole
     /// transcript when it does not load.
     omitted: usize,
+}
+
+/// `place` as the index names it.
+fn in_index(place: BotPlace) -> &'static str {
+    match place {
+        BotPlace::Chat => "chat",
+        BotPlace::Channel(_) => "channel",
+    }
 }
 
 impl Transcript {
@@ -644,14 +659,13 @@ impl Transcript {
             "session workspace mismatch"
         );
         // A header without an origin predates them, so its evidence stays in
-        // person-facing scopes, like an unreadable one's. What people write
-        // to the machine's bot reaches no other session's search.
+        // person-facing scopes, like an unreadable one's.
+        let bot = root
+            .parent()
+            .and_then(|rho_home| crate::paths::bot_folder(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
-            .is_none_or(SessionOrigin::is_person_facing)
-            && root
-                .parent()
-                .is_none_or(|rho_home| crate::paths::bot_channel(&cwd, rho_home).is_none());
+            .is_none_or(SessionOrigin::is_person_facing);
         let rows = active_display_from_tree(&SessionTree::load(path)?)?;
         // A load skips a last record still being written, which the index
         // reports as omitted until it ends.
@@ -659,6 +673,7 @@ impl Transcript {
         Ok(Self {
             cwd,
             person_facing,
+            bot,
             rows,
             omitted: usize::from(torn),
         })
@@ -669,6 +684,7 @@ impl Transcript {
         Self {
             cwd: PathBuf::new(),
             person_facing: false,
+            bot: None,
             rows: Vec::new(),
             omitted: 1,
         }

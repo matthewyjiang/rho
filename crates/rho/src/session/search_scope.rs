@@ -13,6 +13,7 @@ use super::{
     search_dates::Period,
     workspace_scope::Workspace,
 };
+use crate::paths::{bot_place, BotPlace};
 
 /// Which transcripts a search or read may see. Every scope except `Current`
 /// excludes the current session, whose recent turns are usually still in context.
@@ -36,8 +37,51 @@ pub(crate) struct Caller<'a> {
     pub added_dirs: &'a [PathBuf],
 }
 
+/// Whose search or read it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reader {
+    Session,
+    /// The private chat of the machine's bot, which reads its channels too.
+    BotChat,
+}
+
+impl Reader {
+    pub fn of(root: &Path, cwd: &Path) -> Self {
+        let place = root.parent().and_then(|home| bot_place(cwd, home));
+        match place {
+            Some(BotPlace::Chat) => Self::BotChat,
+            Some(BotPlace::Channel(_)) | None => Self::Session,
+        }
+    }
+
+    /// SQL predicate over `files f`: the sessions of a person's that it may
+    /// find besides its own.
+    pub fn finds(self) -> &'static str {
+        match self {
+            // While the bot is off, its chat is a session like any other.
+            Self::Session if !crate::app::bot::is_on() => {
+                "f.person_facing and f.bot is not 'channel'"
+            }
+            Self::Session => "f.person_facing and f.bot is null",
+            Self::BotChat => "f.person_facing and f.bot is not 'chat'",
+        }
+    }
+
+    /// The scope a call with `scope` has. The chat's folder is in no
+    /// repository, so it looks in all where another session keeps to its own.
+    pub fn scope(self, scope: Scope) -> Scope {
+        match (self, scope) {
+            (Self::BotChat, Scope::Repo | Scope::Worktree) => Scope::All,
+            _ => scope,
+        }
+    }
+}
+
 /// The places the caller's scopes stand for.
 pub(super) struct Places {
+    /// The session root they are looked up in.
+    pub root: PathBuf,
+    pub reader: Reader,
     /// The caller's own folder, which `Worktree` means.
     pub own: Workspace,
     /// What `Repo` means, one for each [`Workspace::repo`]: the caller's own,
@@ -83,7 +127,12 @@ impl Places {
     /// are in any, at those of the nearest session up its starters that has
     /// one. An orchestrator in a folder of its own thus finds the work of
     /// its lead's repositories.
-    pub fn resolve(root: &Path, caller: Caller<'_>, scope: Scope) -> anyhow::Result<Self> {
+    pub fn resolve(
+        root: &Path,
+        caller: Caller<'_>,
+        reader: Reader,
+        scope: Scope,
+    ) -> anyhow::Result<Self> {
         let own = Workspace::resolve(caller.cwd);
         let mut added = Added::Own;
         let mut repos = vec![own.clone()];
@@ -101,7 +150,13 @@ impl Places {
                 }
             }
         }
-        Ok(Self { own, repos, added })
+        Ok(Self {
+            root: root.to_path_buf(),
+            reader,
+            own,
+            repos,
+            added,
+        })
     }
 
     /// What to say when a search of `scope`, limited to `period`, found

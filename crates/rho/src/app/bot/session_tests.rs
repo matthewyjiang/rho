@@ -28,7 +28,7 @@ async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
     fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), SESSION);
     let folder = bots.folder(CHANNEL);
     let id = SessionId::from_string(SESSION).unwrap();
-    let session = bots.channel_session(&folder, &id).unwrap();
+    let session = bots.channel_session(CHANNEL, &id);
     session.turn_began(asked(&bots));
     let mut tools = AppToolSet::disabled();
     tools.add_channel_tools(&session, 64 * 1024);
@@ -82,6 +82,8 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
     write(transcript.clone(), "needle");
     let elsewhere = bots.folder(OTHER).join("notes.md");
     write(elsewhere.clone(), "needle");
+    let chats = bots.chat_folder().join("AGENTS.md");
+    write(chats.clone(), "needle");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&home, shared.join("home")).unwrap();
     let own = bots.folder(CHANNEL).join("plan.md");
@@ -100,6 +102,7 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
         home.join("bot.json"),
         transcript,
         elsewhere,
+        chats,
         shared.join(".env"),
         shared.join("home/bot.json"),
         shared.join(".."),

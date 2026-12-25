@@ -183,8 +183,8 @@ impl SessionRuntime {
             return NextInstructions::Unavailable(Unavailable::NoDefinition);
         };
         // As it was opened.
-        if self.channel().is_some() {
-            current.prompt = current.prompt.alone();
+        if let Some(bot) = self.bot() {
+            current.prompt = bot.agent_prompt(current.prompt);
         }
         if current.runtime.runtime() != AgentRuntime::Rho {
             return NextInstructions::Unavailable(Unavailable::OtherRuntime);

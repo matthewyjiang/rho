@@ -56,7 +56,7 @@ pub(super) struct World {
 
 /// Whether the test runs in a process whose Rho has the bot. In one without,
 /// it runs the test again in one with it, and the caller is done.
-pub(in crate::app) fn has_bot() -> bool {
+pub(crate) fn has_bot() -> bool {
     if super::is_on() {
         return true;
     }
@@ -167,7 +167,7 @@ impl Fake {
     /// A bot in [`CHANNEL`], where John can ask, connected and read so far.
     pub(in crate::app) async fn in_channel(&self) -> Bots {
         let bots = self.bots();
-        bots.add(&SecretValue::new(TOKEN)).await.unwrap();
+        bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
         self.connect(&bots);
         bots.add_channel(CHANNEL).await.unwrap();
         self.read(&bots).await;

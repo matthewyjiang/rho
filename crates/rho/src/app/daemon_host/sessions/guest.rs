@@ -288,8 +288,8 @@ impl Grant {
             // Revoke takes this same lock before cancellation. Never wait on it:
             // it may be joining this very connection.
             let _admission = sessions.sharing.active.try_lock().map_err(|_| Busy)?;
-            // A channel's session has nobody but its askers and its owner.
-            if !self.open() || session.channel.is_some() {
+            // The bot's session has nobody but its askers and its owner.
+            if !self.open() || session.bot.is_some() {
                 return Err(Closed);
             }
             let Entered::Started(started) = sessions
