@@ -1,8 +1,14 @@
 use pretty_assertions::assert_eq;
 use rho_protocol as wire;
 
-use super::super::tests::{idle_feed, notice, saved};
-use crate::app::{daemon_host::sessions::feed::Feed, session_events::FeedEvent};
+use super::super::tests::{idle_feed, notice, saved, shown};
+use crate::{
+    agent::AgentRuntime,
+    app::{
+        daemon_host::sessions::feed::Feed, session_events::FeedEvent,
+        session_runtime::IMPLEMENT_PLAN,
+    },
+};
 
 fn turn(id: &str) -> wire::TurnId {
     wire::TurnId::new(id)
@@ -122,12 +128,13 @@ fn only_a_session_at_rest_after_the_turn_asks() {
 }
 
 // Covers: a suggestion is asked for with the person's own last three
-// messages, saved or not, and none of another session's.
+// messages, saved or not, and none of another session's nor the one Rho
+// starts an approved plan with.
 // Owner: the feed's suggestion.
 #[test]
 fn a_suggestion_is_asked_for_with_the_persons_own_messages() {
     let feed = after_turn();
-    feed.end_turn(saved(&["one", "two", "three"]));
+    feed.end_turn(saved(&["one", "two", "three", IMPLEMENT_PLAN]));
     let said = |text: &str, origin| {
         let mut event = FeedEvent::from(wire::SessionEvent::UserMessage {
             message: wire::MessageId::new(text),
@@ -147,4 +154,24 @@ fn a_suggestion_is_asked_for_with_the_persons_own_messages() {
 
     let ask = feed.ask_suggestion(&turn("t")).unwrap();
     assert_eq!(ask.person, ["two", "three", "four"]);
+}
+
+// Covers: a session another runtime runs, whose earlier messages do not say
+// who wrote them, sends only the prompts the person sent since it loaded,
+// even when none has text yet.
+// Owner: the feed's suggestion.
+#[test]
+fn another_runtimes_session_sends_only_what_the_person_sent_since() {
+    for (sent, expected) in [
+        (vec![""], vec![]),
+        (vec!["a", "", "b", "c", "d"], vec!["b", "c", "d"]),
+    ] {
+        let feed = after_turn();
+        feed.seed_engine(AgentRuntime::ClaudeCli.into());
+        feed.publish([shown("maybe another session's")]);
+        for text in sent {
+            feed.keep_person_prompt(text.to_owned());
+        }
+        assert_eq!(feed.ask_suggestion(&turn("t")).unwrap().person, expected);
+    }
 }

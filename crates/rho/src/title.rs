@@ -7,6 +7,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
+use crate::app::prompt_content::text_of;
 use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget, ModelRequired};
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
@@ -70,14 +71,7 @@ pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoMode
 /// Title-agent input for a session, from the first message its user sent:
 /// the message's text, and its images as the model sees them.
 pub(crate) fn session_input(first_message: &[ContentBlock]) -> UserInput {
-    let text = first_message
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.as_str()),
-            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = text_of(first_message);
     let images = first_message.iter().filter_map(|block| match block {
         ContentBlock::Image(image) => Some(image.clone()),
         ContentBlock::Text(_) | ContentBlock::ToolCall(_) => None,

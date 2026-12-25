@@ -377,7 +377,7 @@ suggest_next_message = true
 
 A change applies at once, and turning it off takes back a suggestion that shows. Rho 3.33.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
 
-Each suggestion is one request with low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output or the rest of the conversation. The [usage ledger](/usage-ledger) records it as `suggestion`, and it counts in the session's cost.
+Each suggestion is one request with low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output or the rest of the conversation. Messages other sessions and Rho itself wrote are left out, but a saved message that an agent outside Rho sent through [`rho mcp serve`](/mcp-server) reads as yours. The [usage ledger](/usage-ledger) records it as `suggestion`, and it counts in the session's cost.
 
 The request goes to the model the conversation runs on. To use another, choose one for the `prompt-suggestion` agent in `/agents`, or in config:
 

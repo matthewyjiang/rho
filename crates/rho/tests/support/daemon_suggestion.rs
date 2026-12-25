@@ -7,9 +7,10 @@ use std::sync::{mpsc, Mutex};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{ConfigGet, ConfigSet, SessionCancel},
-    Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, JobState,
-    SessionCancelParams, SessionEvent, SettingChange, SettingKey, SettingValue,
+    methods::{ConfigGet, ConfigSet, SessionCancel, SessionPromptQueried},
+    Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, ContentBlock, JobState,
+    PromptAuthor, SessionCancelParams, SessionEvent, SessionId, SessionPromptParams,
+    SessionPromptQuery, SettingChange, SettingKey, SettingValue,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -156,6 +157,27 @@ async fn switch(client: &Client, on: bool) {
         .unwrap();
 }
 
+/// Prompts `session` as session `from`'s agent does with session control.
+async fn prompt_from(sandbox: &Sandbox, client: &Client, from: &SessionId, session: &SessionId) {
+    let grant = json!({"depth": 1, "access": "write", "workspaces": "any"});
+    let mut query = SessionPromptQuery::from(SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: session.clone(),
+        content: vec![ContentBlock::Text {
+            text: "from another session".into(),
+        }],
+        timeout_ms: None,
+        environment: sandbox.client_environment(),
+        idempotency_key: None,
+        grant: Some(serde_json::from_value(grant).unwrap()),
+    });
+    query.from = Some(from.clone());
+    client
+        .request::<SessionPromptQueried>(&query)
+        .await
+        .unwrap();
+}
+
 /// The suggestion requests the usage ledger holds, as their session and
 /// outcome.
 fn recorded(sandbox: &Sandbox) -> Vec<(String, String)> {
@@ -250,8 +272,8 @@ async fn a_persons_turn_brings_a_suggestion_until_something_starts() {
 }
 
 // Covers: no request is sent while the setting is off, as it is by default,
-// nor after a turn another agent prompted, a failed one or a cancelled one;
-// the next turn of the person's asks, with none of the other agent's words.
+// nor after a turn another session prompted, a failed one or a cancelled
+// one; the next turn of the person's asks, with none of that session's words.
 // Owner: daemon suggestions (`sessions/suggestion.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
@@ -271,10 +293,15 @@ async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
 
     let off = sandbox.prompt_text(&client, &session, "hello").await;
     ended(off, JobState::Completed).await;
-    switch(&client, /*on*/ true).await;
+    // The first of these also ends what the person's turn may still ask,
+    // so the setting changes with nothing under way.
+    let other = sandbox.new_session(&client).await;
     let agent = sandbox.connect_as_agent().await;
-    let by_agent = sandbox.prompt_text(&agent, &session, "from an agent").await;
-    ended(by_agent, JobState::Completed).await;
+    prompt_from(&sandbox, &agent, &other, &session).await;
+    ended(Ok(()), JobState::Completed).await;
+    switch(&client, /*on*/ true).await;
+    prompt_from(&sandbox, &agent, &other, &session).await;
+    ended(Ok(()), JobState::Completed).await;
     // A command the daemon does not run.
     let failed = sandbox.prompt_text(&client, &session, "/clear").await;
     ended(failed, JobState::Failed).await;
@@ -315,7 +342,7 @@ async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
 
 // Covers: a session another runtime runs, which has no model of Rho's,
 // asks for nothing until a model is chosen for the agent, then asks that
-// one with what the person said since it was loaded.
+// one with what the person, and no other agent, said since it was loaded.
 // Owner: daemon suggestions (`sessions/suggestion.rs`).
 // Unix: its agent is a shell shim that execs the scripted ACP agent.
 #[cfg(unix)]
@@ -332,6 +359,10 @@ async fn another_runtimes_session_suggests_once_a_model_is_chosen() {
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
 
     prompt(&client, &session, "first", &environment).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    // Ends what the person's turn may still ask before the model is chosen.
+    let agent = sandbox.connect_as_agent().await;
+    prompt(&agent, &session, "from an agent", &environment).await;
     follower.read_until(is_state(JobState::Completed)).await;
     host.configure(
         &sandbox,

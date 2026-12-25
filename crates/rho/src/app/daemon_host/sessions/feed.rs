@@ -790,6 +790,11 @@ impl FeedState {
     /// session an agent runtime runs defers none, as no read could find
     /// its items once it unloads.
     fn defers(&self) -> bool {
+        self.run_by_rho()
+    }
+
+    /// Whether Rho's own loop runs the session, not another agent runtime.
+    fn run_by_rho(&self) -> bool {
         self.engine
             .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }

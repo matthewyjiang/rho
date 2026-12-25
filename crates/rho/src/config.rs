@@ -964,17 +964,11 @@ impl From<&Config> for CompactionConfig {
             .and_then(|selection| {
                 // The compaction agent cannot delegate, so config load keeps
                 // every selection on Rho's stack.
-                let rho = selection.rho()?;
-                Some(crate::agent::ResolvedRhoModel {
-                    providers: config.providers.clone(),
-                    provider: rho.provider.clone(),
-                    model: rho.model.clone(),
-                    auth: rho.auth.clone(),
-                    reasoning: crate::agent::effective_internal_agent_reasoning(
-                        crate::agent::COMPACTION_AGENT_ID,
-                        selection,
-                    ),
-                })
+                crate::agent::ResolvedRhoModel::for_agent(
+                    crate::agent::COMPACTION_AGENT_ID,
+                    &config.providers,
+                    selection,
+                )
             });
         Self {
             auto_compact: config.auto_compact,

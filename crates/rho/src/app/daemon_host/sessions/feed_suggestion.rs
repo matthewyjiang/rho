@@ -61,10 +61,13 @@ pub(super) fn outdated_by(event: &wire::SessionEvent) -> bool {
 }
 
 impl Feed {
-    /// Keeps `text`, the person's prompt of a session whose saved rows do
-    /// not say who wrote it.
+    /// Keeps `text`, a prompt the person sent, where the session's saved
+    /// rows will not say who wrote it.
     pub(in crate::app::daemon_host::sessions) fn keep_person_prompt(&self, text: String) {
         let mut state = self.state();
+        if state.run_by_rho() || text.trim().is_empty() {
+            return;
+        }
         let prompts = &mut state.suggestion.prompts;
         prompts.push_back(text);
         while prompts.len() > PERSON_MESSAGES {
@@ -159,7 +162,7 @@ impl FeedState {
     /// The last messages the person wrote, oldest first, never one another
     /// session, a trigger or Rho did.
     fn person_messages(&self) -> Vec<String> {
-        if !self.suggestion.prompts.is_empty() {
+        if !self.run_by_rho() {
             return self.suggestion.prompts.iter().cloned().collect();
         }
         // A turn that could not save is in the buffer alone.

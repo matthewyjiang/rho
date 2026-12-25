@@ -4,11 +4,15 @@
 
 use std::sync::Arc;
 
-use rho_sdk::model::{ContentBlock, SemanticMessage};
+use rho_sdk::model::SemanticMessage;
 
 use super::{turn_events, SavedTranscript, SavedTurn};
 use crate::{
-    app::session_events::{origins::replayed_origin, FeedEvent},
+    app::{
+        prompt_content::text_of,
+        session_events::{origins::replayed_origin, FeedEvent},
+        session_runtime::IMPLEMENT_PLAN,
+    },
     session::tree::ProjectedMessage,
 };
 
@@ -51,18 +55,7 @@ fn person_text(row: &ProjectedMessage) -> Option<String> {
         return None;
     }
     let text = text_of(blocks);
-    (!text.trim().is_empty()).then_some(text)
-}
-
-/// The text of a person's message of `blocks`: its text blocks, a line
-/// apart.
-pub(crate) fn text_of(blocks: &[ContentBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.as_str()),
-            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    // Rho starts an approved plan's implementation with a message saved
+    // under no origin.
+    (!text.trim().is_empty() && text != IMPLEMENT_PLAN).then_some(text)
 }

@@ -421,7 +421,7 @@ impl TurnTask {
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end);
         if let Some(suggestion) = suggestion {
-            suggestion.spawn(&session);
+            suggestion.begin(&session);
         }
         // Its forge lookup delays no client's news of the end; still under
         // the runtime's lock, so the next prompt's turn starts after it.

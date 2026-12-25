@@ -124,7 +124,7 @@ pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
 pub(crate) use prompt::{PromptScope, REASONING_DEADLINE_REACHED};
 pub(crate) use prompt_gate::CancelCause;
-pub(crate) use prompt_turn::{PlanReport, TurnView};
+pub(crate) use prompt_turn::{PlanReport, TurnView, IMPLEMENT_PLAN};
 use saved_settings::SettingsPolicy;
 pub(crate) use saved_settings::{kept_model, saved_model};
 pub(crate) use session_tools::{NoTools, SessionTools};

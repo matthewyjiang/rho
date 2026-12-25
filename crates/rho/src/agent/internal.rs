@@ -144,6 +144,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                 },
                 starter_hears: StarterHears::TurnEnds,
                 session_model: SessionModel::StartedSessions,
+                compact_when_quiet: false,
             },
             // A session another runtime runs has no conversation model of
             // Rho's, so it gets suggestions only once a model is chosen
@@ -234,6 +235,25 @@ pub struct ResolvedRhoModel {
     /// The agent's effective reasoning (see
     /// [`effective_internal_agent_reasoning`]).
     pub reasoning: ReasoningLevel,
+}
+
+impl ResolvedRhoModel {
+    /// `selection`, what internal agent `id` runs on, looked up on
+    /// `providers`; `None` for one that delegates to another runtime.
+    pub(crate) fn for_agent(
+        id: &str,
+        providers: &ProviderConfigs,
+        selection: &InternalAgentModelConfig,
+    ) -> Option<Self> {
+        let rho = selection.rho()?;
+        Some(Self {
+            providers: providers.clone(),
+            provider: rho.provider.clone(),
+            model: rho.model.clone(),
+            auth: rho.auth.clone(),
+            reasoning: effective_internal_agent_reasoning(id, selection),
+        })
+    }
 }
 
 /// Reasoning level an internal-agent one-shot will use for `selection`.

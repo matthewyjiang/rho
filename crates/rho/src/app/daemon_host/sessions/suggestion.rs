@@ -31,11 +31,8 @@ use super::{
     LoadedSession,
 };
 use crate::{
-    agent::{
-        effective_internal_agent_reasoning, AgentRuntime, ResolvedRhoModel,
-        PROMPT_SUGGESTION_AGENT_ID,
-    },
-    app::{session_events::text_of, session_runtime::CurrentModel},
+    agent::{ResolvedRhoModel, PROMPT_SUGGESTION_AGENT_ID},
+    app::{prompt_content::text_of, session_runtime::CurrentModel},
     config::{Config, InternalAgentModelConfig, ProviderConfigs},
 };
 
@@ -77,13 +74,9 @@ impl PersonTurn {
         if session.jobs.prompted_by(&session.job) != Some(wire::PromptedBy::Person) {
             return None;
         }
-        // The rows such a session saves do not say who wrote a message.
-        if session.runtime != AgentRuntime::Rho {
-            let text = text_of(input.person.blocks());
-            if !text.trim().is_empty() {
-                session.feed.keep_person_prompt(text);
-            }
-        }
+        session
+            .feed
+            .keep_person_prompt(text_of(input.person.blocks()));
         Some(Self { turn: turn.clone() })
     }
 
@@ -123,31 +116,33 @@ pub(super) struct NextMessage {
 impl NextMessage {
     /// Makes the suggestion in a task of its own, which neither holds the
     /// session's runtime nor keeps the session loaded. Call once the turn's
-    /// end is told.
-    pub(super) fn spawn(self, session: &Arc<LoadedSession>) {
-        tokio::spawn(self.suggest(Arc::clone(session)));
-    }
-
-    async fn suggest(self, session: Arc<LoadedSession>) {
-        // Before the read, so a change right after it is seen.
-        let changed = session.settings.shared_changed.subscribe();
-        let Ok(config) = session.settings.agent_config().await else {
-            return;
-        };
-        if !config.suggest_next_message {
-            return;
-        }
-        let on_conversation = self
-            .conversation
-            .map(|model| (session.config().providers.clone(), model));
-        let Some(model) = model(&config, on_conversation) else {
-            return;
-        };
+    /// end is told, while the turn still holds the runtime: nothing that
+    /// needs it, as a compaction does, starts before the feed knows what to
+    /// withdraw.
+    pub(super) fn begin(self, session: &Arc<LoadedSession>) {
         if session.background.left() != WorkLeft::Nothing {
             return;
         }
-        let Some(SuggestionAsk { withdrawn, person }) = session.feed.ask_suggestion(&self.turn)
-        else {
+        if let Some(ask) = session.feed.ask_suggestion(&self.turn) {
+            tokio::spawn(self.suggest(Arc::clone(session), ask));
+        }
+    }
+
+    async fn suggest(self, session: Arc<LoadedSession>, ask: SuggestionAsk) {
+        let SuggestionAsk { withdrawn, person } = ask;
+        // Before the read, so a change right after it is seen.
+        let changed = session.settings.shared_changed.subscribe();
+        let config = session.settings.agent_config().await.ok();
+        let model = config
+            .filter(|config| config.suggest_next_message)
+            .and_then(|config| {
+                let on_conversation = self
+                    .conversation
+                    .map(|model| (session.config().providers.clone(), model));
+                model(&config, on_conversation)
+            });
+        let Some(model) = model else {
+            session.feed.withdraw_suggestion(&withdrawn);
             return;
         };
         let asked = Asked {
@@ -177,25 +172,15 @@ fn model(
     config: &Config,
     conversation: Option<(ProviderConfigs, CurrentModel)>,
 ) -> Option<ResolvedRhoModel> {
-    let (providers, selection) = match config.internal_agent_model(PROMPT_SUGGESTION_AGENT_ID) {
-        Some(chosen) => (config.providers.clone(), chosen.clone()),
-        None => {
-            let (providers, model) = conversation?;
-            (
-                providers,
-                InternalAgentModelConfig::new(model.provider, model.model, model.auth),
-            )
-        }
+    let resolved = |providers: &ProviderConfigs, selection: &InternalAgentModelConfig| {
+        ResolvedRhoModel::for_agent(PROMPT_SUGGESTION_AGENT_ID, providers, selection)
     };
-    let reasoning = effective_internal_agent_reasoning(PROMPT_SUGGESTION_AGENT_ID, &selection);
-    let rho = selection.rho()?;
-    Some(ResolvedRhoModel {
-        providers,
-        provider: rho.provider.clone(),
-        model: rho.model.clone(),
-        auth: rho.auth.clone(),
-        reasoning,
-    })
+    if let Some(chosen) = config.internal_agent_model(PROMPT_SUGGESTION_AGENT_ID) {
+        return resolved(&config.providers, chosen);
+    }
+    let (providers, model) = conversation?;
+    let selection = InternalAgentModelConfig::new(model.provider, model.model, model.auth);
+    resolved(&providers, &selection)
 }
 
 /// One request for a suggestion.
