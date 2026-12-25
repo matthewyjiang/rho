@@ -342,7 +342,7 @@ fn search(
     };
     let mut page = Page::new(Sessions, context, scope, offset, total, limit, budget);
     if total == 0 {
-        page.found_nothing_in(places.searched(scope, period.is_some()));
+        page.found_nothing_in(places.searched(scope, period));
     }
     let mut excerpts = connection.prepare(EXCERPT_SQL)?;
     while let Some(current_row) = row {
@@ -443,7 +443,7 @@ fn search_current(
         budget,
     );
     if total == 0 {
-        page.found_nothing_in(Searched::in_period(period.is_some()));
+        page.found_nothing_in(Searched::in_period(period));
     }
     let mut excerpts = connection.prepare(EXCERPT_SQL)?;
     while let Some(match_row) = row {

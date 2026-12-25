@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     folder_check::{self, Presence},
     index,
+    search_dates::Period,
     workspace_scope::Workspace,
 };
 
@@ -66,10 +67,9 @@ pub(super) struct Searched {
 const WITHOUT_DATES: &str = "a search without dates is wider";
 
 impl Searched {
-    /// For a search no other scope is wider than, limited to dates if
-    /// `dated`.
-    pub fn in_period(dated: bool) -> Option<Self> {
-        dated.then(|| Self {
+    /// For a search of `period` that no other scope is wider than.
+    pub fn in_period(period: Option<Period>) -> Option<Self> {
+        period.map(|_| Self {
             searched: Vec::new(),
             hint: WITHOUT_DATES.to_owned(),
         })
@@ -104,10 +104,10 @@ impl Places {
         Ok(Self { own, repos, added })
     }
 
-    /// What to say when a search of `scope`, limited to dates if `dated`,
-    /// found nothing, so that it isn't taken for "never discussed"; `None`
-    /// when no search is wider.
-    pub fn searched(&self, scope: Scope, dated: bool) -> Option<Searched> {
+    /// What to say when a search of `scope`, limited to `period`, found
+    /// nothing, so that it isn't taken for "never discussed"; `None` when no
+    /// search is wider.
+    pub fn searched(&self, scope: Scope, period: Option<Period>) -> Option<Searched> {
         let shown = |place: &Path| {
             crate::paths::display(&crate::paths::without_verbatim_prefix(place.to_path_buf()))
         };
@@ -130,11 +130,11 @@ impl Places {
                 },
             ),
             Scope::Worktree => (vec![shown(&self.own.worktree)], "scope `all` is wider"),
-            Scope::All | Scope::Current => return Searched::in_period(dated),
+            Scope::All | Scope::Current => return Searched::in_period(period),
         };
-        let hint = match dated {
-            true => format!("{hint}; {WITHOUT_DATES}"),
-            false => hint.to_owned(),
+        let hint = match period {
+            Some(_) => format!("{hint}; {WITHOUT_DATES}"),
+            None => hint.to_owned(),
         };
         Some(Searched { searched, hint })
     }
