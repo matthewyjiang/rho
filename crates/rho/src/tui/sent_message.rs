@@ -12,7 +12,7 @@ use rho_protocol::{
 
 use super::daemon_events::DaemonView;
 use crate::presentation::label::short_id;
-use crate::{app::RESUME_NOTICE, title::placeholder};
+use crate::{app::RESUME_NOTICE, session::discord_line, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.
 struct Sender {
@@ -33,12 +33,7 @@ fn discord_view(
     older_left_out: bool,
 ) -> DaemonView {
     let asked = messages.last().map_or("", |asked| &asked.text);
-    let lines = messages.iter().map(|message| {
-        let DiscordMessage { name, text, .. } = message;
-        let bot = if message.bot { " (bot)" } else { "" };
-        // Indented, so no text looks like another's line.
-        format!("{name}{bot}: {}", text.replace('\n', "\n  "))
-    });
+    let lines = messages.iter().map(discord_line);
     let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
     let body: Vec<_> = left_out.into_iter().chain(lines).collect();
     let sender = Sender {
@@ -102,7 +97,7 @@ fn card(sender: Option<Sender>, text: &str, body: String) -> DaemonView {
         None => (first, None),
     };
     // The line card shows only the title, subtitle and body.
-    DaemonView::Sent(Box::new(NotificationCard {
+    DaemonView::LineCard(Box::new(NotificationCard {
         title,
         sender: String::new(),
         recipient: String::new(),

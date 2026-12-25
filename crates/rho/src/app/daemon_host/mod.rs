@@ -271,6 +271,7 @@ impl DaemonHost {
 
     /// The host, whose status says how listening on `network` goes.
     pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
+        self.machine.mcp_status.network.clone_from(&network);
         self.network = network;
         self
     }

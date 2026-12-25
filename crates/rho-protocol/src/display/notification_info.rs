@@ -161,6 +161,14 @@ pub enum NotificationSubject {
     /// nobody chose whether Rho trusts projects' hooks: `rho/hooks/trust/set`
     /// chooses. Such a card is for the person alone; no model reads it.
     ProjectHooks,
+    /// How something the machine's bot asked its person ended
+    /// ([`crate::Operation::Bot`]). Such a card is for the person alone; no
+    /// model reads it.
+    BotApproval {
+        /// The session a yes started; absent when it started none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+    },
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.

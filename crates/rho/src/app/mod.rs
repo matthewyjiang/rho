@@ -38,6 +38,7 @@ pub(crate) mod endpoint_login;
 mod forge_cli;
 mod headless_host;
 mod host_mcp;
+mod http_connection;
 mod http_guard;
 mod http_newcomers;
 mod http_refusal_log;

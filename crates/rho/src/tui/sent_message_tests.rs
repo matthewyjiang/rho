@@ -21,7 +21,7 @@ fn shown(view: DaemonView) -> Shown {
     match view {
         DaemonView::User(text) => Shown::User(text),
         DaemonView::Notice(text) => Shown::Notice(text),
-        DaemonView::Sent(card) => Shown::Card {
+        DaemonView::LineCard(card) => Shown::Card {
             title: card.title,
             subtitle: card.subtitle,
             body: card.body,
@@ -92,10 +92,12 @@ fn user_messages_show_who_wrote_them() {
         ),
     ];
     let messages = vec![
-        DiscordMessage::new("matt", "it went\nmissing", true),
-        DiscordMessage::new("john", "@matt-rho which PR?", false),
+        DiscordMessage::new("matt", "it went\nmissing", /*bot*/ true),
+        DiscordMessage::new("john", "@matt-rho which PR?", /*bot*/ false),
     ];
-    let discord = MessageOrigin::discord("3", "john", "agents", messages, true);
+    let discord = MessageOrigin::discord(
+        "3", "john", "agents", messages, /*older_left_out*/ true,
+    );
     let from_discord = Shown::Card {
         title: "john in #agents · @matt-rho which PR?".to_owned(),
         subtitle: Some("from john on Discord (3)".to_owned()),

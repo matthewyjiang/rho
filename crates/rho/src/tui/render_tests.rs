@@ -413,6 +413,26 @@ fn a_long_scope_wraps_and_leaves_an_item_row() {
     }
 }
 
+// Covers: a `/config` page where no row is selected counts none as selected
+// and offers no Enter, which does nothing there.
+// Owner: pure unit (picker line generation)
+#[test]
+fn a_config_page_with_nothing_selected_says_so() {
+    let items = ["Bash", "Zsh"].map(|label| PickerItem::new(label.into(), label.into()));
+    let mut picker = UiPicker::config("Inline shell", items.into())
+        .with_config_page(crate::tui::settings_screen::ConfigPage::Root);
+    let mut says = |selected: usize| {
+        picker.selected = selected;
+        let lines = list_picker_frame(&picker, 80, 13, /*root_escape*/ None).lines;
+        let has = |text: &str| lines.iter().any(|line| line_text(line).contains(text));
+        (has("(0/2)"), has("(1/2)"), has("Enter"))
+    };
+    assert_eq!(
+        [says(0), says(2)],
+        [(false, true, true), (true, false, false)]
+    );
+}
+
 // Covers: wrapped key-hint rows must reduce the item viewport so the extra
 // footer line is reserved instead of clipping the last bind.
 // Owner: pure unit (picker line generation)

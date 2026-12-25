@@ -9,7 +9,7 @@ use std::{
 
 use rho_protocol::{methods::MeshAway, AwayReason, Client, ClientError, DaemonId, MeshAwayParams};
 
-use super::{answers, unix_now, Conn, Down, Links, PeerLink};
+use super::{answers, connection::Signals, unix_now, Conn, Down, Links, PeerLink};
 
 /// The longest a goodbye waits for the machines it goes to, all at once.
 //
@@ -23,7 +23,7 @@ use super::{answers, unix_now, Conn, Down, Links, PeerLink};
 const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long after a linked machine said it is going away this one asks it,
-/// over the same connection, whether it is still there: one that answers
+/// over the connection they have, whether it is still there: one that answers
 /// did not go, and shows online again, as when its goodbye was a stale one
 /// that reached this machine only after it woke and connected again.
 //
@@ -76,9 +76,12 @@ pub(super) struct Away {
     since: u64,
     reason: AwayReason,
     /// When this machine heard it, which tells this goodbye from a later
-    /// one on the same connection, as `since` counts whole seconds
-    /// ([`Links::check_gone`]).
+    /// one on the same connection, as `since` counts whole seconds, and from
+    /// when [`AWAY_CHECK`] runs ([`Links::check_gone`]).
     heard: Instant,
+    /// The process of the daemon on the connection live then, which it is
+    /// taken for.
+    pid: u32,
 }
 
 impl Away {
@@ -89,30 +92,68 @@ impl Away {
             reason: self.reason,
         }
     }
+
+    /// Whether its daemon said it is stopping, rather than that its machine
+    /// goes to sleep.
+    pub(super) fn is_stopping(&self) -> bool {
+        self.reason == AwayReason::Stopping
+    }
+
+    /// Whether the goodbye holds for another connection too, which had
+    /// reached the daemon of process `pid` by `reached`: one still coming up
+    /// as that daemon said it is stopping, which ends as it does. Not for one
+    /// to a daemon started since, nor after a goodbye before sleep, as that
+    /// machine connects again once it wakes.
+    ///
+    /// The pid alone doesn't tell a daemon from the next, as a container's
+    /// may have the same on each start. A stopping daemon waits up to
+    /// [`AWAY_TIMEOUT`] for this machine to hear it before the next can
+    /// start, so a connection that had reached a daemon before then reached
+    /// the one that said it. A goodbye that takes longer may be heard once
+    /// the next is up, and is then taken for that one's until
+    /// [`AWAY_CHECK`].
+    pub(super) fn holds_for(&self, pid: u32, reached: Instant) -> bool {
+        self.is_stopping() && pid == self.pid && reached < self.heard
+    }
 }
 
 impl Links {
     /// Notes that linked machine `machine`, over its live connection, said
     /// it is going away, as `reason` says: it shows asleep from now on,
-    /// until a new connection replaces that one, or it still answers on
-    /// this one [`AWAY_CHECK`] later.
+    /// until a new connection replaces that one, but for one the goodbye
+    /// holds for too ([`Away::holds_for`]), or it still answers
+    /// [`AWAY_CHECK`] later.
     pub(crate) fn note_away(&self, machine: &DaemonId, reason: AwayReason) {
+        let mut peers = self.peers();
+        let Some(peer) = peers.by_id.get_mut(machine) else {
+            return;
+        };
+        let Conn::Live(live) = &mut peer.conn else {
+            return;
+        };
         let away = Away {
             since: unix_now(),
             reason,
             heard: Instant::now(),
+            pid: live.pid,
         };
-        let (live_id, client, signals) = {
-            let mut peers = self.peers();
-            let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn)
-            else {
-                return;
-            };
-            live.away = Some(away);
-            (live.id, Arc::clone(&live.link.client), live.signals.clone())
-        };
-        let links = self.clone();
-        let machine = machine.clone();
+        live.away = Some(away);
+        peer.goodbye = Some(away);
+        self.check_away(machine, live.id, away, &live.link.client, &live.signals);
+    }
+
+    /// Runs [`Self::check_gone`] for `away` on connection `live_id`, until
+    /// that ends as `signals` say.
+    pub(super) fn check_away(
+        &self,
+        machine: &DaemonId,
+        live_id: u64,
+        away: Away,
+        client: &Arc<Client>,
+        signals: &Signals,
+    ) {
+        let (links, machine) = (self.clone(), machine.clone());
+        let (client, signals) = (Arc::clone(client), signals.clone());
         tokio::spawn(async move {
             tokio::select! {
                 () = links.check_gone(&machine, live_id, away, &client) => {}
@@ -129,7 +170,7 @@ impl Links {
         let Some(after) = away_check() else {
             return;
         };
-        tokio::time::sleep(after).await;
+        tokio::time::sleep(after.saturating_sub(away.heard.elapsed())).await;
         if !answers(client).await {
             return;
         }
@@ -140,6 +181,7 @@ impl Links {
         if let Conn::Live(live) = &mut peer.conn {
             if live.id == live_id && live.away == Some(away) {
                 live.away = None;
+                peer.goodbye = None;
                 tracing::info!(machine = %peer.identity.name, daemon = %machine, "a linked machine that said it was going away still answers; online again");
             }
         }

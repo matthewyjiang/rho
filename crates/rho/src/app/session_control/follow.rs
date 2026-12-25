@@ -29,12 +29,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     params::{format_cursor, WaitResult},
-    router::{within_timeout, MachineError, Reached, PEER_TIMEOUT},
+    router::{unless_ending, within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
 };
 use crate::{
     app::{
+        bot::asked_by_bot,
         daemon_cli::{self, Reach},
         mesh::{
             routes::{Busy, Route},
@@ -198,17 +199,25 @@ impl Attached {
 /// The session's transcript as text: its saved turns, then the turn in
 /// progress.
 pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, ControlError> {
-    let mut attached = Attached::open(via, session, None).await?;
-    let mut transcript = Transcript::default();
-    for _ in 0..attached.response.replay_events {
-        match attached.next().await {
-            Notice::Event(_, event) => transcript.push(&event),
-            Notice::Detached(_) => break,
-            Notice::Closed => return Err(rho_protocol::ClientError::Closed.into()),
+    let linked = matches!(via, Via::Link { .. });
+    let reading = async {
+        let mut attached = Attached::open(via, session, None).await?;
+        let mut transcript = Transcript::default();
+        for _ in 0..attached.response.replay_events {
+            match attached.next().await {
+                Notice::Event(_, event) => transcript.push(&event),
+                Notice::Detached(_) => break,
+                Notice::Closed => return Err(rho_protocol::ClientError::Closed.into()),
+            }
         }
+        attached.detach().await;
+        Ok(transcript.text())
+    };
+    if linked {
+        unless_ending(reading).await
+    } else {
+        reading.await
     }
-    attached.detach().await;
-    Ok(transcript.text())
 }
 
 /// The agent the session runs as, by id, which its replay names first;
@@ -232,7 +241,10 @@ pub(super) async fn agent(via: Via, session: &SessionId) -> Result<Option<String
 }
 
 /// Follows the session from `after` until it is done (see [`Watch::done`])
-/// or `timeout` passes, and reports where it is.
+/// or `timeout` passes, and reports where it is. In a daemon asked to end,
+/// which waits for the requests it read, it reports that at once: a session
+/// of its own detaches the follow then, and a linked machine's, which goes
+/// on, ends it here.
 pub(super) async fn wait(
     via: Via,
     session: SessionId,
@@ -241,18 +253,28 @@ pub(super) async fn wait(
 ) -> Result<WaitResult, ControlError> {
     let deadline = tokio::time::Instant::now() + timeout;
     // The replay arrives at once; the deadline bounds only the wait for
-    // live events. A timeout polls `next` before its deadline, so a session
+    // live events. `next` is polled before the deadline, so a session
     // done already is reported even with no time to wait.
-    let mut follow = Follow::open(via, session, after).await?;
-    let result = match tokio::time::timeout_at(deadline, follow.next()).await {
-        Err(_elapsed) => follow.now(),
-        Ok(Followed::News(result)) => result,
-        // Dropped, as a lagging client is: report what was seen, and the
-        // next call resumes from the cursor.
-        Ok(Followed::Ended(FollowEnd::Detached(_))) => return Ok(follow.now()),
-        Ok(Followed::Ended(FollowEnd::Closed)) => {
-            return Err(rho_protocol::ClientError::Closed.into())
-        }
+    let linked = matches!(via, Via::Link { .. });
+    let opening = Follow::open(via, session, after);
+    let mut follow = if linked {
+        unless_ending(opening).await?
+    } else {
+        opening.await?
+    };
+    let result = tokio::select! {
+        biased;
+        next = follow.next() => match next {
+            Followed::News(result) => result,
+            // Dropped, as a lagging client is: report what was seen, and the
+            // next call resumes from the cursor.
+            Followed::Ended(FollowEnd::Detached(_)) => return Ok(follow.now()),
+            Followed::Ended(FollowEnd::Closed) => {
+                return Err(rho_protocol::ClientError::Closed.into())
+            }
+        },
+        () = tokio::time::sleep_until(deadline) => follow.now(),
+        () = crate::daemon::ending_here(), if linked => follow.now(),
     };
     follow.detach().await;
     Ok(result)
@@ -340,10 +362,13 @@ impl Follow {
             state: response.state,
             turn: response.turn.clone(),
             ended: None,
-            inputs: response.inputs.clone(),
+            inputs: Vec::new(),
             activity: None,
             reported: None,
         };
+        for request in &response.inputs {
+            watch.asked(request);
+        }
         // The replay ends in the state the attach reported, then the
         // session's activity.
         let mut ended = None;
@@ -445,6 +470,15 @@ struct Ended {
 }
 
 impl Watch {
+    /// `request` is open. What the bot asks holds up no turn, and only its
+    /// person is to answer it, so nothing waits for that here.
+    fn asked(&mut self, request: &InputRequest) {
+        let is_new = !self.inputs.iter().any(|open| open.id == request.id);
+        if is_new && asked_by_bot(&request.ask).is_none() {
+            self.inputs.push(request.clone());
+        }
+    }
+
     /// The replay is over: the attach's snapshot says where the job is.
     fn finish_replay(&mut self, state: JobState, turn: Option<TurnId>) {
         self.state = state;
@@ -501,11 +535,7 @@ impl Watch {
                     before,
                 });
             }
-            SessionEvent::InputRequested { request } => {
-                if !self.inputs.iter().any(|open| open.id == request.id) {
-                    self.inputs.push((**request).clone());
-                }
-            }
+            SessionEvent::InputRequested { request } => self.asked(request),
             SessionEvent::InputResolved { id, .. } => self.inputs.retain(|open| open.id != *id),
             SessionEvent::InputHolderChanged { id, held_by } => {
                 if let Some(open) = self.inputs.iter_mut().find(|open| open.id == *id) {

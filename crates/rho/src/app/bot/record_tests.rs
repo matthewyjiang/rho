@@ -76,7 +76,7 @@ fn an_ask_is_taken_with_the_lower_of_its_two_levels() {
         let waits = bot.notice(CHANNEL, &at(101, Option::None, JOHN));
         assert_eq!(waits, then > None);
         set(&mut bot, JOHN, now);
-        let level = bot.next_ask(CHANNEL, /*now*/ 0).map(|ask| ask.level);
+        let level = bot.next_ask(CHANNEL).map(|ask| ask.level);
         assert_eq!(level, taken, "{then:?} then, {now:?} now");
     }
 }
@@ -102,8 +102,8 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
     assert_eq!(
         channel.waiting,
         [
-            ask(104, None, JOHN, Level::Work),
-            ask(102, None, OWNER, Level::Work),
+            ask(104, /*thread*/ None, JOHN, Level::Work),
+            ask(102, /*thread*/ None, OWNER, Level::Work),
             ask(103, thread, JOHN, Level::Ask),
         ]
     );

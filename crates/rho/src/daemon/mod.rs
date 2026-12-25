@@ -69,6 +69,7 @@ pub(crate) use pipe::{pipes, Opener, Pipes};
 pub(crate) use platform::login_account;
 pub(crate) use platform::uploads::Dir as UploadDir;
 pub(crate) use platform::Stream as RawStream;
+pub(crate) use served_here::ending_here;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]
 pub(crate) use platform::wait_for_exit;

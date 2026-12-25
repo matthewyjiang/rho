@@ -545,6 +545,7 @@ fn untemplated_prompts_apply_the_host_prompt_as_templates_do() {
         (None, Some(&append), None, Some("host")),
         (None, Some(&override_), None, Some("host")),
         (Some(""), None, None, Some("You are a coding agent.")),
+        (Some(""), Some(&append), None, Some("host")),
     ];
     for (replacing, host, suffix, expected) in cases {
         let prompt = super::untemplated_prompt(replacing, host, suffix);

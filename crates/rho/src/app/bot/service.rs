@@ -66,12 +66,14 @@ pub(crate) enum Refused {
     NoHistory,
     #[error("that channel is not added")]
     NotAdded,
-    #[error("the bot is yours, so you can always start work")]
+    #[error("the bot is yours, so you always have access")]
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
+    #[error("that account can't start work there")]
+    MayNotStart,
     #[error("the bot can't read that folder anyway")]
     NotReadable,
     #[error("this Rho does not know that level")]
@@ -94,7 +96,7 @@ impl Refused {
     pub(crate) fn is_lasting(&self) -> bool {
         matches!(
             self,
-            Self::Discord(ApiError::NotShown | ApiError::Refused(_))
+            Self::Discord(ApiError::NotShown | ApiError::NotAllowed | ApiError::Refused(_))
         )
     }
 }
@@ -203,6 +205,9 @@ pub(super) struct Live {
     pub(super) reading: HashMap<ChannelId, Reading>,
     /// The added channels the bot can't read, whose @s wait until it can.
     pub(super) unreadable: HashMap<ChannelId, Why>,
+    /// The permission to write that the bot lacks in an added channel or its
+    /// threads, as Discord calls it.
+    pub(super) unwritable: HashMap<ChannelId, &'static str>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
 }
@@ -291,6 +296,7 @@ impl Default for Live {
             threads: HashMap::new(),
             reading: HashMap::new(),
             unreadable: HashMap::new(),
+            unwritable: HashMap::new(),
             changed: BTreeSet::new(),
         }
     }

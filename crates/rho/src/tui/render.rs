@@ -492,8 +492,8 @@ fn render_non_assistant_entry(
 ) {
     match entry {
         Entry::User(text) => push_user_message(lines, links, text, width, linker),
-        Entry::Assistant(_) | Entry::Reasoning(_) => {
-            unreachable!("assistant and reasoning entries are rendered as markdown")
+        Entry::Assistant(_) | Entry::Reasoning(_) | Entry::Surface(_) => {
+            unreachable!("markdown and surfaces are rendered before this")
         }
         Entry::Tool(tool) => super::tool_card_render::push_tool_entry(
             lines,
@@ -502,12 +502,6 @@ fn render_non_assistant_entry(
             width,
             max_tool_output_lines,
             linker,
-        ),
-        Entry::Surface(surface) => lines.extend(
-            surface
-                .view
-                .iter()
-                .flat_map(|view| super::surface::surface_lines(view, width)),
         ),
         Entry::Notice(text) => {
             push_wrapped_text(lines, text, width, Theme::dim_italic(), LineFill::Natural)

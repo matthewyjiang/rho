@@ -517,6 +517,49 @@ fn app_in(current: rho_protocol::PermissionMode) -> (App, std::path::PathBuf) {
     (app, path)
 }
 
+// Covers: persistent reasoning that another window turned off isn't turned on
+// by the Enter of a person whose `/config` still showed it on. Their own flip
+// keeps the row selected, one the daemon refused doesn't.
+// Owner: tui daemon session options
+#[test]
+fn a_session_switch_flipped_elsewhere_is_not_flipped_back() {
+    use crate::tui::{config_row::ConfigRow, settings_screen::ConfigPage, ComposerMode};
+    // What the person asks for, whether the first is refused, what shows then.
+    for (own, refused, shows, stays) in [
+        (vec![], false, vec![false], false),
+        (vec![false], false, vec![false], true),
+        (vec![false], true, vec![false], false),
+        (vec![false, true], false, vec![false, true], true),
+        (vec![false], false, vec![false, true], false),
+        (vec![false, true], false, vec![false, true, false], false),
+    ] {
+        let (mut app, _) = app_in(rho_protocol::PermissionMode::Supervised);
+        app.persistent_reasoning = Some(true);
+        let mut page = app.config_page_picker(&ConfigPage::Root).unwrap();
+        let row = ConfigRow::SessionPersistentReasoning.encode();
+        App::restore_picker_position(&mut page, &row, String::new());
+        app.input_ui.set_composer(ComposerMode::Picker(page));
+        for &enabled in &own {
+            let change = rho_protocol::SessionChange::PersistentReasoning { enabled };
+            app.daemon_option_requests.push_back(change);
+            app.expect_own_change();
+        }
+        if refused {
+            app.finish_daemon_option_request(/*refused*/ true);
+        }
+        // Both may show before the first request is known to be done.
+        for &enabled in &shows {
+            app.show_persistent_reasoning(Some(enabled));
+        }
+        let ComposerMode::Picker(page) = app.input_ui.composer() else {
+            panic!("the page stays open");
+        };
+        let selected = page.selected_item().map(|item| item.value.as_str());
+        let case = (own, refused, shows);
+        assert_eq!(selected, stays.then_some(row.as_str()), "{case:?}");
+    }
+}
+
 // Covers: a config that does not parse cannot say whether Auto comes next:
 // cycling stops there with its error, and nowhere else, the picker still
 // offers the session's modes, and picking Auto shows the same error rather

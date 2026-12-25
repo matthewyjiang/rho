@@ -26,7 +26,12 @@ use super::{
 /// Has `sandbox`'s next daemon listen on `addresses`, each
 /// `(address, serves)`. One runs first to make its private folder, which it
 /// would refuse from a test.
-async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
+pub(super) async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
+    listen_as(sandbox, json!({}), addresses).await;
+}
+
+/// [`listen_on`], with the MCP server set to `mcp`.
+pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str, &str)]) {
     let addresses: Vec<Value> = addresses
         .iter()
         .map(|(address, serves)| json!({"address": address, "serves": serves}))
@@ -42,7 +47,7 @@ async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
     daemon.wait().unwrap();
     std::fs::write(
         sandbox.isolated.rho_home().join("daemon/network.json"),
-        json!({"version": 1, "addresses": addresses}).to_string(),
+        json!({"version": 1, "mcp": mcp, "addresses": addresses}).to_string(),
     )
     .unwrap();
 }
@@ -60,7 +65,7 @@ async fn addresses(sandbox: &Sandbox) -> Vec<NetworkAddress> {
 }
 
 /// Waits until the daemon listens on its `at`th address, and answers it.
-async fn listening(sandbox: &Sandbox, at: usize) -> String {
+pub(super) async fn listening(sandbox: &Sandbox, at: usize) -> String {
     sandbox
         .poll_until("the daemon to listen", async || {
             let address = addresses(sandbox).await.swap_remove(at);
@@ -240,23 +245,14 @@ async fn a_device_cannot_pass_for_anyone_else() {
 
 // Covers: an address another program has is said in the status and tried
 // again until it is free, while the daemon's other address and its own
-// socket serve; one set to serve only MCP, which the daemon does not serve
-// yet, does not listen and says why.
+// socket serve.
 // Owner: daemon_listen's address tasks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_taken_address_is_tried_again_and_holds_up_no_other() {
     let address = HeldAddress::claim();
     let sandbox = Sandbox::new();
     let taken = std::net::TcpListener::bind(&*address).unwrap();
-    listen_on(
-        &sandbox,
-        &[
-            (&address, "bridge"),
-            ("127.0.0.1:0", "bridge"),
-            ("127.0.0.1:0", "mcp"),
-        ],
-    )
-    .await;
+    listen_on(&sandbox, &[(&address, "bridge"), ("127.0.0.1:0", "bridge")]).await;
     let _client = sandbox.start_daemon("fixed").await;
     let free = listening(&sandbox, 1).await;
     assert_eq!(status_without_token(&free).await, 401);
@@ -271,7 +267,7 @@ async fn a_taken_address_is_tried_again_and_holds_up_no_other() {
             .iter()
             .map(|address| (address.listening, address.problem.is_some()))
             .collect::<Vec<_>>(),
-        [(false, true), (true, false), (false, true)]
+        [(false, true), (true, false)]
     );
 
     drop(taken);

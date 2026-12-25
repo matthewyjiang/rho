@@ -1,7 +1,9 @@
 //! The dates a search is limited to, in the machine's own time zone, which
 //! is what a person means by a day, and how an excerpt shows its own.
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{
+    DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeDelta, TimeZone,
+};
 use serde::Deserialize;
 
 /// How an excerpt shows when its message was saved. [`Date`] reads it back.
@@ -118,6 +120,14 @@ impl Period {
         Ok(Some(period))
     }
 
+    /// Its `since` and `until` as exact times, which mean the same on a
+    /// machine in another time zone; `None` for an end it leaves open.
+    pub fn exact(self) -> [Option<String>; 2] {
+        let since = (self.from != i64::MIN).then_some(self.from);
+        let until = (self.before != i64::MAX).then(|| self.before - 1);
+        [since, until].map(|end| end.and_then(exact_time))
+    }
+
     /// SQL that holds for evidence `e` saved in this period. A message whose
     /// time is unknown counts, and its excerpt shows none: left out, it would
     /// read as "never said".
@@ -125,6 +135,24 @@ impl Period {
         let Self { from, before } = self;
         format!("(e.saved_at is null or (e.saved_at>={from} and e.saved_at<{before}))")
     }
+}
+
+/// Unix second `at` for another machine, whose time zone may differ.
+/// [`Date`] and [`show_exact`] read it back. `None` outside the years 0 to
+/// 9999, which RFC 3339 can't write; no message is from there, so an end of a
+/// [`Period`] there is as good as open.
+pub(super) fn exact_time(at: i64) -> Option<String> {
+    let time = DateTime::from_timestamp(at, 0).filter(|time| (0..=9999).contains(&time.year()))?;
+    Some(time.to_rfc3339_opts(SecondsFormat::Secs, /*use_z*/ true))
+}
+
+/// An [`exact_time`] as [`show_time`] shows it here.
+pub(super) fn show_exact<Z: TimeZone>(time: &str, zone: &Z) -> Option<String>
+where
+    Z::Offset: std::fmt::Display,
+{
+    let time = DateTime::parse_from_rfc3339(time).ok()?;
+    show_time(time.timestamp(), zone)
 }
 
 /// When a message saved at unix second `saved_at` was, for its excerpt.

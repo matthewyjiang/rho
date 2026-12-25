@@ -52,6 +52,7 @@ pub mod apply_patch;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod bash;
 pub mod diff;
+mod file_limit;
 mod glob;
 mod grep;
 mod grep_format;
@@ -59,8 +60,7 @@ pub mod list_dir;
 #[cfg(windows)]
 pub mod powershell;
 pub mod read_file;
-mod read_limit;
-pub use read_limit::ReadLimit;
+pub use file_limit::FileLimit;
 mod rendered;
 mod rtk;
 pub use rendered::{json_len, output_schema, Rendered};

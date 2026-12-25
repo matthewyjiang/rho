@@ -235,3 +235,19 @@ impl Method for SessionObserveQueried {
     type Params = SessionObserveQuery;
     type Result = SessionAttachAnswer;
 }
+
+/// [`SHARED_SET`] as the daemon reads it, which [`crate::Client::request`]
+/// sends whole: [`SharedSetQuery`], where [`SharedSet`] sends its
+/// [`SharedSetParams`] alone. The schema publishes the method once, under
+/// [`SharedSet`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+pub struct SharedSetQueried;
+
+impl Method for SharedSetQueried {
+    const NAME: &'static str = SHARED_SET;
+    type Params = SharedSetQuery;
+    type Result = SharedItem;
+}

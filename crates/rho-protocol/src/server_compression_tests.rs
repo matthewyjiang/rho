@@ -4,12 +4,12 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::{
     io::{duplex, AsyncReadExt, AsyncWriteExt},
-    sync::{mpsc, watch},
+    sync::watch,
 };
 
 use super::*;
 use crate::methods::*;
-use crate::server_outbox::{write_messages, Outgoing};
+use crate::server_outbox::{write_messages, Outbox, Outgoing};
 use crate::{
     serve_connection, BuildId, Client, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
     HandshakeOptions, MessageWriter, ProtocolVersion, RequestId, Response, RestartCost, Service,
@@ -258,7 +258,7 @@ async fn a_sealed_answer_is_a_frame_of_its_own() {
         (CompressionContext::Sealed, 3),
         (CompressionContext::Shared, 1),
     ] {
-        let (outbox, inbox) = mpsc::unbounded_channel();
+        let (outbox, inbox) = Outbox::new();
         let (daemon, mut client) = duplex(1 << 20);
         let (_closing, closing) = watch::channel(false);
         let compressing = choose(&[Compression::Zstd], Switch::On, &ONE).unwrap();
@@ -273,9 +273,7 @@ async fn a_sealed_answer_is_a_frame_of_its_own() {
             (3, sealed),
             (4, CompressionContext::Shared),
         ] {
-            outbox
-                .send(Outgoing::Response(answer(id), context))
-                .unwrap();
+            outbox.respond(answer(id), context).unwrap();
         }
         drop(outbox);
         write_messages(MessageWriter::new(daemon), inbox, closing)

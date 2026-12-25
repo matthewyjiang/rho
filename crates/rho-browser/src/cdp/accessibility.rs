@@ -1,6 +1,6 @@
 //! The `Accessibility` domain.
 
-use super::{AxNodeId, BackendNodeId, Command, FrameId};
+use super::{AxNodeId, BackendNodeId, Command, Empty, FrameId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -24,6 +24,63 @@ pub struct AxTree {
 
 impl Command for GetFullAxTree {
     const METHOD: &'static str = "Accessibility.getFullAXTree";
+    type Response = AxTree;
+}
+
+/// `Accessibility.enable`: keep the accessibility tree between calls, which
+/// makes them faster and has nodes keep their [`AxNodeId`]s. It slows the page
+/// down until [`Disable`].
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Enable {}
+
+impl Command for Enable {
+    const METHOD: &'static str = "Accessibility.enable";
+    type Response = Empty;
+}
+
+/// `Accessibility.disable`: undoes [`Enable`].
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Disable {}
+
+impl Command for Disable {
+    const METHOD: &'static str = "Accessibility.disable";
+    type Response = Empty;
+}
+
+/// `Accessibility.getPartialAXTree`, without the node's relatives: what the
+/// whole tree has for one DOM node. A node with no place in the tree comes back
+/// ignored and without a parent; one that is gone may fail the call.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetPartialAxTree {
+    backend_node_id: BackendNodeId,
+    fetch_relatives: bool,
+}
+
+impl GetPartialAxTree {
+    pub fn of(node: BackendNodeId) -> Self {
+        Self {
+            backend_node_id: node,
+            fetch_relatives: false,
+        }
+    }
+}
+
+impl Command for GetPartialAxTree {
+    const METHOD: &'static str = "Accessibility.getPartialAXTree";
+    type Response = AxTree;
+}
+
+/// `Accessibility.getAXNodeAndAncestors`: a DOM node and all above it in the
+/// tree. Fails unless accessibility is on, see [`Enable`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetAxNodeAndAncestors {
+    pub backend_node_id: BackendNodeId,
+}
+
+impl Command for GetAxNodeAndAncestors {
+    const METHOD: &'static str = "Accessibility.getAXNodeAndAncestors";
     type Response = AxTree;
 }
 

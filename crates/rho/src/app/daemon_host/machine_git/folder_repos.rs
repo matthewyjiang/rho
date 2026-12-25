@@ -3,7 +3,9 @@
 //! folder up to two below it with a `.git` of its own, as `<folder>/<repo>`
 //! and `<folder>/src/<repo>`. Hidden folders and symlinks are passed over,
 //! and a repository's own folders are not searched, so its submodules and
-//! nested clones are not counted.
+//! nested clones are not counted. A bare repository has no files checked out,
+//! so it is none of them, and its folder is searched as any other: its
+//! worktrees often stand beside its `.git`.
 //!
 //! Whether the folder is in a repository is read from what it and each
 //! folder above it have, a `.git` or a bare repository's `HEAD`, `objects`
@@ -348,13 +350,14 @@ fn walk(folder: &Path, tell: &mpsc::UnboundedSender<Walked>) {
         };
         tell.send(Walked::Repo { folder, used, held }).is_ok()
     };
+    let checked_out = |dir: &Path| may_have(dir, ".git") && !dot_git::is_bare(dir);
     for child in subfolders(folder) {
-        let more = if may_have(&child, ".git") {
+        let more = if checked_out(&child) {
             found(child)
         } else {
             subfolders(&child)
                 .into_iter()
-                .filter(|grandchild| may_have(grandchild, ".git"))
+                .filter(|grandchild| checked_out(grandchild))
                 .all(&found)
         };
         if !more {
