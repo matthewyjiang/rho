@@ -181,6 +181,7 @@ mod test_events;
 mod test_push;
 #[cfg(test)]
 mod test_sessions;
+mod titling;
 mod tool_output;
 mod tool_sources;
 mod transcript;
