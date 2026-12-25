@@ -11,7 +11,6 @@ use crate::tui::{
     key_hints::{hint, Hint},
     line_editor::LineEditor,
     overlay_panel::{is_copy_key, PanelKeyOutcome},
-    session_states::SessionState,
 };
 
 /// The narrowest footer that names all of an approval's answers in full
@@ -436,7 +435,7 @@ impl SessionsView {
             return self.say("select the session that started it");
         };
         // A turn waiting on a request takes neither a steer nor a prompt.
-        if node.state == SessionState::NeedsYou {
+        if node.asks() {
             return self.say("it waits for an answer first");
         }
         let text = LineEditor::new(self.drafts.remove(&session).unwrap_or_default());

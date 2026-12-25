@@ -12,7 +12,10 @@
 //! A daemon that cannot be followed says nothing here; the TUI then
 //! notifies of its own session alone (`App::send_notification`).
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use ratatui::style::Style;
 use rho_protocol::SessionId;
@@ -20,7 +23,7 @@ use rho_protocol::SessionId;
 use super::{
     divider::DividerCaption,
     notifications::Notification,
-    session_states::{Call, Calling},
+    session_states::{asking, Call, Calling},
     told_calls, App, Theme,
 };
 
@@ -43,6 +46,10 @@ pub(super) struct SessionCalls {
     /// Those of them that started since and were not told yet, and when
     /// they did.
     untold: Vec<(Calling, Instant)>,
+    /// The latest [`Calling::newest_at_ms`] of each session that was told or
+    /// stood at first. Kept while the session does not call: something acted
+    /// on may wait again, which is no news.
+    told: HashMap<SessionId, u64>,
 }
 
 /// How many sessions call for the strongest reason any does.
@@ -86,17 +93,25 @@ impl SessionCalls {
         let untold = std::mem::take(&mut self.untold);
         if let (Some(before), Some(calling)) = (&self.calling, &calling) {
             let since = |new: &Calling| {
-                let known = before.iter().find(|known| known.session == new.session);
-                if known.is_none_or(|known| starts(&known.call, &new.call)) {
+                let known = before.iter().find(|known| same_reason(known, new));
+                let told = self.told.get(&new.session).copied();
+                let stood = known.and_then(|known| known.newest_at_ms).max(told);
+                if starts(known.map(|known| &known.call), new, stood) {
                     return Some(now);
                 }
-                let waits = untold.iter().find(|(old, _)| old.session == new.session);
-                waits.map(|(_, since)| *since)
+                let waits = untold.iter().find(|(old, _)| same_reason(old, new));
+                waits
+                    .filter(|_| starts(/*known*/ None, new, told))
+                    .map(|(_, since)| *since)
             };
             self.untold = calling
                 .iter()
                 .filter_map(|new| Some((new.clone(), since(new)?)))
                 .collect();
+        } else {
+            for calling in calling.iter().flatten() {
+                note_told(&mut self.told, calling);
+            }
         }
         self.calling = calling;
     }
@@ -131,19 +146,40 @@ impl SessionCalls {
     /// Takes the calls to tell at `now`, in a terminal that has the focus
     /// or not, whose TUI shows session `open`.
     fn take_due(&mut self, open: Option<&str>, focused: bool, now: Instant) -> Vec<Calling> {
+        // The loops ask on each pass.
+        if self.untold.is_empty() {
+            return Vec::new();
+        }
+        let is_due = |(untold, since): &(Calling, Instant)| {
+            focused || now >= *since + wait_for(&untold.session, open)
+        };
+        // A turn that ends just after it left something waiting is told with it.
+        let due_asks = asking(
+            self.untold
+                .iter()
+                .filter(|call| is_due(call))
+                .map(|(it, _)| it),
+        );
+        let asks = asking(self.calling.iter().flatten());
         let mut due = Vec::new();
-        self.untold.retain(|(untold, since)| {
-            if !focused && now < *since + wait_for(&untold.session, open) {
+        self.untold.retain(|call| {
+            let (untold, _) = call;
+            if !is_due(call) && !due_asks.contains(&untold.session) {
                 return true;
             }
-            // How the open session's turns end is always told.
             let news = match untold.call {
                 Call::NeedsYou { .. } | Call::Failed { .. } => true,
+                // How the open session's turns end is always told. Of another
+                // that still needs the person it is only claimed.
                 Call::Done { for_person, .. } => {
-                    for_person || Some(untold.session.as_str()) == open
+                    Some(untold.session.as_str()) == open
+                        || (for_person && (focused || !asks.contains(&untold.session)))
                 }
             };
             if news {
+                if matches!(untold.call, Call::NeedsYou { .. }) {
+                    note_told(&mut self.told, untold);
+                }
                 due.push(untold.clone());
             }
             false
@@ -161,27 +197,45 @@ impl SessionCalls {
     }
 }
 
-/// Whether `new` is another call than `known`, of the same session: a
-/// request that was not the person's before, or a turn's end. One of several
-/// requests answered is none.
-fn starts(known: &Call, new: &Call) -> bool {
-    match (known, new) {
+/// Notes that what waits on the surfaces of `calling` is no news from now on.
+fn note_told(told: &mut HashMap<SessionId, u64>, calling: &Calling) {
+    if let Some(at) = calling.newest_at_ms {
+        told.insert(calling.session.clone(), at);
+    }
+}
+
+/// Whether both are the same session's, and it calls for the same reason.
+fn same_reason(one: &Calling, other: &Calling) -> bool {
+    let reason = |calling: &Calling| std::mem::discriminant(&calling.call);
+    one.session == other.session && reason(one) == reason(other)
+}
+
+/// Whether `new` is another call than `known`, of the same session and
+/// reason: a request that was not the person's before, something on its
+/// surfaces that waits since later than `stood`, or a turn's end. One of
+/// several answered is none.
+fn starts(known: Option<&Call>, new: &Calling, stood: Option<u64>) -> bool {
+    match (known, &new.call) {
+        (_, Call::NeedsYou { .. }) if new.newest_at_ms > stood => true,
         (
-            Call::NeedsYou {
+            Some(Call::NeedsYou {
                 requests: known, ..
-            },
+            }),
             Call::NeedsYou { requests: new, .. },
         ) => new.iter().any(|request| !known.contains(request)),
-        (Call::Failed { ended_at_ms: known }, Call::Failed { ended_at_ms: new })
+        // With no request, only what waits on its surfaces calls, or a
+        // daemon that does not say for what.
+        (_, Call::NeedsYou { requests, .. }) => !requests.is_empty() || new.newest_at_ms.is_none(),
+        (Some(Call::Failed { ended_at_ms: known }), Call::Failed { ended_at_ms: new })
         | (
-            Call::Done {
+            Some(Call::Done {
                 ended_at_ms: known, ..
-            },
+            }),
             Call::Done {
                 ended_at_ms: new, ..
             },
         ) => new != known,
-        (_, Call::NeedsYou { .. } | Call::Failed { .. } | Call::Done { .. }) => true,
+        (_, Call::Failed { .. } | Call::Done { .. }) => true,
     }
 }
 

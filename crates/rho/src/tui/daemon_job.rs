@@ -62,7 +62,8 @@ fn untitled(job: &JobSummary) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Waits {
     /// A person: its turn's request, or a question one of its subagents
-    /// asked it ([`JobSummary::waits_on_person`]).
+    /// asked it ([`JobSummary::waits_on_person`]), or something on its
+    /// surfaces.
     Person,
     /// Only sessions, which the daemon gave each of its open questions
     /// (`held_by`): the session that started it, or one a question was
@@ -72,7 +73,7 @@ pub(super) enum Waits {
 
 /// Who `job` waits on, if it waits on anyone to answer.
 pub(super) fn waits_on(job: &JobSummary) -> Option<Waits> {
-    if job.waits_on_person() {
+    if job.waits_on_person() || job.waiting.is_some() {
         Some(Waits::Person)
     } else if job
         .live

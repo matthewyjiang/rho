@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     Ask, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive, JobState, JobSummary,
-    ModelRef, PromptedBy, SessionId, SessionSeen,
+    JobWaiting, ModelRef, PromptedBy, SessionId, SessionSeen,
 };
 
 use super::{calling, state_of, Call, Calling, SessionState};
@@ -57,6 +57,14 @@ fn child(job: JobSummary) -> JobSummary {
     }
 }
 
+/// `job` with two things waiting on its surfaces, the newest since 9.
+fn waiting(job: JobSummary) -> JobSummary {
+    JobSummary {
+        waiting: Some(JobWaiting::new(/*count*/ 2, /*newest_at_ms*/ 9)),
+        ..job
+    }
+}
+
 fn asking(id: &str, title: Option<&str>, requests: &[(u64, Option<&str>)]) -> JobSummary {
     JobSummary {
         live: Some(JobLive {
@@ -87,7 +95,8 @@ fn asking(id: &str, title: Option<&str>, requests: &[(u64, Option<&str>)]) -> Jo
 
 // Covers: a turn that ended says so only until a person sees the session,
 // one someone stopped never does, and a question another session holds is
-// work, not the person's.
+// work, not the person's. What waits on its surfaces is, also during a turn,
+// but a failure nobody saw goes first.
 // Owner: session states (pure)
 #[test]
 fn a_session_has_one_state() {
@@ -121,19 +130,42 @@ fn a_session_has_one_state() {
         ("running", job("s", JobState::Running), Working),
         ("queued", job("s", JobState::Queued), Queued),
         ("opened", job("s", JobState::Idle), SessionState::None),
+        (
+            "finished, and something waits",
+            waiting(job("s", JobState::Completed)),
+            NeedsYou,
+        ),
+        (
+            "runs, and something waits",
+            waiting(job("s", JobState::Running)),
+            NeedsYou,
+        ),
+        (
+            "failed, and something waits",
+            waiting(job("s", JobState::Failed)),
+            Failed,
+        ),
+        (
+            "failed, seen, and something waits",
+            waiting(seen(job("s", JobState::Failed))),
+            NeedsYou,
+        ),
     ];
     for (case, job, expected) in cases {
-        assert_eq!(state_of(&job), expected, "{case}");
+        assert_eq!(state_of(&job, /*ends_are_news*/ true), expected, "{case}");
     }
 }
 
 // Covers: a session is counted once, by its newest job; and a child's
-// turn end is its starter's to read, but its ask is the person's.
+// turn end is its starter's to read, but its ask is the person's. What waits
+// on a session's surfaces does not hide that its turn finished.
 // Owner: session states (pure)
 #[test]
 fn the_sessions_that_call_the_person() {
     let jobs = [
         job("reopened", JobState::Failed),
+        waiting(child(job("child-board", JobState::Failed))),
+        waiting(job("board", JobState::Completed)),
         child(job("child-done", JobState::Completed)),
         child(job("child-failed", JobState::Failed)),
         child(asking(
@@ -154,7 +186,30 @@ fn the_sessions_that_call_the_person() {
             ..job("reopened", JobState::Running)
         },
     ];
+    let child_board = Calling {
+        session: SessionId::new("child-board"),
+        name: "parcel".into(),
+        call: Call::NeedsYou {
+            requests: vec![],
+            wait: UserWait::Questionnaire,
+        },
+        newest_at_ms: Some(9),
+    };
+    let board = Calling {
+        session: SessionId::new("board"),
+        ..child_board.clone()
+    };
+    let finished = Calling {
+        call: Call::Done {
+            ended_at_ms: 5,
+            for_person: true,
+        },
+        ..board.clone()
+    };
     let expected = vec![
+        child_board,
+        board,
+        finished,
         Calling {
             session: SessionId::new("child-asks"),
             name: "Fix login".into(),
@@ -162,6 +217,7 @@ fn the_sessions_that_call_the_person() {
                 requests: vec![3, 7],
                 wait: UserWait::Questionnaire,
             },
+            newest_at_ms: None,
         },
         Calling {
             session: SessionId::new("woken"),
@@ -170,6 +226,7 @@ fn the_sessions_that_call_the_person() {
                 ended_at_ms: 5,
                 for_person: false,
             },
+            newest_at_ms: None,
         },
     ];
     assert_eq!(calling(&jobs, /*open*/ None), expected);
@@ -185,6 +242,7 @@ fn the_sessions_that_call_the_person() {
             session: open,
             name: "parcel".into(),
             call: Call::Failed { ended_at_ms: 5 },
+            newest_at_ms: None,
         }]
     );
 }
