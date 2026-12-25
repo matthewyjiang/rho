@@ -57,6 +57,7 @@ use rho_protocol::ClientEnvironment;
 use super::session_control::{Action, Limits, OutsideCaller, OutsideGrant};
 use crate::caller_context::{Access, CallerContext};
 
+mod apart;
 mod control;
 mod http_server;
 mod lasts;
@@ -70,6 +71,7 @@ mod tool;
 pub(crate) mod watch;
 pub(crate) mod webhooks;
 
+pub(super) use apart::mcp_served_apart;
 pub(super) use control::DaemonControl;
 pub(super) use http_server::{serve_http, HttpMcp, HttpMcpAddress, HttpOptions, ENDPOINT};
 use lasts::Lasts;

@@ -23,11 +23,19 @@ use crate::{
     app::{
         config_repository::ConfigRepository,
         daemon_cli::{self, Reach},
-        daemon_listen::record::{self, ListenAddress, ListenRecord, Serves},
+        daemon_listen::{
+            changes::{self, NOT_CHANGED},
+            record,
+        },
+        daemon_service_cli::listens_here,
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store,
-    daemon::{self, own_service::OwnService, ConnectAs, ConnectError, DaemonPaths, ServiceManager},
+    daemon::{
+        self,
+        own_service::{OwnService, ServiceState},
+        ConnectAs, ConnectError, DaemonPaths, ServiceManager,
+    },
     daemon_service,
 };
 
@@ -80,11 +88,8 @@ async fn listen(
     let url = (plan.url != ws_url(plan.listen)?).then(|| plan.url.clone());
     let (before, after) = record::change(&paths.state_dir, |record| {
         let before = record.clone();
-        let record = record.get_or_insert_default();
-        if record.addresses.is_empty() {
-            record.credential_store = chosen;
-        }
-        move_bridge(record, plan, url);
+        let record = changes::begun(record, chosen);
+        record.move_bridge(plan.listen, &plan.allow_hosts, url);
         Ok((before, record.clone()))
     })
     .context(NOT_CHANGED)?;
@@ -93,10 +98,7 @@ async fn listen(
         Err(why) => why,
     };
     let put_back = record::change(&paths.state_dir, |record| {
-        // Unless someone changed it since.
-        if record.as_ref() == Some(&after) {
-            *record = before;
-        }
+        changes::put_back(record, &after, before);
         Ok(())
     });
     let undone = match put_back {
@@ -141,54 +143,6 @@ async fn serving(
     }
 }
 
-/// Has `record` serve the bridge where `plan` says alone, told as `url`.
-/// What an address serves MCP clients stays.
-fn move_bridge(record: &mut ListenRecord, plan: &Plan, url: Option<rho_protocol::BridgeUrl>) {
-    let mut there = record
-        .addresses
-        .iter()
-        .find(|entry| entry.address == plan.listen)
-        .cloned()
-        .unwrap_or_else(|| ListenAddress {
-            address: plan.listen,
-            serves: Serves::Bridge,
-            url: None,
-            allowed_hosts: Vec::new(),
-            allowed_origins: Vec::new(),
-            environment: None,
-        });
-    if there.serves_mcp() {
-        there.serves = Serves::Both;
-        // Its MCP clients still come by the names it had.
-        for host in &plan.allow_hosts {
-            if !there.allowed_hosts.contains(host) {
-                there.allowed_hosts.push(host.clone());
-            }
-        }
-    } else {
-        there.allowed_hosts.clone_from(&plan.allow_hosts);
-    }
-    there.url = url;
-    drop_bridge(record);
-    record
-        .addresses
-        .retain(|entry| entry.address != plan.listen);
-    record.addresses.push(there);
-}
-
-/// Has no address of `record` serve the bridge; which did.
-fn drop_bridge(record: &mut ListenRecord) -> Vec<SocketAddr> {
-    let bridges = |entry: &&ListenAddress| entry.serves_bridge();
-    let dropped = record.addresses.iter().filter(bridges);
-    let dropped = dropped.map(|entry| entry.address).collect();
-    record.addresses.retain(ListenAddress::serves_mcp);
-    for entry in &mut record.addresses {
-        entry.serves = Serves::Mcp;
-        entry.url = None;
-    }
-    dropped
-}
-
 /// Turns rho's service on; its name, or `None` where nothing keeps rho
 /// running, which it says.
 async fn keep_running(client: &Client, paths: &DaemonPaths) -> Option<String> {
@@ -211,6 +165,11 @@ async fn keep_running(client: &Client, paths: &DaemonPaths) -> Option<String> {
     }
 }
 
+/// The daemon does not listen itself yet.
+#[derive(Debug, thiserror::Error)]
+#[error("the running rho daemon is an earlier rho; run `rho daemon restart`, then this again")]
+struct EarlierDaemon;
+
 /// Has the daemon follow its listen record.
 pub(in crate::app) async fn apply(client: &Client) -> anyhow::Result<NetworkStatus> {
     match client
@@ -221,9 +180,7 @@ pub(in crate::app) async fn apply(client: &Client) -> anyhow::Result<NetworkStat
         Err(ClientError::Rpc { error, .. })
             if error.error_code() == Some(ErrorCode::MethodNotFound) =>
         {
-            anyhow::bail!(
-                "the running rho daemon is an earlier rho; run `rho daemon restart`, then this again"
-            )
+            Err(EarlierDaemon.into())
         }
         Err(ClientError::Rpc { error, .. }) => Err(anyhow::anyhow!(error.message)),
         Err(error) => Err(error.into()),
@@ -239,7 +196,15 @@ async fn firewall_warning(listen: SocketAddr, serving: &Serving) -> Option<Strin
     #[cfg(target_os = "macos")]
     {
         let _ = serving;
-        let program = daemon_service::installed_rho().ok()?;
+        // What the service runs, as the daemon does too once it moved there.
+        let program = DaemonPaths::of_this_process()
+            .and_then(|paths| Ok(OwnService::of(&paths)?.state()?))
+            .ok()
+            .and_then(|state| match state {
+                ServiceState::On { program } => Some(program),
+                ServiceState::Off => None,
+            })
+            .or_else(|| daemon_service::installed_rho().ok())?;
         super::macos_firewall::bridge_warning(&program, listen.ip()).await
     }
     #[cfg(windows)]
@@ -280,35 +245,37 @@ pub(super) async fn pair(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Has the daemon no longer serve the bridge; where it did.
+/// Has the daemon no longer serve the bridge; where it was to.
 pub(super) async fn remove() -> anyhow::Result<Vec<SocketAddr>> {
     let paths = DaemonPaths::of_this_process()?;
+    let client = match daemon::connect(&paths, ConnectAs::Frontend.hello()).await {
+        Ok(connection) => Some(connection.client),
+        Err(ConnectError::NotRunning) => {
+            listens_here(&paths)?;
+            None
+        }
+        Err(error) => return Err(error.into()),
+    };
     let dropped = record::change(&paths.state_dir, |record| {
         let Some(there) = record else {
             return Ok(Vec::new());
         };
-        let dropped = drop_bridge(there);
+        let dropped = there.drop_bridge();
         if there.addresses.is_empty() {
             *record = None;
         }
         Ok(dropped)
     })
     .context(NOT_CHANGED)?;
-    if dropped.is_empty() {
-        return Ok(dropped);
-    }
-    match daemon::connect(&paths, ConnectAs::Frontend.hello()).await {
-        Ok(connection) => {
-            apply(&connection.client).await?;
-        }
-        Err(ConnectError::NotRunning) => {}
-        Err(error) => return Err(error.into()),
+    // Also where nothing changed: an earlier try may have got no further.
+    match client {
+        Some(client) => match apply(&client).await {
+            Err(error) if error.is::<EarlierDaemon>() && dropped.is_empty() => {}
+            applied => {
+                applied?;
+            }
+        },
+        None => {}
     }
     Ok(dropped)
 }
-
-const NOT_CHANGED: &str = "could not change where this machine accepts connections";
-
-#[cfg(test)]
-#[path = "setup_daemon_tests.rs"]
-mod tests;

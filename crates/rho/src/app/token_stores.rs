@@ -37,7 +37,7 @@ impl TokenStores {
     pub(super) fn of_devices(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
         let running = bridge_store::running_on(&paths.home)?.map(|bridges| bridges.backend);
-        let recorded = recorded(&paths, |entry| entry.serves_bridge())?;
+        let recorded = recorded(&paths, |entry| entry.serves.bridge())?;
         let read = running.into_iter().chain(recorded);
         Ok(Self::first_of(paths.home, read, own))
     }
@@ -63,7 +63,7 @@ impl TokenStores {
         let read = daemons
             .iter()
             .filter_map(of)
-            .chain(recorded(&paths, |entry| entry.serves_mcp())?)
+            .chain(recorded(&paths, |entry| entry.serves.mcp())?)
             .chain(apart.iter().filter_map(of));
         let mut stores = Self::first_of(paths.home, read, own);
         if unsure {
@@ -154,30 +154,6 @@ fn recorded(
                 .credential_store
                 .unwrap_or_else(|| credential_store::current_selection(None).backend)
         }))
-}
-
-/// Whether something beside the daemon, whose pid is `daemon`, serves MCP
-/// over HTTP: a server that runs, or the service the docs have a person save.
-/// Blocking.
-pub(super) fn mcp_served_apart(
-    home: &std::path::Path,
-    daemon: Option<u32>,
-) -> anyhow::Result<bool> {
-    let running = running_http(&home.join(watch::DIR))?;
-    if running
-        .servers
-        .iter()
-        .any(|server| Some(server.pid) != daemon)
-    {
-        return Ok(true);
-    }
-    let Some(home) = crate::paths::home_dir() else {
-        return Ok(false);
-    };
-    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    Ok(daemon::find_services(&home, xdg_config_home)
-        .iter()
-        .any(daemon::ServiceFiles::runs_mcp_server))
 }
 
 #[cfg(test)]

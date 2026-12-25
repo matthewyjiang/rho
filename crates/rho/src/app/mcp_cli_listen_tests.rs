@@ -15,23 +15,23 @@ fn clients_are_sent_where_they_can_connect() {
             listening,
         )
     };
-    let bridge = NetworkAddress::new("100.64.0.9:8766", vec![NetworkService::Bridge], true);
+    let bridge = NetworkAddress::new("127.38.76.6:8766", vec![NetworkService::Bridge], true);
     let failing = mcp("127.0.0.1:8766", false).with_problem(Some("the port is taken".to_owned()));
     let sent = |addresses| address(&NetworkStatus::new(addresses)).map_err(|why| why.to_string());
     assert_eq!(
         [
             sent(vec![
                 mcp("127.0.0.1:8766", true),
-                mcp("100.64.0.9:8766", true)
+                mcp("127.38.76.6:8766", true)
             ]),
             sent(vec![
-                mcp("100.64.0.9:8766", false),
+                mcp("127.38.76.6:8766", false),
                 mcp("127.0.0.1:8766", true)
             ]),
             sent(vec![bridge, failing]),
         ],
         [
-            Ok("100.64.0.9:8766".to_owned()),
+            Ok("127.38.76.6:8766".to_owned()),
             Ok("127.0.0.1:8766".to_owned()),
             Err("the port is taken".to_owned()),
         ]

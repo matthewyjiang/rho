@@ -12272,7 +12272,7 @@
           "type": "object"
         },
         {
-          "description": "rho does not run the bridge as a service on this OS.",
+          "description": "An earlier daemon does not run the bridge as a service on this OS.",
           "properties": {
             "kind": {
               "const": "unsupported",
@@ -14120,8 +14120,8 @@
     "MeshListenParams": {
       "description": "Params of [`MESH_LISTEN`].",
       "properties": {
-        "allow_loopback_only": {
-          "description": "An address only this machine reaches is enough, as for an MCP client\non it: where it has no Tailscale or NetBird address, it then listens\non loopback alone rather than refusing.",
+        "for_mcp": {
+          "description": "MCP clients are to connect, rather than other machines and devices.\nAny address that serves them is enough then, and a machine without a\nTailscale or NetBird address listens on loopback alone rather than\nrefusing.",
           "type": "boolean"
         }
       },

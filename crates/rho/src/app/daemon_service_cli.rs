@@ -8,7 +8,10 @@ use rho_protocol::{
 };
 
 use crate::{
-    app::daemon_listen::record,
+    app::daemon_listen::{
+        changes::{self, NOT_CHANGED},
+        record,
+    },
     cli::DaemonServiceCommand,
     daemon::{
         self, own_service::Daemon, ConnectAs, ConnectError, DaemonPaths, LockHolder, SpawnError,
@@ -65,8 +68,19 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
             let stopped_listening = match answered {
                 Some(answer) => answer.stopped_listening,
                 None => {
+                    if client.is_none() {
+                        listens_here(paths)?;
+                    }
+                    // Tries both, as the daemon does.
+                    let stopped = here(paths, |paths, _| stop_listening(paths)).await;
                     here(paths, daemon_service::turn_off).await?;
-                    here(paths, |paths, _| stop_listening(paths)).await?
+                    let stopped = stopped?;
+                    if stopped && daemon::lock_holder(paths) != LockHolder::Nobody {
+                        anyhow::bail!(
+                            "service off, but rho still accepts connections until you run `rho daemon restart`"
+                        );
+                    }
+                    stopped
                 }
             };
             if stopped_listening {
@@ -81,16 +95,12 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
 
 /// Has the next daemon listen nowhere; whether this one was to.
 fn stop_listening(paths: &DaemonPaths) -> anyhow::Result<bool> {
-    record::change(&paths.state_dir, |record| {
-        let addresses = record.take().map(|record| record.addresses);
-        Ok(addresses.is_some_and(|addresses| !addresses.is_empty()))
-    })
-    .context("could not change where this machine accepts connections")
+    record::change(&paths.state_dir, |record| Ok(changes::clear(record))).context(NOT_CHANGED)
 }
 
 /// Refuses where a daemon runs that this shell looks for elsewhere: the
 /// service would move it to this shell's socket, away from its clients.
-fn listens_here(paths: &DaemonPaths) -> Result<(), SpawnError> {
+pub(super) fn listens_here(paths: &DaemonPaths) -> Result<(), SpawnError> {
     match daemon::lock_holder(paths).record() {
         Some(record) if record.socket != paths.socket => Err(SpawnError::OtherSocket {
             pid: record.pid,

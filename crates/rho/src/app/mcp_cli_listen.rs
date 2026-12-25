@@ -2,16 +2,18 @@
 //! made, the daemon serves them over HTTP itself, unless a server beside it
 //! does. It converges, so every `rho mcp token rotate` asks.
 
-use anyhow::Context as _;
-use rho_protocol::{methods::MeshListen, MeshListenParams, NetworkService, NetworkStatus};
+use std::net::SocketAddr;
+
+use rho_protocol::{
+    methods::MeshListen, ClientError, MeshListenParams, NetworkService, NetworkStatus,
+};
 
 use crate::{
     app::{
         daemon_cli::{self, Reach},
-        daemon_http::{setup::set_up, setup_daemon::apply},
-        daemon_listen::record::{self, Serves},
+        daemon_http::{reached::has_address, setup::set_up, setup_daemon::apply},
         machines_cli,
-        token_stores::mcp_served_apart,
+        mcp_server::mcp_served_apart,
     },
     daemon::{self, ConnectAs, DaemonPaths},
 };
@@ -42,30 +44,19 @@ async fn served_at() -> anyhow::Result<Option<String>> {
         .await?
         .client;
     // First, so a daemon too old to listen refuses before anything changes.
-    let mut status = apply(&client).await?;
-    if !serves_mcp(&status) {
-        // Where devices connect, MCP clients do too.
-        if serve_beside_bridge(&paths)? {
-            status = apply(&client).await?;
-        } else {
-            let params = MeshListenParams::allowing_loopback_only();
-            let listening =
-                client
-                    .request::<MeshListen>(&params)
-                    .await
-                    .map_err(|error| match error {
-                        rho_protocol::ClientError::Rpc { error, .. } => {
-                            anyhow::anyhow!(error.message)
-                        }
-                        error => error.into(),
-                    })?;
-            for note in machines_cli::listening_notes(&listening) {
-                eprintln!("{note}");
-            }
-            status = apply(&client).await?;
-        }
+    apply(&client).await?;
+    let listening = client
+        .request::<MeshListen>(&MeshListenParams::for_mcp())
+        .await
+        .map_err(|error| match error {
+            // Its message is the whole sentence.
+            ClientError::Rpc { error, .. } => anyhow::anyhow!(error.message),
+            error => error.into(),
+        })?;
+    for note in machines_cli::listening_notes(&listening) {
+        eprintln!("{note}");
     }
-    address(&status).map(Some)
+    address(&apply(&client).await?).map(Some)
 }
 
 /// Whether MCP clients have, or are to have, a server beside the daemon: one
@@ -74,28 +65,6 @@ async fn served_at() -> anyhow::Result<Option<String>> {
 fn served_elsewhere(paths: &DaemonPaths) -> anyhow::Result<bool> {
     let daemon = daemon::lock_holder(paths).record().map(|record| record.pid);
     Ok(set_up()?.is_some() || mcp_served_apart(&paths.home, daemon)?)
-}
-
-/// Has each address that serves the bridge serve MCP clients too; whether
-/// one does.
-fn serve_beside_bridge(paths: &DaemonPaths) -> anyhow::Result<bool> {
-    record::change(&paths.state_dir, |record| {
-        let addresses = record.iter_mut().flat_map(|record| &mut record.addresses);
-        let mut bridged = false;
-        for entry in addresses.filter(|entry| entry.serves_bridge()) {
-            entry.serves = Serves::Both;
-            bridged = true;
-        }
-        Ok(bridged)
-    })
-    .context("could not change where this machine accepts connections")
-}
-
-fn serves_mcp(status: &NetworkStatus) -> bool {
-    status
-        .addresses
-        .iter()
-        .any(|there| there.serves.contains(&NetworkService::Mcp))
 }
 
 /// Where MCP clients connect, one other machines reach before loopback; or
@@ -107,16 +76,14 @@ fn address(status: &NetworkStatus) -> anyhow::Result<String> {
             .iter()
             .filter(|there| there.serves.contains(&NetworkService::Mcp))
     };
-    let loopback = |address: &str| {
-        address
-            .parse::<std::net::SocketAddr>()
-            .is_ok_and(|address| address.ip().to_canonical().is_loopback())
-    };
     let listening = mcp()
         .filter(|there| there.listening)
-        .min_by_key(|there| loopback(&there.address));
-    if let Some(there) = listening {
-        return Ok(there.address.clone());
+        .filter_map(|there| there.address.parse::<SocketAddr>().ok())
+        // The socket outlives an address that went, as with Tailscale.
+        .filter(|address| has_address(address.ip()))
+        .min_by_key(|address| address.ip().to_canonical().is_loopback());
+    if let Some(address) = listening {
+        return Ok(address.to_string());
     }
     let why = mcp()
         .find_map(|there| there.problem.clone())

@@ -516,14 +516,7 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
-        // The service first: its manager may take a while, and a port that is
-        // closed must not be opened by a rho it starts anew.
-        self.service()?.turn_off(&caller, params).await?;
-        let stopped_listening = match &self.listening {
-            Some(listening) => listening.stop().await?,
-            None => false,
-        };
-        Ok(DaemonServiceOffResponse::new(stopped_listening))
+        self.listening()?.turn_off(&caller, params).await
     }
 
     async fn network_apply(

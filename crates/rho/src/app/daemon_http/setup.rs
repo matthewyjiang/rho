@@ -676,7 +676,9 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     if let Some(set_up) = set_up()? {
         removed = remove_service(&set_up)?;
     }
-    for address in setup_daemon::remove().await? {
+    // The token goes whether or not that could be done.
+    let stopped = setup_daemon::remove().await;
+    for address in stopped.iter().flatten() {
         println!("removed the bridge on {address}");
         removed = true;
     }
@@ -684,7 +686,7 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     if revoked {
         println!("revoked daemon token {token:?}");
     }
-    if !removed && !revoked {
+    if !removed && !revoked && stopped.is_ok() {
         println!("no bridge service or daemon token {token:?} to remove");
     }
     // Other devices' tokens are left: a bridge run by hand may use them.
@@ -699,7 +701,7 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
             left.join(", ")
         );
     }
-    Ok(())
+    stopped.map(drop)
 }
 
 /// Stops and deletes the service setup gave the bridge; whether it did. One

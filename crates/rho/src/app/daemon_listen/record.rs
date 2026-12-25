@@ -111,11 +111,11 @@ pub(in crate::app) enum Serves {
 }
 
 impl Serves {
-    pub(super) fn bridge(self) -> bool {
+    pub(in crate::app) fn bridge(self) -> bool {
         matches!(self, Self::Bridge | Self::Both)
     }
 
-    pub(super) fn mcp(self) -> bool {
+    pub(in crate::app) fn mcp(self) -> bool {
         matches!(self, Self::Mcp | Self::Both)
     }
 

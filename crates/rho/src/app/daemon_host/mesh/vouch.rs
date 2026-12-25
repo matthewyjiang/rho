@@ -46,7 +46,7 @@ use crate::{
         daemon_http::{
             device_origins::{DeviceOrigins, NotDirect, Vouch},
             device_pair::{self, Minting},
-            reached::{self, Audience},
+            reached,
         },
         mcp_server::token_store,
         mesh::{
@@ -187,7 +187,7 @@ const NO_VOUCH: &str = "this machine cannot vouch for a device";
 /// the code is handed out.
 fn reachable_store() -> Result<Arc<dyn CredentialStore>, RpcError> {
     let home = DaemonPaths::of_this_process().map_err(store_error)?.home;
-    if reached::audience(&home).map_err(store_error)? == Some(Audience::ThisMachine) {
+    if reached::only_from_here(&home).map_err(store_error)? {
         return Err(refused(
             VouchRefusal::NotReachable,
             &device_pair::machine_name(),

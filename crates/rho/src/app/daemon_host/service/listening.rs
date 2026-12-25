@@ -10,15 +10,16 @@
 //! [`ListenRefusal`], and leaves everything as it was.
 
 use std::{
-    io,
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::PathBuf,
     sync::Arc,
 };
 
+use anyhow::Context as _;
 use rho_protocol::{
-    AfterLogout, DaemonNetworkApplyResponse, ListenRefusal, MeshListenParams, MeshListenResponse,
-    NetworkAddress, NetworkStatus, RpcError,
+    AfterLogout, Caller, DaemonNetworkApplyResponse, DaemonServiceOffParams,
+    DaemonServiceOffResponse, ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress,
+    NetworkService, NetworkStatus, RpcError,
 };
 use rho_providers::credentials::CredentialStoreBackend;
 
@@ -36,10 +37,11 @@ use crate::{
             setup_overlay::{find_overlay, Overlay},
         },
         daemon_listen::{
-            record::{ListenAddress, ListenRecord, Serves},
+            changes::{self, Taken, NOT_CHANGED},
+            record::ListenRecord,
             NetworkHandle,
         },
-        token_stores::mcp_served_apart,
+        mcp_server::mcp_served_apart,
     },
     credential_store,
     daemon::DaemonPaths,
@@ -77,17 +79,29 @@ impl Listening {
         Ok(DaemonNetworkApplyResponse::new(network))
     }
 
-    /// Stops listening for good; whether the daemon was set to.
-    pub(in crate::app::daemon_host) async fn stop(&self) -> Result<bool, RpcError> {
+    /// Answers `rho/daemon/service/off`: stops listening for good and turns
+    /// the service off. Tries both, as either alone leaves what a person
+    /// wants gone, and no call turns one on meanwhile.
+    pub(in crate::app::daemon_host) async fn turn_off(
+        &self,
+        caller: &Caller,
+        params: DaemonServiceOffParams,
+    ) -> Result<DaemonServiceOffResponse, RpcError> {
         let _one = self.turning_on.lock().await;
-        let stopped = self.network.change(|record| {
-            let addresses = record.take().map(|record| record.addresses);
-            Ok(addresses.is_some_and(|addresses| !addresses.is_empty()))
-        });
-        let (was_set, _) = stopped
+        let stopped = self
+            .network
+            .change(|record| Ok(changes::clear(record)))
             .await
-            .map_err(|error| store_error(not_changed(error)))?;
-        Ok(was_set)
+            .map_err(|error| store_error(error.context(NOT_CHANGED)));
+        let turned_off = self.service.turn_off(caller, params).await;
+        match (stopped, turned_off) {
+            (Ok((was_set, _)), Ok(())) => Ok(DaemonServiceOffResponse::new(was_set)),
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+            (Err(stopped), Err(off)) => Err(RpcError {
+                message: format!("{}; {}", stopped.message, off.message),
+                ..off
+            }),
+        }
     }
 
     /// Answers `rho/mesh/listen`.
@@ -99,45 +113,71 @@ impl Listening {
         if let Some(listening) = listen::existing(&self.paths.home).await? {
             return Ok(listening);
         }
-        let status = self.network.apply().await?;
+        if params.for_mcp {
+            self.listen_for_mcp().await
+        } else {
+            self.listen_for_others().await
+        }
+    }
+
+    /// Has other machines and devices reach this one.
+    async fn listen_for_others(&self) -> Result<MeshListenResponse, ListenFailed> {
+        self.network.apply().await?;
         let home = self.paths.home.clone();
         let reached = off_workers(move || reached::reached(&home))
             .await
             .map_err(failed)?
-            .map_err(not_changed)?;
+            .context(NOT_CHANGED)?;
         if let Reached::At(target) = &reached {
             return Ok(MeshListenResponse::already(target.url.to_string()));
         }
-        if params.allow_loopback_only {
-            if let Some(address) = listening(&status.addresses).next() {
-                return Ok(MeshListenResponse::already(ws_url(address)?.to_string()));
-            }
-        }
-        let overlay = match (find_overlay().await, reached) {
-            (Ok(overlay), _) => Some(overlay),
-            (Err(_), _) if params.allow_loopback_only => None,
+        match (find_overlay().await, reached) {
+            (Ok(overlay), _) => self.turn_on(Some(overlay), Asked::ByOthers).await,
             (Err(_), Reached::NotNow(address)) if !reached::has_address(address.ip()) => {
                 let address = address.ip().to_string();
-                return Err(refused(ListenRefusal::AddressGone { address }));
+                Err(refused(ListenRefusal::AddressGone { address }))
             }
-            (Err(why), _) => return Err(refused(ListenRefusal::NoOverlayAddress { why })),
-        };
-        self.turn_on(overlay).await
+            (Err(why), _) => Err(refused(ListenRefusal::NoOverlayAddress { why })),
+        }
+    }
+
+    /// Has MCP clients reach this machine: wherever devices do, or else on the
+    /// overlay's address, or without one on loopback.
+    async fn listen_for_mcp(&self) -> Result<MeshListenResponse, ListenFailed> {
+        let changed = self.network.change(|record| {
+            if let Some(record) = record {
+                record.serve_mcp_beside_bridge();
+            }
+            Ok(())
+        });
+        let ((), status) = changed.await.context(NOT_CHANGED)?;
+        let mcp = |there: &&NetworkAddress| there.serves.contains(&NetworkService::Mcp);
+        let served = listening(status.addresses.iter().filter(mcp))
+            // The socket outlives an address that went, as with Tailscale.
+            .find(|address| reached::has_address(address.ip()));
+        if let Some(address) = served {
+            return Ok(MeshListenResponse::already(ws_url(address)?.to_string()));
+        }
+        self.turn_on(find_overlay().await.ok(), Asked::ForMcp).await
     }
 
     /// Has the daemon listen on the overlay's address, or without one on
     /// loopback, and be kept running.
-    async fn turn_on(&self, overlay: Option<Overlay>) -> Result<MeshListenResponse, ListenFailed> {
+    async fn turn_on(
+        &self,
+        overlay: Option<Overlay>,
+        asked: Asked,
+    ) -> Result<MeshListenResponse, ListenFailed> {
         let port = listen_port()?;
-        let paths = self.paths.clone();
-        let mcp_apart = off_workers(move || served_apart(&paths))
+        let home = self.paths.home.clone();
+        let mcp_apart = off_workers(move || mcp_served_apart(&home, Some(std::process::id())))
             .await
             .map_err(failed)??;
         // Before a port opens, as a move into the service would close it
         // again, and as it can take seconds, which an answer to a device
         // whose address changes does not have.
         let kept = self.service.keep_running().await;
-        let opened = self.open(overlay, port, mcp_apart).await;
+        let opened = self.open(overlay, port, mcp_apart, asked).await;
         let address = match opened {
             Ok(address) => address,
             Err(error) => {
@@ -160,6 +200,7 @@ impl Listening {
         overlay: Option<Overlay>,
         port: u16,
         mcp_apart: bool,
+        asked: Asked,
     ) -> Result<SocketAddr, ListenFailed> {
         let wanted = overlay
             .as_ref()
@@ -167,16 +208,18 @@ impl Listening {
         let wanted = SocketAddr::from((wanted, port));
         let edit = move |record: &mut Option<ListenRecord>| {
             let before = record.clone();
-            let new = record.is_none();
-            let record = record.get_or_insert_default();
-            if new {
-                // The one this daemon's environment chose, which the service
-                // would not know.
-                record.credential_store = credential_store::environment_backend()?;
+            // The store this daemon's environment chose, which the service
+            // would not know.
+            let record = changes::begun(record, credential_store::environment_backend()?);
+            let there = record.addresses.iter().any(|entry| entry.address == wanted);
+            // Only a person who pairs or links adds the bridge to an address
+            // that is there; for MCP clients it is as it should be.
+            if asked == Asked::ByOthers || !there {
+                let hosts = overlay.as_ref().map(Overlay::names).unwrap_or_default();
+                record.open(wanted, hosts, mcp_apart, |address| {
+                    TcpListener::bind(address).map(drop)
+                })?;
             }
-            add(record, wanted, &overlay, mcp_apart, |address| {
-                TcpListener::bind(address).map(drop)
-            })?;
             Ok((before, record.clone()))
         };
         let ((before, after), status) = match self.network.change(edit).await {
@@ -186,7 +229,7 @@ impl Listening {
                     Ok(Taken(address)) => refused(ListenRefusal::PortTaken {
                         address: address.to_string(),
                     }),
-                    Err(error) => ListenFailed::Failed(not_changed(error)),
+                    Err(error) => ListenFailed::Failed(error.context(NOT_CHANGED)),
                 })
             }
         };
@@ -195,10 +238,7 @@ impl Listening {
             Err(why) => why,
         };
         let put_back = self.network.change(move |record| {
-            // Unless someone changed it since.
-            if record.as_ref() == Some(&after) {
-                *record = before;
-            }
+            changes::put_back(record, &after, before);
             Ok(())
         });
         if let Err(error) = put_back.await {
@@ -220,58 +260,13 @@ impl Listening {
     }
 }
 
-/// Another program has the port.
-#[derive(Debug, thiserror::Error)]
-#[error("another program listens on {0}")]
-struct Taken(SocketAddr);
-
-/// Adds what `record` lacks to have it listen on `wanted`: that address, with
-/// the names `overlay` gives it, and for a machine that listens nowhere yet
-/// loopback too, for its own programs, unless another has the port there. An
-/// address that is there stays as it is. `free` tells whether one can be
-/// listened on. With `mcp_apart`, a server beside the daemon serves MCP.
-fn add(
-    record: &mut ListenRecord,
-    wanted: SocketAddr,
-    overlay: &Option<Overlay>,
-    mcp_apart: bool,
-    free: impl Fn(SocketAddr) -> io::Result<()>,
-) -> anyhow::Result<()> {
-    let in_use = |address| {
-        free(address).is_err_and(|error: io::Error| error.kind() == io::ErrorKind::AddrInUse)
-    };
-    let serves = if mcp_apart || record.addresses.iter().any(ListenAddress::serves_mcp) {
-        Serves::Bridge
-    } else {
-        Serves::Both
-    };
-    let new = |address, allowed_hosts| ListenAddress {
-        address,
-        serves,
-        url: None,
-        allowed_hosts,
-        allowed_origins: Vec::new(),
-        environment: None,
-    };
-    let first = record.addresses.is_empty();
-    match record
-        .addresses
-        .iter()
-        .find(|entry| entry.address == wanted)
-    {
-        Some(there) if there.serves == Serves::Mcp => return Err(Taken(wanted).into()),
-        Some(_) => {}
-        None if in_use(wanted) => return Err(Taken(wanted).into()),
-        None => {
-            let names = overlay.as_ref().map(Overlay::names).unwrap_or_default();
-            record.addresses.push(new(wanted, names));
-        }
-    }
-    let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, wanted.port()));
-    if first && wanted != loopback && !in_use(loopback) {
-        record.addresses.push(new(loopback, Vec::new()));
-    }
-    Ok(())
+/// Who asked this machine to listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// A person who pairs a device or links a machine.
+    ByOthers,
+    /// A person who made a token for an MCP client.
+    ForMcp,
 }
 
 /// Where the daemon listens now for the address `wanted`, or why it does not.
@@ -293,16 +288,13 @@ fn opened(status: &NetworkStatus, wanted: SocketAddr) -> Result<SocketAddr, Stri
 }
 
 /// The addresses that take connections now.
-fn listening(addresses: &[NetworkAddress]) -> impl Iterator<Item = SocketAddr> + '_ {
+fn listening<'a>(
+    addresses: impl IntoIterator<Item = &'a NetworkAddress>,
+) -> impl Iterator<Item = SocketAddr> {
     addresses
-        .iter()
+        .into_iter()
         .filter(|address| address.listening)
         .filter_map(|address| address.address.parse().ok())
-}
-
-/// Whether a server beside the daemon serves MCP clients over HTTP. Blocking.
-fn served_apart(paths: &DaemonPaths) -> anyhow::Result<bool> {
-    mcp_served_apart(&paths.home, Some(std::process::id()))
 }
 
 /// What a person should know of how rho keeps running, now that it listens.
@@ -338,12 +330,3 @@ fn refused(refusal: ListenRefusal) -> ListenFailed {
 fn failed(error: RpcError) -> ListenFailed {
     ListenFailed::Failed(anyhow::anyhow!(error.message))
 }
-
-fn not_changed(error: impl Into<anyhow::Error>) -> anyhow::Error {
-    let error = error.into();
-    anyhow::anyhow!("could not change where this machine accepts connections: {error:#}")
-}
-
-#[cfg(test)]
-#[path = "listening_tests.rs"]
-mod tests;

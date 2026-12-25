@@ -13,6 +13,7 @@
 //! What did not change stays as it is, connections included.
 
 mod address;
+pub(in crate::app) mod changes;
 mod hosted;
 mod network;
 pub(in crate::app) mod record;

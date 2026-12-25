@@ -13,7 +13,7 @@ use rho_protocol::BridgeUrl;
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{bridge_store, server::ws_url, setup_service::PairWith};
-use crate::app::daemon_listen::record::{self, ListenAddress, ListenRecord, Serves};
+use crate::app::daemon_listen::record::{self, ListenAddress, ListenRecord};
 
 /// Where others reach this machine's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,37 +24,14 @@ pub(crate) enum Reached {
     Nowhere,
 }
 
-/// Who reaches a bridge that listens now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Audience {
-    /// Other machines.
-    Others,
-    /// Programs on this machine alone.
-    ThisMachine,
-}
-
 impl ListenAddress {
     /// Whether it serves the bridge to other machines: off loopback, or on
     /// it behind a proxy, which it names.
     pub(super) fn bridges_others(&self) -> bool {
-        self.serves_bridge()
+        self.serves.bridge()
             && (!self.address.ip().to_canonical().is_loopback()
                 || self.url.is_some()
                 || !self.allowed_hosts.is_empty())
-    }
-
-    pub(in crate::app) fn serves_bridge(&self) -> bool {
-        match self.serves {
-            Serves::Bridge | Serves::Both => true,
-            Serves::Mcp => false,
-        }
-    }
-
-    pub(in crate::app) fn serves_mcp(&self) -> bool {
-        match self.serves {
-            Serves::Mcp | Serves::Both => true,
-            Serves::Bridge => false,
-        }
     }
 
     /// Whether a socket at `bound` is this one's: port 0 is any port.
@@ -108,29 +85,18 @@ fn find(record: &ListenRecord, listening: &[SocketAddr]) -> anyhow::Result<Reach
         .map_or(Reached::Nowhere, |entry| Reached::NotNow(entry.address)))
 }
 
-/// Who reaches the bridges of `rho_home` that run now; `None` while none
-/// does. One that runs apart from the daemon counts as reached by others
-/// wherever it listens: only its proxy would know. Blocking.
-pub(crate) fn audience(rho_home: &Path) -> anyhow::Result<Option<Audience>> {
+/// Whether a bridge of `rho_home` that runs now is open to this machine's own
+/// programs alone, as where only MCP clients on it asked for one. One that
+/// runs apart from the daemon counts as open to others wherever it listens:
+/// only its proxy would know. Blocking.
+pub(crate) fn only_from_here(rho_home: &Path) -> anyhow::Result<bool> {
     let Some(running) = bridge_store::running_on(rho_home)? else {
-        return Ok(None);
+        return Ok(false);
     };
     let daemon = std::process::id();
-    let record = record::read(&crate::daemon::state_dir(rho_home))?.unwrap_or_default();
-    let others = running.earlier.is_some()
-        || running.running().any(|listener| {
-            listener.pid != daemon
-                || !listener.address.ip().to_canonical().is_loopback()
-                || record
-                    .addresses
-                    .iter()
-                    .any(|entry| entry.bridges_others() && entry.is_at(listener.address))
-        });
-    Ok(Some(if others {
-        Audience::Others
-    } else {
-        Audience::ThisMachine
-    }))
+    let apart =
+        running.earlier.is_some() || running.running().any(|listener| listener.pid != daemon);
+    Ok(!apart && !matches!(reached(rho_home)?, Reached::At(_)))
 }
 
 /// The store devices' tokens are in, as the bridge that runs says; `None`
