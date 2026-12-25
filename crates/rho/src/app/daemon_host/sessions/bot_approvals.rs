@@ -48,9 +48,9 @@ impl Sessions {
     async fn show_bot_approvals_now(&self, bot: &Bots) {
         let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
-            // The person sees a question that waits once they open the chat,
-            // if it can't open without them.
-            let opened = self.bot_session(bot, BotPlace::Chat, Presence::NobodyThere);
+            // As if they were there: a question runs nothing, and they see
+            // what is wrong with a hook beside it (see `bot_hooks`).
+            let opened = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
             if let Err(error) = opened.await {
                 tracing::warn!(%error, "could not open the private chat, where the bot asks something");
             }
@@ -58,6 +58,9 @@ impl Sessions {
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
         for session in loaded.iter().filter(|session| session.bot.is_some()) {
             let asks_here = is_chat(session);
+            if asks_here {
+                self.reload_chat_hooks(session).await;
+            }
             let gone = session.change_inputs(|inputs| {
                 // Read under the requests' lock, as an answer settles.
                 inputs.show_bot_approvals(match asks_here {
@@ -119,7 +122,7 @@ impl Sessions {
         });
         if !matches!(waited, Ok(true)) {
             if let Some(work) = &work {
-                self.discard_session(work).await;
+                self.discard_work(work).await;
             }
         }
         if !waited.map_err(not_counted)? {

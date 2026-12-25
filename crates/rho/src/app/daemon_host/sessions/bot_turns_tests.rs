@@ -338,10 +338,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let person = person.unwrap();
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
-            // His own chat opens for him, and shows him the warning, but not
-            // for Rho alone, which asks him something there.
-            let alone = sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere);
-            assert!(alone.await.is_err());
+            // His own chat opens, and shows him the warning.
             let chat = sessions.open_bot_chat().await.unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();

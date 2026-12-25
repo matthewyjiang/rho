@@ -260,6 +260,7 @@ impl Sessions {
                         // A turn the daemon starts may still queue behind
                         // a switch, which refuses to move past it.
                         if !sent_again {
+                            session.check_chat_prompt(prompted_by, unattended)?;
                             Hold::admits_prompt(turn.hold)?;
                         }
                         let tally = if sent_again {

@@ -10,6 +10,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -22,21 +23,23 @@ use rho_sdk::SessionId;
 use tokio::task::JoinSet;
 
 use super::{
+    bot_hooks::wrong_hook,
+    new::Opener,
     open::config_for_new,
     reopen::{parse_session, saved_file},
-    restart_resume,
     triggers::untrusting,
     unattended::cannot_open,
-    LoadedSession, Sessions, TurnTask,
+    LoadedSession, Sessions,
 };
 use crate::{
     app::{
         bot::{Asker, Bots, Work},
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
     },
-    hooks::Presence,
+    hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
     permission::PermissionMode,
+    workspace::{ProjectTrust, ProjectTrusts},
 };
 
 /// The wait before a session that is busy elsewhere is tried again.
@@ -55,12 +58,23 @@ fn answered(outcome: TurnOutcome) -> Option<String> {
     Some(text).filter(|text| !text.trim().is_empty())
 }
 
+/// What may cost work in `folder`, whose own hooks have `trust`, a blocking
+/// hook, for which it doesn't start with nobody there.
+fn hook_missing_in(folder: &Path, trust: ProjectTrust) -> Option<HookConfigError> {
+    let trusts = ProjectTrusts {
+        hooks: trust,
+        ..ProjectTrusts::UNTRUSTED
+    };
+    let hooks = discover_for_cwd(folder, trusts, &mut |_| {});
+    hooks.may_miss_a_block().cloned()
+}
+
 impl Sessions {
     /// The mode work would run in now: what a session gets that the private
     /// chat starts.
     pub(super) async fn mode_of_work(&self, bot: &Bots) -> Result<PermissionMode, RpcError> {
         let chat = self
-            .bot_session(bot, BotPlace::Chat, Presence::NobodyThere)
+            .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
         let chat = session_to_wire(chat.id.clone());
         match self.linked_child_mode(&chat).await? {
@@ -75,6 +89,15 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, RpcError> {
+        // The setting's word, as `Opener::ApprovedWork` opens it by.
+        let config = config_for_new(&self.settings).await?;
+        let hooks = ProjectTrust::of_hooks_setting(&config);
+        // Before a worktree is added for nothing.
+        if let Some(problem) = hook_missing_in(&work.folder, hooks) {
+            tracing::warn!(%problem, "a hook keeps the bot's work from starting");
+            let why = format!("This can't start while {}.", wrong_hook(&problem));
+            return Err(RpcError::new(ErrorCode::SessionOpenFailed, why));
+        }
         let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: work.folder.clone(),
             environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
@@ -89,14 +112,16 @@ impl Sessions {
         });
         // As the question said, whatever is set by now.
         query.permission_mode = Some(work.mode.into());
-        let opened = self.open_new(query).await.map_err(|error| {
-            tracing::warn!(%error, "could not open a session for the bot's work");
-            RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                "The session for this work could not be opened. The log says why.",
-            )
-        })?;
-        Ok(opened.session)
+        // Boxed, as `open_new` is: opening keeps much on the stack.
+        let opened = Box::pin(self.open_new_for(query, Opener::ApprovedWork)).await;
+        match opened {
+            Ok(opened) => Ok(opened.session),
+            Err(error) => {
+                tracing::warn!(%error, "could not open a session for the bot's work");
+                let why = "The session for this work could not be opened. The log says why.";
+                Err(RpcError::new(ErrorCode::SessionOpenFailed, why))
+            }
+        }
     }
 
     /// Follows the work that was approved, until the daemon starts stopping.
@@ -179,8 +204,22 @@ impl Sessions {
         Ok(())
     }
 
-    /// Whether session `id` has its first message, with which it is saved.
-    async fn has_begun(&self, id: &SessionId) -> Result<bool, RpcError> {
+    /// Deletes `opened`, a session just opened for work that isn't to run
+    /// there, and its worktree.
+    pub(super) async fn discard_work(&self, opened: &wire::SessionId) {
+        let id = parse_session(opened);
+        let Ok(SessionJob::Last(job)) = id.map(|id| self.jobs.session_job(&id)) else {
+            return;
+        };
+        let made = job.made_worktree();
+        let why = RpcError::new(ErrorCode::SessionOpenFailed, "its work isn't to run there");
+        let undone = self.undo_opened(why, opened, &job.id, made.as_ref()).await;
+        tracing::warn!(session = %opened, %undone, "undid a session opened for the bot's work");
+    }
+
+    /// Whether session `id` has a file: from its first message on, or from its
+    /// start on another runtime.
+    async fn is_saved(&self, id: &SessionId) -> Result<bool, RpcError> {
         match saved_file(&self.rho_home, id).await {
             Ok(_) => Ok(true),
             Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => Ok(false),
@@ -192,26 +231,26 @@ impl Sessions {
     /// was saved: another session does it.
     async fn open_lost_work(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let id = parse_session(&wire::SessionId::new(session))?;
-        if self.loaded().contains_key(&id) || self.has_begun(&id).await? {
+        if self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
         }
         let Ok((work, _)) = bot.first_message(session) else {
             return Ok(());
         };
         let chat = self
-            .bot_session(bot, BotPlace::Chat, Presence::NobodyThere)
+            .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
         let another = match self.open_work(&chat, &work).await {
             Ok(another) => another,
             Err(error) if self.stopping.is_cancelled() => return Err(error),
-            // Each try may leave a worktree behind, so there is one.
+            // Its person sees that it stopped, rather than Rho trying for ever.
             Err(error) => {
                 tracing::warn!(session, %error, "could not open the bot's work again");
                 return Ok(bot.work_is_over(session, None)?);
             }
         };
         if let Err(error) = bot.work_moved(session, another.as_str()) {
-            self.discard_session(&another).await;
+            self.discard_work(&another).await;
             return Err(error.into());
         }
         Ok(())
@@ -233,19 +272,7 @@ impl Sessions {
             SessionJob::New => false,
         };
         let loaded = self.session_unattended(&id).await?;
-        let continued = {
-            let mut turn = loaded.turn();
-            self.resume_interrupted(&loaded, &mut turn)
-        };
-        if let Some(turn) = continued {
-            TurnTask {
-                session: Arc::clone(&loaded),
-                turn,
-                stopping: self.stopping.clone(),
-                pull_requests: self.pull_requests.service().clone(),
-            }
-            .spawn_daemon(restart_resume::resume_turn());
-        }
+        self.go_on_interrupted(&loaded);
         if !has_begun {
             self.start_bot_turn(&loaded, Asker::Other, || {
                 Ok(Some(bot.first_message(session)?.1))
