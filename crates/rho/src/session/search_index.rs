@@ -183,23 +183,36 @@ struct IndexedFile {
 /// Retain known scope when the original cwd cannot be resolved. Walking its
 /// surviving ancestors could otherwise assign a deleted worktree to another repo.
 /// So is that of one whose disk doesn't answer; with no known scope it is its
-/// own until resolved. The look is bounded, as a refresh holds the index's
-/// write lock here.
-fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
+/// own until then. Either way the transcript at `path` stays `pending`, so
+/// the next refresh resolves it again, though not counted as missing, since
+/// its messages are read. The look is bounded, as a refresh holds the
+/// index's write lock here.
+fn resolve_workspace(
+    connection: &Connection,
+    path: &str,
+    cwd: &Path,
+    indexed: Option<&IndexedFile>,
+) -> rusqlite::Result<Workspace> {
     let presence = folder_check::look([cwd]).presence(cwd);
     if presence == Presence::Here {
-        return Workspace::resolve(cwd);
+        return Ok(Workspace::resolve(cwd));
+    }
+    if presence == Presence::Unknown {
+        connection.execute(
+            "insert or replace into pending(path,attempts) values(?1,?2)",
+            params![path, MAX_COUNTED_ATTEMPTS],
+        )?;
     }
     if let Some(indexed) = indexed.filter(|indexed| indexed.cwd == cwd) {
-        return indexed.workspace.clone();
+        return Ok(indexed.workspace.clone());
     }
-    match presence {
+    Ok(match presence {
         Presence::Here | Presence::Gone => Workspace::resolve(cwd),
         Presence::Unknown => Workspace {
             worktree: cwd.to_path_buf(),
             repo: cwd.to_path_buf(),
         },
-    }
+    })
 }
 
 /// Brings the index up to date with the session catalog's journal, or with
@@ -384,7 +397,8 @@ fn refresh_file(
         // Git metadata can change independently of the transcript. Refresh
         // scope from the cached cwd without rebuilding evidence or anchors.
         if let Some(indexed) = &indexed {
-            let workspace = resolve_workspace(&indexed.cwd, Some(indexed));
+            let workspace =
+                resolve_workspace(transaction, &path_string, &indexed.cwd, Some(indexed))?;
             transaction.execute(
                 "update files set worktree=?1,repo=?2 where path=?3",
                 params![
@@ -436,7 +450,7 @@ fn refresh_file(
             transaction.execute("delete from files where path=?1", [&path_string])?;
             if transient(&error) {
                 transaction.execute(
-                    "insert or ignore into pending(path,attempts) values(?1,?2)",
+                    "insert or replace into pending(path,attempts) values(?1,?2)",
                     params![path_string, attempts.saturating_add(1)],
                 )?;
             } else {
@@ -544,15 +558,15 @@ fn index_file(
             Transcript::unloadable()
         }
     };
+    let path_string = path.to_string_lossy();
     let workspace = if transcript.cwd.as_os_str().is_empty() {
         Workspace {
             worktree: PathBuf::new(),
             repo: PathBuf::new(),
         }
     } else {
-        resolve_workspace(&transcript.cwd, indexed)
+        resolve_workspace(connection, &path_string, &transcript.cwd, indexed)?
     };
-    let path_string = path.to_string_lossy();
     let key = hex::encode(Sha256::digest(path_string.as_bytes()));
     connection.execute(
         "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
