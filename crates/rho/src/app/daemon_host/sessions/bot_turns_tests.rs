@@ -9,7 +9,7 @@ use rho_sdk::{
 use tempfile::TempDir;
 
 use super::{
-    super::{open::session_environment, reopen::FirstTurn},
+    super::{bot::NO_HOOKS, open::session_environment, reopen::FirstTurn},
     *,
 };
 use crate::app::{
@@ -233,7 +233,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         cwd: work,
         environment: Default::default(),
         agent: None,
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         parent: None,
         grant: None,
         worktree: false,
@@ -250,6 +250,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "react",
         "read_file",
         "sessions",
+        "start_work",
         "str_replace",
         "write",
     ];
@@ -400,7 +401,7 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
 
     let with = OpenWith {
         environment: session_environment(&Default::default()).unwrap(),
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         hooks: NO_HOOKS,
         watch: Watch::new(Presence::NobodyThere),
         grant: CallerContext::ROOT,

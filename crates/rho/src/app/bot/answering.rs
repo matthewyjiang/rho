@@ -30,7 +30,9 @@ impl Bots {
     pub(crate) fn channels_to_answer(&self) -> Vec<ChannelId> {
         let state = self.state();
         let discord = state.record.discord().ok();
-        let waits = |channel: &Channel| !channel.waiting.is_empty() || !channel.to_say.is_empty();
+        let waits = |channel: &Channel| {
+            !channel.waiting.is_empty() || !channel.to_say.is_empty() || channel.has_work_to_tell()
+        };
         discord
             .into_iter()
             .flat_map(|discord| &discord.channels)
@@ -55,7 +57,7 @@ impl Bots {
     }
 
     /// Changes `channel`'s part of the record, if it is still there.
-    fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
+    pub(super) fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
         let changed = self.change(|record, _| {
             let discord = record.discord_mut().ok();
             if let Some(added) = discord.and_then(|discord| discord.channels.get_mut(&channel)) {
@@ -292,16 +294,23 @@ impl Bots {
         let Say { ask, what } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let answers = |message: &Message| {
+        let text = what.to_string();
+        let is_said = |message: &Message| {
             let to = message.referenced_message.as_ref().map(|to| to.id);
-            message.author.id == me && to == Some(ask.message)
+            message.author.id == me
+                && to == Some(ask.message)
+                && (what.is_for_an_answer() || message.content == text)
         };
         let newest = api.messages(place, /*before*/ None).await?;
-        if newest.iter().any(answers) || !self.may_still_ask(channel, ask) {
+        if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
-        // An @ gets one sentence at most.
-        let post = Post::sentence(what.to_string(), ask.message.to_string());
+        // An @ gets one sentence for an answer at most, and each other once.
+        let nonce = match what.is_for_an_answer() {
+            true => ask.message.to_string(),
+            false => format!("{}-{}", ask.message, *what as u8),
+        };
+        let post = Post::sentence(text, nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

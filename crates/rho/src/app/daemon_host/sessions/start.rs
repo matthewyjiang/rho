@@ -289,6 +289,9 @@ impl Sessions {
                             {
                                 session.feed.person_prompt(&params.content);
                             }
+                            if prompted_by == PromptedBy::Person {
+                                self.person_wrote_in(&session.id);
+                            }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);
                         }

@@ -21,7 +21,8 @@
 //! and the person's: answered meanwhile, as at the desk, it never goes, and
 //! a later spell, even on the same request, sends its own push instead. A
 //! request opened later in the same spell sends nothing, unless that spell's
-//! push tells no one, or it is a turn's and only the bot's waited.
+//! push tells no one. What the bot asks and what a turn asks have spells of
+//! their own.
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 

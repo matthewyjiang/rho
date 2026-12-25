@@ -6,21 +6,18 @@
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
+    self as wire,
     display::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
     },
-    InputRequestId, RpcError,
+    ErrorCode, InputRequestId, Resolution, RpcError,
 };
 
-use super::{
-    engine::Engine,
-    inputs::{self, Answered},
-    LoadedSession, Sessions,
-};
+use super::{engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
     app::{
-        bot::{self, BotSession, Bots, Ended},
+        bot::{self, BotSession, Bots, Ended, Refused},
         session_events::card,
     },
     display_transcript::{DisplayRow, NotificationRow},
@@ -71,44 +68,91 @@ impl Sessions {
             // They go on in the chat that took its place.
             if asks_here {
                 for approval in gone {
-                    session.leave_line(bot::ended_line(&approval, Ended::Closed));
+                    let why = Ended::Closed(bot.why_withdrawn(&approval));
+                    session.leave_line(bot::ended_line(&approval, &why), /*work*/ None);
                 }
             }
         }
     }
 
-    /// The person answered `answered`, which was request `id` in `session`.
-    /// Only an answer that counted says so in the chat.
-    pub(super) fn settle_bot_approval(
+    /// Carries out the person's answer to request `id` in `session`, the
+    /// private chat. The request stays open until that is done, and is as it
+    /// was if it can't be done now. Only an answer that counted says so in the
+    /// chat. Clients show an error as it comes, so each is a sentence for the
+    /// person, and what went wrong inside is in the log.
+    pub(super) async fn settle_bot_approval(
         &self,
         session: &Arc<LoadedSession>,
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let Answered {
-            question,
-            approval,
-            ended,
-        } = answered;
-        let bot = self.bot.as_ref().ok_or_else(|| inputs::not_open(id))?;
-        // One that could not be saved is asked again.
-        let waited = bot
-            .settle(&question)
-            .map_err(|error| inputs::invalid(error.to_string()))?;
-        let ended = if waited { ended } else { Ended::Closed };
-        session.leave_line(bot::ended_line(&approval, ended));
-        if waited {
-            Ok(())
-        } else {
-            Err(inputs::not_open(id))
+        let bot = self.bot()?;
+        let deciding = bot.decide(&answered.question).map_err(not_counted)?;
+        let work = &deciding.work;
+        // Its asker had the level a moment ago, or it would be withdrawn.
+        let (ended, work) = match answered.allowed {
+            false => (Ended::Refused, None),
+            true => match bot.project(deciding.channel, &work.folder) {
+                Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
+                // Another try can't help.
+                Err(why) => (Ended::Closed(why.to_string()), None),
+                Ok(folder) if folder != work.folder => (
+                    Ended::Closed("the folder is another by now".to_owned()),
+                    None,
+                ),
+                Ok(_) => (Ended::Allowed, Some(self.open_work(session, work).await?)),
+            },
+        };
+        let resolution = match ended {
+            Ended::Closed(_) => Resolution::Withdrawn,
+            Ended::Allowed | Ended::Refused => Resolution::Answered,
+        };
+        let waited = session.change_inputs(|inputs| {
+            let waited = match &work {
+                Some(work) => deciding.started(work.as_str()),
+                None => deciding.refused(),
+            }?;
+            if waited {
+                inputs.close_bot_approval(id, resolution);
+            }
+            Ok::<_, Refused>(waited)
+        });
+        if !matches!(waited, Ok(true)) {
+            if let Some(work) = &work {
+                self.discard_session(work).await;
+            }
         }
+        if !waited.map_err(not_counted)? {
+            return Err(not_counted(Refused::NotAsked));
+        }
+        session.leave_line(bot::ended_line(&answered.approval, &ended), work);
+        Ok(())
     }
 }
 
+/// Why an answer of the person did not count, for them to read.
+fn not_counted(refused: Refused) -> RpcError {
+    tracing::warn!(%refused, "an answer to a question of the bot did not count");
+    let (code, why) = match refused {
+        Refused::NotAsked => (
+            ErrorCode::InputNotOpen,
+            "This question is not open any more.",
+        ),
+        Refused::FolderAway(_) => (
+            ErrorCode::SessionOpenFailed,
+            "This folder can't be opened now. The log says why.",
+        ),
+        Refused::Deciding => (ErrorCode::InvalidParams, "This is being started already."),
+        _ => (ErrorCode::InternalError, "Your answer could not be saved."),
+    };
+    RpcError::new(code, why)
+}
+
 impl LoadedSession {
-    /// Has `line` stay in the conversation, for the person alone: after the
-    /// turn under way, which its row must not cut in two.
-    fn leave_line(self: &Arc<Self>, line: String) {
+    /// Has `line` stay in the conversation, for the person alone, with the way
+    /// to the session of the `work` it tells of: after the turn under way,
+    /// which its row must not cut in two.
+    fn leave_line(self: &Arc<Self>, line: String, work: Option<wire::SessionId>) {
         let session = Arc::clone(self);
         tokio::spawn(async move {
             let mut engine = session.engine.lock().await;
@@ -132,7 +176,7 @@ impl LoadedSession {
                     details: Vec::new(),
                 },
                 NotificationSubject::BotApproval {
-                    session: None,
+                    session: work,
                     machine: None,
                 },
                 NotificationOutcome::Completed,

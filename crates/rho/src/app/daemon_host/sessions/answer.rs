@@ -38,11 +38,10 @@ impl Sessions {
                 secret_answer::answer(&session, request, fingerprint, value)?;
             }
             answer => {
-                session.change_inputs(|inputs| {
-                    if let Some(answered) =
-                        inputs.answer_bot_approval(request, &answer, fingerprint)?
-                    {
-                        return self.settle_bot_approval(&session, request, answered);
+                let of_bot = session.change_inputs(|inputs| {
+                    let of_bot = inputs.answer_bot_approval(request, &answer, fingerprint)?;
+                    if of_bot.is_some() {
+                        return Ok(of_bot);
                     }
                     let asker = inputs.answer(request, answer, fingerprint)?;
                     // A person's: no agent's connection may call this. The
@@ -51,8 +50,12 @@ impl Sessions {
                     session
                         .jobs
                         .person_joined(&session.job, asker.answer_waits_for());
-                    Ok::<_, RpcError>(())
+                    Ok::<_, RpcError>(None)
                 })?;
+                if let Some(answered) = of_bot {
+                    // Boxed, as `open_new` is: opening keeps much on the stack.
+                    Box::pin(self.settle_bot_approval(&session, request, answered)).await?;
+                }
             }
         }
         Ok(SessionAnswerResponse {})

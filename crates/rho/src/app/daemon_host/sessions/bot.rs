@@ -262,6 +262,7 @@ impl Sessions {
                 bot.run(self.stopping.cancelled()),
                 self.answer_channels(bot),
                 self.show_bot_approvals(bot),
+                self.follow_works(bot),
                 self.finish_removals(bot),
             );
         }

@@ -16,6 +16,7 @@ use super::{
     removal::Removal,
     service::{At, Refused},
     there::FolderThere,
+    work::Started,
 };
 
 impl Channel {
@@ -35,6 +36,7 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             approvals: Vec::new(),
+            works: Vec::new(),
         }
     }
 }
@@ -167,6 +169,9 @@ pub(super) struct Channel {
     /// The work asked for here that waits for a yes.
     #[serde(default)]
     pub(super) approvals: Vec<Approval>,
+    /// The work that was approved.
+    #[serde(default)]
+    pub(super) works: Vec<Started>,
 }
 
 /// An account someone gave a level.

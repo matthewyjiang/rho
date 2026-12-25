@@ -2523,6 +2523,17 @@
           "description": "The project, as a person reads it: from `~` under their home.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine `folder` is on and the session starts on; absent\nfor the bot's own."
+        },
         "mode": {
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."

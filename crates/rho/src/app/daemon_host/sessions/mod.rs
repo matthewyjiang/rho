@@ -82,6 +82,7 @@ mod bot_approvals;
 mod bot_chat;
 mod bot_removal;
 mod bot_turns;
+mod bot_work;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
