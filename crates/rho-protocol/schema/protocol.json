@@ -749,7 +749,7 @@
           "description": "What it would do."
         },
         "reason": {
-          "description": "Why the policy asks, in its words.",
+          "description": "Why it asks: what the tool says it is for, or the policy's own reason.\nEmpty when neither says.",
           "type": "string"
         },
         "source": {
