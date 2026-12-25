@@ -56,7 +56,7 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
         (&page, &Origin::Page, sent("refused", "Script")),
         (&page, &Origin::Page, failed("refused")),
         (&frame, &Origin::Page, sent("in the frame", "XHR")),
-        (&page, &Origin::Page, sent("icon", "Other")),
+        (&page, &Origin::Page, sent("beacon", "Ping")),
     ];
     let mut store = Store::new(str::to_owned);
     for (session, origin, (method, params)) in events {
@@ -74,10 +74,23 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
                 open(Resource::Image, "picture"),
                 open(Resource::Image, "moved"),
                 open(Resource::Data, "in the frame"),
-                open(Resource::Other, "icon"),
+                open(Resource::Background, "beacon"),
             ],
             newest_text: Some(RequestId(7)),
             misses_some: false,
         }
     );
+    // Its requests' ends may go unseen from here on, and are never told.
+    store.requests.restarted(&page);
+    store.lagged(&page);
+    assert!(store.under_way().misses_some, "events were lost");
+    let next = json!({ "frame": { "id": "tab", "loaderId": "next", "url": "http://b.test/" } });
+    let event = Event::new("Page.frameNavigated", next);
+    store.event(&event, &page, &Origin::Page, "marker", &mut None);
+    let nothing = UnderWay {
+        open: Vec::new(),
+        misses_some: false,
+        ..store.under_way()
+    };
+    assert_eq!(store.under_way(), nothing, "all of it on the page before");
 }

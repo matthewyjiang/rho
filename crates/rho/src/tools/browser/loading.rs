@@ -36,7 +36,10 @@ pub(super) fn was_missing(still: Option<StillLoading>) -> String {
 fn missing(still: &StillLoading) -> Option<String> {
     let mut counts = BTreeMap::new();
     let mut hosts = Vec::new();
-    for request in &still.requests {
+    let mut requests: Vec<_> = still.requests.iter().collect();
+    // So that the hosts named are those of what may bring text.
+    requests.sort_by_key(|request| request.resource);
+    for request in requests {
         *counts.entry(request.resource).or_insert(0_usize) += 1;
         if let Some(host) = host(&request.url) {
             if !hosts.contains(&host) {
@@ -76,6 +79,7 @@ fn name(resource: Resource) -> &'static str {
         Resource::Media => "media file",
         Resource::Font => "font",
         Resource::Other => "other request",
+        Resource::Background => "background request",
     }
 }
 

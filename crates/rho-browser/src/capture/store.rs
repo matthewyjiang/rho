@@ -106,6 +106,7 @@ impl Store {
     pub(super) fn lagged(&mut self, session: &PageSession) {
         self.lost.lagged += 1;
         self.requests.gap(session, Gap::Lag);
+        self.requests.may_miss_one_of(self.current());
     }
 
     /// Takes in `event` from `session`, whose page script's reports start

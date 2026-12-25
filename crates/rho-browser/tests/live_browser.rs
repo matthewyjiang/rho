@@ -303,8 +303,7 @@ async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
             ),
             // Its only text is in a frame.
             "/framed" => format!(
-                "<iframe src=/inside></iframe>{}",
-                format!("<img src={HANG}>").repeat(3)
+                "<iframe src=/inside></iframe><img src={HANG}1><img src={HANG}2><img src={HANG}3>"
             ),
             _ => "<p>text</p>".to_owned(),
         };
@@ -314,13 +313,18 @@ async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
         )
     })
     .await;
-    let hanging = |resource| OpenRequest {
+    let hanging = |resource, which: &str| OpenRequest {
         resource,
-        url: format!("http://{server}{HANG}"),
+        url: format!("http://{server}{HANG}{which}"),
     };
     let cases = [
-        ("/article", vec![hanging(Resource::Script)]),
-        ("/framed", vec![hanging(Resource::Image); 3]),
+        ("/article", vec![hanging(Resource::Script, "")]),
+        (
+            "/framed",
+            ["1", "2", "3"]
+                .map(|which| hanging(Resource::Image, which))
+                .to_vec(),
+        ),
         ("/finishes", Vec::new()),
     ];
     for (path, requests) in cases {
@@ -481,7 +485,7 @@ async fn the_browser_checks_every_page_it_loads() {
 
 /// Serves HTTP on this machine, answering each request for a path with
 /// `respond(path)`, a whole response.
-/// A path [`serve`] never answers, keeping the request open.
+/// How a path begins that [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
@@ -498,7 +502,7 @@ async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                if path == HANG {
+                if path.starts_with(HANG) {
                     return std::future::pending().await;
                 }
                 let _ = stream.write_all(respond(&path).as_bytes()).await;

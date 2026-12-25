@@ -26,6 +26,7 @@ use std::time::Duration;
 mod early;
 mod still_loading;
 
+use still_loading::Noted;
 pub use still_loading::StillLoading;
 
 /// A tab's size in CSS pixels, whatever the browser's window size.
@@ -87,8 +88,7 @@ pub struct Tab {
     /// Dialogs the page opened, and the tab answered, since the last
     /// [`Tab::take_dialogs`].
     dialogs: Arc<Mutex<Dialogs>>,
-    /// What the page waited for at the last look during the latest wait for
-    /// one, unless that ended with the page ready.
+    /// What the page still waited for when the latest wait for one ended.
     still_loading: Arc<Mutex<Option<StillLoading>>>,
 }
 
@@ -216,7 +216,8 @@ impl Tab {
     /// move within the current document, such as to an anchor, is ready at
     /// once.
     pub async fn load(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
-        self.within(limit, async {
+        let noted = Noted::default();
+        self.within(limit, &noted, async {
             let events = self.page.events();
             let navigated = self
                 .page
@@ -231,7 +232,10 @@ impl Tab {
                 return Err(LoadError::Failed(error));
             }
             match navigated.loader_id {
-                Some(loader) => self.settle(events, Ready::of(loader)).await.map(drop),
+                Some(loader) => self
+                    .settle(events, Ready::of(loader), &noted)
+                    .await
+                    .map(drop),
                 None => Ok(()),
             }
         })
@@ -241,10 +245,11 @@ impl Tab {
     /// Takes `step` and waits until the page it lands on is ready, for at
     /// most `limit` in all.
     pub async fn go(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
-        self.within(limit, self.step(step)).await
+        let noted = Noted::default();
+        self.within(limit, &noted, self.step(step, &noted)).await
     }
 
-    async fn step(&self, step: Step) -> Result<(), LoadError> {
+    async fn step(&self, step: Step, noted: &Noted) -> Result<(), LoadError> {
         let events = self.page.events();
         match step {
             Step::Reload => {
@@ -264,7 +269,9 @@ impl Tab {
                     .await?;
             }
         }
-        self.settle(events, Ready::next_document()).await.map(drop)
+        self.settle(events, Ready::next_document(), noted)
+            .await
+            .map(drop)
     }
 
     /// `load`, or [`LoadError::TimedOut`] once `limit` passes. A load
@@ -274,12 +281,13 @@ impl Tab {
     async fn within<T>(
         &self,
         limit: Duration,
+        noted: &Noted,
         load: impl std::future::Future<Output = Result<T, LoadError>>,
     ) -> Result<T, LoadError> {
-        self.set_still_loading(None);
         let mut unfinished = StopOnDrop(Some(self.page.clone()));
         let loaded = tokio::time::timeout(limit, load).await;
         let page = unfinished.0.take().expect("set above");
+        self.set_still_loading(noted.take());
         match loaded {
             Ok(loaded) => loaded,
             Err(_) => {
@@ -292,7 +300,12 @@ impl Tab {
     /// Waits on `events` until `ready` is reached, or for a started
     /// navigation, until it stops with no new document. Ends early on a page
     /// that is still loading but can be read.
-    async fn settle(&self, mut events: EventStream, mut ready: Ready) -> Result<Effect, LoadError> {
+    async fn settle(
+        &self,
+        mut events: EventStream,
+        mut ready: Ready,
+        noted: &Noted,
+    ) -> Result<Effect, LoadError> {
         let loader = loop {
             if let Some(loader) = ready.loader() {
                 break loader.to_owned();
@@ -301,14 +314,14 @@ impl Tab {
                 return Ok(effect);
             }
         };
-        let readable = still_loading::readable(self, &loader);
+        let readable = still_loading::readable(self, &loader, noted);
         tokio::pin!(readable);
         loop {
             tokio::select! {
                 biased;
                 ended = self.next(&mut events, &mut ready) => {
                     if let Some(effect) = ended? {
-                        self.set_still_loading(None);
+                        noted.set(None);
                         return Ok(effect);
                     }
                 }
@@ -338,10 +351,6 @@ impl Tab {
         Some(capture.tab(self.page.target_id())?.under_way())
     }
 
-    fn note_still_loading(&self, now: StillLoading) {
-        self.set_still_loading(Some(now));
-    }
-
     fn set_still_loading(&self, to: Option<StillLoading>) {
         *self
             .still_loading
@@ -351,8 +360,8 @@ impl Tab {
 
     /// What the page still waited for when the latest wait for one ended, by
     /// [`Tab::load`], [`Tab::go`] or [`Watch::settle`]: early, as it could be
-    /// read, or at its limit. `None` if the page was ready, if none was waited
-    /// for, or on a second call.
+    /// read, or at its limit. `None` if the page was ready, or sent events
+    /// faster than they were read, if none was waited for, or on a second call.
     pub fn take_still_loading(&self) -> Option<StillLoading> {
         self.still_loading
             .lock()
@@ -475,8 +484,13 @@ impl Watch {
             }
         }
         let tab = self.tab;
-        tab.within(limit, tab.settle(self.events, Ready::started()))
-            .await
+        let noted = Noted::default();
+        tab.within(
+            limit,
+            &noted,
+            tab.settle(self.events, Ready::started(), &noted),
+        )
+        .await
     }
 }
 

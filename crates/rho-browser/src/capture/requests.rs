@@ -406,8 +406,8 @@ pub(super) struct Requests {
     bytes: usize,
     begun: u64,
     dropped: u64,
-    /// The document of the last one dropped before it ended.
-    dropped_open: Option<u64>,
+    /// The last document of which one that has not ended may be missing.
+    missed_in: Option<u64>,
     /// Counts changes, so one number says where a read got to.
     changes: u64,
     /// How many restarts there were.
@@ -492,9 +492,14 @@ impl Requests {
         self.kept.iter()
     }
 
-    /// Whether one of `document` was dropped before it ended.
-    pub(super) fn dropped_open_of(&self, document: u64) -> bool {
-        self.dropped_open == Some(document)
+    /// Events of `document` were lost, maybe the beginning of a request.
+    pub(super) fn may_miss_one_of(&mut self, document: u64) {
+        self.missed_in = Some(document);
+    }
+
+    /// Whether one of `document` that has not ended may be missing.
+    pub(super) fn misses_some_of(&self, document: u64) -> bool {
+        self.missed_in == Some(document) || self.stopped.is_some()
     }
 
     pub(super) fn documents(&self) -> impl Iterator<Item = u64> + '_ {
@@ -779,7 +784,7 @@ impl Requests {
             self.bytes -= oldest.bytes();
             self.dropped += 1;
             if oldest.is_under_way() {
-                self.dropped_open = Some(oldest.document);
+                self.missed_in = Some(oldest.document);
             }
             if self.latest(&oldest.browser_id) == Some(oldest.id) {
                 self.hops.remove(&oldest.browser_id);

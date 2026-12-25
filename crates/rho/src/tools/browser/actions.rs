@@ -649,7 +649,8 @@ pub(super) async fn settle(
     let settled = watch.settle(drawn, NAVIGATION_LIMIT).await;
     let still = open.tab().take_still_loading();
     let (text, may_download) = match settled {
-        Ok(Effect::Stayed | Effect::Navigated) => (
+        Ok(Effect::Stayed) => (done, false),
+        Ok(Effect::Navigated) => (
             match still {
                 Some(still) => format!(
                     "{done} {}",

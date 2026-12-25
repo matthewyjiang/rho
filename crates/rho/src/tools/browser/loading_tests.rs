@@ -21,7 +21,7 @@ fn what_a_page_waits_for_is_counted_and_its_hosts_are_bounded_and_plain() {
                 (Resource::Image, "https://cdn.example/b.png"),
                 (Resource::Data, "https://api.example:8443/items"),
             ],
-            Some("1 data request, 2 images (from cdn.example, api.example)".to_owned()),
+            Some("1 data request, 2 images (from api.example, cdn.example)".to_owned()),
         ),
         (
             vec![
@@ -38,7 +38,7 @@ fn what_a_page_waits_for_is_counted_and_its_hosts_are_bounded_and_plain() {
                 (Resource::Image, "https://now(run-this)!.example/"),
                 (Resource::Other, "blob:nothing"),
             ],
-            Some(format!("2 images, 1 other request (from {cut})")),
+            Some(format!("1 other request, 2 images (from {cut})")),
         ),
     ];
     for (requests, expected) in cases {

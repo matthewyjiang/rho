@@ -2,10 +2,11 @@
 
 use super::early::{verdict, Look, Verdict};
 use super::Tab;
-use crate::capture::{OpenRequest, UnderWay};
+use crate::capture::{OpenRequest, RequestId, UnderWay};
 use crate::frames::Frame;
 use crate::CdpError;
 use serde::Deserialize;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -17,6 +18,20 @@ pub struct StillLoading {
     /// Those of its frames and workers too. Empty when the tab is not
     /// captured.
     pub requests: Vec<OpenRequest>,
+}
+
+/// What one wait last saw its page wait for, until it ends.
+#[derive(Debug, Default)]
+pub(super) struct Noted(Mutex<Option<StillLoading>>);
+
+impl Noted {
+    pub(super) fn set(&self, to: Option<StillLoading>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = to;
+    }
+
+    pub(super) fn take(&self) -> Option<StillLoading> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
 }
 
 /// When a page is first looked at. Most are ready by then, and never pay for
@@ -66,7 +81,7 @@ struct Shown {
 }
 
 /// The most text there was so far, and since when.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Longest {
     text: usize,
     since: Instant,
@@ -83,29 +98,17 @@ impl Longest {
 }
 
 /// Resolves once `tab`'s page, which `loader` loads, can be read as it is, as
-/// [`verdict`] says. Notes at each look what the page waits for. Dropping this
-/// ends the looks.
-pub(super) async fn readable(tab: &Tab, loader: &str) {
-    let now = Instant::now();
-    let mut seen = Seen {
-        page: Longest {
-            text: 0,
-            since: now,
-        },
-        all: Longest {
-            text: 0,
-            since: now,
-        },
-        quiet_since: None,
-        under_way: None,
-    };
+/// [`verdict`] says. Leaves in `noted` what the page waited for at the last
+/// look. Dropping this ends the looks.
+pub(super) async fn readable(tab: &Tab, loader: &str, noted: &Noted) {
+    let mut seen = Seen::new(Instant::now());
     let mut wait = FIRST_LOOK;
     loop {
         tokio::time::sleep(wait).await;
         wait = BETWEEN;
         // A page that cannot be asked, such as one that is busy or gone, is
         // waited for as before.
-        if let Ok(Some(look)) = seen.look(tab, loader).await {
+        if let Ok(Some(look)) = seen.look(tab, loader, noted).await {
             if verdict(look) == Verdict::Return {
                 return;
             }
@@ -120,20 +123,37 @@ struct Seen {
     all: Longest,
     /// Since when no request that can bring text was seen.
     quiet_since: Option<Instant>,
-    under_way: Option<UnderWay>,
+    /// The latest request that can bring text.
+    newest_text: Option<RequestId>,
 }
 
 impl Seen {
+    fn new(now: Instant) -> Self {
+        let none = Longest {
+            text: 0,
+            since: now,
+        };
+        Self {
+            page: none,
+            all: none,
+            quiet_since: None,
+            newest_text: None,
+        }
+    }
+
     /// Looks at the page, unless the tab shows another by now.
-    async fn look(&mut self, tab: &Tab, loader: &str) -> Result<Option<Look>, CdpError> {
-        let quiet = self.quiet(tab.under_way());
-        tab.note_still_loading(StillLoading {
-            requests: self
-                .under_way
-                .as_ref()
-                .map(|now| now.open.clone())
-                .unwrap_or_default(),
-        });
+    async fn look(
+        &mut self,
+        tab: &Tab,
+        loader: &str,
+        noted: &Noted,
+    ) -> Result<Option<Look>, CdpError> {
+        let under_way = tab.under_way();
+        let quiet = self.quiet(under_way.as_ref(), Instant::now());
+        // First, as a page that is too busy to be asked waits for these too.
+        noted.set(Some(StillLoading {
+            requests: under_way.map(|it| it.open).unwrap_or_default(),
+        }));
         let page = tab.page_frame().await?;
         if page.document.loader != loader {
             return Ok(None);
@@ -144,10 +164,12 @@ impl Seen {
             Some(_) => in_frames(tab).await?,
             None => InFrames::default(),
         };
+        // One with text of its own that has not drawn may wait for a stylesheet.
+        let has_drawn = shown.has_drawn || (shown.text == 0 && inside.has_drawn);
         let text = shown.text + inside.text;
         let now = Instant::now();
         Ok(Some(Look {
-            is_drawn: shown.is_parsed && (shown.has_drawn || inside.has_drawn),
+            is_drawn: shown.is_parsed && has_drawn,
             content: shown.content,
             page_steady: self.page.steady(shown.text, now),
             text,
@@ -158,19 +180,18 @@ impl Seen {
 
     /// How long nothing that can bring text has been open, given what is
     /// `under_way` now, or `None` if something is or may be.
-    fn quiet(&mut self, under_way: Option<UnderWay>) -> Option<Duration> {
-        let before = std::mem::replace(&mut self.under_way, under_way);
-        let is_quiet = self.under_way.as_ref().is_some_and(|now| {
-            !now.misses_some && !now.open.iter().any(|it| it.resource.brings_text())
+    fn quiet(&mut self, under_way: Option<&UnderWay>, now: Instant) -> Option<Duration> {
+        let newest = under_way.and_then(|it| it.newest_text);
+        let before = std::mem::replace(&mut self.newest_text, newest);
+        let is_quiet = under_way.is_some_and(|it| {
+            !it.misses_some && !it.open.iter().any(|open| open.resource.brings_text())
         });
-        let newest = |it: &Option<UnderWay>| it.as_ref().and_then(|it| it.newest_text);
         if !is_quiet {
             self.quiet_since = None;
             return None;
         }
-        let now = Instant::now();
         // One may have come and gone since the last look.
-        if newest(&before) != newest(&self.under_way) {
+        if before != newest {
             self.quiet_since = Some(now);
         }
         Some(now - *self.quiet_since.get_or_insert(now))
@@ -205,3 +226,7 @@ async fn in_frames(tab: &Tab) -> Result<InFrames, CdpError> {
 async fn shown_in(frame: Frame) -> Result<Shown, CdpError> {
     frame.read(SHOWN).await
 }
+
+#[cfg(test)]
+#[path = "still_loading_tests.rs"]
+mod tests;
