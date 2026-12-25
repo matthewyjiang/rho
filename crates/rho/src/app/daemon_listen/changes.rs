@@ -45,6 +45,13 @@ pub(in crate::app) fn begun(
     record
 }
 
+/// Has the tokens stay in the store `used` where the record names none.
+pub(in crate::app) fn keep_store(record: &mut Option<ListenRecord>, used: CredentialStoreBackend) {
+    if let Some(record) = record {
+        record.credential_store.get_or_insert(used);
+    }
+}
+
 /// Has the machine listen nowhere; whether it was to. Which store the tokens
 /// are in stays known, for when it listens again.
 pub(in crate::app) fn clear(record: &mut Option<ListenRecord>) -> bool {
@@ -197,19 +204,6 @@ impl ListenRecord {
         let there = &mut self.addresses[at];
         there.bridge_too(hosts);
         there.url = url;
-    }
-
-    /// Notes that the daemon reads its tokens from the store `used`, where the
-    /// one in the service would not find that `by_config`, as when only this
-    /// one's environment names it. Else it follows a change of the config.
-    pub(in crate::app) fn keep_store(
-        &mut self,
-        used: CredentialStoreBackend,
-        by_config: CredentialStoreBackend,
-    ) {
-        if self.credential_store.is_none() && used != by_config {
-            self.credential_store = Some(used);
-        }
     }
 
     /// Has it no longer serve the bridge; where it did.

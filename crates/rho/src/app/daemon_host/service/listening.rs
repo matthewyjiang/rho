@@ -18,8 +18,8 @@ use std::{
 use anyhow::Context as _;
 use rho_protocol::{
     AfterLogout, Caller, DaemonNetworkApplyResponse, DaemonServiceOffParams,
-    DaemonServiceOffResponse, ErrorCode, ListenRefusal, MeshListenParams, MeshListenResponse,
-    NetworkService, NetworkStatus, RpcError,
+    DaemonServiceOffResponse, DaemonServiceOnParams, DaemonServiceOnResponse, ErrorCode,
+    ListenRefusal, MeshListenParams, MeshListenResponse, NetworkService, NetworkStatus, RpcError,
 };
 use rho_providers::credentials::CredentialStoreBackend;
 
@@ -91,6 +91,24 @@ impl Listening {
     ) -> Result<DaemonNetworkApplyResponse, RpcError> {
         let network = self.network.apply().await.map_err(store_error)?;
         Ok(DaemonNetworkApplyResponse::new(network))
+    }
+
+    /// Answers `rho/daemon/service/on`. The daemon in the service does not
+    /// know which store this one's environment chose, so the record says.
+    pub(in crate::app::daemon_host) async fn turn_service_on(
+        &self,
+        caller: &Caller,
+        params: DaemonServiceOnParams,
+    ) -> Result<DaemonServiceOnResponse, RpcError> {
+        if let Some(store) = credential_store::environment_backend().map_err(store_error)? {
+            let kept = self.network.change(move |record| {
+                changes::keep_store(record, store);
+                Ok(())
+            });
+            kept.await
+                .map_err(|error| store_error(error.context(NOT_CHANGED)))?;
+        }
+        self.service.turn_on(caller, params).await
     }
 
     /// Answers `rho/daemon/service/off`: stops listening for good and turns

@@ -58,14 +58,6 @@ pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let chosen =
         (cli.config.is_some() || credential_store::environment_backend()?.is_some()).then_some(own);
     let serving = listen(&client, &paths, &plan, chosen).await?;
-    record::change(&paths.state_dir, |record| {
-        if let Some(record) = record {
-            let by_config = credential_store::current_selection(None).backend;
-            record.keep_store(serving.backend, by_config);
-        }
-        Ok(())
-    })
-    .context(NOT_CHANGED)?;
     // Only now, as the daemon may make way for the service at any moment
     // from here on; the service's then listens by the same record.
     let kept_by = keep_running(&client, &paths).await;

@@ -73,11 +73,8 @@ impl TokenStores {
             Err(_) => Some(None),
         };
         let recorded = recorded(&paths, Serves::bridge, known);
-        Ok(Self::read_by(
-            paths.home,
-            read.into_iter().chain(recorded),
-            own,
-        ))
+        let read = read.into_iter().chain(recorded).chain(remembered(&paths));
+        Ok(Self::read_by(paths.home, read, own))
     }
 
     /// Those of MCP clients, and what else an MCP server reads: its webhooks
@@ -101,7 +98,8 @@ impl TokenStores {
             .map(of)
             .chain(recorded)
             .chain(apart.into_iter().map(of))
-            .chain(unread.then_some(None));
+            .chain(unread.then_some(None))
+            .chain(remembered(&paths));
         Ok(Self::read_by(paths.home, read, own))
     }
 
@@ -220,20 +218,21 @@ fn recorded(
     let Ok(record) = record::read(&paths.state_dir) else {
         return Some(None);
     };
-    let record = record?;
-    if record.addresses.is_empty() {
-        // The tokens stay in it for when it listens again.
-        return record.credential_store.map(Some);
-    }
-    if !record.serves(serves) {
-        return None;
-    }
+    let record = record.filter(|record| record.serves(serves))?;
     match record.credential_store {
         None if known => None,
         // Not this shell's `RHO_CREDENTIAL_STORE`.
         None => Some(Some(credential_store::current_selection(None).backend)),
         named => Some(named),
     }
+}
+
+/// The store that keeps the tokens while the machine listens nowhere, for
+/// when it does again.
+fn remembered(paths: &DaemonPaths) -> Option<Option<CredentialStoreBackend>> {
+    let record = record::read(&paths.state_dir).ok().flatten();
+    let record = record.filter(|record| record.addresses.is_empty())?;
+    record.credential_store.map(Some)
 }
 
 #[cfg(test)]

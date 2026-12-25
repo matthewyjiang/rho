@@ -430,3 +430,30 @@ async fn a_locked_record_holds_up_neither_a_restart_nor_a_stop() {
     daemon_command(&sandbox, "stop").await;
     ended(&sandbox, &mut daemon).await;
 }
+
+// Covers: the service's daemon would not know which store the running one's
+// environment chose, and refuse every device: turning the service on has the
+// record name it, also where no service can be turned on, as a test's.
+// Owner: daemon_host::service::listening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_the_service_on_records_the_store_the_environment_chose() {
+    let sandbox = Sandbox::new();
+    listen_on(&sandbox, &[("127.0.0.1:0", "mcp")]).await;
+    let path = sandbox.isolated.rho_home().join("daemon/network.json");
+    let store = || {
+        let text = std::fs::read_to_string(&path).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["credential_store"].clone()
+    };
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("credential_store");
+    std::fs::write(&path, record.to_string()).unwrap();
+    let (_daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let before = store();
+
+    let turned_on = client
+        .request::<rho_protocol::methods::DaemonServiceOn>(&Default::default())
+        .await;
+
+    assert!(turned_on.is_err(), "a test turned a service on");
+    assert_eq!((before, store()), (Value::Null, json!("file")));
+}

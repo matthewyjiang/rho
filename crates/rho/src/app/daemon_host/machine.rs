@@ -486,7 +486,7 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceOnParams,
     ) -> Result<DaemonServiceOnResponse, RpcError> {
-        self.listening()?.service().turn_on(&caller, params).await
+        self.listening()?.turn_service_on(&caller, params).await
     }
 
     async fn service_off(

@@ -100,8 +100,15 @@ pub(crate) fn only_from_here(rho_home: &Path) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let daemon = std::process::id();
+    let open: Vec<_> = running.running().collect();
+    // One recorded where the daemon listens ended: both can't.
+    let ours = |address| {
+        let mut open = open.iter();
+        open.any(|there| there.pid == daemon && there.address == address)
+    };
     let apart = running.earlier.is_some()
-        || (running.running()).any(|there| there.pid != daemon && is_taken(there.address));
+        || (open.iter())
+            .any(|there| there.pid != daemon && !ours(there.address) && is_taken(there.address));
     Ok(!apart && !matches!(reached(rho_home)?, Reached::At(_)))
 }
 
