@@ -63,7 +63,8 @@ fn a_suggestion_fills_one_row_up_to_tab() {
 // Owner: pure policy; each state takes a PTY a scenario of its own.
 #[test]
 fn a_suggestion_waits_for_an_empty_box_and_an_idle_session() {
-    let cases: [(&str, fn(&mut App)); 7] = [
+    type Arrange = fn(&mut App);
+    let cases: [(&str, Arrange); 7] = [
         ("typed text", |app| app.input_ui.set_text("no".into())),
         ("an attachment", |app| {
             let document = ChatMedia::TextDocument(ChatTextDocument {
@@ -168,6 +169,8 @@ async fn a_suggestion_ends_with_its_turn_and_its_session() {
     for state in [
         TurnState::Queued,
         TurnState::Running,
+        // A message that waited may go into the box now.
+        TurnState::Resting(Rest::Interrupted, None),
         TurnState::Resting(Rest::Unfollowed, None),
     ] {
         let mut app = suggesting_app();
