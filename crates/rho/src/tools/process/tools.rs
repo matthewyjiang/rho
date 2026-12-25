@@ -1,4 +1,4 @@
-use super::{output, types::ProcessKind, *};
+use super::{output, stop::Stopped, types::ProcessKind, *};
 use rho_tools::tool::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -8,6 +8,14 @@ use crate::tools::sdk_registry::ToolCaller;
 
 /// How long a stopped process may exit on its own before it is killed.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// How long an agent's stop waits for the end: the grace for the process, as
+/// long again for output it left open, and a margin for the kill itself.
+/// From kill to answer took under 4 ms with children or a flood of output, and
+/// 0.35 s for a process holding 4 GiB, so 3 s covers about 35 GiB.
+const STOP_WAIT: Duration = STOP_GRACE
+    .saturating_mul(2)
+    .saturating_add(Duration::from_secs(3));
 
 /// Whether `process start` advertises `keep_warm`. Only a host that runs a
 /// cache warmer offers it: the daemon, for a session whose turns end while a
@@ -253,15 +261,33 @@ impl Process {
                 Ok(output::render_snapshot(snapshot))
             }
             ProcessArgs::Stop { process_id } => {
-                self.manager
-                    .stop(&process_id, STOP_GRACE)
-                    .await
-                    .map_err(ToolError::Message)?;
-                on_update(vec![format!("stop requested: {process_id}")]);
-                Ok(rho_tools::Rendered::new(
-                    output::format_stop(&process_id),
-                    output::ProcessOutput::StopRequested { process_id },
-                ))
+                let stopped = match self.manager.role(&process_id) {
+                    // A service's exit wakes nothing, so there is no turn to
+                    // save: it arrives with the next one.
+                    Some(ProcessRole::Service) => self
+                        .manager
+                        .stop(&process_id, STOP_GRACE)
+                        .await
+                        .map(|()| Stopped::Requested),
+                    Some(ProcessRole::Task { .. }) | None => {
+                        self.manager
+                            .stop_and_wait(
+                                &process_id,
+                                STOP_GRACE,
+                                STOP_WAIT,
+                                context.max_output_bytes,
+                            )
+                            .await
+                    }
+                }
+                .map_err(ToolError::Message)?;
+                on_update(match &stopped {
+                    Stopped::Ended(end) => display::snapshot_progress_lines(&end.snapshot),
+                    Stopped::Requested | Stopped::StillRunning(_) => {
+                        vec![format!("stop requested: {process_id}")]
+                    }
+                });
+                Ok(output::render_stop(process_id, stopped))
             }
         }
     }
