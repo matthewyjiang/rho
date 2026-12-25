@@ -13,7 +13,7 @@ use super::{custom, links::Links};
 use crate::app::pull_requests::{
     model::{
         ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
-        PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
     },
     patch::{Changes, Cutter, FILE_START},
 };
@@ -359,6 +359,11 @@ pub(crate) fn detail(
                 id: thread.id,
                 path: thread.path,
                 line: thread.line,
+                side: match thread.side {
+                    Some(format::ThreadSide::Old) => Some(ThreadSide::Old),
+                    Some(format::ThreadSide::New) => Some(ThreadSide::New),
+                    _ => None,
+                },
                 state: match thread.state {
                     format::ThreadState::Outdated => ThreadState::Outdated,
                     format::ThreadState::Resolved => ThreadState::Resolved,

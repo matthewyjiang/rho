@@ -6833,7 +6833,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Result of [`FORGE_DIFF`]. When the forge fails, or none serves the pull\nrequest's host, the call gets [`crate::ErrorCode::HostCallFailed`] saying\nwhy, for people. Protocol minors may add outcomes, none of which carries\na stream a client did not ask for: one that reads it as `Unknown` could\nnot close it."
+      "description": "Result of [`FORGE_DIFF`]. When the forge fails, or none serves the pull\nrequest's host, the call gets [`crate::ErrorCode::HostCallFailed`] saying\nwhy, for people. Protocol minors may add outcomes, and fields to them,\nnone of which carries a stream a client did not ask for: one that doesn't\nknow it could not close it."
     },
     "ForgeDiffParams": {
       "description": "Params of [`FORGE_DIFF`].",
@@ -19137,7 +19137,7 @@
           "type": "string"
         },
         "line": {
-          "description": "The line it is on, which an outdated thread no longer has.",
+          "description": "The line it is on. Absent for one on a whole file, or on a line that\nis gone.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -19154,6 +19154,17 @@
           "description": "The file it is on.",
           "type": "string"
         },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestThreadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which version of the file [`Self::line`] counts in. Absent when there\nis no line, when the forge doesn't say, and from a daemon of an\nearlier minor."
+        },
         "state": {
           "$ref": "#/$defs/PullRequestThreadState"
         }
@@ -19166,6 +19177,26 @@
         "more_comments"
       ],
       "type": "object"
+    },
+    "PullRequestThreadSide": {
+      "anyOf": [
+        {
+          "const": "old",
+          "description": "The one before the pull request, which has the lines it removes.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The one the pull request makes.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A version of a file that a pull request changes. Protocol minors may add\nsides."
     },
     "PullRequestThreadState": {
       "anyOf": [

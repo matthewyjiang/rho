@@ -302,9 +302,9 @@ impl ForgeDiffParams {
 
 /// Result of [`FORGE_DIFF`]. When the forge fails, or none serves the pull
 /// request's host, the call gets [`crate::ErrorCode::HostCallFailed`] saying
-/// why, for people. Protocol minors may add outcomes, none of which carries
-/// a stream a client did not ask for: one that reads it as `Unknown` could
-/// not close it.
+/// why, for people. Protocol minors may add outcomes, and fields to them,
+/// none of which carries a stream a client did not ask for: one that doesn't
+/// know it could not close it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]

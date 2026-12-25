@@ -440,6 +440,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), PullRequestState::Unknown),
         ),
         (
+            "PullRequestThreadSide",
+            reads_as(unseen(), PullRequestThreadSide::Unknown),
+        ),
+        (
             "PullRequestThreadState",
             reads_as(unseen(), PullRequestThreadState::Unknown),
         ),

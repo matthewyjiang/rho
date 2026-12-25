@@ -12,7 +12,7 @@ use super::{
     gh::ReadError,
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
@@ -385,6 +385,7 @@ impl From<&Thread> for wire::PullRequestThread {
             id,
             path,
             line,
+            side,
             state,
             comments,
             more_comments,
@@ -397,6 +398,8 @@ impl From<&Thread> for wire::PullRequestThread {
             comments.iter().map(Into::into).collect(),
             *more_comments,
         )
+        // It says how to count the line, so without one there is none.
+        .with_side(line.and(*side).map(Into::into))
     }
 }
 
@@ -487,6 +490,15 @@ impl From<Verdict> for wire::PullRequestVerdict {
             Verdict::ChangesRequested => Self::ChangesRequested,
             Verdict::Commented => Self::Commented,
             Verdict::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
+impl From<ThreadSide> for wire::PullRequestThreadSide {
+    fn from(side: ThreadSide) -> Self {
+        match side {
+            ThreadSide::Old => Self::Old,
+            ThreadSide::New => Self::New,
         }
     }
 }

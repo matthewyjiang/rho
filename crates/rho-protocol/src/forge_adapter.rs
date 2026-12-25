@@ -52,7 +52,7 @@ pub use custom::{
     Note, Scheduled, MERGE_GROUP,
 };
 pub use detail::{
-    Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadState, Verdict,
+    Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadSide, ThreadState, Verdict,
 };
 pub use diff::{Diff, LeftOutFile, LeftOutWhy};
 pub use link::{

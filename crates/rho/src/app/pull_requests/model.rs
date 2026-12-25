@@ -500,14 +500,27 @@ pub(crate) struct Thread {
     /// The forge's own name for it.
     pub(crate) id: String,
     pub(crate) path: String,
-    /// The line it is on, which an outdated thread no longer has.
+    /// The line it is on. Absent for one on a whole file, or on a line that
+    /// is gone.
     pub(crate) line: Option<u32>,
+    /// Which version of the file the line counts in, when the forge says.
+    /// Clients are told it only with a line.
+    pub(crate) side: Option<ThreadSide>,
     pub(crate) state: ThreadState,
     /// The first comments, which start it, and the newest, oldest first
     /// and each once.
     pub(crate) comments: Vec<Post>,
     /// Comments between those, not read.
     pub(crate) more_comments: u32,
+}
+
+/// A version of a file that a pull request changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThreadSide {
+    /// Before the pull request.
+    Old,
+    /// As the pull request makes it.
+    New,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
