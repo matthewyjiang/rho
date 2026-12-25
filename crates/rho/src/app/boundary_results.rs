@@ -168,7 +168,10 @@ fn lost_work(lost: &LostBatch, model: &mut Vec<String>) -> Vec<NotificationRow> 
     let (processes, subagents) = (lost.processes(), lost.subagents());
     let results: Vec<_> = subagents
         .iter()
-        .filter_map(|subagent| Some((subagent.result()?, subagent.conversation().cloned())))
+        .filter_map(|subagent| match subagent.end {
+            SubagentEnd::Finished(state) => Some((subagent.result(state), subagent.kept_in())),
+            SubagentEnd::ByDaemon | SubagentEnd::OutOfSight => None,
+        })
         .collect();
     if !processes.is_empty() {
         model.push(lost_processes::prompt(&processes));
@@ -184,15 +187,10 @@ fn lost_work(lost: &LostBatch, model: &mut Vec<String>) -> Vec<NotificationRow> 
             task: subagent.task.clone(),
             session: subagent.session.clone(),
         };
-        match subagent.result() {
-            Some(result) => subagent_result_row(run, &result),
-            None => {
-                let event = match subagent.end {
-                    SubagentEnd::OutOfSight => AgentEvent::LostWithDaemon,
-                    SubagentEnd::ByDaemon | SubagentEnd::Finished(_) => AgentEvent::EndedWithDaemon,
-                };
-                agent_row(run, event, String::new())
-            }
+        match subagent.end {
+            SubagentEnd::Finished(state) => subagent_result_row(run, &subagent.result(state)),
+            SubagentEnd::OutOfSight => agent_row(run, AgentEvent::LostWithDaemon, String::new()),
+            SubagentEnd::ByDaemon => agent_row(run, AgentEvent::EndedWithDaemon, String::new()),
         }
     });
     let processes = processes.into_iter().map(LostProcess::row);

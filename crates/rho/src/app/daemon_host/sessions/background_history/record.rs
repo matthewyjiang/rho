@@ -18,7 +18,7 @@ use crate::{
         lost_subagents::{LostSubagent, SubagentEnd},
         lost_work::LostWork,
     },
-    subagent::{RunState, RunStatus},
+    subagent::RunState,
 };
 
 /// How many ended pieces of background work the daemon keeps per session.
@@ -93,13 +93,10 @@ impl Sighting {
         }
     }
 
-    /// Someone asked for the stop of this work, so its session's
-    /// shutdown is not what ends it.
-    pub(crate) fn stop_asked(self) -> Self {
-        Self {
-            stop_asked: true,
-            ..self
-        }
+    /// Whether someone asked for the stop of this work, so that its
+    /// session's shutdown is not what ends it.
+    pub(crate) fn stop_asked(self, stop_asked: bool) -> Self {
+        Self { stop_asked, ..self }
     }
 
     /// The agent does not have the end of this work, a `kind` of its
@@ -201,7 +198,7 @@ impl Entry {
             session: session.and_then(Result::ok),
             held: untold.held,
             end,
-            status: RunStatus::default(),
+            saved: None,
         }
     }
 
@@ -292,6 +289,9 @@ impl Record {
     /// reconfigure replaced, ended out of sight. Whether that changed the
     /// record.
     ///
+    /// A subagent that its session's shutdown ended is listed lost, as nobody
+    /// cancelled it.
+    ///
     /// Work it saw end stays untold while its sightings say so, for a
     /// later daemon to tell. One the tools keep no more is dropped with its
     /// result, as ever.
@@ -305,14 +305,16 @@ impl Record {
             stop_asked,
         } in sightings
         {
-            let stopped = matches!(
-                work.status,
-                wire::BackgroundStatus::Cancelled | wire::BackgroundStatus::Lost
-            );
+            // Nobody asked for its stop, so its session's shutdown ended it.
+            let by_daemon = work.status == wire::BackgroundStatus::Cancelled && !stop_asked;
+            let mut work = work.clone();
+            if by_daemon && matches!(work.item, wire::BackgroundItem::Subagent { .. }) {
+                work.status = wire::BackgroundStatus::Lost;
+            }
             let ended_at = (work.status != wire::BackgroundStatus::Lost).then_some(now);
             let untold_end = untold.map(|kind| Untold {
                 kind,
-                by_daemon: stopped && !stop_asked,
+                by_daemon,
                 held: self.held,
             });
             let Some(key) = WorkKey::of(&work.item) else {
@@ -330,14 +332,14 @@ impl Record {
             match (running, work.status.is_running()) {
                 (Some(at), true) => {
                     let entry = &mut self.running[at];
-                    if entry.work != *work {
-                        entry.work = work.clone();
+                    if entry.work != work {
+                        entry.work = work;
                         changed = true;
                     }
                 }
                 (Some(at), false) => {
                     let mut entry = self.running.remove(at);
-                    entry.work = work.clone();
+                    entry.work = work;
                     entry.ended_at = ended_at;
                     entry.untold = untold_end;
                     if entry.untold.is_none() {
@@ -355,7 +357,7 @@ impl Record {
                         continue;
                     }
                     let entry = Entry {
-                        work: work.clone(),
+                        work,
                         started_at: now,
                         ended_at: ended_at.filter(|_| !running),
                         untold: untold_end,

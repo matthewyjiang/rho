@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use super::{delivery::Got, AgentEntry, SubagentManager, ValidatedMessage};
+use super::{AgentEntry, Got, SubagentManager, ValidatedMessage};
 use crate::{
     app::{
         agent_executor::{AgentRunHandle, ChildConversation, LaunchWorkspace},

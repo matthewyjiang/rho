@@ -35,7 +35,8 @@ pub(crate) use super::subagent_messaging::ValidatedMessage;
 mod delivery;
 mod message;
 
-use delivery::Got;
+use super::lost_work::Got;
+use delivery::KeptChild;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -785,16 +786,12 @@ impl SubagentManager {
     /// given: running, or finished and undelivered, oldest first.
     pub(crate) fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
         let children = self.children(session_id, |entry| !entry.observed);
-        children.into_iter().map(|(_, child)| child).collect()
+        children.into_iter().map(|kept| kept.child).collect()
     }
 
     /// The children of session `session_id` that `wanted` keeps, oldest
-    /// first, each with when its latest run started.
-    fn children(
-        &self,
-        session_id: &str,
-        wanted: impl Fn(&AgentEntry) -> bool,
-    ) -> Vec<(Instant, BackgroundChild)> {
+    /// first.
+    fn children(&self, session_id: &str, wanted: impl Fn(&AgentEntry) -> bool) -> Vec<KeptChild> {
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut children: Vec<_> = entries
             .iter()
@@ -807,18 +804,21 @@ impl SubagentManager {
                 } else {
                     subagent::RunState::Running
                 };
-                (
-                    entry.started,
-                    BackgroundChild {
+                KeptChild {
+                    started: entry.started,
+                    told: entry.told,
+                    stop_asked: entry.stop_asked,
+                    unheard: !entry.observed && state.is_terminal(),
+                    child: BackgroundChild {
                         run: id.clone(),
                         title,
                         session: entry.handle.session().map(|session| session.id().clone()),
                         state,
                     },
-                )
+                }
             })
             .collect();
-        children.sort_by(|(left, a), (right, b)| left.cmp(right).then_with(|| a.run.cmp(&b.run)));
+        children.sort_by(|a, b| (a.started, &a.child.run).cmp(&(b.started, &b.child.run)));
         children
     }
 
@@ -881,7 +881,7 @@ impl SubagentManager {
                 })
                 .collect();
             entry.observed = true;
-            entry.got = Got::AsAnswer;
+            entry.got = entry.got.max(Got::AsAnswer);
         }
         Some(snapshot)
     }

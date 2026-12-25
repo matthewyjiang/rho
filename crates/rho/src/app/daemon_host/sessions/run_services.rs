@@ -30,7 +30,7 @@ pub(super) struct RunServices<'a> {
 }
 
 impl RunServices<'_> {
-    /// The work an earlier daemon's end took from the session `id`.
+    /// The ended work the agent of session `id` has yet to be told of.
     pub(super) fn lost_inbox(&self, id: &SessionId) -> LostInbox {
         self.background_history.lost(id)
     }

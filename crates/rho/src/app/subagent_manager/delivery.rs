@@ -1,10 +1,11 @@
 //! What a parent has of its runs' results: taken for a delivery, read by its
-//! agent, and saved with its conversation, which a daemon that ends leaves
-//! the next one to tell otherwise (see `app::lost_work`).
+//! agent, and saved with its conversation. What is not saved when the daemon
+//! ends, the next one tells (see `app::lost_work`).
 
 use std::{sync::Arc, time::Instant};
 
 use super::{BackgroundChild, SubagentManager, SubagentNotification};
+use crate::app::lost_work::Got;
 
 /// A child the registry still keeps, as the daemon records it.
 #[derive(Clone, Debug)]
@@ -20,36 +21,11 @@ pub(crate) struct KeptChild {
     pub(crate) child: BackgroundChild,
 }
 
-/// How a parent's agent got a run's result, which then is not delivered
-/// again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Got {
-    NotYet,
-    /// A call answered with it. A turn that is cut off may be saved without
-    /// that answer.
-    AsAnswer,
-    /// A notice the conversation took.
-    AsNotice,
-}
-
 impl SubagentManager {
     /// Every child of session `session_id` the registry keeps, delivered or
     /// not, oldest first. The daemon reads it to record each run's end.
     pub(crate) fn kept_children(&self, session_id: &str) -> Vec<KeptChild> {
-        let children = self.children(session_id, |_| true);
-        let entries = self.inner.lock().expect("delegated registry lock");
-        let kept = children.into_iter().filter_map(|(started, child)| {
-            // Not one followed up in between, which the next look has.
-            let entry = entries.get(&child.run)?;
-            (entry.started == started).then(|| KeptChild {
-                started,
-                told: entry.told,
-                stop_asked: entry.stop_asked,
-                unheard: !entry.observed && child.state.is_terminal(),
-                child,
-            })
-        });
-        kept.collect()
+        self.children(session_id, |_| true)
     }
 
     /// Resolves once the saved conversation has a result it had not, from

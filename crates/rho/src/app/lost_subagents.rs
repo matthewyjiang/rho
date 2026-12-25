@@ -3,6 +3,8 @@
 //! it. One that finished before is told with its result, as it would have
 //! been; one the daemon's end cut off, with what the parent can still do.
 
+use std::path::PathBuf;
+
 use rho_sdk::SessionId;
 use rho_tools::tool::truncate;
 
@@ -37,18 +39,27 @@ pub(crate) struct LostSubagent {
     pub(crate) task: String,
     /// The session it was recorded under, when it had one.
     pub(crate) session: Option<SessionId>,
-    /// A client had asked that the session's results wait for its next turn.
+    /// It waits for the session's next turn: a client asked that results do,
+    /// or an idle unload left it unheard.
     pub(crate) held: bool,
     pub(crate) end: SubagentEnd,
-    /// What the run last wrote of itself, once read.
+    /// `None` until read, and for a run whose file is gone.
+    pub(crate) saved: Option<SavedRun>,
+}
+
+/// What a run last wrote of itself.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SavedRun {
     pub(crate) status: RunStatus,
+    /// The file that holds `status`, the whole result with it.
+    pub(crate) file: PathBuf,
 }
 
 impl LostSubagent {
-    /// The subagent with what its run wrote in `status`, which knows better
-    /// how it ended: the daemon may have died before it noted that.
-    pub(crate) fn with_status(self, status: RunStatus) -> Self {
-        let end = match (status.state, self.end) {
+    /// Takes in what its run wrote, which knows better how it ended: the
+    /// daemon may have died before it noted that.
+    pub(crate) fn set_saved(&mut self, saved: SavedRun) {
+        self.end = match (saved.status.state, self.end) {
             (state @ (RunState::Ok | RunState::Error), _) => SubagentEnd::Finished(state),
             (RunState::Stopped, SubagentEnd::OutOfSight) => SubagentEnd::ByDaemon,
             (
@@ -56,40 +67,49 @@ impl LostSubagent {
                 end,
             ) => end,
         };
-        Self {
-            end,
-            status,
-            ..self
-        }
+        self.saved = Some(saved);
+    }
+
+    fn status(&self) -> Option<&RunStatus> {
+        self.saved.as_ref().map(|saved| &saved.status)
     }
 
     /// The session its conversation continues in: only Rho's own runs keep
     /// one there.
-    pub(crate) fn conversation(&self) -> Option<&SessionId> {
-        let runtime = self.status.runtime;
+    fn conversation(&self) -> Option<&SessionId> {
         let is_rho = matches!(
-            runtime,
+            self.status()?.runtime,
             None | Some(RecordedRuntime::Known(AgentRuntime::Rho))
         );
         self.session.as_ref().filter(|_| is_rho)
     }
 
-    pub(crate) fn agent_id(&self) -> &str {
-        self.status.agent_id.as_deref().unwrap_or("agent")
+    /// The line that says where all of its result is.
+    pub(crate) fn kept_in(&self) -> String {
+        match (self.conversation(), &self.saved, &self.session) {
+            (Some(session), _, _) => format!("session: {session}"),
+            (None, Some(saved), _) => format!("result file: {}", saved.file.display()),
+            (None, None, Some(session)) => {
+                format!("its result could not be read; `sessions read` may show it in {session}")
+            }
+            (None, None, None) => "its result could not be read".to_owned(),
+        }
     }
 
-    /// Its result, as its end would have delivered it; `None` for one the
-    /// daemon's end cut off.
-    pub(crate) fn result(&self) -> Option<SubagentNotification> {
-        let SubagentEnd::Finished(state) = self.end else {
-            return None;
-        };
+    pub(crate) fn agent_id(&self) -> &str {
+        let agent = self.status().and_then(|status| status.agent_id.as_deref());
+        agent.unwrap_or("agent")
+    }
+
+    /// The result of the run, which ended in `state`, as its end would have
+    /// delivered it.
+    pub(crate) fn result(&self, state: RunState) -> SubagentNotification {
         let status = RunStatus {
             state,
-            ..self.status.clone()
+            ..self.status().cloned().unwrap_or_default()
         };
         let elapsed = status.elapsed_duration(subagent::unix_now_secs());
-        Some(SubagentNotification {
+        SubagentNotification {
             snapshot: SubagentSnapshot {
                 id: self.run.clone(),
                 agent_id: self.agent_id().to_owned(),
@@ -101,7 +121,7 @@ impl LostSubagent {
                 // One that was not saved has no record that names it.
                 persistence: SessionPersistence::Saved,
             },
-        })
+        }
     }
 
     fn entry(&self) -> String {
@@ -114,7 +134,7 @@ impl LostSubagent {
         if let Some(session) = self.conversation() {
             entry.push_str(&format!("\nsession: {session}"));
         }
-        if let Some(worktree) = &self.status.worktree {
+        if let Some(worktree) = self.status().and_then(|status| status.worktree.as_ref()) {
             entry.push_str(&format!(
                 "\nworktree: {} on branch {}",
                 worktree.path.display(),

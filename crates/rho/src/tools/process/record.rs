@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, Notify};
 use super::{
     handover::SilenceNotice, platform::ProcessTree, types::terminal, Chunk, ProcessRole, State,
 };
+use crate::app::lost_work::Got;
 
 pub(super) type SharedRecord = Arc<Mutex<Record>>;
 
@@ -42,9 +43,7 @@ pub(super) struct Record {
     pub(super) tree: Option<Arc<ProcessTree>>,
     pub(super) notify: Arc<Notify>,
     pub(super) observed: bool,
-    pub(super) explicitly_observed: bool,
-    /// The conversation took the exit as a notice, not as a call's answer.
-    pub(super) noticed: bool,
+    pub(super) got: Got,
     /// The saved conversation has the exit: a daemon that ends now owes the
     /// agent nothing of it.
     pub(super) told: bool,
@@ -84,8 +83,7 @@ impl Record {
             tree: None,
             notify: Arc::new(Notify::new()),
             observed: false,
-            explicitly_observed: false,
-            noticed: false,
+            got: Got::NotYet,
             told: false,
             exit_claims: 0,
             read_to: 0,
@@ -118,7 +116,7 @@ impl Record {
     /// notification, so nothing else tells it while the daemon runs.
     pub(super) fn mark_answered(&mut self) {
         self.observed = true;
-        self.explicitly_observed = true;
+        self.got = self.got.max(Got::AsAnswer);
     }
 
     /// Notes that a stop of the running process is asked for, and returns

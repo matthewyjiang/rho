@@ -884,6 +884,8 @@ impl Sessions {
             ),
             None => (Vec::new(), None, Default::default()),
         };
+        // Before the lock every opening takes, and the first turn.
+        self.read_lost_runs(&session).await;
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
             job.job(),

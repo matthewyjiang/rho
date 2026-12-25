@@ -16,7 +16,7 @@ use crate::{
         lost_subagents::{LostSubagent, SubagentEnd},
         lost_work::LostWork,
     },
-    subagent::{RunState, RunStatus},
+    subagent::RunState,
 };
 
 const LOAD: LoadId = LoadId(0);
@@ -326,7 +326,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             "still ending as asked when the stop came",
             |record| {
                 let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[ended.stop_asked()], 5);
+                record.observe(LOAD, &[ended.stop_asked(true)], 5);
                 record.unload(LOAD, Ending);
             },
             lost(false, LostEnd::Stopped),
@@ -386,7 +386,7 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
     let cases = [
         (
             "ended by the stop",
-            untold(Lost),
+            untold(Cancelled),
             Some(SubagentEnd::ByDaemon),
             Lost,
         ),
@@ -405,7 +405,7 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
         ),
         (
             "stopped as asked",
-            untold(Cancelled).map(Sighting::stop_asked),
+            untold(Cancelled).map(|sighting| sighting.stop_asked(true)),
             Some(SubagentEnd::Finished(RunState::Stopped)),
             Cancelled,
         ),
@@ -428,7 +428,7 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
                 session: None,
                 held: false,
                 end,
-                status: RunStatus::default(),
+                saved: None,
             }))
         });
         let ended_at = (listed != Lost).then_some(5);

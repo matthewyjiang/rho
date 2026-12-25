@@ -34,9 +34,24 @@ use crate::{
 };
 
 impl Sessions {
-    /// Lets the work an earlier daemon took from `session` wake it,
-    /// unless the person is through with it. Call before its idle watcher
-    /// starts.
+    /// Reads what the runs of session `id`'s lost subagents wrote, for the
+    /// turn that tells of them.
+    pub(super) async fn read_lost_runs(&self, id: &SessionId) {
+        let (history, session) = (self.background_history.clone(), id.clone());
+        if !history.lost(id).has_any() {
+            return;
+        }
+        let read = store_blocking("read the runs of lost subagents", move || {
+            history.read_lost_runs(&session);
+            Ok(())
+        });
+        if let Err(error) = read.await {
+            tracing::warn!(session = %id, %error, "could not read the runs of lost subagents");
+        }
+    }
+
+    /// Lets the work the session was not told of wake it, unless the person
+    /// is through with it. Call before its idle watcher starts.
     pub(super) async fn let_lost_wake(&self, session: &LoadedSession) {
         if let Some(lost) = session.background.lost_work() {
             // One without a watcher starts no turn for it.

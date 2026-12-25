@@ -56,6 +56,19 @@ impl LostWork {
     }
 }
 
+/// How the agent got the end of a piece of its work, which then nothing else
+/// tells it while the daemon runs. Only ever raised: an end it has as a
+/// notice it still has once a call answers with it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Got {
+    NotYet,
+    /// A call answered with it. A turn that is cut off may be saved without
+    /// that answer, as one a script got.
+    AsAnswer,
+    /// A notice the conversation took.
+    AsNotice,
+}
+
 /// A session's lost work until a turn takes it. Cheap to clone;
 /// clones, and every load of the session, share them.
 #[derive(Clone)]
@@ -133,6 +146,35 @@ impl LostInbox {
     /// `work` waits as well.
     pub(crate) fn add(&self, mut work: Vec<LostWork>) {
         self.waiting().work.append(&mut work);
+    }
+
+    /// The subagents that wait.
+    pub(crate) fn subagents(&self) -> Vec<LostSubagent> {
+        let waiting = self.waiting();
+        let subagents = waiting.work.iter().filter_map(|work| match work {
+            LostWork::Subagent(subagent) => Some((**subagent).clone()),
+            LostWork::Process(_) => None,
+        });
+        subagents.collect()
+    }
+
+    /// Takes in what the runs of `subagents` wrote, for those that still
+    /// wait.
+    pub(crate) fn set_read(&self, subagents: Vec<LostSubagent>) {
+        let mut waiting = self.waiting();
+        for read in subagents {
+            for work in &mut waiting.work {
+                if let LostWork::Subagent(subagent) = work {
+                    if subagent.run == read.run {
+                        let held = subagent.held;
+                        **subagent = LostSubagent {
+                            held,
+                            ..read.clone()
+                        };
+                    }
+                }
+            }
+        }
     }
 
     /// Puts back what no turn read.

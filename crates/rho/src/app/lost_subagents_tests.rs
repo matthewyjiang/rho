@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
 
-use super::{cut_off_prompt, LostSubagent, SubagentEnd};
+use super::{cut_off_prompt, LostSubagent, SavedRun, SubagentEnd};
 use crate::{
     agent::AgentRuntime,
     subagent::{RecordedRuntime, RunState, RunStatus},
@@ -15,7 +15,26 @@ fn lost(run: &str, end: SubagentEnd) -> LostSubagent {
         session: None,
         held: false,
         end,
-        status: RunStatus::default(),
+        saved: None,
+    }
+}
+
+fn saved(status: RunStatus) -> SavedRun {
+    SavedRun {
+        status,
+        file: "/runs/result.json".into(),
+    }
+}
+
+/// A subagent the daemon ended, of `runtime`, recorded under `session`.
+fn on(run: &str, runtime: AgentRuntime, session: &SessionId) -> LostSubagent {
+    LostSubagent {
+        session: Some(session.clone()),
+        saved: Some(saved(RunStatus {
+            runtime: Some(RecordedRuntime::Known(runtime)),
+            ..RunStatus::default()
+        })),
+        ..lost(run, SubagentEnd::ByDaemon)
     }
 }
 
@@ -44,34 +63,27 @@ fn a_runs_own_word_decides_how_it_ended() {
             state,
             ..RunStatus::default()
         };
-        assert_eq!(
-            lost("a1b2c3", recorded).with_status(status).end,
-            end,
-            "{recorded:?}, {state:?}"
-        );
+        let mut subagent = lost("a1b2c3", recorded);
+        subagent.set_saved(saved(status));
+        assert_eq!(subagent.end, end, "{recorded:?}, {state:?}");
     }
 }
 
 // Covers: the notice names each subagent the daemon's end cut off, the session
 // of one that can go on, and none for one on another runtime, whose session
-// holds no conversation rho can continue; it leaves finished ones to their
-// result, and stays in its budget, saying how many it left out.
+// holds no conversation rho can continue, or one whose runtime nothing says;
+// it leaves finished ones to their result.
 // Owner: lost subagents.
 #[test]
 fn the_notice_names_what_can_go_on() {
     let session = SessionId::new();
-    let on = |run: &str, runtime| LostSubagent {
-        session: Some(session.clone()),
-        status: RunStatus {
-            runtime: Some(RecordedRuntime::Known(runtime)),
-            ..RunStatus::default()
-        },
-        ..lost(run, SubagentEnd::ByDaemon)
-    };
     let subagents = [
-        on("aaaaaa", AgentRuntime::Rho),
-        on("bbbbbb", AgentRuntime::ClaudeCli),
-        lost("cccccc", SubagentEnd::OutOfSight),
+        on("aaaaaa", AgentRuntime::Rho, &session),
+        on("bbbbbb", AgentRuntime::ClaudeCli, &session),
+        LostSubagent {
+            saved: None,
+            ..on("cccccc", AgentRuntime::Rho, &session)
+        },
         lost("dddddd", SubagentEnd::Finished(RunState::Ok)),
     ];
     let prompt = cut_off_prompt(&subagents.iter().collect::<Vec<_>>()).unwrap();
@@ -89,7 +101,36 @@ fn the_notice_names_what_can_go_on() {
         "{prompt}"
     );
     assert_eq!(cut_off_prompt(&[&subagents[3]]), None);
+}
 
+// Covers: a finished run's notice says where all of its result is, which the
+// notice may cut: the session of Rho's own runs, the run's file for others;
+// or that it could not be read, so that no result reads as an empty one.
+// Owner: lost subagents.
+#[test]
+fn a_finished_run_says_where_its_whole_result_is() {
+    let session = SessionId::new();
+    let kept_in = |runtime| on("aaaaaa", runtime, &session).kept_in();
+    assert_eq!(
+        (kept_in(AgentRuntime::Rho), kept_in(AgentRuntime::ClaudeCli)),
+        (
+            format!("session: {session}"),
+            "result file: /runs/result.json".to_owned(),
+        )
+    );
+    let mut unread = on("aaaaaa", AgentRuntime::Rho, &session);
+    unread.saved = None;
+    assert_eq!(
+        unread.kept_in(),
+        format!("its result could not be read; `sessions read` may show it in {session}")
+    );
+}
+
+// Covers: the notice stays in its budget however many subagents were lost, and
+// says how many it left out.
+// Owner: lost subagents.
+#[test]
+fn the_notice_stays_in_its_budget() {
     let many = vec![lost("eeeeee", SubagentEnd::ByDaemon); 1_000];
     let prompt = cut_off_prompt(&many.iter().collect::<Vec<_>>()).unwrap();
     let named = prompt.matches("agent eeeeee").count();

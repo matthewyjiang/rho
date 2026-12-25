@@ -7,7 +7,6 @@ use crate::app::{
     lost_processes::{LostEnd, LostKind, LostProcess},
     lost_subagents::{LostSubagent, SubagentEnd},
 };
-use crate::subagent::RunStatus;
 
 /// A lost task.
 fn task() -> LostProcess {
@@ -27,7 +26,7 @@ fn subagent(held: bool) -> LostWork {
         session: None,
         held,
         end: SubagentEnd::ByDaemon,
-        status: RunStatus::default(),
+        saved: None,
     }))
 }
 

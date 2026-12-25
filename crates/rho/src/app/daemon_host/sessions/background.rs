@@ -72,7 +72,8 @@ pub(super) struct SessionBackground {
 #[derive(Clone, Default)]
 pub(super) struct Sources {
     pub(super) processes: Option<ProcessManager>,
-    /// What an earlier daemon's end took from the session.
+    /// What an earlier daemon's end took from the session, or an idle unload
+    /// left unheard.
     pub(super) lost_work: Option<LostInbox>,
     pub(super) subagents: Option<SubagentManager>,
     pub(super) surfaces: Option<SurfaceHost>,
@@ -197,7 +198,7 @@ impl SessionBackground {
         self.sources().processes
     }
 
-    /// The work an earlier daemon's end took from the session.
+    /// See [`Sources::lost_work`].
     pub(super) fn lost_work(&self) -> Option<LostInbox> {
         self.sources().lost_work
     }
@@ -290,11 +291,8 @@ impl SessionBackground {
             .iter()
             .flat_map(ProcessManager::kept_summaries)
             .map(|kept| {
-                let sighting = Sighting::new(process_work(kept.summary), kept.started);
-                let sighting = match kept.stop_asked {
-                    true => sighting.stop_asked(),
-                    false => sighting,
-                };
+                let sighting = Sighting::new(process_work(kept.summary), kept.started)
+                    .stop_asked(kept.stop_asked);
                 match (kept.told, kept.role) {
                     (true, _) => sighting,
                     (false, ProcessRole::Task { .. }) => sighting.untold(LostKind::Task),
@@ -308,13 +306,8 @@ impl SessionBackground {
             .iter()
             .flat_map(|subagents| subagents.kept_children(session))
             .map(|kept| {
-                let mut work = subagent_work(kept.child);
-                // Nobody stopped it: it ended with its session's tools, as
-                // the daemon stopped.
-                if work.status == wire::BackgroundStatus::Cancelled && !kept.stop_asked {
-                    work.status = wire::BackgroundStatus::Lost;
-                }
-                let sighting = Sighting::new(work, kept.started);
+                let sighting = Sighting::new(subagent_work(kept.child), kept.started)
+                    .stop_asked(kept.stop_asked);
                 match kept.told {
                     true => sighting,
                     false => sighting.untold(LostKind::Task),

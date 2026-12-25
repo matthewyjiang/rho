@@ -48,6 +48,11 @@ fn a_result_is_told_once_the_conversation_is_saved_with_it() {
     let read: Take = |manager| {
         manager.observe("abc123").unwrap();
     };
+    let deliver_and_read: Take = |manager| {
+        let taken = manager.take_notifications("session");
+        manager.delivered(&taken);
+        manager.observe("abc123").unwrap();
+    };
     // (what the agent got, the save after it, whether it is told, whether a
     // later turn of this daemon still delivers it)
     let cases = [
@@ -56,6 +61,13 @@ fn a_result_is_told_once_the_conversation_is_saved_with_it() {
         ("put back", give_back, whole, false, true),
         ("delivered", deliver, whole, true, false),
         ("delivered, cut off", deliver, cut_off, true, false),
+        (
+            "delivered, read again, cut off",
+            deliver_and_read,
+            cut_off,
+            true,
+            false,
+        ),
         ("read", read, whole, true, false),
         ("read, cut off", read, cut_off, false, false),
     ];

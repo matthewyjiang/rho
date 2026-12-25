@@ -35,7 +35,8 @@ use crate::{
 pub(crate) struct BackgroundSources<'a> {
     pub(crate) subagents: Option<&'a SubagentManager>,
     pub(crate) processes: Option<&'a ProcessManager>,
-    /// What an earlier daemon's end took from the session.
+    /// What an earlier daemon's end took from the session, or an idle unload
+    /// left unheard.
     pub(crate) lost_work: Option<&'a LostInbox>,
     pub(crate) workflows: &'a WorkflowRunTracker,
     pub(crate) surfaces: Option<&'a SurfaceHost>,
@@ -102,9 +103,9 @@ impl<'a> BackgroundSources<'a> {
     /// session an agent of another runtime runs whose client takes no turns
     /// the daemon starts: a result there waits for a turn nothing will
     /// start, so counting it would keep the session loaded, and a daemon
-    /// upgrade waiting, forever. Such a host loses a result an unload
-    /// drops, which [`Self::has_work`] keeps. A session the daemon wakes
-    /// takes [`Self::has_work`] instead.
+    /// upgrade waiting, forever. A task's or subagent's result waits out an
+    /// unload (see `app::lost_work`); a workflow run's, or an action, is lost
+    /// with it. A session the daemon wakes takes [`Self::has_work`] instead.
     pub(crate) fn has_live_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_running(session_id))
@@ -118,8 +119,7 @@ impl<'a> BackgroundSources<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CountedWork {
     /// What still runs, or holds a result or a child's notice no prompt
-    /// took: something may still deliver that result, so a teardown would
-    /// drop it.
+    /// took: something may still deliver that result before a teardown.
     Results,
     /// Only what still runs ([`BackgroundSources::has_live_work`]): nothing
     /// will deliver a result, as for a session no waker wakes, or one whose
