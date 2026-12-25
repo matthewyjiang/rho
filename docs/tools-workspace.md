@@ -160,7 +160,7 @@ hold = Button(Text("Hold"), action=Event("hold"))
 
 `open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
-A question left on a surface after the turn ended is easy to miss, since the session then reads as done. The agent marks the part that asks, a `Collapsible`, with `waits`. The daemon counts the marked parts on the session's job, which every client can show ([Protocol](/protocol#what-waits-on-a-session-s-surfaces)), and sends a [push notification](/push#what-waits-on-a-surface) for new ones. The call's result says how many wait on its surface, as `waiting`, unless the call waits for the answer itself. A part keeps its identity through its component id, so an update that writes the same question again should keep that id.
+A question left on a surface after the turn ended would be easy to miss, so the agent marks the part that asks, a `Collapsible`, with `waits`. The daemon counts the marked parts on the session's job, which every client can show ([Protocol](/protocol#what-waits-on-a-session-s-surfaces)): Rho's terminal UI says that the session [needs you](/interactive-tui/activity#other-sessions). The daemon also sends a [push notification](/push#what-waits-on-a-surface) for new ones. The call's result says how many wait on its surface, as `waiting`, unless the call waits for the answer itself. A part keeps its identity through its component id, so an update that writes the same question again should keep that id.
 
 ### Surfaces in the terminal UI
 
