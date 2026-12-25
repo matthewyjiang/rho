@@ -49,7 +49,8 @@ async fn a_right_adapter_passes_and_is_never_told_to_act() {
     let head = format!(r#","head_oid":"{HEAD}""#);
     let report = checked(&format!(
         r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","status"],"actions":["merge"]}}' ;;
+describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+diff) echo '{{"head_oid":"{HEAD}","files":1,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"accounts":[{{"login":"ana"}}]}}' ;;
 summary) echo '{summary}' ;;
 detail) echo '{detail}' ;;
@@ -75,6 +76,7 @@ esac"#,
             ("status", &right),
             ("summary", &right),
             ("detail", &right),
+            ("diff", &right),
             (no_branch.as_str(), &right),
             ("branch fix", &right),
         ]
@@ -84,8 +86,8 @@ esac"#,
 
 // Covers: what a daemon would refuse fails the check, in every call it
 // touches: `merge` without `detail`, an open pull request without a head
-// when the adapter merges or about another pull request, an error the
-// adapter gives, and a pull request on a branch that can't have one. A
+// when the adapter merges or about another pull request, a diff with more
+// files than it counts, an error the adapter gives, and a pull request on a branch that can't have one. A
 // daemon would offer no merge then, so the head may be missing.
 // Owner: rho forge check
 #[tokio::test]
@@ -114,7 +116,8 @@ esac"#,
 
     let report = checked(&format!(
         r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","status"],"actions":["merge"]}}' ;;
+describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+diff) echo '{{"head_oid":"{HEAD}","files":0,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 summary) echo '{no_head}' ;;
 detail) echo '{no_head}' | sed 's/"number":12/"number":13/' ;;
@@ -123,7 +126,7 @@ esac"#,
         no_head = summary("")
     ))
     .await;
-    assert_eq!(wrong(&report), of(&["status", "summary", "detail"]));
+    assert_eq!(wrong(&report), of(&["status", "summary", "detail", "diff"]));
     assert_eq!(report.calls[1].findings.wrong, ["Set TOKEN."]);
 }
 

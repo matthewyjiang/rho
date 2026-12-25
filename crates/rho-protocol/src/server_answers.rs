@@ -233,6 +233,7 @@ impl HostCall {
             Self::Forge(call) => match call {
                 ForgeCall::List(_)
                 | ForgeCall::Status(_)
+                | ForgeCall::Diff(_)
                 | ForgeCall::ActByHost(_)
                 | ForgeCall::Act(_)
                 | ForgeCall::Fetch(_) => Answers::Eventually,

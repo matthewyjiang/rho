@@ -139,6 +139,14 @@ pub(crate) fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
     }
 }
 
+/// Whether `why`, what [`gh_failure`] gave for a `gh api`, is the forge's
+/// refusal rather than the network's or `gh`'s own failure. `gh` ends the
+/// forge's message with `(HTTP 422)`, and says `HTTP 502` alone when the
+/// answer isn't the forge's JSON, as from a proxy.
+pub(crate) fn is_http_refusal(why: &str) -> bool {
+    why.starts_with("HTTP ") || why.contains("(HTTP ")
+}
+
 /// How long `gh` may take to answer before a read fails: a tripwire, not a
 /// guess. rho-ui measured a batched PR query at 0.6 to 0.9 s, and the
 /// dearest query the poller sends (100 branches and 25 full details)

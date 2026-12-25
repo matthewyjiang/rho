@@ -6,7 +6,10 @@ use rho_providers::model::Message;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{app::row_locations, session::Session};
+use crate::{
+    app::row_locations,
+    session::{search_scope::Reader, Session},
+};
 
 struct MigrationWait {
     blocked: mpsc::Sender<()>,
@@ -275,6 +278,181 @@ fn schema_upgrade_drops_evidence_from_pre_tree_sessions() {
     )
     .unwrap();
     assert_eq!(matches(&connection), 0);
+}
+
+/// The schema of version 7, as Rho 3.34.0 creates it.
+const VERSION_7: &str = "create table files (
+             key text primary key, path text not null, id text not null,
+             cwd text not null, worktree text not null, repo text not null,
+             size integer not null, stamp text not null, omitted integer not null,
+             person_facing integer not null);
+         create index files_repo on files(repo);
+         create unique index files_path on files(path);
+         create index files_worktree on files(worktree);
+         create table cursor (identity text not null, seq integer not null);
+         create table pending (path text primary key, attempts integer not null);
+         create table evidence (
+             rowid integer primary key, session text not null references files(key) on delete cascade,
+             anchor text not null, role text not null, text text not null,
+             omitted integer not null, at_kind text, at_id text, saved_at integer,
+             unique(session, anchor));
+         create index evidence_session_order on evidence(session,rowid);
+         create virtual table evidence_fts using fts5(
+             text, content='evidence', content_rowid='rowid', tokenize='porter unicode61');
+         create trigger evidence_insert after insert on evidence begin
+             insert into evidence_fts(rowid,text) values(new.rowid,new.text);
+         end;
+         create trigger evidence_delete after delete on evidence begin
+             insert into evidence_fts(evidence_fts,rowid,text) values('delete',old.rowid,old.text);
+         end;
+         pragma user_version=7;";
+
+/// Leaves `root`'s sessions indexed as Rho 3.34.0 does, which knows no bot.
+fn index_as_version_7(root: &Path) {
+    refreshed(&mut open(root).unwrap(), root, row_locations).unwrap();
+    let (index, built) = (root.join("search.sqlite3"), root.join("built.sqlite3"));
+    fs::rename(&index, &built).unwrap();
+    let connection = Connection::open(&index).unwrap();
+    connection.execute_batch(VERSION_7).unwrap();
+    connection
+        .execute("attach ?1 as built", [built.to_str().unwrap()])
+        .unwrap();
+    connection
+        .execute_batch(
+            "insert into files select key,path,id,cwd,worktree,repo,size,stamp,omitted,1
+                 from built.files;
+             insert into evidence select * from built.evidence;
+             insert into cursor select * from built.cursor;",
+        )
+        .unwrap();
+}
+
+/// Everything `connection`'s index is made of: the columns of `files`, which
+/// a table altered later spells otherwise, and the SQL of all else.
+fn schema(connection: &Connection) -> Vec<String> {
+    connection
+        .prepare(
+            "select 'files.'||name||' '||type||' '||\"notnull\"||' '||pk
+                 from pragma_table_info('files')
+             union all select * from (
+                 select sql from sqlite_schema where sql is not null and name<>'files'
+                 order by name)",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+// Covers: an upgrade from version 7 that reads every transcript again, or
+// leaves another index than a new one, such as without what a refresh adds.
+// Owner: search index SQLite migration.
+#[test]
+fn version_7_is_upgraded_without_reading_transcripts() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    session.append_message(&Message::user_text("kept")).unwrap();
+    index_as_version_7(root.path());
+
+    let mut connection = open(root.path()).unwrap();
+    let before = matching(&connection, "kept");
+    let refresh = refreshed(&mut connection, root.path(), row_locations).unwrap();
+
+    assert_eq!((before, matching(&connection, "kept")), (1, 1));
+    assert_eq!((refresh.reconciled, refresh.bytes_read), (false, 0));
+    let new = TempDir::new().unwrap();
+    let mut new_index = open(new.path()).unwrap();
+    refreshed(&mut new_index, new.path(), row_locations).unwrap();
+    assert_eq!(schema(&connection), schema(&new_index));
+}
+
+// Covers: an upgrade that stops halfway leaves an index of neither version,
+// which no later open can upgrade. Owner: search index SQLite migration.
+#[test]
+fn an_upgrade_that_stops_halfway_leaves_version_7() {
+    let root = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let cwd = home.path().join(crate::paths::BOT);
+    fs::create_dir(&cwd).unwrap();
+    let session = Session::create_in_root(root.path(), &cwd).unwrap();
+    session.append_message(&Message::user_text("kept")).unwrap();
+    index_as_version_7(root.path());
+    let state = |connection: &Connection| {
+        let version: u32 = connection
+            .query_row("pragma user_version", [], |row| row.get(0))
+            .unwrap();
+        (version, schema(connection), matching(connection, "kept"))
+    };
+    let mut connection = Connection::open(root.path().join("search.sqlite3")).unwrap();
+    let whole = state(&connection);
+    connection
+        .execute_batch(
+            "create temp trigger stop before insert on main.pending begin
+                 select raise(abort, 'stopped');
+             end;",
+        )
+        .unwrap();
+
+    migrate(&mut connection).unwrap_err();
+    assert_eq!(state(&connection), whole);
+    drop(connection);
+
+    let upgraded = state(&open(root.path()).unwrap());
+    assert_eq!((upgraded.0, upgraded.2), (SCHEMA_VERSION, 1));
+}
+
+// Covers: what others wrote in a bot's channel found by any session once an
+// index that held it as a person's is upgraded. Owner: search index SQLite
+// migration.
+#[test]
+fn an_upgrade_shows_a_bots_channel_to_its_chat_alone() {
+    let home = TempDir::new().unwrap();
+    let root = home.path().join("sessions");
+    let channel = home.path().join(crate::paths::BOT).join("100");
+    let project = TempDir::new().unwrap();
+    fs::create_dir_all(&channel).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let [in_channel, in_project] = [channel.as_path(), project.path()].map(|cwd| {
+        let session = Session::create_in_root(&root, cwd).unwrap();
+        session
+            .append_message(&Message::user_text("botneedle"))
+            .unwrap();
+        session.id().to_owned()
+    });
+    index_as_version_7(&root);
+    let found = |connection: &Connection, reader: Reader| {
+        connection
+            .prepare(&format!(
+                "select f.id from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
+                 join files f on f.key=e.session
+                 where evidence_fts match 'botneedle' and {}",
+                reader.finds()
+            ))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<BTreeSet<String>>>()
+            .unwrap()
+    };
+    let persons = BTreeSet::from([in_project.clone()]);
+
+    let mut connection = open(&root).unwrap();
+    assert_eq!(found(&connection, Reader::Session), persons);
+    assert!(!complete(&connection).unwrap());
+    log_writes(&connection);
+    let refresh = refreshed(&mut connection, &root, row_locations).unwrap();
+
+    assert_eq!(found(&connection, Reader::Session), persons);
+    assert_eq!(
+        found(&connection, Reader::BotChat),
+        BTreeSet::from([in_channel, in_project])
+    );
+    // It alone is read again, and what it holds isn't written again.
+    assert_eq!(refresh.files_updated, 1);
+    assert_eq!(writes(&connection), strings(&[]));
+    assert!(complete(&connection).unwrap());
 }
 
 // Covers: a transcript that does not load is not indexed, and is not read

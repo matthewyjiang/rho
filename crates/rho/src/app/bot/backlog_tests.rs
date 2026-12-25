@@ -60,7 +60,7 @@ async fn nobodys_text_reads_as_someone_elses() {
     fake.wrote(202, JOHN, CHANNEL, &asks);
     let expected = [(MALLORY, text), (JOHN, asks)];
     assert_eq!(
-        read(&prompt(&bots, 202, None).await),
+        read(&prompt(&bots, 202, /*place*/ None).await),
         expected.map(|(who, text)| (who.to_string(), text))
     );
 }
@@ -74,16 +74,16 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     let bots = fake.in_channel().await;
     fake.wrote(201, MALLORY, CHANNEL, "one");
     let asked = fake.at(202, JOHN, CHANNEL);
-    assert_eq!(before(&prompt(&bots, 202, None).await), ["one"]);
+    assert_eq!(before(&prompt(&bots, 202, /*place*/ None).await), ["one"]);
     fake.turn_on(&bots, asked, "session");
     // The session doesn't have it yet, and a stop may keep it from that.
     bots.turn_was(CHANNEL, TurnWas::Unread);
-    assert_eq!(before(&prompt(&bots, 202, None).await), ["one"]);
+    assert_eq!(before(&prompt(&bots, 202, /*place*/ None).await), ["one"]);
     fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     fake.wrote(203, OWNER, CHANNEL, "two");
     fake.at(204, JOHN, CHANNEL);
-    let new = prompt(&bots, 204, None).await;
+    let new = prompt(&bots, 204, /*place*/ None).await;
     assert_eq!(before(&new), ["two"]);
     let ask = ask(204, None, JOHN, Level::Ask);
     let shown = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap().origin;
@@ -99,7 +99,7 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
         fake.wrote(id, MALLORY, CHANNEL, &long(letter));
     }
     fake.at(208, JOHN, CHANNEL);
-    let newest = prompt(&bots, 208, None).await;
+    let newest = prompt(&bots, 208, /*place*/ None).await;
     assert_eq!(before(&newest), [long("b"), long("c")]);
     assert!(newest.starts_with("Older messages were left out"));
     assert!(newest.len() < MOST + 1_000);
