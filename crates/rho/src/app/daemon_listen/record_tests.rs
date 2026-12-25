@@ -23,6 +23,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                 {
                     "address": "127.0.0.1:8765",
                     "serves": "both",
+                    "url": "wss://rho.example.com",
                     "allowed_hosts": ["rho.example.com"],
                     "allowed_origins": ["https://ui.example.com"],
                     "environment": {"PATH": "/bin"}
@@ -45,6 +46,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                 ListenAddress {
                     address: "100.64.0.1:8766".parse().unwrap(),
                     serves: Serves::Bridge,
+                    url: None,
                     allowed_hosts: Vec::new(),
                     allowed_origins: Vec::new(),
                     environment: None,
@@ -52,6 +54,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                 ListenAddress {
                     address: "127.0.0.1:8765".parse().unwrap(),
                     serves: Serves::Both,
+                    url: Some("wss://rho.example.com/ws".parse().unwrap()),
                     allowed_hosts: vec!["rho.example.com".to_owned()],
                     allowed_origins: vec!["https://ui.example.com".to_owned()],
                     environment: Some(ClientEnvironment::from_iter([(
@@ -85,6 +88,7 @@ fn a_record_not_understood_is_refused_without_quoting_it() {
         r#"{"version": 0, "addresses": []}"#.to_owned(),
         r#"{"version": "sEcret", "addresses": []}"#.to_owned(),
         entry(r#", "sEcret": true"#),
+        entry(r#", "url": "wss://sEcret@rho.example.com""#),
         entry(r#", "environment": "sEcret""#),
         entry(r#", "environment": {"TOKEN": "sEcret""#),
         entry("").replace("bridge", "sEcret"),
@@ -122,6 +126,7 @@ fn a_change_is_saved_whole_under_one_lock() {
         addresses: vec![ListenAddress {
             address: "127.0.0.1:8766".parse().unwrap(),
             serves: Serves::Both,
+            url: Some("wss://rho.example.com/ws".parse().unwrap()),
             allowed_hosts: vec!["rho.example.com".to_owned()],
             allowed_origins: Vec::new(),
             environment,

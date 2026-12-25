@@ -135,16 +135,13 @@ impl Services {
                 self.end_mcp(limit).await;
             }
         }
-        let store = Arc::clone(
-            &self
-                .store
-                .get_or_insert_with(|| Store {
-                    backend,
-                    store: Arc::new(OpenedOnUse::new(self.home.clone(), backend)),
-                })
-                .store,
-        );
-        let accounts = Accounts::of(store);
+        let store = self.store.get_or_insert_with(|| Store {
+            backend,
+            store: Arc::new(OpenedOnUse::new(self.home.clone(), backend)),
+        });
+        // Not `backend`, where that waits.
+        let backend = store.backend;
+        let accounts = Accounts::of(Arc::clone(&store.store));
         if bridge && self.hosted.bridge.is_none() {
             let bridge =
                 HostedBridge::new(self.pipes.clone(), accounts.clone(), self.state_dir.clone());
@@ -159,7 +156,10 @@ impl Services {
             // Reads the config and the webhook watches.
             let starting = self.starting_mcp.insert(tokio::task::spawn_blocking({
                 let settings = settings.clone();
-                move || HttpMcp::in_daemon(accounts, settings.resolve(/*config*/ None), dir)
+                move || {
+                    let terms = settings.resolve(/*config*/ None);
+                    HttpMcp::in_daemon(accounts, backend, terms, dir)
+                }
             }));
             let started = starting.await;
             self.starting_mcp = None;

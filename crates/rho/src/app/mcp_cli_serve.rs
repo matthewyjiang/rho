@@ -60,7 +60,8 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
-            open_credential_store(cli)?;
+            let credential_store =
+                ConfigRepository::new(cli.config.clone()).open_credential_store()?;
             remote::note_if_configured().await;
             mcp_server::serve_http(
                 control,
@@ -68,6 +69,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     address,
                     allowed_hosts: args.allow_host.clone(),
                     allowed_origins: args.allow_origin.clone(),
+                    credential_store,
                     terms,
                     dir,
                     inherited_listener,

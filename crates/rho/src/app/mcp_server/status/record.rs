@@ -16,6 +16,7 @@ use std::{
 
 use anyhow::Context;
 use fs2::FileExt;
+use rho_providers::credentials::CredentialStoreBackend;
 use serde::{Deserialize, Serialize};
 
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
@@ -43,6 +44,10 @@ pub(crate) enum RecordedTransport {
     Http {
         /// The URL it serves on, as it printed it.
         url: String,
+        /// `CredentialStoreBackend::as_str` of the store it reads its tokens
+        /// from until it stops. Absent from an earlier rho's record.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credential_store: Option<String>,
     },
 }
 
@@ -111,6 +116,44 @@ pub(crate) fn running(dir: &Path) -> anyhow::Result<Vec<ServerRecord>> {
         .collect();
     records.sort_by_key(|record| (record.started_at, record.pid));
     Ok(records)
+}
+
+/// An HTTP server that runs now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RunningHttp {
+    pub(crate) url: String,
+    pub(crate) pid: u32,
+    /// The store it reads its tokens from, which whatever changes them must
+    /// write to. `None` where its record does not say, as an earlier rho's,
+    /// or names one this rho does not know.
+    pub(crate) credential_store: Option<CredentialStoreBackend>,
+}
+
+/// The HTTP servers running now in `dir`, `<rho home>/mcp-serve`, oldest
+/// first: one for each address of the daemon's own, whose pid is the
+/// daemon's, and each `rho mcp serve --http`. Leaves out one that could not
+/// record itself, or whose record does not read, which the log says. Changes
+/// nothing. Blocking.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the token commands read it next")
+)]
+pub(crate) fn running_http(dir: &Path) -> anyhow::Result<Vec<RunningHttp>> {
+    let http = running(dir)?
+        .into_iter()
+        .filter_map(|server| match server.transport {
+            RecordedTransport::Stdio => None,
+            RecordedTransport::Http {
+                url,
+                credential_store,
+            } => Some(RunningHttp {
+                url,
+                pid: server.pid,
+                credential_store: credential_store
+                    .and_then(|store| CredentialStoreBackend::parse(&store).ok()),
+            }),
+        });
+    Ok(http.collect())
 }
 
 /// Each record in `servers`, with its lock's path.

@@ -30,6 +30,7 @@ use crate::{
     app::{
         daemon_http::{bridge_store, tokens::DaemonTokenSet},
         mcp_server::{
+            running_http,
             token_store::Accounts,
             watch::{self, WatchStore},
         },
@@ -171,8 +172,8 @@ fn recorded(daemon: &Daemon) -> Vec<SocketAddr> {
     addresses
 }
 
-// Covers: a change leaves an address it does not touch as it is, socket and
-// connections; one whose settings change keeps its socket, on which a client
+// Covers: a change leaves an address it does not touch, or whose URL for
+// devices alone it changes, as it is, socket and connections; one whose settings change keeps its socket, on which a client
 // connects right away, but not its connections; one taken away keeps
 // neither, nor its place in the bridge's record; and one that cannot be
 // listened on leaves the others alone. No record closes them all.
@@ -192,6 +193,16 @@ async fn a_change_touches_only_the_addresses_it_changes() {
         assert!(listening, "{before:?}");
         connections.push(TcpStream::connect(address).await.unwrap());
         assert!(answers(connections.last_mut().unwrap()).await);
+    }
+
+    // What devices are told is no reason to close anything.
+    let mut told = kept.clone();
+    told["url"] = json!("wss://rho.example.com/ws");
+    let changed = entry(any, "bridge", "changed");
+    let status = daemon.set(record(&[told, changed])).await;
+    assert_eq!(listed(&status), before);
+    for connection in &mut connections {
+        assert!(answers(connection).await);
     }
 
     // On any port, so a socket bound anew would be on another.
@@ -376,7 +387,8 @@ fn watches_are_free(home: &Path) -> bool {
 // Covers: the MCP server and its webhook watches come with the first address
 // that serves MCP and go with the last, whatever the bridge beside it does;
 // while an address stays as it is, its store and MCP settings stay too, said
-// on it, and what acts on the bridge's devices keeps reading that store.
+// on it, and what acts on the bridge's devices, or on the MCP server's
+// tokens, is told that store.
 // Owner: daemon_listen's `Services`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
@@ -415,6 +427,12 @@ async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
     assert_eq!(notes(&status), [waits.clone(), waits]);
     let recorded = bridge_store::recorded(&daemon.paths.state_dir).unwrap();
     assert_eq!(recorded.unwrap().backend, CredentialStoreBackend::File);
+    let servers = running_http(&daemon.paths.home.join(watch::DIR)).unwrap();
+    let stores: Vec<_> = servers
+        .iter()
+        .map(|server| server.credential_store)
+        .collect();
+    assert_eq!(stores, [Some(CredentialStoreBackend::File)]);
 
     let status = daemon.set(on("file", 3, &[&bridge])).await;
     assert_eq!(notes(&status), [None]);

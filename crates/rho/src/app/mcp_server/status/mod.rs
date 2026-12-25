@@ -3,7 +3,8 @@
 //! (`watch::DIR`), the directory the webhook watches use, which is private:
 //!
 //! - `servers/<id>.json`, one per running server (`record.rs`): how its
-//!   clients reach it, its pid, and when it started. Each server writes
+//!   clients reach it, over HTTP the credential store it reads its tokens
+//!   from, its pid, and when it started. Each server writes
 //!   only its own, so several run at once without clobbering each other.
 //!   The server holds `servers/<id>.lock` for as long as it runs, so a
 //!   record whose lock is free belongs to a server that stopped or was
@@ -23,7 +24,7 @@ mod record;
 mod report;
 mod uses;
 
-pub(crate) use record::{RecordedTransport, Registration};
+pub(crate) use record::{running_http, RecordedTransport, Registration};
 pub(crate) use report::read;
 pub(crate) use uses::{forget, last_client, UseRecorder, UsedBy};
 

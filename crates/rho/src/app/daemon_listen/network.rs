@@ -140,8 +140,13 @@ impl Network {
         let mut kept = std::mem::take(&mut self.open);
         let mut tried = Vec::new();
         for entry in record.addresses {
-            let open = match kept.iter().position(|open| open.entry == entry) {
-                Some(at) => kept.swap_remove(at),
+            let same = kept.iter().position(|open| open.entry.listens_like(&entry));
+            let open = match same {
+                Some(at) => {
+                    let mut open = kept.swap_remove(at);
+                    open.entry = entry;
+                    open
+                }
                 None => {
                     let open = self.open(entry, &asked, shared);
                     tried.push(open.tried());
@@ -168,7 +173,8 @@ impl Network {
         })
     }
 
-    /// Stops listening for each entry `record` does not have as it is. The
+    /// Stops listening for each entry `record` does not have as it is, but for
+    /// what devices are told ([`ListenAddress::listens_like`]). The
     /// socket stays for one it has on the same address, and the connections
     /// close once they are answered, for which they have [`ANSWER_TIMEOUT`]
     /// from `applied` on. Returns their places in the bridge's record.
@@ -180,7 +186,10 @@ impl Network {
     ) -> Vec<Claim> {
         let mut wanted: Vec<_> = record.addresses.iter().collect();
         for open in std::mem::take(&mut self.open) {
-            match wanted.iter().position(|entry| **entry == open.entry) {
+            match wanted
+                .iter()
+                .position(|entry| entry.listens_like(&open.entry))
+            {
                 Some(at) => {
                     wanted.swap_remove(at);
                     self.open.push(open);

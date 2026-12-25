@@ -253,7 +253,12 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
         ..Settings::default()
     }
     .resolve(/*config*/ None);
-    let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
+    let mcp = HttpMcp::in_daemon(
+        accounts,
+        CredentialStoreBackend::File,
+        terms,
+        home.path().join("mcp-serve"),
+    );
     let hosted = Hosted::new(Some(bridge), Some(Arc::new(mcp)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -336,7 +341,12 @@ async fn an_allowed_origin_is_of_one_port_for_mcp_too() {
         ..Settings::default()
     }
     .resolve(/*config*/ None);
-    let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
+    let mcp = HttpMcp::in_daemon(
+        accounts,
+        CredentialStoreBackend::File,
+        terms,
+        home.path().join("mcp-serve"),
+    );
     let hosted = Hosted::new(/*bridge*/ None, Some(Arc::new(mcp)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
