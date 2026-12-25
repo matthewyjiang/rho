@@ -44,8 +44,15 @@ pub(crate) fn is_stopped(paths: &DaemonPaths) -> bool {
     stopped_at(paths).is_some()
 }
 
+/// Whether the daemon was stopped after `since`, and none ran since. A stop
+/// from before a reboot can seem later than that where the clock lost time,
+/// but then also later than now.
+pub(super) fn stopped_since(paths: &DaemonPaths, since: SystemTime) -> bool {
+    stopped_at(paths).is_some_and(|stopped| (since..=SystemTime::now()).contains(&stopped))
+}
+
 /// When the daemon was stopped, unless one ran since.
-pub(super) fn stopped_at(paths: &DaemonPaths) -> Option<SystemTime> {
+fn stopped_at(paths: &DaemonPaths) -> Option<SystemTime> {
     let millis = fs::read_to_string(paths.stop_marker()).ok()?;
     Some(UNIX_EPOCH + Duration::from_millis(millis.trim().parse().ok()?))
 }

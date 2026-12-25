@@ -337,23 +337,21 @@ pub(crate) enum Turn {
 /// Waits, as the service's process, until no other daemon of the rho home
 /// runs. Blocks for as long as one does.
 pub(crate) fn wait_for_turn(paths: &DaemonPaths) -> Result<Turn, LockError> {
-    wait_for_turn_observing(paths, process::started(), || {})
+    // Only where the manager starts a stopped daemon by itself.
+    let login = platform::login_restarting_services();
+    wait_for_turn_observing(paths, process::started(), login, || {})
 }
 
-/// [`wait_for_turn`] of a process that started at `started`, calling `on_held` once it found another daemon, so a
-/// test ends that one only then.
+/// [`wait_for_turn`] of a process that started at `started`, in a login from
+/// `login` on that starts it again however it ends. Calls `on_held` once it
+/// found another daemon, so a test ends that one only then.
 fn wait_for_turn_observing(
     paths: &DaemonPaths,
     started: SystemTime,
+    login: Option<SystemTime>,
     on_held: impl FnOnce(),
 ) -> Result<Turn, LockError> {
-    let stopped_in_this_login = || {
-        stop_marker::stopped_at(paths).is_some_and(|stopped| {
-            // Only where the manager starts a stopped daemon by itself.
-            platform::login_restarting_services().is_some_and(|login| login <= stopped)
-        })
-    };
-    if stopped_in_this_login() {
+    if login.is_some_and(|login| stop_marker::stopped_since(paths, login)) {
         return Ok(Turn::StayStopped);
     }
     // `off` leaves the daemon in the service, whose manager starts it again
@@ -370,14 +368,8 @@ fn wait_for_turn_observing(
     };
     let (lock, before) = match lock::acquire(paths) {
         // A daemon may have been stopped since this process started, before
-        // it came to wait. A stop from before a reboot can seem later than
-        // the start where the clock lost time, but then also than now.
-        Ok(_)
-            if stop_marker::stopped_at(paths)
-                .is_some_and(|stopped| (started..=SystemTime::now()).contains(&stopped)) =>
-        {
-            return Ok(Turn::StayStopped)
-        }
+        // it came to wait.
+        Ok(_) if stop_marker::stopped_since(paths, started) => return Ok(Turn::StayStopped),
         Ok(_) if turned_off() => return Ok(Turn::StayStopped),
         Ok(lock) => return Ok(Turn::Run(lock)),
         Err(LockError::AlreadyRunning { record }) => {
