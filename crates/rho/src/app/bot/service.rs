@@ -83,6 +83,8 @@ pub(crate) enum Refused {
          the most there can be"
     )]
     TooManyOpen,
+    #[error("that session does other work of the bot's already")]
+    OtherWork,
     #[error("this question is not open any more")]
     NotAsked,
     #[error("this is being started already")]

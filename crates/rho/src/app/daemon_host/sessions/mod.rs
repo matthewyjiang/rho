@@ -84,6 +84,7 @@ mod bot_hooks;
 mod bot_removal;
 mod bot_turns;
 mod bot_work;
+mod bot_work_there;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;

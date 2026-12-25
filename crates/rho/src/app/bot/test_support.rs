@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::SecretValue;
+use rho_protocol::{DaemonIdentity, SecretValue};
 use rho_providers::credentials::{CredentialStore as _, MemoryCredentialStore};
 use serde_json::{json, Value};
 use tokio::{
@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use super::{
-    approvals::Work,
+    approvals::{There, Work},
     discord::{gateway::Event, wire::Guild, Hosts},
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
@@ -204,8 +204,23 @@ impl Fake {
     }
 
     pub(in crate::app) fn asks_for_work_in(&self, bots: &Bots, folder: &Path, task: &str) {
+        self.asks_for_work_on(bots, /*machine*/ None, folder, task);
+    }
+
+    /// As [`Self::asks_for_work_in`], on a linked machine if one is given.
+    pub(in crate::app) fn asks_for_work_on(
+        &self,
+        bots: &Bots,
+        machine: Option<DaemonIdentity>,
+        folder: &Path,
+        task: &str,
+    ) {
         let work = Work {
             folder: folder.to_path_buf(),
+            there: machine.map(|machine| There {
+                machine,
+                shown: folder.display().to_string(),
+            }),
             task: task.to_owned(),
             mode: PermissionMode::Bypass,
         };

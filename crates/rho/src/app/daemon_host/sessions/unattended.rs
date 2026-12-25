@@ -67,6 +67,7 @@ use crate::{
     caller_context::{CallerContext, ModeCap},
     permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
+    worktree::Allowed,
 };
 
 /// What a session's job keeps of its last opening, to open it again with no
@@ -257,6 +258,12 @@ impl SavedOpening {
         self.project_trust.hooks.is_trusted()
     }
 
+    /// Who lets git start what its repository names, for a worktree of the
+    /// session that rho adds back while it trusts hooks as `trust` says.
+    pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
+        Allowed::to_session(trust, Some(self.permission_mode.0))
+    }
+
     /// The session runs in `mode` now; whether that is news.
     pub(in crate::app::daemon_host) fn set_mode(&mut self, mode: PermissionMode) -> bool {
         std::mem::replace(&mut self.permission_mode, ModeCap(mode)) != ModeCap(mode)
@@ -290,6 +297,14 @@ impl SavedOpening {
             session_secret_asks: self.session_secret_asks,
             ..SessionSetup::default()
         }
+    }
+}
+
+impl Sessions {
+    /// The mode session `id` is in, while it is loaded here.
+    pub(super) fn loaded_mode(&self, id: &SessionId) -> Option<PermissionMode> {
+        let session = self.loaded().get(id).cloned()?;
+        Some(mode_of(&session.feed.options()))
     }
 }
 

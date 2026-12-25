@@ -190,7 +190,7 @@ impl ModeCap {
     }
 
     /// The more restrictive of two caps.
-    fn lower(self, other: Self) -> Self {
+    pub(crate) fn lower(self, other: Self) -> Self {
         if other.0.restrictiveness_rank() < self.0.restrictiveness_rank() {
             other
         } else {

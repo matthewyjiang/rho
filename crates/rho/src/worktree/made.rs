@@ -117,8 +117,7 @@ impl Made {
     }
 
     /// Removes it and its branches, which hold nothing but their start, for
-    /// a session or run it was just added for that could not start in it. A
-    /// single worktree goes only while it is clean.
+    /// a session or run it was just added for that could not start in it.
     pub(crate) async fn discard(&self) -> Result<(), WorktreeError> {
         match &self.kind {
             Kind::Single => super::discard(&self.worktree).await,

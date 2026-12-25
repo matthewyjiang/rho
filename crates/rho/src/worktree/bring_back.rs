@@ -15,12 +15,17 @@ use std::{
 };
 
 use super::{
-    add_back, answered,
+    adding::{Adding, ByHand},
+    answered,
     aside::{is_folder, remove_empty_folders},
     folder::{admin_named_by, in_git_dir, lacks_only, Linked},
-    present, succeeded, supervised,
+    present,
+    programs::{as_the_persons, Allowed},
+    ran,
+    restore::{add_back, AddBack},
+    succeeded,
     unowned::main_checkout,
-    Aside, Checkout, Unfit, WorktreeError,
+    Aside, Checkout, Ran, Unfit, WorktreeError,
 };
 
 /// Why git keeps a worktree locked while rho adds it back.
@@ -38,6 +43,8 @@ pub(crate) struct ToBringBack<'a> {
     pub(crate) commit: &'a str,
     /// The branch it had checked out, `None` when it was on none.
     pub(crate) branch: Option<&'a str>,
+    /// Who lets git start the programs its repository's own settings name.
+    pub(crate) allowed: Allowed,
 }
 
 impl ToBringBack<'_> {
@@ -70,7 +77,6 @@ impl ToBringBack<'_> {
             Some(self.git_dir),
             branch,
             self.commit,
-            &at,
             checkout,
         )
         .await?;
@@ -84,7 +90,7 @@ impl ToBringBack<'_> {
             }
             None => {}
         }
-        let Err(error) = self.add(&at, add.args).await else {
+        let Err(error) = self.add(&at, &add).await else {
             return Ok(());
         };
         // Git keeps one whose hook failed. That may have run for long, with
@@ -102,25 +108,22 @@ impl ToBringBack<'_> {
     }
 
     /// Adds it at `at`, locked until git and its hook are done.
-    async fn add(&self, at: &Path, args: Vec<OsString>) -> Result<(), WorktreeError> {
+    async fn add(&self, at: &Path, add: &AddBack) -> Result<(), WorktreeError> {
         std::fs::create_dir_all(self.folder).map_err(|error| WorktreeError::Io {
             path: self.folder.to_owned(),
             error,
         })?;
-        let locked = ["worktree", "add", "--lock", "--reason", ADDING];
-        let hooks = self.hooks().await?;
-        let args = hooks
-            .into_iter()
-            .chain(locked.map(OsString::from))
-            .chain(args);
-        let args = in_git_dir(self.git_dir, args);
-        // From the folder, where a later daemon sees it at work. Where rho
-        // can't see that, on Windows, git and what its hook started end with
-        // this daemon.
-        match cfg!(windows) {
-            true => supervised(self.folder, "worktree add", args).await?,
-            false => succeeded(self.folder, "worktree add", args).await?,
+        // From the folder, where a later daemon sees it at work.
+        let adding = Adding {
+            dir: self.folder,
+            git_dir: Some(self.git_dir),
+            settings: self.hooks().await?,
+            by_hand: ByHand::back(self.git_dir, at, &add.target),
+            path: at,
+            target: add.target.clone(),
+            locked: Some(ADDING),
         };
+        adding.add(self.allowed.below_project()).await?;
         let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
         self.git("worktree unlock", unlock).await
     }
@@ -129,9 +132,19 @@ impl ToBringBack<'_> {
     /// takes a relative `core.hooksPath`, as husky sets, from where it runs.
     async fn hooks(&self) -> Result<Vec<OsString>, WorktreeError> {
         let get = ["config", "--type=path", "--get", "core.hooksPath"];
-        let get = in_git_dir(self.git_dir, get);
-        let Some(hooks) = answered(self.git_dir, "config", get).await? else {
-            return Ok(Vec::new());
+        let mut command = as_the_persons(self.git_dir);
+        command.args(in_git_dir(self.git_dir, get));
+        let output = command.output().await.map_err(WorktreeError::NoGit)?;
+        let hooks = match ran(&output) {
+            Ran::Succeeded(hooks) => hooks,
+            Ran::Failed { code: Some(1), .. } => return Ok(Vec::new()),
+            Ran::Failed { stderr, .. } => {
+                return Err(WorktreeError::Git {
+                    action: "config".to_owned(),
+                    repository: self.git_dir.to_owned(),
+                    detail: stderr,
+                })
+            }
         };
         // An empty one means no hooks.
         if hooks.is_empty() || Path::new(&hooks).is_absolute() {

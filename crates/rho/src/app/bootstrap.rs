@@ -451,7 +451,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
         let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let added = {
+            // The person asks for it themselves.
+            let allowed = crate::worktree::Allowed::All;
+            crate::worktree::add(&root, &workspace, start, allowed).await?
+        };
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)

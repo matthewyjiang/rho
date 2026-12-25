@@ -65,7 +65,8 @@ pub(super) async fn squashed_into(
         "--no-relative",
         "--ignore-submodules=none",
     ];
-    let names = command(dir, [&names[..], &[fork, commit]].concat(), &[])
+    let names = command(dir, [&names[..], &[fork, commit]].concat())
+        .await?
         .output()
         .await
         .map_err(WorktreeError::NoGit)?;
@@ -118,7 +119,8 @@ async fn patch_ids(
     let full = [&[literal, subcommand][..], &rest, args].concat();
     // Each builder drops once its child spawns, closing its copy of its
     // pipe end, so neither side waits on a reader or writer that is gone.
-    let mut patches = command(dir, full, &[])
+    let mut patches = command(dir, full)
+        .await?
         .stdin(match stdin {
             Some(_) => Stdio::piped(),
             None => Stdio::null(),
@@ -128,7 +130,8 @@ async fn patch_ids(
         .kill_on_drop(true)
         .spawn()
         .map_err(WorktreeError::NoGit)?;
-    let ids = command(dir, ["patch-id", "--stable"], &[])
+    let ids = command(dir, ["patch-id", "--stable"])
+        .await?
         .stdin(reader)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

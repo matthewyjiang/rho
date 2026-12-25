@@ -129,6 +129,12 @@ impl Sessions {
             Self::end_folder_read(&record.workspace, &worktree.path);
             return;
         }
+        // Only the directory was made when its files need programs that
+        // nobody allowed.
+        Self::end_directory_read(&record.workspace, &worktree.path);
+        if !worktree.path.exists() {
+            return;
+        }
         if let Err(kept) = self.remove_checkout(record, worktree).await {
             tracing::warn!(
                 path = %worktree.path.display(),

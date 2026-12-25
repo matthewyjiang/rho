@@ -396,7 +396,7 @@ impl ChannelSession {
 
     /// Asks for `task` to be done in `folder`, for the account that @ed the
     /// bot. Says what came of it, for the model.
-    pub(crate) fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
+    pub(crate) async fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
         let task = task.trim();
         match task.chars().count() {
             0 => return Err("The task is empty.".to_owned()),
@@ -411,7 +411,8 @@ impl ChannelSession {
         self.may_post(&asker)?;
         let Inner { bots, channel, .. } = &*self.0;
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
-        bots.want_work(*channel, ask, Path::new(folder.trim()), task)
+        bots.want_work(*channel, ask, folder.trim(), task)
+            .await
             .map_err(|why| format!("Not asked for: {why}."))?;
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
