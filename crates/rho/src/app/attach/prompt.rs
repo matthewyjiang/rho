@@ -49,7 +49,11 @@ const REFUSE: &str = "/refuse";
 
 /// How wide the terminal is, or is taken to be when it can't be told.
 fn columns() -> usize {
-    crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))
+    match crossterm::terminal::size() {
+        // Some terminals say 0 for unknown.
+        Ok((columns, _)) if columns > 0 => usize::from(columns),
+        _ => 80,
+    }
 }
 
 /// `text` in rows of `columns`, each with the indent of its line: a terminal

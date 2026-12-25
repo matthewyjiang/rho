@@ -113,4 +113,6 @@ pub enum BotLevelName {
     None,
     /// Can ask.
     Ask,
+    /// Can start work, once you approve it.
+    Work,
 }

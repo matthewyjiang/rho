@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{CompactionTrigger, DeleteWork, SessionDeleteParams};
-use rho_providers::model::{models_dev::ModelCost, ModelMetadata, ModelUsage};
+use rho_providers::model::ModelUsage;
 use rho_sdk::{
     model::{ContentBlock, ModelEvent, ModelIdentity, ModelRequest, ModelResponse},
     provider::{
@@ -78,18 +78,7 @@ async fn priced_session(
         let engine = session.engine.lock().await;
         engine.as_ref().unwrap().as_rho().unwrap().current_model()
     };
-    let mut metadata = ModelMetadata::default();
-    metadata.cost_default = Some(ModelCost {
-        input_micros_per_m: Some(5_000_000),
-        output_micros_per_m: Some(25_000_000),
-        cache_read_micros_per_m: Some(500_000),
-        cache_write_micros_per_m: Some(6_250_000),
-    });
-    keep.warming().priced = Some(PricedModel {
-        provider: current.provider,
-        model: current.model,
-        metadata,
-    });
+    keep.warming().priced = Some(PricedModel::at_opus_prices(current.provider, current.model));
     session
 }
 

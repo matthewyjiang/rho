@@ -130,6 +130,9 @@ impl Sessions {
         if let Some(by) = speaker {
             self.triggers.spoke(by, &query.params.session);
         }
+        if by_person {
+            self.person_wrote_in(&session.id);
+        }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();

@@ -60,9 +60,13 @@ impl Asking {
 
     /// Someone asks for work in the channel.
     async fn asks(&self) {
+        self.asks_in(std::path::Path::new("/code/shop")).await;
+    }
+
+    async fn asks_in(&self, folder: &std::path::Path) {
         let work = BotLevel::Work;
         self.bots.set_level(CHANNEL, JOHN, work).await.unwrap();
-        self.fake.asks_for_work(&self.bots, "Fix it").unwrap();
+        self.fake.asks_for_work_in(&self.bots, folder, "Fix it");
         self.sessions.show_bot_approvals_now(&self.bots).await;
     }
 
@@ -142,17 +146,34 @@ async fn only_the_person_answers_and_once() {
     // It stays loaded for its answer.
     assert!(session.has_bot_approvals() && session.waits_on_word());
 
-    asking
-        .answers(&session, InputAnswer::AllowOnce)
-        .await
-        .unwrap();
-    let again = asking
-        .answers(&session, InputAnswer::Deny { reason: None })
-        .await;
+    let no = || InputAnswer::Deny { reason: None };
+    asking.answers(&session, no()).await.unwrap();
+    let again = asking.answers(&session, no()).await;
     assert!(again.unwrap_err().contains("not open"));
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert_eq!(open(&session), []);
-    until(|| lines(&session) == ["approved"], "no line stayed").await;
+    until(|| lines(&session) == ["refused"], "no line stayed").await;
+}
+
+// Covers: a yes for a folder that is off the list by then, which starts
+// nothing, can't help a second time either, and yet looks as if something had
+// started; and one lost because the folder is away for a moment
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn a_yes_that_can_never_start_closes_the_question() {
+    let asking = Asking::new().await;
+    let session = asking.session(BotPlace::Chat).await;
+    let folder = asking.root.path().join("shop");
+    asking.asks_in(&folder).await;
+    let yes = asking.answers(&session, InputAnswer::AllowOnce).await;
+    assert!(yes.unwrap_err().contains("can't be opened now"));
+    assert_eq!((open(&session).len(), lines(&session).len()), (1, 0));
+
+    std::fs::create_dir(&folder).unwrap();
+    let yes = asking.answers(&session, InputAnswer::AllowOnce).await;
+    assert_eq!(yes, Ok(()));
+    assert_eq!((open(&session).len(), asking.bots.works().len()), (0, 0));
+    until(|| lines(&session) == ["closed"], "no line stayed").await;
 }
 
 // Covers: a question lost, or answered in the wrong place, when another
