@@ -787,14 +787,9 @@ async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
     let session = sandbox.new_session(&client).await;
     let held = sandbox.hold_credentials().await;
-    let before = sandbox.credentials_opened();
 
     sandbox.prompt(&client, &session).await.unwrap();
-    sandbox
-        .poll_until("the title to read its credentials", async || {
-            (sandbox.credentials_opened() != before).then_some(())
-        })
-        .await;
+    sandbox.credentials_asked().await;
     let mut stop = sandbox.rho("fixed");
     stop.args(["daemon", "stop"]);
     tokio::task::spawn_blocking(move || stop.status().unwrap())
@@ -807,9 +802,9 @@ async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
         .await;
     drop(held);
 
+    let log = sandbox.isolated.daemon_log();
     assert!(
-        exited.success(),
-        "{exited}; daemon log:\n{}",
-        sandbox.isolated.daemon_log()
+        exited.success() && log.contains("gave up naming a session"),
+        "{exited}; daemon log:\n{log}"
     );
 }

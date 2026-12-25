@@ -303,7 +303,9 @@ impl Sandbox {
 
     /// Holds up every read and save of the sandbox's credentials, as a
     /// keychain that asks the user does, until the returned file drops.
+    #[cfg(unix)]
     pub(super) async fn hold_credentials(&self) -> std::fs::File {
+        use std::os::unix::fs::PermissionsExt;
         let lock = std::fs::File::options()
             .read(true)
             .write(true)
@@ -313,18 +315,26 @@ impl Sandbox {
             fs2::FileExt::try_lock_exclusive(&lock).ok()
         })
         .await;
+        // What `credentials_asked` sees change.
+        lock.set_permissions(std::fs::Permissions::from_mode(0o644))
+            .unwrap();
         lock
     }
 
-    /// Changes each time a read or a save of the credentials begins, before
-    /// it waits for their lock: opening the lock file sets its mode.
-    pub(super) fn credentials_opened(&self) -> (i64, i64) {
-        use std::os::unix::fs::MetadataExt;
-        let lock = std::fs::metadata(self.credentials_lock()).unwrap();
-        (lock.ctime(), lock.ctime_nsec())
+    /// Waits until a read or a save of the held credentials began: opening
+    /// the lock file, before it waits for the lock, makes it private again.
+    #[cfg(unix)]
+    pub(super) async fn credentials_asked(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        self.poll_until("the held credentials to be asked for", async || {
+            let lock = std::fs::metadata(self.credentials_lock()).unwrap();
+            (lock.permissions().mode() & 0o777 == 0o600).then_some(())
+        })
+        .await;
     }
 
     /// The file whose lock each read and save of the credentials takes.
+    #[cfg(unix)]
     fn credentials_lock(&self) -> PathBuf {
         self.isolated.rho_home().join("credentials/secrets.lock")
     }

@@ -9,7 +9,7 @@ use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
-        Arc, PoisonError, RwLock,
+        Arc, PoisonError, RwLock, TryLockError,
     },
     thread,
     time::Duration,
@@ -23,10 +23,10 @@ static READS: AtomicUsize = AtomicUsize::new(0);
 /// Each write holds it shared, and [`finish_writes`] alone.
 static WRITES: RwLock<()> = RwLock::new(());
 
-/// How often [`finish_writes`] asks whether to give up. It must see a new
-/// daemon before anyone signed in through it, which takes a person seconds;
-/// each look reads one small file.
-const GIVE_UP_POLL: Duration = Duration::from_millis(100);
+/// How often an exit looks whether another daemon runs while a write is
+/// under way. It must see one before anyone signed in through it, which
+/// takes a person seconds; each look reads one small file.
+pub(crate) const GIVE_UP_POLL: Duration = Duration::from_millis(100);
 
 /// Opens `backend`, [`watched`], as this crate opens every store it keeps
 /// credentials in.
@@ -42,6 +42,11 @@ pub(crate) fn watched(store: Arc<dyn CredentialStore>) -> Arc<dyn CredentialStor
 /// How many reads run now.
 pub(crate) fn reads() -> usize {
     READS.load(Ordering::Relaxed)
+}
+
+/// Whether a write runs now.
+pub(crate) fn writing() -> bool {
+    matches!(WRITES.try_write(), Err(TryLockError::WouldBlock))
 }
 
 /// How [`finish_writes`] ended.

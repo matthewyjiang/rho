@@ -4,7 +4,10 @@
 //! protected resource metadata, dynamic client registration, PKCE S256, a
 //! public client, and the redirect's `iss`.
 
-use std::process::{Child, ExitStatus};
+use std::{
+    os::unix::process::ExitStatusExt,
+    process::{Child, ExitStatus},
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -284,14 +287,9 @@ async fn stopped_while_saving(sandbox: &Sandbox) -> (Child, std::fs::File) {
     let (stopped, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let (_client, _notifications, back) = sign_in(sandbox).await;
     let held = sandbox.hold_credentials().await;
-    let before = sandbox.credentials_opened();
     // Answered or cut off by the stop: the save is what counts.
     let landing = tokio::spawn(reqwest::get(back));
-    sandbox
-        .poll_until("the sign-in to save its tokens", async || {
-            (sandbox.credentials_opened() != before).then_some(())
-        })
-        .await;
+    sandbox.credentials_asked().await;
     client.request::<Stop>(&StopParams {}).await.unwrap();
     sandbox
         .poll_until("the stopped daemon to wait for the save", async || {
@@ -375,5 +373,28 @@ async fn a_sign_in_a_stopped_daemon_still_saves_never_replaces_a_newer_one() {
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a signal ends a stopped daemon that waits to save a sign-in, as
+// when launchd boots its agent out for another start, or a person presses
+// Ctrl+C again.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signal_ends_a_stopped_daemon_that_is_still_saving() {
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config("bypass", &table(&fake));
+
+    let (mut stopped, _held) = stopped_while_saving(&sandbox).await;
+    // SAFETY: the call takes no pointers, and `stopped` is not reaped yet.
+    assert_eq!(
+        unsafe { libc::kill(stopped.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+
+    assert_eq!(
+        ended(&sandbox, &mut stopped).await.signal(),
+        Some(libc::SIGTERM)
     );
 }
