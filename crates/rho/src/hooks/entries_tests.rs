@@ -170,12 +170,27 @@ fn a_change_rewrites_only_the_hook_it_names() {
 
     for case in cases {
         assert_eq!(
-            apply_hook_changes(case.file, &case.changes),
+            apply_hook_changes(case.file, &case.changes).map(|edited| edited.text),
             case.expected,
             "{}",
             case.name
         );
     }
+}
+
+// Covers: a hook a request puts counts as written, so its save must leave it
+// right, until the request removes it again.
+// Owner: hooks file edits.
+#[test]
+fn a_removed_hook_no_longer_counts_as_written() {
+    let put = HookConfigChange::Put {
+        id: "a".to_owned(),
+        value: serde_json::json!({"on": "run_failed"}),
+    };
+    let remove = HookConfigChange::Remove { id: "a".to_owned() };
+    let written = [vec![put.clone()], vec![put, remove]]
+        .map(|changes| apply_hook_changes(None, &changes).unwrap().written);
+    assert_eq!(written, [BTreeSet::from(["a".to_owned()]), BTreeSet::new()]);
 }
 
 // Covers: a read gives each hook by its id with its other keys as the file
