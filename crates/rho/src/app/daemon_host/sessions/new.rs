@@ -334,6 +334,8 @@ impl Sessions {
             AskedMode::OpensIn(mode) => Some(mode),
             AskedMode::Unasked | AskedMode::HeldTo(_) => None,
         };
+        // Until it is loaded and held to its cap.
+        let _open = self.begin_open();
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
         self.check_bot_folder(workspace.path(), &opener)?;

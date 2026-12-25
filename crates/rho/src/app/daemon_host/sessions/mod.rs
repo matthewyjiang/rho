@@ -134,6 +134,7 @@ mod next_turn;
 mod observe;
 mod open;
 mod open_agent;
+mod open_count;
 mod open_failed;
 mod opening;
 mod options;
@@ -237,6 +238,8 @@ pub(super) struct Sessions {
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
     choices: choices::Transactions,
+    /// The sessions being opened (see [`open_count`]).
+    open_count: open_count::OpenCount,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
@@ -767,6 +770,7 @@ impl Sessions {
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),
+            open_count: open_count::OpenCount::default(),
             reopening: ReopenLocks::default(),
             tree_reads: Default::default(),
             uploads: uploads::Batches::default(),

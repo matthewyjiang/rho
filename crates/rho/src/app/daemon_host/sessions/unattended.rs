@@ -57,6 +57,7 @@ use super::{
     grant::OpenWith,
     mode_cap::{refuse_closed_above, within_cap, Unoffered},
     open::{config_for_saved, OpenedSession},
+    open_count::CountedOpen,
     open_failed,
     reopen::FirstTurn,
     writing, LoadedSession, SessionLimit, Sessions,
@@ -401,6 +402,7 @@ impl Sessions {
         if let Some(session) = self.loaded().get(id) {
             return Ok(Arc::clone(session));
         }
+        let open = self.begin_open();
         // Before the lock: a login shell that hangs must not hold up a
         // client that opens the session.
         let login = self.login.environment().await;
@@ -409,7 +411,7 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(session);
         }
-        self.open_unattended(id, &login)
+        self.open_unattended(&open, id, &login)
             .await
             .map_err(|NotOpened { error, quiet }| {
                 if !quiet && cannot_open(&error) {
@@ -493,6 +495,7 @@ impl Sessions {
     /// reopen lock held.
     async fn open_unattended(
         &self,
+        open: &CountedOpen<'_>,
         id: &SessionId,
         login: &ClientEnvironment,
     ) -> Result<Arc<LoadedSession>, NotOpened> {
@@ -517,7 +520,13 @@ impl Sessions {
             None => saved.open_with(login, job.grant.clone(), had)?,
         };
         let opened = self
-            .reopen(id, &with, FirstTurn::Daemon, Some(saved.permission_mode))
+            .reopen(
+                open,
+                id,
+                &with,
+                FirstTurn::Daemon,
+                Some(saved.permission_mode),
+            )
             .await?;
         Ok(opened)
     }
