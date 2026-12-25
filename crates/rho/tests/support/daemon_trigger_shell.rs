@@ -5,22 +5,31 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        SessionNew, SessionPromptQueried, SessionSteerQueried, TriggersList, TriggersRun,
-        TriggersSave,
+        SessionAnswerQuestion, SessionNew, SessionPromptQueried, SessionSteerQueried, TriggersList,
+        TriggersRun, TriggersSave,
     },
-    Client, ContentBlock, GrantAccess, GrantWorkspaces, IdleWake, SessionGrant, SessionId,
-    SessionNewParams, SessionPromptParams, SessionPromptQuery, SessionSetup, SessionSteerParams,
-    SessionSteerQuery, Trigger, TriggerTarget, TriggersListParams, TriggersRunParams,
-    TriggersSaveParams,
+    Client, ContentBlock, GrantAccess, GrantWorkspaces, IdleWake, QuestionAnswer,
+    SessionAnswerQuestionParams, SessionGrant, SessionId, SessionNewParams, SessionPromptParams,
+    SessionPromptQuery, SessionSetup, SessionSteerParams, SessionSteerQuery, Trigger,
+    TriggerTarget, TriggersListParams, TriggersRunParams, TriggersSaveParams,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{settled_job, Sandbox};
+use super::{
+    acp_sessions::next_input,
+    sessions::{settled_job, Follower, Sandbox},
+};
 
 const RHO: &str = env!("CARGO_BIN_EXE_rho");
 
-/// Opens a session that takes the daemon's turns, limited to `grant`.
-async fn open(sandbox: &Sandbox, client: &Client, grant: Option<SessionGrant>) -> SessionId {
+/// Opens a session that takes the daemon's turns, started by `parent` and
+/// limited to `grant`.
+async fn open(
+    sandbox: &Sandbox,
+    client: &Client,
+    parent: Option<&SessionId>,
+    grant: Option<SessionGrant>,
+) -> SessionId {
     let environment = sandbox.client_environment().into_iter();
     // As a client sends it that an agent's shell started.
     let named = ("RHO_SESSION_ID".to_owned(), "someone".to_owned());
@@ -34,7 +43,7 @@ async fn open(sandbox: &Sandbox, client: &Client, grant: Option<SessionGrant>) -
                 idle_wake: IdleWake::Turn,
                 ..SessionSetup::default()
             },
-            parent: None,
+            parent: parent.cloned(),
             grant,
             worktree: false,
         })
@@ -95,7 +104,7 @@ async fn triggers(client: &Client) -> Vec<(String, bool, Option<SessionId>)> {
 async fn a_trigger_from_a_sessions_shell_is_its_agents() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("tool-call").await;
-    let session = open(&sandbox, &client, /*grant*/ None).await;
+    let session = open(&sandbox, &client, /*parent*/ None, /*grant*/ None).await;
     let check = r#"printf 'check of %s.' "${RHO_SESSION_ID-nobody}""#;
 
     let add = format!("'{RHO}' triggers add agents 'Look.' --check \"$CHECK\"");
@@ -157,8 +166,8 @@ async fn a_trigger_from_a_sessions_shell_has_the_sessions_rights() {
     };
     let persons = TriggersSaveParams::new(Trigger::new("persons", "Look.", target));
     client.request::<TriggersSave>(&persons).await.unwrap();
-    let shallow = open(&sandbox, &client, Some(limited(1))).await;
-    let deepest = open(&sandbox, &client, Some(limited(3))).await;
+    let shallow = open(&sandbox, &client, /*parent*/ None, Some(limited(1))).await;
+    let deepest = open(&sandbox, &client, /*parent*/ None, Some(limited(3))).await;
 
     let elsewhere = format!("cd '{}' && '{RHO}' triggers add x Look.", outside.display());
     let here = format!("'{RHO}' triggers add NAME Look.");
@@ -201,15 +210,15 @@ async fn a_trigger_from_a_sessions_shell_has_the_sessions_rights() {
 }
 
 // Covers: a session that a trigger's run began in having another add
-// triggers for it, by a prompt, a steer or a command in its shell, until a
-// person writes there
+// triggers for it, by a prompt, a steer, an answer or a command in its shell,
+// until a person writes there
 // Owner: daemon triggers (what a run brought)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_from_a_triggered_session_brings_its_rule_along() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("tool-call").await;
-    let sender = open(&sandbox, &client, /*grant*/ None).await;
-    let receiver = open(&sandbox, &client, /*grant*/ None).await;
+    let sender = open(&sandbox, &client, /*parent*/ None, /*grant*/ None).await;
+    let receiver = open(&sandbox, &client, Some(&sender), /*grant*/ None).await;
     let target = TriggerTarget::Session {
         session: sender.clone(),
     };
@@ -276,13 +285,41 @@ async fn a_message_from_a_triggered_session_brings_its_rule_along() {
         .await;
     let from_its_shell = said(&sandbox, &client, &receiver).await;
 
+    let ask = json!({"id": "ask", "name": "questionnaire", "arguments": {
+        "questions": [{"id": "color", "question": "Which color?", "choices": ["Red", "Blue"]}],
+    }});
+    let once_answered = shell(&format!(
+        "while [ ! -e answered ]; do sleep 0.02; done; {add}"
+    ));
+    let (mut follower, _) = Follower::attach(&sandbox, &receiver, Vec::new(), None).await;
+    sandbox
+        .prompt_tool_call(&client, &receiver, &json!([ask, once_answered]))
+        .await;
+    let answer = SessionAnswerQuestionParams {
+        session: receiver.clone(),
+        request: next_input(&mut follower).await.id,
+        answer: QuestionAnswer::Decline,
+        by: sender,
+    };
+    client
+        .request::<SessionAnswerQuestion>(&answer)
+        .await
+        .unwrap();
+    std::fs::write(sandbox.workspace.join("answered"), "").unwrap();
+    let answered = said(&sandbox, &client, &receiver).await;
+
     let done = [
         prompted,
         by_a_person,
         steered,
         again_by_a_person,
         from_its_shell,
+        answered,
     ];
     let allowed = done.each_ref().map(|(allowed, _)| *allowed);
-    assert_eq!(allowed, [false, true, false, true, false], "{done:#?}");
+    assert_eq!(
+        allowed,
+        [false, true, false, true, false, false],
+        "{done:#?}"
+    );
 }

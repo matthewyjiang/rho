@@ -27,7 +27,7 @@ use super::{
     inputs::{self, AgentAnswerer},
     reopen, LoadedSession, SessionLimit, Sessions,
 };
-use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed};
+use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed, triggers::By};
 
 impl Sessions {
     /// Hands `by`'s answer to one of a session's open questions, when `by`
@@ -87,6 +87,9 @@ impl Sessions {
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::StartingSession)
         })?;
+        if limit.is_none() {
+            self.triggers.spoke(By::Agent(&by), &session);
+        }
         Ok(SessionAnswerQuestionResponse {})
     }
 

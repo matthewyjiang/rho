@@ -17,9 +17,9 @@
 //!
 //! An agent whose turn took a run can't add or change a trigger until a
 //! person writes in its session, so what a check brings from outside can't
-//! multiply. Neither can a session it prompts or steers meanwhile, nor its
-//! `rho triggers add`, which names its session ([`By::Agent`]). It is no
-//! sandbox: a command can drop that name, or reach the daemon's socket.
+//! multiply. Neither can a session it prompts, steers or answers meanwhile,
+//! nor its `rho triggers add`, which names its session ([`By::Agent`]). It is
+//! no sandbox: a command can drop that name, or reach the daemon's socket.
 
 mod book;
 mod check;
