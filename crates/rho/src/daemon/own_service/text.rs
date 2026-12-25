@@ -173,7 +173,7 @@ fn systemd_unit(program: &Path) -> anyhow::Result<String> {
     // `%` starts a specifier.
     let program = utf8(program)?.replace('%', "%%");
     Ok(format!(
-        "ConditionPathExists={program}\nStartLimitIntervalSec=0\n"
+        "ConditionFileIsExecutable={program}\nStartLimitIntervalSec=0\n"
     ))
 }
 

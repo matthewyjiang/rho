@@ -43,7 +43,7 @@ fn the_definition_keeps_the_daemon_running_and_no_secret() {
 # rho-service {"program":"/home/me/a\u002d\u002db%c/rho"}
 [Unit]
 Description=rho daemon
-ConditionPathExists=/home/me/a--b%%c/rho
+ConditionFileIsExecutable=/home/me/a--b%%c/rho
 StartLimitIntervalSec=0
 
 [Service]
