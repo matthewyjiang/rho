@@ -118,7 +118,7 @@ The request carries these headers:
 | --- | --- | --- |
 | `apns-push-type` | `alert` | A notification the person sees. |
 | `apns-topic` | the setup's `--topic` | The app it's for. |
-| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session's requests replaces an older one. One about its surfaces has an id of its own, so it replaces only its own kind, never a request you can still answer. |
+| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session's requests replaces an older one. One about its surfaces, and one about what the machine's bot asks, has an id of its own, so it replaces only its own kind, never a request you can still answer. |
 | `apns-expiration` | now + 1 hour | Apple keeps trying a device it can't reach for an hour. Past that, "needs you" is likely stale: you've answered elsewhere or the turn moved on. |
 | `apns-priority` | `10` | Delivered at once. |
 

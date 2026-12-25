@@ -16,6 +16,7 @@ use super::{
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
 };
+use crate::permission::PermissionMode;
 
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
@@ -48,7 +49,9 @@ impl Bots {
             let channels = discord
                 .into_iter()
                 .flat_map(|discord| discord.channels.iter_mut());
-            channels.for_each(|(id, channel)| channel.turn_was(*id, TurnWas::Unread));
+            channels.for_each(|(id, channel)| {
+                channel.turn_was(*id, TurnWas::Unread, /*mode*/ None)
+            });
             Ok(())
         });
         if let Err(error) = ended {
@@ -108,9 +111,20 @@ impl Bots {
         });
     }
 
-    /// The turn that answered in `channel` ended.
+    /// The turn that answered in `channel` ended, and wants no work.
     pub(crate) fn turn_was(&self, channel: ChannelId, was: TurnWas) {
-        self.change_channel(channel, |added| added.turn_was(channel, was));
+        self.turn_with_work_was(channel, was, /*mode*/ None);
+    }
+
+    /// As [`Self::turn_was`]; the work it wants is to run in `mode`, if that
+    /// could be told.
+    pub(crate) fn turn_with_work_was(
+        &self,
+        channel: ChannelId,
+        was: TurnWas,
+        mode: Option<PermissionMode>,
+    ) {
+        self.change_channel(channel, |added| added.turn_was(channel, was, mode));
     }
 
     /// A message was posted that answers `ask`.

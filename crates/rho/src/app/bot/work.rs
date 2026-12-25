@@ -158,10 +158,6 @@ impl Bots {
         folder: &Path,
         task: &str,
     ) -> Result<(), Refused> {
-        let level = self.state().record.discord()?.level(channel, ask.asker);
-        if ask.level.min(level) != Level::Work {
-            return Err(Refused::MayNotStart);
-        }
         let project = self.project(channel, folder).map_err(|why| match why {
             // Whoever asked learns nothing of the folders elsewhere.
             Refused::FolderAway(_) => not_allowed(folder),
@@ -170,7 +166,6 @@ impl Bots {
         let folder = project?;
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            // It may have changed as the folder was looked at.
             if ask.level.min(discord.level(channel, ask.asker)) != Level::Work {
                 return Err(Refused::MayNotStart);
             }
@@ -199,15 +194,6 @@ impl Bots {
         channel
             .and_then(|channel| channel.answering.as_ref())
             .is_some_and(|answering| !answering.wanted.is_empty())
-    }
-
-    /// The work the turn under way in `channel` wants is to run in `mode`.
-    pub(crate) fn work_runs_in(&self, channel: ChannelId, mode: PermissionMode) {
-        self.change_channel(channel, |channel| {
-            if let Some(answering) = &mut channel.answering {
-                answering.mode = Some(mode);
-            }
-        });
     }
 
     /// `folder` as it really is, if work for `channel` may start in it: a Git
@@ -269,19 +255,28 @@ impl Bots {
     }
 
     /// The work of `session`, which never began, is `another`'s to do.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::NotAsked`] if it went meanwhile, as with its channel.
     pub(crate) fn work_moved(&self, session: &str, another: &str) -> Result<(), Refused> {
-        self.change_work(session, |started| started.session = another.to_owned())
+        match self.change_work(session, |started| started.session = another.to_owned())? {
+            true => Ok(()),
+            false => Err(Refused::NotAsked),
+        }
     }
 
-    /// Changes the work of `session`, if it is one.
-    fn change_work(&self, session: &str, change: impl FnOnce(&mut Started)) -> Result<(), Refused> {
+    /// Changes the work of `session`. `false` if it is none.
+    fn change_work(
+        &self,
+        session: &str,
+        change: impl FnOnce(&mut Started),
+    ) -> Result<bool, Refused> {
         self.change(|record, _| {
             let works = record.discord_mut()?.channels.values_mut();
             let mut works = works.flat_map(|channel| &mut channel.works);
-            if let Some(started) = works.find(|started| started.session == session) {
-                change(started);
-            }
-            Ok(())
+            let started = works.find(|started| started.session == session);
+            Ok(started.map(change).is_some())
         })
     }
 
@@ -293,6 +288,7 @@ impl Bots {
         answer: Option<String>,
     ) -> Result<(), Refused> {
         self.change_work(session, |started| started.over = Some(Over { answer }))
+            .map(drop)
     }
 
     /// The person wrote in `session`. If it is the bot's work, how it ends is
@@ -381,7 +377,6 @@ impl Bots {
                 session: session.to_owned(),
                 owed: true,
                 wanted: Vec::new(),
-                mode: None,
                 tells: Some(over.sentence()),
             });
             Ok(true)

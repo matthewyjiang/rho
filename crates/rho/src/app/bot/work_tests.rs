@@ -7,7 +7,7 @@ use super::{
     super::{
         session::tests::{call, obeying},
         test_support::{Fake, CHANNEL, JOHN},
-        TurnWas,
+        Part, TurnWas,
     },
     *,
 };
@@ -123,13 +123,10 @@ async fn the_question_goes_out_once_the_turn_answered() {
         let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
         bots.want_work(CHANNEL, &ask, &project, "x").unwrap();
         assert_eq!(bots.open_approvals().len(), 0);
-        if let Some(mode) = mode {
-            bots.work_runs_in(CHANNEL, mode);
-        }
         if answers {
             bots.answered(CHANNEL, &ask);
         }
-        bots.turn_was(CHANNEL, TurnWas::Finished);
+        bots.turn_with_work_was(CHANNEL, TurnWas::Finished, mode);
         assert_eq!(bots.open_approvals().len(), asked);
         bots.say_owed(CHANNEL).await.unwrap();
         assert_eq!(fake.said(), said);
@@ -151,9 +148,8 @@ async fn an_account_has_only_so_many_questions_open() {
     for _ in 1..MOST_OPEN_APPROVALS {
         wants(&ask).await.unwrap();
     }
-    bots.work_runs_in(CHANNEL, PermissionMode::Auto);
     bots.answered(CHANNEL, &ask);
-    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(PermissionMode::Auto));
 
     let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     wants(&ask).await.unwrap();
@@ -238,6 +234,22 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!((fake.said().len(), bots.works().len()), (0, 0));
     assert_eq!(bots.channels_to_answer(), []);
+}
+
+// Covers: a session opened anew for lost work, left with nothing to do as the
+// work went with its channel meanwhile
+// Owner: bot record
+#[tokio::test]
+async fn work_that_went_with_its_channel_moves_nowhere() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    bots.work_moved("work", "another").unwrap();
+    assert_eq!(bots.works(), ["another"]);
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
+    let moved = bots.work_moved("another", "third");
+    assert!(matches!(moved, Err(Refused::NotAsked)));
+    // Its end is nobody's to hear.
+    bots.work_is_over("another", None).unwrap();
 }
 
 // Covers: what the person writes in the session told to the channel, because

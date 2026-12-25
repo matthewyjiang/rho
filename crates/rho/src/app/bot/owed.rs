@@ -38,9 +38,6 @@ pub(super) struct Answering {
     /// answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) wanted: Vec<Wanted>,
-    /// The mode that work is to run in, once that is known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) mode: Option<PermissionMode>,
     /// If it tells how work for the @ ended, which was answered before: what
     /// Rho says of that when it doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,14 +142,19 @@ impl Channel {
 
     /// The turn under way in `channel`, which this is, ended, or none is
     /// after a restart: its session read up to its @, and what it still owes,
-    /// Rho says. Once it answered, the person is asked for the work it wants.
-    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas) {
+    /// Rho says. Once it answered, the person is asked for the work it wants,
+    /// to run in `mode`.
+    pub(super) fn turn_was(
+        &mut self,
+        channel: ChannelId,
+        was: TurnWas,
+        mode: Option<PermissionMode>,
+    ) {
         let Some(Answering {
             ask,
             session,
             owed,
             wanted,
-            mode,
             tells,
         }) = self.answering.take()
         else {
@@ -251,7 +253,6 @@ impl Discord {
             session: session.to_owned(),
             owed: !by_bot,
             wanted: Vec::new(),
-            mode: None,
             tells: None,
         });
         true

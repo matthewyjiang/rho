@@ -289,14 +289,13 @@ impl Sessions {
             }
         };
         if bot.wants_work(channel) {
-            match self.mode_of_work(bot).await {
-                Ok(mode) => bot.work_runs_in(channel, mode),
-                Err(error) => {
-                    tracing::warn!(%channel, %error, "could not tell in which mode work would run");
-                }
-            }
+            let mode = self.mode_of_work(bot).await.inspect_err(|error| {
+                tracing::warn!(%channel, %error, "could not tell in which mode work would run");
+            });
+            bot.turn_with_work_was(channel, was, mode.ok());
+        } else {
+            bot.turn_was(channel, was);
         }
-        bot.turn_was(channel, was);
         self.name_bot_session(bot, place, session_to_wire(session.id.clone()))
             .await;
         Ok(true)

@@ -50,6 +50,9 @@ pub(crate) enum Category {
     Approval,
     Plan,
     Question,
+    /// What the machine's bot asks. It can wait for days, so its push replaces
+    /// none about another request.
+    Bot,
     Secret,
 }
 
@@ -58,7 +61,7 @@ impl Category {
         match self {
             Self::Approval => "rho.approval",
             Self::Plan => "rho.plan",
-            Self::Question => "rho.question",
+            Self::Question | Self::Bot => "rho.question",
             Self::Secret => "rho.secret",
         }
     }
@@ -70,7 +73,7 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
     let (category, question, choices) = match &request.ask {
         // It shows a line of what a yes must be to all of, so it only opens
         // the app: the category, too, has no buttons.
-        ask if asked_by_bot(ask).is_some() => (Category::Question, "Needs you".to_owned(), None),
+        ask if asked_by_bot(ask).is_some() => (Category::Bot, "Needs you".to_owned(), None),
         wire::Ask::Approval(approval) => (
             Category::Approval,
             asked(approval),
