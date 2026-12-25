@@ -27,9 +27,7 @@ use crate::{
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store,
-    daemon::{
-        self, own_service::OwnService, ConnectAs, ConnectError, DaemonPaths, ServiceManager,
-    },
+    daemon::{self, own_service::OwnService, ConnectAs, ConnectError, DaemonPaths, ServiceManager},
     daemon_service,
 };
 
@@ -49,8 +47,8 @@ pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     // Before anything changes: a daemon too old to listen says so.
     apply(&client).await?;
     // The store this shell chose, which the daemon would not know.
-    let chosen = (cli.config.is_some() || credential_store::environment_backend()?.is_some())
-        .then_some(own);
+    let chosen =
+        (cli.config.is_some() || credential_store::environment_backend()?.is_some()).then_some(own);
     let serving = listen(&client, &paths, &plan, chosen).await?;
     // Only now, as the daemon may make way for the service at any moment
     // from here on; the service's then listens by the same record.
@@ -172,7 +170,9 @@ fn move_bridge(record: &mut ListenRecord, plan: &Plan, url: Option<rho_protocol:
     }
     there.url = url;
     drop_bridge(record);
-    record.addresses.retain(|entry| entry.address != plan.listen);
+    record
+        .addresses
+        .retain(|entry| entry.address != plan.listen);
     record.addresses.push(there);
 }
 

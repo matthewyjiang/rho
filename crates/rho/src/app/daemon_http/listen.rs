@@ -27,9 +27,7 @@ use crate::daemon::ServiceFiles;
 /// Has the bridge of this machine that has a service of its own listen, for
 /// the daemon at `rho_home`, with a note when the macOS or Windows firewall
 /// keeps other machines from it; `None` where none has one.
-pub(crate) async fn existing(
-    rho_home: &Path,
-) -> Result<Option<MeshListenResponse>, ListenFailed> {
+pub(crate) async fn existing(rho_home: &Path) -> Result<Option<MeshListenResponse>, ListenFailed> {
     let Some(set_up) = setup::set_up()? else {
         return Ok(None);
     };

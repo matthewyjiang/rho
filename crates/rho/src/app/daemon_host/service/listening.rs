@@ -71,7 +71,9 @@ impl Listening {
     }
 
     /// Answers `rho/daemon/network/apply`.
-    pub(in crate::app::daemon_host) async fn apply(&self) -> Result<DaemonNetworkApplyResponse, RpcError> {
+    pub(in crate::app::daemon_host) async fn apply(
+        &self,
+    ) -> Result<DaemonNetworkApplyResponse, RpcError> {
         let network = self.network.apply().await.map_err(store_error)?;
         Ok(DaemonNetworkApplyResponse::new(network))
     }
@@ -160,7 +162,9 @@ impl Listening {
         port: u16,
         mcp_apart: bool,
     ) -> Result<SocketAddr, ListenFailed> {
-        let wanted = overlay.as_ref().map_or(Ipv4Addr::LOCALHOST, |found| found.ip);
+        let wanted = overlay
+            .as_ref()
+            .map_or(Ipv4Addr::LOCALHOST, |found| found.ip);
         let wanted = SocketAddr::from((wanted, port));
         let edit = move |record: &mut Option<ListenRecord>| {
             let before = record.clone();
@@ -251,7 +255,11 @@ fn add(
         environment: None,
     };
     let first = record.addresses.is_empty();
-    match record.addresses.iter().find(|entry| entry.address == wanted) {
+    match record
+        .addresses
+        .iter()
+        .find(|entry| entry.address == wanted)
+    {
         Some(there) if there.serves == Serves::Mcp => return Err(Taken(wanted).into()),
         Some(_) => {}
         None if in_use(wanted) => return Err(Taken(wanted).into()),
@@ -319,9 +327,7 @@ fn notes(kept: &KeptRunning, keyring_after_reboot: bool) -> Vec<String> {
         KeptRunning::Disabled | KeptRunning::Impossible => false,
     };
     if starts_at_boot && keyring_after_reboot {
-        notes.push(
-            "after a reboot, devices can connect once you log in to the desktop".to_owned(),
-        );
+        notes.push("after a reboot, devices can connect once you log in to the desktop".to_owned());
     }
     notes
 }

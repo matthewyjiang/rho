@@ -159,7 +159,10 @@ fn recorded(
 /// Whether something beside the daemon, whose pid is `daemon`, serves MCP
 /// over HTTP: a server that runs, or the service the docs have a person save.
 /// Blocking.
-pub(super) fn mcp_served_apart(home: &std::path::Path, daemon: Option<u32>) -> anyhow::Result<bool> {
+pub(super) fn mcp_served_apart(
+    home: &std::path::Path,
+    daemon: Option<u32>,
+) -> anyhow::Result<bool> {
     let running = running_http(&home.join(watch::DIR))?;
     if running
         .servers

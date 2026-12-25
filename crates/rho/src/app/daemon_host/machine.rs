@@ -13,21 +13,22 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        HostStreamId, DAEMON_NETWORK_APPLY, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
-        RUNTIME_SIGN_IN_STATUS,
+        HostStreamId, DAEMON_NETWORK_APPLY, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK,
+        DAEMON_UPDATE_RESULT, GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN,
+        RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
-    Caller, ClientEnvironment, DaemonNetworkApplyParams, DaemonNetworkApplyResponse, DaemonServiceOffParams, DaemonServiceOffResponse,
-    DaemonServiceOnParams, DaemonServiceOnResponse, DaemonUpdateCheck, DaemonUpdateCheckParams,
-    DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams,
-    DeviceService, ErrorCode, ForgeService, FsService, GitService, HostInfo, HostInfoParams,
-    HostPath, HostService, HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams,
-    RuntimeInstallResponse, RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams,
-    RuntimeLoginResponse, RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
-    SlowClose, TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams,
-    TriggersPauseResponse, TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams,
-    TriggersSaveParams, TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse,
-    WorktreeListParams, WorktreeListResponse,
+    Caller, ClientEnvironment, DaemonNetworkApplyParams, DaemonNetworkApplyResponse,
+    DaemonServiceOffParams, DaemonServiceOffResponse, DaemonServiceOnParams,
+    DaemonServiceOnResponse, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
+    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
+    ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
+    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
+    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
+    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
+    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
+    WorktreeListResponse,
 };
 
 use super::{
@@ -43,7 +44,10 @@ use super::{
     sessions::{session_environment, GuestInstalls},
 };
 use crate::{
-    app::{daemon_listen::NetworkHandle, mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
+    app::{
+        daemon_listen::NetworkHandle, mesh::identity::ThisMachine, pull_requests::ForgeRegistry,
+        triggers::By,
+    },
     claude_runtime::install::has_npm,
     daemon::user_login::{Login, UserLogin},
 };
@@ -109,9 +113,9 @@ impl Machine {
     }
 
     fn listening(&self) -> Result<&Listening, RpcError> {
-        self.listening.as_deref().ok_or_else(|| {
-            RpcError::new(ErrorCode::MethodNotFound, "this daemon listens nowhere")
-        })
+        self.listening
+            .as_deref()
+            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, "this daemon listens nowhere"))
     }
 
     fn service(&self) -> Result<&HostedService, RpcError> {

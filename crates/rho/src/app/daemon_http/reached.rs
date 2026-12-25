@@ -78,7 +78,12 @@ pub(crate) fn reached(rho_home: &Path) -> anyhow::Result<Reached> {
 /// [`reached`], by the listen `record` and the addresses a bridge is
 /// `listening` on.
 fn find(record: &ListenRecord, listening: &[SocketAddr]) -> anyhow::Result<Reached> {
-    let ours = || record.addresses.iter().filter(|entry| entry.bridges_others());
+    let ours = || {
+        record
+            .addresses
+            .iter()
+            .filter(|entry| entry.bridges_others())
+    };
     for entry in ours() {
         if let Some(&listen) = listening.iter().find(|bound| entry.is_at(**bound)) {
             // The socket outlives an address that went, as with Tailscale.

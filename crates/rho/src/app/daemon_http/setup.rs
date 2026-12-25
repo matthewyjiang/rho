@@ -461,11 +461,7 @@ pub(super) fn issue_pairing(
     }
     println!(
         "{}",
-        Pairing::new(
-            url.clone(),
-            token,
-            super::device_pair::machine_name()
-        )
+        Pairing::new(url.clone(), token, super::device_pair::machine_name())
     );
     Ok(())
 }

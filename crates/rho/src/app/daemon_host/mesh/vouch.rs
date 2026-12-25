@@ -38,22 +38,22 @@ use super::{
 };
 use crate::{
     app::{
-    daemon_host::{
-        auth::off_workers,
-        bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
-        mcp_secrets::store_error,
-    },
-    daemon_http::{
-        device_origins::{DeviceOrigins, NotDirect, Vouch},
-        device_pair::{self, Minting},
-        reached::{self, Audience},
-    },
-    mcp_server::token_store,
-    mesh::{
-        store::NotLinked,
-        supervisor::{self, Links, TELL_TIMEOUT},
-        vouch as vouch_setting,
-    },
+        daemon_host::{
+            auth::off_workers,
+            bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
+            mcp_secrets::store_error,
+        },
+        daemon_http::{
+            device_origins::{DeviceOrigins, NotDirect, Vouch},
+            device_pair::{self, Minting},
+            reached::{self, Audience},
+        },
+        mcp_server::token_store,
+        mesh::{
+            store::NotLinked,
+            supervisor::{self, Links, TELL_TIMEOUT},
+            vouch as vouch_setting,
+        },
     },
     daemon::DaemonPaths,
 };

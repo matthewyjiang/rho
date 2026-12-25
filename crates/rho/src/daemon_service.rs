@@ -164,9 +164,9 @@ pub(crate) fn keep_running(paths: &DaemonPaths, daemon: Daemon) -> KeptRunning {
 pub(crate) fn after_logout_text(after_logout: AfterLogout) -> Option<&'static str> {
     match after_logout {
         AfterLogout::KeepsRunning => Some("rho keeps running after you log out"),
-        AfterLogout::Stops => Some(
-            "rho stops when you log out; to change that: `sudo loginctl enable-linger $USER`",
-        ),
+        AfterLogout::Stops => {
+            Some("rho stops when you log out; to change that: `sudo loginctl enable-linger $USER`")
+        }
         _ => None,
     }
 }

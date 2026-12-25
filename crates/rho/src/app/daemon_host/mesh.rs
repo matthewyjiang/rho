@@ -424,11 +424,7 @@ impl MeshService for Mesh {
         Ok(linked)
     }
 
-    async fn list(
-        &self,
-        caller: Caller,
-        _: MeshListParams,
-    ) -> Result<MeshListResponse, RpcError> {
+    async fn list(&self, caller: Caller, _: MeshListParams) -> Result<MeshListResponse, RpcError> {
         self.pairing.lists(&caller);
         let this = self.identity()?;
         let state_dir = self.this_machine()?.state_dir().to_path_buf();
@@ -552,10 +548,13 @@ impl MeshService for Mesh {
         let listening = self.listening.as_ref().ok_or_else(|| {
             RpcError::new(ErrorCode::InternalError, "this daemon listens nowhere")
         })?;
-        let listening = listening.listen(params).await.map_err(|failed| match failed {
-            ListenFailed::Refused(refusal) => cannot_listen(&refusal, &this.name),
-            ListenFailed::Failed(error) => store_error(error),
-        });
+        let listening = listening
+            .listen(params)
+            .await
+            .map_err(|failed| match failed {
+                ListenFailed::Refused(refusal) => cannot_listen(&refusal, &this.name),
+                ListenFailed::Failed(error) => store_error(error),
+            });
         let listening = log_failure(&caller, "accept connections from other machines", listening)?;
         if listening.started {
             log_call(&caller, "turned listening on for other machines");

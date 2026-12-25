@@ -11,7 +11,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{serve::open_credential_store, webhook::read_secret};
+use super::{serve::token_stores, webhook::read_secret};
 use crate::{
     app::{
         mcp_server::{

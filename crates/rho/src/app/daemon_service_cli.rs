@@ -70,9 +70,7 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                 }
             };
             if stopped_listening {
-                println!(
-                    "service off; paired devices and linked machines can no longer connect"
-                );
+                println!("service off; paired devices and linked machines can no longer connect");
             } else {
                 println!("service off");
             }

@@ -49,15 +49,16 @@ async fn served_at() -> anyhow::Result<Option<String>> {
             status = apply(&client).await?;
         } else {
             let params = MeshListenParams::default().with_loopback_only();
-            let listening = client
-                .request::<MeshListen>(&params)
-                .await
-                .map_err(|error| match error {
-                    rho_protocol::ClientError::Rpc { error, .. } => {
-                        anyhow::anyhow!(error.message)
-                    }
-                    error => error.into(),
-                })?;
+            let listening =
+                client
+                    .request::<MeshListen>(&params)
+                    .await
+                    .map_err(|error| match error {
+                        rho_protocol::ClientError::Rpc { error, .. } => {
+                            anyhow::anyhow!(error.message)
+                        }
+                        error => error.into(),
+                    })?;
             for note in machines_cli::listening_notes(&listening) {
                 eprintln!("{note}");
             }

@@ -12,9 +12,8 @@ mod pairing_wait;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rho_protocol::{
-    Caller, DaemonServiceOffParams, DaemonServiceOnParams,
-    DaemonServiceOnResponse, ErrorCode, RpcError, ServiceStatus, DAEMON_SERVICE_OFF,
-    DAEMON_SERVICE_ON,
+    Caller, DaemonServiceOffParams, DaemonServiceOnParams, DaemonServiceOnResponse, ErrorCode,
+    RpcError, ServiceStatus, DAEMON_SERVICE_OFF, DAEMON_SERVICE_ON,
 };
 use tokio::{sync::Mutex, time::Instant};
 

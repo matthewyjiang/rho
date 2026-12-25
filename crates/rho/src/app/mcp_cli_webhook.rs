@@ -27,9 +27,8 @@ pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow:
             let secret = read_secret(
                 "pipe the webhook's secret on stdin, as `printf %s \"$KEY\" | rho mcp webhook add ...`, so it stays out of your shell history",
             )?;
-            stores.update(|webhooks: &mut WebhookSet| {
-                webhooks.upsert(name, url, &secret, token)
-            })?;
+            stores
+                .update(|webhooks: &mut WebhookSet| webhooks.upsert(name, url, &secret, token))?;
             println!(
                 "saved webhook {name:?} for {}",
                 token

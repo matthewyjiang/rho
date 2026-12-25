@@ -36,12 +36,12 @@ pub(super) mod pairing_codes;
 pub(crate) mod peer;
 pub(crate) use bridge::host_environment;
 mod push_registrations;
-pub(super) mod redeem;
 pub(super) mod reached;
+pub(super) mod redeem;
 mod self_check;
 pub(super) mod server;
-pub(super) mod setup_daemon;
 pub(super) mod setup;
+pub(super) mod setup_daemon;
 pub(super) mod setup_overlay;
 mod setup_service;
 #[cfg(test)]

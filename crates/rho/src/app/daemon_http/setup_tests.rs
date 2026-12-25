@@ -34,7 +34,7 @@ fn plan_of(
 ) -> anyhow::Result<Plan> {
     let listen = Listen::of(args)?;
     let overlay = listen.wants_overlay().then(overlay);
-    plan(listen, overlay, &args.allow_host)
+    plan_on(listen, overlay, &args.allow_host)
 }
 
 fn expected(listen: &str, hosts: &[&str], url: &str) -> Plan {

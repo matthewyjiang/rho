@@ -75,9 +75,9 @@ pub(super) use http_server::{serve_http, HttpMcp, HttpMcpAddress, HttpOptions, E
 use lasts::Lasts;
 use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
 pub(super) use settings::{Settings, Terms};
-pub(super) use status::{running_http, RunningHttp};
 pub(super) use status::Registration;
 pub(crate) use status::{forget as forget_token_uses, read as read_status};
+pub(super) use status::{running_http, RunningHttp};
 use status::{RecordedTransport, UseRecorder, UsedBy};
 use token_store::Accounts;
 use tool::ServedTool;
