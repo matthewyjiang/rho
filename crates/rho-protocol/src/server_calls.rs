@@ -861,7 +861,3 @@ impl ServiceCall {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "server_calls_tests.rs"]
-mod tests;

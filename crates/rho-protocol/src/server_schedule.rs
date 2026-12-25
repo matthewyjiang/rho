@@ -148,3 +148,7 @@ impl ServiceCall {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "server_schedule_tests.rs"]
+mod tests;
