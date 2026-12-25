@@ -13,7 +13,7 @@ use std::{
 
 use rusqlite::Connection;
 
-use super::{migrate_index, paths::RootSpelling};
+use super::{migrate_index, paths::RootSpelling, refresh::Refresh, unindexed::Unindexed};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 const INDEX_FILE_NAME: &str = "index.sqlite3";
@@ -22,6 +22,11 @@ const INDEX_FILE_NAME: &str = "index.sqlite3";
 #[derive(Clone)]
 pub(super) struct OpenIndex {
     pub(super) db: Arc<Mutex<Connection>>,
+    /// Reads what `db` committed without waiting for the saves that hold it.
+    /// Keep its transactions short: one held open keeps the WAL growing.
+    pub(super) reader: Arc<Mutex<Connection>>,
+    pub(super) unindexed: Arc<Unindexed>,
+    pub(super) refresh: Arc<Refresh>,
     /// Resolved at open, not after a home symlink might have moved.
     pub(super) spelling: Arc<RootSpelling>,
 }
@@ -145,8 +150,25 @@ pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
+    // Opened now, not when first read, so both are on one file even if
+    // another process replaces the index later.
+    let reader = database.open_write_connection().and_then(|reader| {
+        reader.pragma_update(None, "query_only", true)?;
+        Ok(reader)
+    });
+    let db = Arc::new(Mutex::new(database.into_connection()));
+    let reader = match reader {
+        Ok(reader) => Arc::new(Mutex::new(reader)),
+        Err(error) => {
+            tracing::warn!(%error, "could not open the session index for reading beside saves");
+            Arc::clone(&db)
+        }
+    };
     let opened = OpenIndex {
-        db: Arc::new(Mutex::new(database.into_connection())),
+        db,
+        reader,
+        unindexed: Arc::default(),
+        refresh: Arc::default(),
         // Opening made the root if it was missing, so it resolves by now.
         spelling: Arc::new(RootSpelling::of(session_root)),
     };

@@ -93,6 +93,56 @@ fn following_cursors_lists_each_resumable_session_once() {
     assert_eq!((pages, listed), (3, expected));
 }
 
+// Covers: a save holds the index's one write connection while its commit
+// waits for the disk, for seconds on a busy machine; the daemon's list must
+// answer meanwhile, also with a session that has no row yet, and have the
+// index catch up on its own.
+// Owner: session catalog against the session store
+#[test]
+fn a_list_answers_while_a_save_holds_the_index() {
+    const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(60);
+    let root = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(workspace.path()).unwrap();
+    let mut saved = vec![
+        saved_session(root.path(), &cwd),
+        saved_session(root.path(), &cwd),
+    ];
+    saved.sort();
+    let index = crate::session::index::open_index(root.path()).unwrap();
+    let saving = index.lock().unwrap();
+    saving
+        .execute("delete from sessions where id = ?1", [&saved[0]])
+        .unwrap();
+
+    let (answer, answered) = std::sync::mpsc::channel();
+    let listed_root = root.path().to_owned();
+    std::thread::spawn(move || {
+        for cwd in [None, Some(cwd.as_path())] {
+            let page = list_in_root(&listed_root, cwd, None, DEFAULT_PAGE_SIZE).unwrap();
+            let mut ids: Vec<_> = page.sessions.into_iter().map(|saved| saved.id).collect();
+            ids.sort();
+            answer.send(ids).unwrap();
+        }
+    });
+    let lists = [(); 2].map(|()| answered.recv_timeout(TRIPWIRE));
+    drop(saving);
+    assert_eq!(lists, [Ok(saved.clone()), Ok(saved)]);
+
+    let rows = || -> i64 {
+        index
+            .lock()
+            .unwrap()
+            .query_row("select count(*) from sessions", [], |row| row.get(0))
+            .unwrap()
+    };
+    let deadline = std::time::Instant::now() + TRIPWIRE;
+    while rows() < 2 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert_eq!(rows(), 2);
+}
+
 // Covers: a cursor Rho did not issue must fail rather than restart the walk
 // at the first page, which would loop a paging client.
 // Owner: session catalog paging

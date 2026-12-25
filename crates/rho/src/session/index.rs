@@ -12,6 +12,9 @@ use super::{
     SessionSummary, SessionTarget,
 };
 
+#[path = "index_answer.rs"]
+mod answer;
+pub(super) use answer::list_indexed;
 #[path = "index_connection.rs"]
 mod connection;
 pub(super) use connection::{open_index, sync_committed_writes};
@@ -25,11 +28,17 @@ pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
 pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
+use reconcile::{reconcile_sessions, ReconcileScope};
+#[path = "index_refresh.rs"]
+mod refresh;
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
 #[cfg(test)]
 use schema::{migrate_index_with_hook, schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION};
+
+#[path = "index_unindexed.rs"]
+mod unindexed;
 
 /// The binding already known to this daemon, without reconciliation, opening
 /// SQLite, or choosing between two workspaces. The file must still prove it.

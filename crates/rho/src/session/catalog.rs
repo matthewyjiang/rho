@@ -44,7 +44,8 @@ pub(crate) enum CatalogError {
 /// absolute path, or in every workspace without one. `cwd` is canonicalized
 /// as a new session's workspace is, so a symlink to a workspace lists its
 /// sessions; one that does not resolve to a directory lists none. Blocking:
-/// reads SQLite and walks session directories.
+/// reads SQLite and walks session directories, but waits for no save: see
+/// [`index::list_indexed`] for what may be a moment old.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
@@ -66,7 +67,9 @@ pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
     if !session_dir_in_root(&root, &cwd).is_dir() {
         return Ok(None);
     }
-    let page = list_in_root(&root, Some(&cwd), None, NonZeroUsize::MIN)?;
+    // A row behind its transcript could name the wrong session, for good.
+    let saved = saved_in_root(&root, Some(&cwd), Reading::Reconciled)?;
+    let page = page(saved, listable, None, NonZeroUsize::MIN);
     Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 
@@ -124,7 +127,7 @@ fn list_in_root(
     }
     let after = parse_cursor(cursor)?;
     Ok(page(
-        saved_in_root(root, cwd)?,
+        saved_in_root(root, cwd, Reading::Indexed)?,
         listable,
         after.as_ref(),
         limit,
@@ -132,7 +135,8 @@ fn list_in_root(
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
-/// unpaged. Blocking, as [`list`] is.
+/// unpaged, with the index reconciled first, as a search of it needs.
+/// Blocking.
 pub(crate) fn listable_in_root(
     root: &Path,
     cwd: Option<&Path>,
@@ -140,25 +144,53 @@ pub(crate) fn listable_in_root(
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
-    let mut summaries = saved_in_root(root, cwd)?;
+    let mut summaries = saved_in_root(root, cwd, Reading::Reconciled)?;
     summaries.retain(listable);
     Ok(summaries)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Reading {
+    /// As the index has them, for a daemon, which reconciles it afterwards.
+    Indexed,
+    /// After reconciling the index with the disk.
+    Reconciled,
+}
+
 /// The person-facing sessions saved in workspace `cwd`, or in every
 /// workspace without one, listable or not.
-fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>, CatalogError> {
+fn saved_in_root(
+    root: &Path,
+    cwd: Option<&Path>,
+    reading: Reading,
+) -> Result<Vec<SessionSummary>, CatalogError> {
+    let list = |cwd: Option<&Path>| match (reading, cwd) {
+        (Reading::Indexed, _) => list_indexed(root, cwd),
+        (Reading::Reconciled, Some(cwd)) => Session::list_in_root(root, cwd),
+        (Reading::Reconciled, None) => Session::list_all_in_root(root),
+    };
     match cwd {
         // In the form a session's workspace is saved under.
         Some(cwd) => match crate::paths::canonicalize(cwd) {
             // Checked before listing, which creates the workspace's session
             // directory; a session in a missing workspace cannot load anyway.
-            Ok(cwd) if cwd.is_dir() => Session::list_in_root(root, &cwd),
+            Ok(cwd) if cwd.is_dir() => list(Some(&cwd)),
             Ok(_) | Err(_) => Ok(Vec::new()),
         },
-        None => Session::list_all_in_root(root),
+        None => list(None),
     }
     .map_err(CatalogError::Store)
+}
+
+fn list_indexed(root: &Path, cwd: Option<&Path>) -> anyhow::Result<Vec<SessionSummary>> {
+    let mut sessions = match (index::list_indexed(root, cwd), cwd) {
+        (Ok(sessions), _) => sessions,
+        // Which reads the workspace's transcripts when the index fails.
+        (Err(_), Some(cwd)) => return Session::list_in_root(root, cwd),
+        (Err(error), None) => return Err(error),
+    };
+    sessions.retain(SessionSummary::is_person_facing);
+    Ok(sessions)
 }
 
 /// Whether the catalog lists `summary`: sessions `/resume` hides, those with

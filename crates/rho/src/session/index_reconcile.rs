@@ -21,7 +21,8 @@ use super::super::{
     SessionIndexRecord,
 };
 use super::{
-    indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, OpenIndex,
+    indexed_file, indexed_file_from_row, open_spelled, upsert_record, FileStamp, IndexedFile,
+    OpenIndex,
 };
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
@@ -51,7 +52,7 @@ struct ScannedSession {
     cwd: PathBuf,
 }
 
-fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
+pub(super) fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
     reconcile_sessions_with_hook(session_root, scope, || Ok(()))
 }
 
@@ -65,7 +66,10 @@ where
 {
     let OpenIndex {
         db: connection,
+        reader,
+        unindexed,
         spelling,
+        ..
     } = open_spelled(session_root)?;
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
@@ -76,9 +80,7 @@ where
         return Ok(());
     }
     let indexed_files = {
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
+        let connection = reader.lock().expect("session index connection poisoned");
         indexed_files_for_scope(&connection, &scope)?
     };
 
@@ -98,7 +100,12 @@ where
         if current {
             continue;
         }
-        if let Ok(record) = summarize_session_file(&session.transcript, &session.cwd) {
+        let stamp = FileStamp(file_size, file_mtime);
+        let record = match unindexed.already_read(&session.transcript, stamp) {
+            Some(record) => Some(record),
+            None => summarize_session_file(&session.transcript, &session.cwd).ok(),
+        };
+        if let Some(record) = record {
             if record.summary.cwd == session.cwd {
                 records.push((session.key, record));
             }
