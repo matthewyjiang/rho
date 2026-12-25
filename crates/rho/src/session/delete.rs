@@ -598,6 +598,7 @@ impl<'a> BatchDelete<'a> {
             }
         }
         cleanup_guard.clear_index()?;
+        super::clearing::record_delete(self.session_root, &resolved)?;
         let retirement = super::uploads::prepare_delete(self.session_root, &resolved)?;
         if let Err(error) = unit.delete_from_disk() {
             if let Some(retirement) = retirement {
@@ -640,33 +641,29 @@ impl<'a> BatchDelete<'a> {
     /// index failure must not report a finished delete as failed. The same
     /// holds for their drafts, which nothing shows again.
     fn finish(self) {
-        if let Err(error) = self.remove_drafts() {
+        let ids = self.removed.iter().map(|(_, id)| id.as_str());
+        if let Err(error) = remove_drafts(self.session_root, ids) {
             tracing::warn!(%error, "could not drop the drafts of deleted sessions");
         }
         if let Err(error) = index::remove_sessions(self.session_root, &self.removed) {
             tracing::warn!(%error, "could not drop deleted sessions from the session index");
         }
     }
+}
 
-    /// Drops what the TUI kept unsent for every deleted session, in the rho
-    /// home the sessions are in.
-    fn remove_drafts(&self) -> Result<(), DraftError> {
-        let Some(rho_dir) = self
-            .session_root
-            .parent()
-            .filter(|_| !self.removed.is_empty())
-        else {
-            return Ok(());
-        };
-        let Some(store) = DraftStore::open_existing(drafts_database_path(rho_dir))? else {
-            return Ok(());
-        };
-        let owners: Vec<_> = self
-            .removed
-            .iter()
-            .map(|(_, id)| DraftOwner::session(id))
-            .collect();
-        store.remove(&owners)
+/// Drops what the TUI kept unsent for the sessions `ids`, in the rho home
+/// session root `root` is in.
+pub(super) fn remove_drafts<'a>(
+    root: &Path,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<(), DraftError> {
+    let owners: Vec<_> = ids.map(DraftOwner::session).collect();
+    let Some(rho_dir) = root.parent().filter(|_| !owners.is_empty()) else {
+        return Ok(());
+    };
+    match DraftStore::open_existing(drafts_database_path(rho_dir))? {
+        Some(store) => store.remove(&owners),
+        None => Ok(()),
     }
 }
 

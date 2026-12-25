@@ -26,7 +26,7 @@ pub use tools::Process;
 pub(super) use tools::ProcessArgs;
 pub(crate) use tools::{KeepWarmOffer, STOP_GRACE};
 pub(crate) use types::{
-    CacheWarmRoute, HostProcessView, KeepWarm, LiveProcessSummary, ProcessRole, Stream,
+    CacheWarmRoute, HostProcessView, KeepWarm, KeptProcess, LiveProcessSummary, ProcessRole, Stream,
 };
 pub use types::{Chunk, ProcessLimits, Snapshot, State};
 

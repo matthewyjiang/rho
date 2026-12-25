@@ -617,12 +617,7 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
         return Ok(());
     };
     let copies = paths.bridge_copies_dir();
-    let runs_bridge = |image: &Path| {
-        image
-            .file_stem()
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("rho"))
-            || crate::update::is_copy(image, &copies)
-    };
+    let runs_bridge = |image: &Path| crate::daemon::runs_rho(image, &copies);
     // Never this process: a daemon sets the bridge up for `rho/mesh/listen`.
     // Nor the daemon, which records itself where it listens on the network.
     let daemon = crate::daemon::lock_holder(&paths)

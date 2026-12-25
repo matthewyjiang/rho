@@ -293,21 +293,29 @@ pub(super) async fn connect_starting(
         .map_err(Unreachable::of_spawn)
 }
 
-/// Connects to this rho home's daemon once it answers again after a
-/// restart in place, waiting up to [`DAEMON_RESTART_TIMEOUT`], declaring
-/// what `connect_as` does. Never starts one.
-pub(super) async fn connect_restarted(
+/// Asks this rho home's daemon `M`, which must change nothing, once it
+/// answers again after a restart in place, waiting up to
+/// [`DAEMON_RESTART_TIMEOUT`] for both, declaring what `connect_as` does.
+/// Never starts one.
+pub(super) async fn request_restarted<M: rho_protocol::Method>(
     connect_as: ConnectAs,
-) -> Result<daemon::Connection, Unreachable> {
+    params: &M::Params,
+) -> Result<
+    (
+        daemon::Connection,
+        Result<M::Result, rho_protocol::ClientError>,
+    ),
+    Unreachable,
+> {
     let paths =
         DaemonPaths::of_this_process().map_err(|error| Unreachable::new(format!("{error:#}")))?;
     match tokio::time::timeout(
         DAEMON_RESTART_TIMEOUT,
-        daemon::connect_restarting(&paths, connect_as.hello()),
+        daemon::request_restarting::<M>(&paths, connect_as.hello(), params),
     )
     .await
     {
-        Ok(connected) => connected.map_err(Unreachable::of_connect),
+        Ok(answered) => answered.map_err(Unreachable::of_connect),
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
@@ -558,6 +566,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
     };
+    let lost_tasks = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
+    };
     let bot = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_bot().await })
@@ -665,6 +677,7 @@ async fn run_foreground(
     kept_up.abort();
     pull_request_polls.abort();
     triggers.abort();
+    lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {

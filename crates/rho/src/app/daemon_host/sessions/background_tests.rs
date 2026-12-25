@@ -51,7 +51,8 @@ async fn an_end_a_poll_took_first_is_still_recorded() {
     }
     let history = BackgroundHistory::open(home.path());
 
-    background.record(&history.load(&session));
+    background.follow_in(history.load(&session));
+    background.record();
 
     let ended: Vec<_> = history
         .ended(&session)

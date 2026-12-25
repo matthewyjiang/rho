@@ -55,6 +55,9 @@ pub(super) struct Upgrades {
     newer_client: Mutex<Option<String>>,
     /// Wakes the watch once such a client said hello.
     heard_newer: Notify,
+    /// The rho a restart runs in place of the one at the daemon's path, once
+    /// an update put it elsewhere.
+    moved_to: Mutex<Option<PathBuf>>,
 }
 
 /// Where the watch stands between checks.
@@ -160,7 +163,7 @@ impl Upgrades {
 impl DaemonHost {
     /// The rho a restart runs, when it is not the one at the daemon's path.
     pub(in crate::app) fn moved_to(&self) -> Option<PathBuf> {
-        lock(&self.moved_to).clone()
+        lock(&self.upgrades.moved_to).clone()
     }
 
     /// Restarts the daemon once `executable` was replaced and nothing would
@@ -228,7 +231,7 @@ impl DaemonHost {
             return false;
         };
         let landed = service.follow(landed).await;
-        *lock(&self.moved_to) = Some(landed);
+        *lock(&self.upgrades.moved_to) = Some(landed);
         true
     }
 

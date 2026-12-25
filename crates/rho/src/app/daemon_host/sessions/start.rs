@@ -277,6 +277,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.background_history.prompted(&session.id);
+                            }
                             if let Some(by) = speaker {
                                 self.triggers.spoke(by, &params.session);
                             }
@@ -304,7 +307,7 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
                     .spawn(
                         prompt,
