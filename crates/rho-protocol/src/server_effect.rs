@@ -5,6 +5,7 @@
 //! already [`Effect::Reads`], so check what its handler does with it.
 
 use crate::{
+    server_bot::BotCall,
     server_browser::BrowserCall,
     server_calls::ServiceCall,
     server_device::DeviceCall,
@@ -150,13 +151,37 @@ impl ServiceCall {
             | Self::SharedFollow(_)
             | Self::RefreshModels(_) => Effect::Changes,
             Self::Queue(call) => call.effect(),
-            Self::Triggers(call) => call.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
             Self::Browser(call) => call.effect(),
             Self::Mesh(call) => call.effect(),
             Self::Host(call) => call.effect(),
+            Self::Triggers(call) => call.effect(),
+            Self::Bot(call) => call.effect(),
+        }
+    }
+}
+
+impl TriggerCall {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Save(_) | Self::Remove(_) | Self::Pause(_) | Self::Run(_) => Effect::Changes,
+        }
+    }
+}
+
+impl BotCall {
+    fn effect(&self) -> Effect {
+        match self {
+            // They ask Discord with a token that no use spends.
+            Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
+            Self::DiscordAdd(_)
+            | Self::Remove(_)
+            | Self::ChannelAdd(_)
+            | Self::ChannelRemove(_)
+            | Self::ChannelLevel(_)
+            | Self::ChannelCanRead(_) => Effect::Changes,
         }
     }
 }
@@ -166,14 +191,6 @@ impl QueueCall {
         match self {
             Self::Read(_) => Effect::Reads,
             Self::Remove(_) => Effect::Changes,
-        }
-    }
-}
-
-impl TriggerCall {
-    fn effect(&self) -> Effect {
-        match self {
-            Self::Save(_) | Self::Remove(_) | Self::Pause(_) | Self::Run(_) => Effect::Changes,
         }
     }
 }
@@ -343,7 +360,8 @@ impl StreamRequest {
         match self {
             Self::Watch(WatchRequest::Config(_) | WatchRequest::Models(_))
             | Self::Jobs(_)
-            | Self::Triggers(_) => Effect::Reads,
+            | Self::Triggers(_)
+            | Self::Bot(_) => Effect::Reads,
             // `SharedStore::get` may save recovered state and write
             // `config.toml`.
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,

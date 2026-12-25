@@ -1,0 +1,80 @@
+//! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
+
+use rho_protocol::{
+    BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams, BotChannelParams,
+    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
+    BotGetParams, BotRemoveParams, BotService, BotState, BotWatch, RpcError,
+};
+
+use super::machine::Machine;
+use crate::app::bot::id;
+
+impl BotService for Machine {
+    async fn get(&self, _: BotGetParams) -> Result<BotWatch, RpcError> {
+        Ok(BotWatch::new(self.sessions()?.bot()?.follow()?))
+    }
+
+    async fn add_discord(&self, params: BotDiscordAddParams) -> Result<BotState, RpcError> {
+        Ok(self.sessions()?.bot()?.add(&params.token).await?)
+    }
+
+    async fn remove(&self, _: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
+        self.sessions()?.bot()?.remove().await?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn channels(&self, _: BotChannelsParams) -> Result<BotChannelsResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let channels = sessions.answer_on_bot(sessions.bot()?.channels()).await?;
+        Ok(BotChannelsResponse::new(channels))
+    }
+
+    async fn add_channel(&self, params: BotChannelParams) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let adding = sessions.bot()?.add_channel(id(&params.channel)?);
+        sessions.answer_on_bot(adding).await?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn remove_channel(
+        &self,
+        params: BotChannelParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        self.sessions()?
+            .bot()?
+            .remove_channel(id(&params.channel)?)?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn writers(
+        &self,
+        params: BotChannelParams,
+    ) -> Result<BotChannelWritersResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let reading = sessions.bot()?.writers(id(&params.channel)?);
+        let accounts = sessions.answer_on_bot(reading).await?;
+        Ok(BotChannelWritersResponse::new(accounts))
+    }
+
+    async fn set_level(
+        &self,
+        params: BotChannelLevelParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = sessions.bot()?;
+        let (channel, account) = (id(&params.channel)?, id(&params.account)?);
+        let setting = bot.set_level(channel, account, params.level);
+        sessions.answer_on_bot(setting).await?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn set_can_read(
+        &self,
+        params: BotChannelCanReadParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = sessions.bot()?;
+        bot.set_can_read(id(&params.channel)?, &params.path, params.allowed)?;
+        Ok(BotChangeResponse::default())
+    }
+}

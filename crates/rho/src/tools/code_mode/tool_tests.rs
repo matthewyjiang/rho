@@ -22,6 +22,8 @@ async fn engine_output_bounds_structured_data_before_persistence() {
             Some(json!({"return_value": {"value": 1}, "prints": ["before"], "calls": 0})),
             false,
         ),
+        // Escaped, the data is over the limit; the printed text is not.
+        (format!("print('\"' * {})", limit - 1), None, false),
         (format!("result = \"é\" * {limit}"), None, false),
         (format!("print(\"é\" * {limit})"), None, false),
         (
@@ -71,6 +73,9 @@ async fn engine_output_bounds_structured_data_before_persistence() {
             (expected_data.as_ref(), failed)
         );
         assert!(output.content().len() <= limit);
+        if source.starts_with("print('") {
+            assert_eq!(output.content(), "\"".repeat(limit - 1));
+        }
         if let Some(diagnostic) = diagnostic {
             assert!(
                 output
@@ -81,22 +86,6 @@ async fn engine_output_bounds_structured_data_before_persistence() {
         }
         if let Some(data) = output.structured_content() {
             assert!(serde_json::to_vec(data).unwrap().len() <= limit);
-        } else {
-            // This wire notice names the budget, its limit, and the asked size.
-            let asked = output
-                .content()
-                .lines()
-                .next()
-                .unwrap()
-                .strip_prefix(&format!(
-                    "[structured data truncated: max_output_bytes {limit}, received "
-                ))
-                .unwrap()
-                .strip_suffix(" bytes]")
-                .unwrap()
-                .parse::<usize>()
-                .unwrap();
-            assert!(asked > limit);
         }
     }
 }

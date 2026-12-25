@@ -14,7 +14,7 @@ use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
     unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, Removed, SentSteer, TurnEnd, TurnRecord,
+    Keeping, Removed, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -640,53 +640,6 @@ impl JobRegistry {
         Ok((self.wrote(record, was_in_progress), grant))
     }
 
-    /// Notes that the message of job `id`'s turn `turn` waits in the queue
-    /// from now on, as [`Self::turn_began`] then records. Not written: until
-    /// the turn began the message is in the queue's own file.
-    pub(in crate::app::daemon_host) fn turn_waits(&self, id: &JobId, turn: &rho_protocol::TurnId) {
-        let mut jobs = self.lock();
-        let current = jobs.get_mut(id).and_then(|record| record.turn.as_mut());
-        if let Some(current) = current.filter(|current| current.id == *turn) {
-            current.waited_as.push(turn.clone());
-        }
-    }
-
-    /// Records that job `id`'s turn `turn` began, inserting `message` if
-    /// it is known, so a later daemon still answers a prompt sent again
-    /// with the turn's key instead of running it. Does nothing once it is
-    /// recorded, or once another turn started.
-    pub(in crate::app::daemon_host) fn turn_began(
-        &self,
-        id: &JobId,
-        turn: &rho_protocol::TurnId,
-        message: Option<rho_protocol::MessageId>,
-    ) {
-        let mut jobs = self.lock();
-        if let Some(record) = jobs.get_mut(id) {
-            let current = record.turn.as_mut();
-            if let Some(turn) = current.filter(|current| current.id == *turn && !current.began) {
-                turn.began = true;
-                turn.message = message;
-                record.queue_ran.append(&mut turn.waited_as);
-                persist(&self.store, record);
-            }
-        }
-    }
-
-    /// Records that job `id`'s turn under way took `steer` under its
-    /// idempotency key, and writes the record before the steer is answered,
-    /// so a later load knows the key. Does nothing for a job with no turn.
-    pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
-            return;
-        };
-        if let Some(turn) = record.turn.as_mut() {
-            turn.steer_keys.push(steer);
-            persist(&self.store, record);
-        }
-    }
-
     /// Applies `event` to job `id`, rewrites its record, and returns where
     /// it left the job.
     pub(in crate::app::daemon_host) fn record(
@@ -984,6 +937,13 @@ pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
 #[path = "registry_seen.rs"]
 mod seen;
 pub(in crate::app::daemon_host) use seen::JobListing;
+
+#[path = "registry_turn.rs"]
+mod turn;
+
+#[path = "registry_waiting.rs"]
+mod waiting;
+pub(in crate::app::daemon_host) use waiting::{Grace, Pushes, WaitingOnSurfaces};
 
 #[path = "registry_starter.rs"]
 mod starter;

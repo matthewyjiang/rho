@@ -10,7 +10,8 @@
 //! seeing it changes nothing: its turn's end, once it comes, is Done until
 //! a person sees it after.
 //! Seeing a session that is not Done writes nothing, so a client may say
-//! so each time it shows the session.
+//! so each time it shows the session, but for the first time after a push
+//! about its surfaces, which lets the next one go (`registry_waiting.rs`).
 
 use std::collections::HashMap;
 
@@ -46,7 +47,7 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
 }
 
 /// The session `record`'s job runs the turns of, if it is a session job.
-fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
+pub(super) fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
     match &record.subject {
         JobSubject::Session { session } => Some(session),
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
@@ -62,16 +63,28 @@ impl JobRegistry {
         &self,
         session: &rho_sdk::SessionId,
     ) -> Option<SessionSeen> {
+        self.see_at(session, unix_now_ms())
+    }
+
+    /// [`Self::see`] at `now`, in unix milliseconds.
+    pub(super) fn see_at(&self, session: &rho_sdk::SessionId, now: u64) -> Option<SessionSeen> {
         let mut jobs = self.lock();
         let record = jobs
             .values_mut()
             .filter(|record| turns_of(record) == Some(session))
             .max_by(|a, b| a.order().cmp(&b.order()))?;
         let unseen = record.seen.ended_unseen();
-        if let Some(ended) = record.seen.turn_ended_at_ms.filter(|_| unseen) {
+        let ended = record.seen.turn_ended_at_ms;
+        // In whole seconds, as the job keeps it.
+        let moved_at_ms = record.updated_at * 1_000;
+        let came_back = record.waiting.person_saw(moved_at_ms, now);
+        let ended = ended.filter(|_| unseen);
+        if let Some(ended) = ended {
             // Never before the end it clears, should the clock have gone
             // back since.
-            record.seen.seen_at_ms = Some(unix_now_ms().max(ended));
+            record.seen.seen_at_ms = Some(now.max(ended));
+        }
+        if ended.is_some() || came_back {
             persist(&self.store, record);
             self.changed.notify_waiters();
         }

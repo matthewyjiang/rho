@@ -403,6 +403,20 @@ impl App {
             self.start_endpoint_onboarding(&target.provider);
             return Ok(());
         }
+        if provider::provider_descriptor(&target.provider)
+            .is_some_and(|descriptor| descriptor.enabled_by_config_table())
+        {
+            // An AWS login stores nothing, so it chooses no store.
+            let stores_a_key = ProviderAuthentication::method(&target.auth)
+                .is_ok_and(|method| matches!(method, AuthenticationMethod::ApiKey { .. }));
+            if stores_a_key
+                && self.begin_store_choice_if_needed(StoreChoiceNext::Provider(target.auth.clone()))
+            {
+                return Ok(());
+            }
+            self.start_bedrock_login(target);
+            return Ok(());
+        }
         if self.begin_store_choice_if_needed(StoreChoiceNext::Provider(target.provider.clone())) {
             return Ok(());
         }
@@ -415,7 +429,7 @@ impl App {
         ));
     }
 
-    async fn start_login_for_target(
+    pub(super) async fn start_login_for_target(
         &mut self,
         target: LoginTarget,
         terminal: &mut DefaultTerminal,
@@ -539,12 +553,15 @@ impl App {
         login: KeyLogin,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !self.save_login_host(&login) {
+        let Some(saved) = self.save_host(login.host.as_deref().cloned()) else {
             return Ok(());
-        }
+        };
         let store = self.credential_store.as_ref();
         match ProviderAuthentication::has_credentials(store, &login.target.auth) {
             Ok(has_key) => {
+                if let Some(saved) = saved {
+                    saved.keep();
+                }
                 self.announce_login_host(&login);
                 // Nothing was saved in the daemon; the endpoint is this
                 // process's config write.
@@ -553,8 +570,8 @@ impl App {
                     .await
             }
             Err(err) => {
-                let reason = self.undo_login_host(&login, err.to_string());
-                self.fail_sign_in("login failed", reason);
+                drop(saved);
+                self.fail_sign_in("login failed", err.to_string());
                 Ok(())
             }
         }
@@ -616,8 +633,9 @@ impl App {
 
 /// What a logout of a login target removed.
 pub(super) struct RemovedLogin {
-    /// It removed an endpoint login (Ollama), which signs out every auth
-    /// mode of that provider, keyless included.
+    /// It removed a login recorded in config (Ollama's endpoint, Bedrock's
+    /// AWS profile and region), which signs out every auth mode of that
+    /// provider, keyless included.
     pub(super) forgot_login: bool,
     /// It deleted stored credentials.
     pub(super) deleted: bool,

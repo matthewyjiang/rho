@@ -18,8 +18,7 @@ use std::{
 
 use same_file::Handle;
 
-/// The rho home's folder that holds a folder for each lead.
-pub(super) const LEADS: &str = "leads";
+pub(super) use crate::paths::LEADS;
 /// The rho home's folders whose direct children are sessions' own.
 const SESSION_ROOTS: [&str; 2] = [LEADS, "scratch"];
 

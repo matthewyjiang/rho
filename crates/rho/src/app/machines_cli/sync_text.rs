@@ -2,7 +2,7 @@
 //! `/config`. Pure: what syncs, how each setting stands and what an answer
 //! changes come from [`machines_sync`](crate::app::machines_sync).
 
-use rho_protocol::{methods::SharedMoved, DaemonId, LinkState, LinkedMachine};
+use rho_protocol::{methods::SharedMoved, DaemonId, LinkState};
 use serde::Serialize;
 
 use super::{
@@ -331,18 +331,11 @@ fn outdated(view: &View) -> Option<String> {
     (!names.is_empty()).then(|| format!("Rho update required on {}", and_list(names.into_iter())))
 }
 
-/// Whether settings that differ on `machine` become conflicts if it turns
-/// out to sync: not where neither takes the other's.
-pub(crate) fn may_conflict(view: &View, machine: &LinkedMachine) -> bool {
-    view.syncs(&machine.identity.id) == Syncs::Unknown
-        && !(restricted_here(machine) && restricted_there(machine))
-}
-
 /// A line for each linked machine that hasn't said whether it syncs,
 /// where that leads to conflicts.
 pub(super) fn cannot_tell(view: &View) -> String {
     let silent = view.linked().iter().filter(|machine| {
-        !matches!(machine.state, LinkState::Online { .. }) && may_conflict(view, machine)
+        !matches!(machine.state, LinkState::Online { .. }) && view.may_conflict(machine)
     });
     silent
         .map(|machine| {

@@ -749,6 +749,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor keeps no queue, so a client tells one
     /// that does by this name until then.
     PromptQueue,
+    /// It keeps the bot people can @ in Discord and serves `rho/bot/*`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Bot,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

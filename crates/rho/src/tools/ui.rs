@@ -32,8 +32,8 @@ pub(crate) use notation::notation_note;
 pub(crate) use notation::notation_part;
 
 pub(crate) use host::{
-    children as surface_children, surface_processor, SurfaceAction, SurfaceContent, SurfaceHost,
-    SurfaceRequest, SurfaceViewer,
+    children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
+    SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
 pub(crate) use whole::{deletion, whole_surface};
 
@@ -276,6 +276,7 @@ impl Tool for UiTool {
                     .map_err(invalid)?;
                 (content, None)
             };
+            let count = self.surfaces.showed(&content.surface);
             let shown = Arc::new(ShownSurface {
                 call: call_id.to_string(),
                 surface: content.surface.clone(),
@@ -287,7 +288,9 @@ impl Tool for UiTool {
             };
             let metadata = report(/*waiting*/ false)?;
             let Some(mut waiting) = waiting else {
-                let mut result = json!({ "surfaceId": content.surface });
+                // The count says what the agent marked, so one that forgot
+                // the mark of a question sees it.
+                let mut result = json!({ "surfaceId": content.surface, "waiting": count });
                 if !content.removed.is_empty() {
                     result["removed"] = json!(content.removed);
                 }
@@ -336,7 +339,8 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
-     surface; without it a new surface gets an id, which the result returns as `surfaceId`. An \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. \
+     The result's `waiting` counts the surface's parts marked `waits` that wait for the user. An \
      update removes the components that `root` no longer reaches, and the result's `removed` names \
      them. With `wait: true` the result is the user's next action on the surface instead: its \
      `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
@@ -379,7 +383,8 @@ fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
-         `surfaceId`. An update removes the components that `root` no longer reaches, and \
+         `surfaceId`, and as `waiting` how many of its parts marked `waits` wait for the \
+         user. An update removes the components that `root` no longer reaches, and \
          the result's `removed` names them. With `wait: true` it returns the user's next \
          action instead: its `name`, `sourceComponentId` and `context`. Give each button an \
          event action. An action taken later reaches you as a message naming the surface. \

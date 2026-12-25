@@ -11,7 +11,7 @@
 
 use rho_sdk::{
     model::ToolSpec,
-    tool::{OperationKind, ToolError, ToolMetadata},
+    tool::{ToolError, ToolMetadata},
 };
 use rmcp::model::{Tool as RemoteTool, ToolAnnotations};
 
@@ -28,8 +28,6 @@ pub(super) struct McpToolDefinition {
 /// Card-facing facts a server's annotations imply.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct McpToolPresentation {
-    /// The server says the tool does not change anything.
-    read_only: bool,
     /// Server-supplied cautions, shown as-is and attributed to the server.
     notices: Vec<String>,
 }
@@ -78,8 +76,6 @@ impl McpToolDefinition {
             },
             expectation,
             presentation: McpToolPresentation {
-                read_only: annotations
-                    .is_some_and(|annotations| annotations.read_only_hint.unwrap_or(false)),
                 notices: behavior_hints(annotations)
                     .into_iter()
                     .map(|hint| format!("Server hint: {hint}"))
@@ -92,25 +88,14 @@ impl McpToolDefinition {
 impl McpToolPresentation {
     /// Build the metadata for one call.
     ///
-    /// The transport decides the default operation because that is what the
-    /// host actually does. A read-only hint narrows the icon to a read, which
-    /// is a display choice; it never narrows what the call is allowed to do.
+    /// It names no operation: Rho knows how it reaches the server, not what
+    /// the tool does there, and a client would say "Ran 1 command" of it.
     pub(super) fn metadata(&self, transport: &McpTransport) -> ToolMetadata {
         let mut metadata = match transport {
-            McpTransport::Stdio { command, args, .. } => ToolMetadata::new()
-                .operation(if self.read_only {
-                    OperationKind::Read
-                } else {
-                    OperationKind::Execute
-                })
-                .command_summary(format!("{command} ({} arguments)", args.len())),
-            McpTransport::StreamableHttp { url, .. } => ToolMetadata::new()
-                .operation(if self.read_only {
-                    OperationKind::Read
-                } else {
-                    OperationKind::Network
-                })
-                .url(url.clone()),
+            McpTransport::Stdio { command, args, .. } => {
+                ToolMetadata::new().command_summary(format!("{command} ({} arguments)", args.len()))
+            }
+            McpTransport::StreamableHttp { url, .. } => ToolMetadata::new().url(url.clone()),
         };
         for notice in &self.notices {
             metadata = metadata.presentation_notice(notice.clone());

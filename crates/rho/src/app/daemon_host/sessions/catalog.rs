@@ -349,19 +349,24 @@ impl Sessions {
             session.feed.close(detached);
         }
         let child_sessions = match deleted? {
-            ExactDelete::Deleted(outcome) => outcome.deleted_child_session_count,
+            ExactDelete::Deleted(outcome) => outcome.deleted_child_sessions,
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
-            ExactDelete::NothingSaved if loaded.is_some() || retried => 0,
+            ExactDelete::NothingSaved if loaded.is_some() || retried => Vec::new(),
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
         // A T3 wake watcher's recorded wait, the pull requests a session
-        // linked, and its ended background work go with it and the sessions
-        // it owns.
+        // linked, its ended background work and what waited in it go with it
+        // and the sessions it owns, loaded or not.
         self.republish_choices().await?;
         drop((_choices, _opening));
         let mut gone = self.complete_discards(&id);
         gone.extend(unloaded.iter().map(|session| session.id.clone()));
+        gone.extend(
+            child_sessions
+                .iter()
+                .filter_map(|child| SessionId::from_string(child).ok()),
+        );
         gone.push(id.clone());
         gone.sort();
         gone.dedup();
@@ -371,8 +376,9 @@ impl Sessions {
             self.triggers.forget(&session_to_wire(gone.clone()));
             self.background_history.forget(gone);
             self.queues.forget(gone);
+            self.jobs.forget_waiting(gone);
         }
-        tracing::info!(session = %id, child_sessions, "deleted session");
+        tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
     }
 

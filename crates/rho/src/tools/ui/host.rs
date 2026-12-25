@@ -32,6 +32,10 @@ use tokio::sync::{oneshot, Notify};
 use super::reach::{misplaced, reached, removed};
 use crate::session::tree::ShownSurface;
 
+#[path = "waiting.rs"]
+mod waiting;
+pub(crate) use waiting::{Found, WaitingItem, WaitingItemId};
+
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.
 const ALLOWED: [AllowedMessage; 4] = [
@@ -181,6 +185,7 @@ impl Drop for Waiting {
         if let Ok(action) = self.action.try_recv() {
             self.host.restore_actions(&[action]);
         }
+        self.host.tell_waiting(Found::New);
     }
 }
 
@@ -193,10 +198,12 @@ struct State {
     shown: HashMap<String, (SurfaceRequest, Result<Arc<SurfaceContent>, String>)>,
     /// The saved calls [`SurfaceHost::restore`] showed.
     restored: HashSet<String>,
-    /// The call waiting on each surface.
-    waiting: HashMap<String, oneshot::Sender<SurfaceAction>>,
+    /// The call waiting on each surface, as an item that waits.
+    waiting: HashMap<String, (WaitingItemId, oneshot::Sender<SurfaceAction>)>,
     /// Actions no call waited for, until a turn delivers them.
     actions: VecDeque<SurfaceAction>,
+    /// What waits for the person, and who is told.
+    marks: waiting::Marks,
 }
 
 impl std::fmt::Debug for SurfaceHost {
@@ -215,6 +222,7 @@ impl Default for SurfaceHost {
                 restored: HashSet::new(),
                 waiting: HashMap::new(),
                 actions: VecDeque::new(),
+                marks: waiting::Marks::default(),
             }),
             acted: Arc::new(Notify::new()),
             viewers: Arc::new(()),
@@ -309,7 +317,10 @@ impl SurfaceHost {
         }
         let content = state.show(call_id, request, Shows::ToActOn)?;
         let (sender, action) = oneshot::channel();
-        state.waiting.insert(content.surface.clone(), sender);
+        let item = WaitingItemId::call(&content.surface, call_id);
+        state
+            .waiting
+            .insert(content.surface.clone(), (item, sender));
         let waiting = Waiting {
             host: self.clone(),
             action,
@@ -337,6 +348,7 @@ impl SurfaceHost {
     ) -> Result<(), String> {
         let mut state = self.state();
         let mut action = state.checked_action(surface, message)?;
+        state.answered(surface, &action);
         if let Some(data_model) = data_model {
             action.insert("dataModel".to_owned(), data_model);
         }
@@ -344,7 +356,9 @@ impl SurfaceHost {
             surface: surface.to_owned(),
             action: Value::Object(action),
         };
-        if let Some(waiting) = state.waiting.remove(surface) {
+        let waiting = state.waiting.remove(surface);
+        state.tell(Found::New);
+        if let Some((_, waiting)) = waiting {
             match waiting.send(action) {
                 Ok(()) => return Ok(()),
                 // Its call stopped waiting, as a cancelled turn's does.
@@ -399,6 +413,7 @@ impl SurfaceHost {
         state.restored.clear();
         state.waiting.clear();
         state.actions.clear();
+        state.marks.reset();
     }
 }
 

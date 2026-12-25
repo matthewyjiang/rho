@@ -40,7 +40,7 @@
           "kind": "other",
           "status": "pending",
           "rawInput": {
-            "express": "root = Column([Text(\"Merge?\"), Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))])",
+            "express": "root = Collapsible(\"Merge?\", Text(\"It is green.\"), actions=[Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))], waits=true)",
             "surface": "merge",
             "wait": true
           },
@@ -62,7 +62,7 @@
           "params": {
             "name": "ui",
             "arguments": {
-              "express": "root = Column([Text(\"Merge?\"), Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))])",
+              "express": "root = Collapsible(\"Merge?\", Text(\"It is green.\"), actions=[Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))], waits=true)",
               "surface": "merge",
               "wait": true
             },

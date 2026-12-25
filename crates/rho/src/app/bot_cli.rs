@@ -1,0 +1,532 @@
+//! `rho bot`: the machine's bot, from a shell.
+
+use std::{
+    io::IsTerminal as _,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Context as _;
+use crossterm::style::Stylize;
+use futures_util::FutureExt as _;
+use rho_protocol::{
+    methods, Bot, BotAccount, BotChannel, BotChannelCanReadParams, BotChannelLevelParams,
+    BotChannelParams, BotChannelsParams, BotConnection, BotDiscord, BotDiscordAddParams, BotFolder,
+    BotGetParams, BotLevel, BotRemoveParams, BotState, BotVisibleChannel, Client, ClientError,
+    DaemonFeature, DaemonNotification, SecretValue,
+};
+use rho_providers::auth::browser::{self, BrowserAvailability};
+
+use super::{
+    automation::AutomationExit,
+    automation_protocol::TerminalReason,
+    bot::{self, Refused},
+    daemon_cli::{self, Reach},
+    inline_rows::{choose, Turn},
+    machines_cli::shown_folder,
+    secret_input,
+};
+use crate::{
+    cli::{BotChannelCommand, BotCommand, BotLevelName, BotServiceName},
+    daemon::{ConnectAs, Connection},
+    stdio::stdin_is_terminal,
+};
+
+/// Where an app is created and its token copied.
+const APPS: &str = "https://discord.com/developers/applications";
+
+/// Ends `rho bot add` in a script when the bot is added but not connected
+/// yet: `EX_TEMPFAIL` of `sysexits.h`, for what a later try can settle.
+const NOT_YET: u8 = 75;
+
+const REMOVED: &str = "the bot was removed meanwhile";
+
+/// Whether someone can choose from rows here.
+fn in_terminal() -> bool {
+    stdin_is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// Runs `command`; without one, shows the bot, as JSON when `json`.
+pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
+    if !bot::is_on() {
+        anyhow::bail!("this Rho has no bot");
+    }
+    let mut rho = connect().await?;
+    ask(&mut rho, command, json)
+        .await
+        .map_err(|error| match error.downcast::<ClientError>() {
+            Ok(ClientError::Rpc { error, .. }) => anyhow::Error::msg(error.message),
+            Ok(error) => error.into(),
+            Err(error) => error,
+        })
+}
+
+async fn connect() -> anyhow::Result<Connection> {
+    // A frontend's connection, which alone may change what others can ask.
+    let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {
+        anyhow::bail!(
+            "the Rho that runs is older than this one and has no bot; run `rho daemon restart` once its jobs finish, then try again"
+        );
+    }
+    Ok(rho)
+}
+
+async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
+    let Some(command) = command else {
+        let state = state(&rho.client).await?;
+        match json {
+            true => println!("{}", serde_json::to_string_pretty(&state)?),
+            false => print!("{}", text(state.bot.as_ref())),
+        }
+        return Ok(());
+    };
+    let client = &rho.client;
+    match command {
+        BotCommand::Add {
+            service: BotServiceName::Discord,
+        } => add(rho).await?,
+        BotCommand::Rm => {
+            let bot = bot(client).await?;
+            client
+                .request::<methods::BotRemove>(&BotRemoveParams::default())
+                .await?;
+            println!("Removed {}", bot.name);
+        }
+        BotCommand::Channel { command: None } => {
+            for channel in visible(client).await? {
+                println!("#{}  {}  {}", channel.name, channel.server.name, channel.id);
+            }
+        }
+        BotCommand::Channel {
+            command: Some(BotChannelCommand::Add { channel: None }),
+        } if in_terminal() => set_up_channel(client, choices(client).await?).await?,
+        BotCommand::Channel {
+            command: Some(BotChannelCommand::Add { channel }),
+        } => {
+            let named = channel.context("name the channel; `rho bot channel` lists them")?;
+            let visible = visible(client).await?;
+            let channel = one_of(&visible, &named, |channel| (&channel.id, &channel.name))?;
+            client
+                .request::<methods::BotChannelAdd>(&BotChannelParams::new(&channel.id))
+                .await?;
+            println!("Added #{}", channel.name);
+        }
+        BotCommand::Channel {
+            command: Some(BotChannelCommand::Rm { channel }),
+        } => {
+            let channel = added(client, &channel).await?;
+            client
+                .request::<methods::BotChannelRemove>(&BotChannelParams::new(&channel.id))
+                .await?;
+            println!("Removed #{}", channel.name);
+        }
+        BotCommand::Access {
+            channel,
+            account,
+            level,
+        } => {
+            let channel = added(client, &channel).await?;
+            match (account, level) {
+                (Some(account), Some(level)) => {
+                    set_access(client, &channel, &account, level).await?
+                }
+                _ if in_terminal() => choose_access(client, &channel.id).await?,
+                _ => {
+                    for account in writers(client, &channel.id).await? {
+                        println!("{}  {}  {}", account.name, access(&account), account.id);
+                    }
+                }
+            }
+        }
+        BotCommand::CanRead {
+            channel,
+            folder,
+            rm,
+        } => {
+            let channel = added(client, &channel).await?;
+            can_read(client, &channel.id, &folder, !rm).await?;
+            println!("{}", can_read_line(&added(client, &channel.id).await?));
+        }
+    }
+    Ok(())
+}
+
+/// Signs in, and in a terminal goes on to the bot's first channel.
+async fn add(rho: &mut Connection) -> anyhow::Result<()> {
+    let in_terminal = in_terminal();
+    let token = if in_terminal {
+        println!("Opening {}", APPS.cyan());
+        let _ = browser::try_open(APPS, BrowserAvailability::from_process());
+        println!("Create an app and copy its token");
+        secret_input::read_prompted("Token", &format!("Token {}: ", "(hidden)".dim())).await?
+    } else {
+        secret_input::read_or_stdin("the token").await?
+    };
+    // Followed from before it signs in, so no change after is missed.
+    state(&rho.client).await?;
+    let params = BotDiscordAddParams::new(SecretValue::new(token));
+    let added = rho
+        .client
+        .request::<methods::BotDiscordAdd>(&params)
+        .await?;
+    let bot = added.bot.context(REMOVED)?;
+    let signed_in = format!("Signed in as {}", bot.name);
+    let discord = on_discord(bot)?;
+    if !in_terminal {
+        println!("{signed_in} · yours, {}", discord.owner);
+        println!("Add it to a server: {}", discord.invite);
+        // So that the next command of a script finds it connected.
+        let later = |why: &str| {
+            let why = format!("could not connect to Discord yet: {why}. Rho keeps trying");
+            Err(AutomationExit::new(NOT_YET, TerminalReason::OtherError, why).into())
+        };
+        return connected(rho, later).await.map(drop);
+    }
+    println!("{} · yours, {}\n", signed_in.green(), discord.owner);
+    let mut told = false;
+    let wait = |why: &str| {
+        if !std::mem::replace(&mut told, true) {
+            println!("Could not connect to Discord yet: {why}\nRho keeps trying\n");
+        }
+        Ok(())
+    };
+    let mut discord = connected(rho, wait).await?;
+    let mut channels = visible(&rho.client).await?;
+    if channels.is_empty() {
+        println!("Add it to a server:\n{}", discord.invite.as_str().cyan());
+        while discord.servers.is_empty() {
+            discord = next(rho).await?;
+        }
+        channels = choices(&rho.client).await?;
+    }
+    let mut servers: Vec<_> = channels
+        .iter()
+        .map(|channel| channel.server.name.as_str())
+        .collect();
+    servers.dedup();
+    println!("{}\n", format!("Added to {}", servers.join(", ")).green());
+    set_up_channel(&rho.client, channels).await
+}
+
+/// The bot once it is connected. `offline` hears why each time it could not
+/// connect, and decides whether to wait for Rho's next try.
+async fn connected(
+    rho: &mut Connection,
+    mut offline: impl FnMut(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<BotDiscord> {
+    // What was told by now is older than the answer, and may be of the
+    // connection before the bot was added again.
+    while let Some(Some(_)) = rho.notifications.recv().now_or_never() {}
+    let mut now = unless_refused(on_discord(bot(&rho.client).await?)?)?;
+    loop {
+        match &now.connection {
+            BotConnection::Connected => return Ok(now),
+            BotConnection::Offline { message } => offline(message)?,
+            _ => {}
+        }
+        now = next(rho).await?;
+    }
+}
+
+/// The bot after its next change, unless Discord refused it, after which
+/// none comes.
+async fn next(rho: &mut Connection) -> anyhow::Result<BotDiscord> {
+    loop {
+        match rho.notifications.recv().await {
+            Some(DaemonNotification::BotChanged(state)) => {
+                return unless_refused(on_discord(state.bot.context(REMOVED)?)?)
+            }
+            Some(_) => {}
+            None => anyhow::bail!("Rho stopped"),
+        }
+    }
+}
+
+/// Chooses a channel, who has access there and what the bot can read for it.
+async fn set_up_channel(
+    client: &Client,
+    mut channels: Vec<BotVisibleChannel>,
+) -> anyhow::Result<()> {
+    let one_server = channels
+        .iter()
+        .all(|channel| channel.server == channels[0].server);
+    let line = |channel: &BotVisibleChannel| match one_server {
+        true => format!("#{}", channel.name),
+        false => format!("#{}  {}", channel.name, channel.server.name),
+    };
+    let chosen = choose("Channel", &mut channels, line, |_, _| {}).await?;
+    let channel = &channels[chosen];
+    client
+        .request::<methods::BotChannelAdd>(&BotChannelParams::new(&channel.id))
+        .await?;
+    println!();
+    choose_access(client, &channel.id).await?;
+    println!();
+    choose_folders(client, &channel.id).await?;
+    let bot = bot(client).await?;
+    println!(
+        "\n{} @{} in #{}",
+        "Connected.".green(),
+        bot.name,
+        channel.name
+    );
+    Ok(())
+}
+
+async fn choose_access(client: &Client, channel: &str) -> anyhow::Result<()> {
+    let before = writers(client, channel).await?;
+    let mut accounts = before.clone();
+    let names = accounts.iter().map(|account| account.name.chars().count());
+    let width = names.max().unwrap_or(0);
+    let is_twice = |name: &str| before.iter().filter(|account| account.name == name).count() > 1;
+    let line = |account: &BotAccount| {
+        // Two may take one name; the id tells them apart.
+        let id = match is_twice(&account.name) {
+            true => format!(" · {}", account.id),
+            false => String::new(),
+        };
+        format!("{:<width$}  {}{id}", account.name, access(account))
+    };
+    let header = format!("Access  {}", "←/→".dim());
+    choose(&header, &mut accounts, line, |account, turn| {
+        if !account.owner {
+            account.level = turned(account.level, turn);
+        }
+    })
+    .await?;
+    for (account, before) in accounts.iter().zip(&before) {
+        if account.level != before.level {
+            let params = BotChannelLevelParams::new(channel, &account.id, account.level);
+            client
+                .request::<methods::BotChannelSetLevel>(&params)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+fn turned(level: BotLevel, turn: Turn) -> BotLevel {
+    match (level, turn) {
+        (BotLevel::Ask, Turn::Left) | (BotLevel::None, Turn::Left) => BotLevel::None,
+        (BotLevel::None, Turn::Right) | (BotLevel::Work, Turn::Left) => BotLevel::Ask,
+        (BotLevel::Ask, Turn::Right) | (BotLevel::Work, Turn::Right) => BotLevel::Work,
+        (other, _) => other,
+    }
+}
+
+/// Asks for folders, one a line, until an empty one.
+async fn choose_folders(client: &Client, channel: &str) -> anyhow::Result<()> {
+    loop {
+        let typed = tokio::task::spawn_blocking(|| {
+            use std::io::Write as _;
+            print!("Can read  {}: ", "(a folder, or Enter)".dim());
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|_| line)
+        })
+        .await??;
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return Ok(());
+        }
+        match can_read(client, channel, Path::new(typed), /*allowed*/ true).await {
+            Ok(()) => println!("{}", can_read_line(&added(client, channel).await?)),
+            Err(error) => println!("{}", error.to_string().red()),
+        }
+    }
+}
+
+async fn can_read(
+    client: &Client,
+    channel: &str,
+    folder: &Path,
+    allowed: bool,
+) -> anyhow::Result<()> {
+    let params = BotChannelCanReadParams::new(channel, full(folder)?, allowed);
+    match client.request::<methods::BotChannelCanRead>(&params).await {
+        Ok(_) => Ok(()),
+        Err(ClientError::Rpc { error, .. }) => Err(anyhow::Error::msg(error.message)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `folder` from the root: a `~` no shell expanded is the home folder.
+fn full(folder: &Path) -> anyhow::Result<PathBuf> {
+    match (folder.strip_prefix("~"), crate::paths::home_dir()) {
+        (Ok(rest), Some(home)) => Ok(home.join(rest)),
+        _ => Ok(std::env::current_dir()?.join(folder)),
+    }
+}
+
+async fn set_access(
+    client: &Client,
+    channel: &BotChannel,
+    named: &str,
+    level: BotLevelName,
+) -> anyhow::Result<()> {
+    // An id needs no message of his there.
+    let id = match named.parse::<u64>() {
+        Ok(_) => named.to_owned(),
+        Err(_) => {
+            let accounts = writers(client, &channel.id).await?;
+            one_of(&accounts, named, |account| (&account.id, &account.name))?
+                .id
+                .clone()
+        }
+    };
+    let level = match level {
+        BotLevelName::None => BotLevel::None,
+        BotLevelName::Ask => BotLevel::Ask,
+        BotLevelName::Work => BotLevel::Work,
+    };
+    let params = BotChannelLevelParams::new(&channel.id, id, level);
+    client
+        .request::<methods::BotChannelSetLevel>(&params)
+        .await?;
+    println!("{named}: {} in #{}", level_words(level), channel.name);
+    Ok(())
+}
+
+async fn state(client: &Client) -> Result<BotState, ClientError> {
+    client
+        .request::<methods::BotGet>(&BotGetParams::default())
+        .await
+}
+
+fn on_discord(bot: Bot) -> anyhow::Result<BotDiscord> {
+    Ok(bot.discord.ok_or(Refused::NotOnDiscord)?)
+}
+
+fn unless_refused(discord: BotDiscord) -> anyhow::Result<BotDiscord> {
+    if let BotConnection::Refused { message } = &discord.connection {
+        anyhow::bail!("could not connect to Discord: {message}");
+    }
+    Ok(discord)
+}
+
+async fn bot(client: &Client) -> anyhow::Result<Bot> {
+    let state = state(client).await?;
+    Ok(state.bot.ok_or(Refused::NoBot)?)
+}
+
+/// The channels to choose from; there is at least one.
+async fn choices(client: &Client) -> anyhow::Result<Vec<BotVisibleChannel>> {
+    let channels = visible(client).await?;
+    if channels.is_empty() {
+        anyhow::bail!("the bot sees no channel; let its role view one on Discord, then run `rho bot channel add`");
+    }
+    Ok(channels)
+}
+
+async fn visible(client: &Client) -> anyhow::Result<Vec<BotVisibleChannel>> {
+    let params = BotChannelsParams::default();
+    Ok(client
+        .request::<methods::BotChannels>(&params)
+        .await?
+        .channels)
+}
+
+async fn writers(client: &Client, channel: &str) -> anyhow::Result<Vec<BotAccount>> {
+    let params = BotChannelParams::new(channel);
+    Ok(client
+        .request::<methods::BotChannelWriters>(&params)
+        .await?
+        .accounts)
+}
+
+async fn added(client: &Client, named: &str) -> anyhow::Result<BotChannel> {
+    let channels = on_discord(bot(client).await?)?.channels;
+    one_of(&channels, named, |channel| (&channel.id, &channel.name)).cloned()
+}
+
+/// The one of `all` whose id or name is `named`.
+fn one_of<'a, T>(
+    all: &'a [T],
+    named: &str,
+    of: impl Fn(&T) -> (&String, &String),
+) -> anyhow::Result<&'a T> {
+    let name = named.trim_start_matches(['#', '@']);
+    // First by id, which no name can take the place of.
+    if let Some(found) = all.iter().find(|item| of(item).0 == name) {
+        return Ok(found);
+    }
+    let found: Vec<_> = all.iter().filter(|item| of(item).1 == name).collect();
+    match found[..] {
+        [one] => Ok(one),
+        [] => anyhow::bail!("found no {named}"),
+        _ => {
+            let ids: Vec<_> = found.iter().map(|item| of(item).0.as_str()).collect();
+            anyhow::bail!(
+                "{named} is the name of several; give the id: {}",
+                ids.join(", ")
+            )
+        }
+    }
+}
+
+fn level_words(level: BotLevel) -> &'static str {
+    match level {
+        BotLevel::None => "No access",
+        BotLevel::Ask => "Can ask",
+        BotLevel::Work => "Can start work",
+        _ => "Unknown",
+    }
+}
+
+fn access(account: &BotAccount) -> String {
+    let bot = if account.bot { " · bot" } else { "" };
+    format!("{}{bot}", level_words(account.level))
+}
+
+fn can_read_line(channel: &BotChannel) -> String {
+    let shown = |folder: &BotFolder| match &folder.lead {
+        Some(lead) => format!("{lead} (lead)"),
+        None => shown_folder(&folder.path, crate::paths::home_dir().as_deref()),
+    };
+    let folders: Vec<_> = channel.can_read.iter().map(shown).collect();
+    match folders.is_empty() {
+        true => "Can read  only its own folder".to_owned(),
+        false => format!("Can read  {}", folders.join(", ")),
+    }
+}
+
+/// The bot, then each channel with who has access there and what the bot can
+/// read for it.
+fn text(bot: Option<&Bot>) -> String {
+    let Some(bot) = bot else {
+        return "no bot\n".to_owned();
+    };
+    let Some(discord) = &bot.discord else {
+        return format!("{}\n", bot.name);
+    };
+    let connection = match &discord.connection {
+        BotConnection::Connecting => "Connecting".to_owned(),
+        BotConnection::Connected => "Connected".to_owned(),
+        BotConnection::Offline { message } => format!("Offline: {message}"),
+        BotConnection::Refused { message } => format!("Refused: {message}"),
+        _ => "Unknown".to_owned(),
+    };
+    let mut text = format!("{}  Discord · {connection}\n", bot.name);
+    for channel in &discord.channels {
+        let missing = if channel.missing {
+            "  Not on Discord"
+        } else {
+            ""
+        };
+        text += &format!("\n#{}  {}{missing}\n", channel.name, channel.server.name);
+        let names = channel
+            .accounts
+            .iter()
+            .map(|account| account.name.chars().count());
+        let width = names.max().unwrap_or(0);
+        for account in &channel.accounts {
+            text += &format!("  {:<width$}  {}\n", account.name, access(account));
+        }
+        text += &format!("  {}\n", can_read_line(channel));
+    }
+    text
+}
+
+#[cfg(test)]
+#[path = "bot_cli_tests.rs"]
+mod tests;

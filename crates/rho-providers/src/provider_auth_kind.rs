@@ -55,6 +55,13 @@ pub enum ProviderAuthKind {
     OllamaDeviceKey {
         missing_message: &'static str,
     },
+    /// An AWS CLI profile (Bedrock). Nothing is stored: `/login` checks
+    /// that `aws configure export-credentials` works for the profile,
+    /// running `aws sso login` when its IAM Identity Center session
+    /// expired, and records the profile and region in config.
+    AwsCli {
+        missing_message: &'static str,
+    },
     /// A custom host whose `auth.command` in the user's config prints its
     /// credential. Nothing is stored; `missing_message` says the command is
     /// not set up in this process.
@@ -68,7 +75,10 @@ pub enum ProviderAuthKind {
 impl ProviderAuthKind {
     pub fn env_var(self) -> Option<&'static str> {
         match self {
-            Self::None | Self::OllamaDeviceKey { .. } | Self::Command { .. } => None,
+            Self::None
+            | Self::OllamaDeviceKey { .. }
+            | Self::AwsCli { .. }
+            | Self::Command { .. } => None,
             Self::ApiKey { env_var, .. }
             | Self::CodexOAuth { env_var, .. }
             | Self::GithubCopilotDevice { env_var, .. }
@@ -81,7 +91,10 @@ impl ProviderAuthKind {
 
     pub fn account(self) -> Option<&'static str> {
         match self {
-            Self::None | Self::OllamaDeviceKey { .. } | Self::Command { .. } => None,
+            Self::None
+            | Self::OllamaDeviceKey { .. }
+            | Self::AwsCli { .. }
+            | Self::Command { .. } => None,
             Self::ApiKey { account, .. }
             | Self::CodexOAuth { account, .. }
             | Self::GithubCopilotDevice { account, .. }
@@ -122,6 +135,9 @@ impl ProviderAuthKind {
                 missing_message, ..
             }
             | Self::OllamaDeviceKey {
+                missing_message, ..
+            }
+            | Self::AwsCli {
                 missing_message, ..
             }
             | Self::Command {

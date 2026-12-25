@@ -109,16 +109,13 @@ impl Tool for CodeModeTool {
             let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
             let asked = rho_tools::json_len(&output)
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            let text = format_engine_output(&output, failures, limit);
+            // Only the model calls codemode, and it reads no data, so the
+            // text doesn't say when the data is dropped.
             let rendered = if asked > limit {
-                let notice = format!(
-                    "[structured data truncated: max_output_bytes {limit}, received {asked} bytes]"
-                );
-                // Reserve the omission notice before formatting, so trimming
-                // prints never cuts the failure diagnostic off the end.
-                let text = format_engine_output(&output, failures, limit - notice.len() - 1);
-                rho_tools::Rendered::text_only(format!("{notice}\n{text}"))
+                rho_tools::Rendered::text_only(text)
             } else {
-                rho_tools::Rendered::new(format_engine_output(&output, failures, limit), output)
+                rho_tools::Rendered::new(text, output)
             };
             let (shown, images) = bridge.take_shown().await;
             rendered

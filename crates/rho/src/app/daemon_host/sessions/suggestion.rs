@@ -239,14 +239,15 @@ impl Asked {
             providers,
             provider,
             model,
-            auth,
             reasoning,
+            ..
         } = &self.model;
+        let auth = self.model.auth_for(self.credentials.as_ref());
         let built = tokio::select! {
             biased;
             () = self.withdrawn.cancelled() => return None,
             built = crate::credential_store::build_provider(
-                providers, provider, model, *reasoning, auth, self.credentials,
+                providers, provider, model, *reasoning, &auth, self.credentials,
             ) => built,
         };
         let session = &self.usage.session;

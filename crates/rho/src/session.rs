@@ -23,6 +23,7 @@ mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
+mod folder_check;
 mod id_match;
 mod index;
 mod instructions;

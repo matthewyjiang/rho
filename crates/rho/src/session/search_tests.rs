@@ -336,6 +336,36 @@ fn refresh_resolves_scope_again_for_unchanged_transcripts() {
     }
 }
 
+// Covers: a session first indexed while its folder's disk doesn't answer is
+// found from its repository once the disk does, though its transcript never
+// changes again; until then its scope is only a guess.
+// Owner: session storage/search integration.
+#[cfg(unix)]
+#[test]
+fn a_scope_guessed_while_a_disk_is_away_is_resolved_once_it_answers() {
+    let root = TempDir::new().unwrap();
+    let disks = TempDir::new().unwrap();
+    let project = disks.path().canonicalize().unwrap().join("project");
+    // A link to itself fails every look, but not as something missing does.
+    std::os::unix::fs::symlink(&project, &project).unwrap();
+    let session = Session::create_in_root(root.path(), &project.join("nested")).unwrap();
+    session
+        .append_message(&Message::user_text("awayscope"))
+        .unwrap();
+    let search = |scope: &str| {
+        let args = json!({"action":"search","query":"awayscope","scope":scope});
+        let found = run(root.path(), &project, "current", args);
+        ids(&found).len()
+    };
+
+    let away = (search("all"), search("repo"));
+    fs::remove_file(&project).unwrap();
+    fs::create_dir_all(project.join(".git")).unwrap();
+    fs::create_dir(project.join("nested")).unwrap();
+
+    assert_eq!((away, search("repo")), ((1, 0), 1));
+}
+
 // Covers: refresh and transcript reindexing must retain known scope after a
 // worktree disappears, including when an unrelated parent repo survives.
 // Owner: session storage/search integration.

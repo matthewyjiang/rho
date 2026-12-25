@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     server::Service,
+    server_bot::BotCall,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
     server_control::ControlService as _,
@@ -171,6 +172,7 @@ pub(crate) enum ServiceCall {
     Sync(SyncCall),
     Queue(QueueCall),
     Triggers(TriggerCall),
+    Bot(BotCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
     Host(HostCall),
@@ -200,6 +202,12 @@ impl ServiceCall {
             }
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
+            }
+            method if method.starts_with(TriggerCall::PREFIX) => {
+                TriggerCall::decode(method, params).map(Self::Triggers)
+            }
+            method if method.starts_with(BotCall::PREFIX) => {
+                BotCall::decode(method, params).map(Self::Bot)
             }
             method if method.starts_with(BrowserCall::PREFIX) => {
                 BrowserCall::decode(method, params).map(Self::Browser)
@@ -512,7 +520,8 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::Sync(_)
-            | Self::Triggers(_) => None,
+            | Self::Triggers(_)
+            | Self::Bot(_) => None,
         }
     }
 
@@ -645,6 +654,7 @@ impl ServiceCall {
             | Self::Sync(_)
             | Self::Queue(_)
             | Self::Triggers(_)
+            | Self::Bot(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
             Self::Host(_) => Schedule::OwnTask,
@@ -970,6 +980,7 @@ impl ServiceCall {
             Self::Sync(call) => call.run(service),
             Self::Triggers(call) => call.run(service.host().triggers()),
             Self::Queue(call) => call.run(service.host().queue(), caller),
+            Self::Bot(call) => call.run(service.host().bot()),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),
             Self::Host(call) => boxed(|| call.run(service.host(), caller.clone())),

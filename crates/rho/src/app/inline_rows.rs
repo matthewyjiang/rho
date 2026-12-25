@@ -1,0 +1,116 @@
+//! Rows to choose from in the middle of a command's output, with the arrow
+//! keys.
+
+use std::io::{self, Write as _};
+
+use crossterm::{
+    cursor,
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    execute, queue,
+    style::Stylize,
+    terminal::{self, ClearType},
+};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use crate::tui::InlinePromptInput;
+
+/// Which way a row is turned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Turn {
+    Left,
+    Right,
+}
+
+/// Shows `rows` under `header`, each as `line` words it, until Enter: the
+/// index of the one it is on. Left and Right `turn` that one. The rows stay
+/// on the screen.
+///
+/// # Errors
+///
+/// When there is no terminal, and on Esc.
+pub(super) async fn choose<T>(
+    header: &str,
+    rows: &mut [T],
+    line: impl Fn(&T) -> String,
+    turn: impl Fn(&mut T, Turn),
+) -> anyhow::Result<usize> {
+    let mut input = InlinePromptInput::acquire()?;
+    let mut out = io::stdout();
+    write!(out, "{header}\r\n")?;
+    execute!(out, cursor::Hide)?;
+    let _shown = ShownCursor;
+    let mut on = 0_usize;
+    let mut drawn = 0;
+    loop {
+        let (columns, lines) = terminal::size()?;
+        // Those around the chosen one, when not all fit; one line is the
+        // cursor's.
+        let fit = usize::from(lines).saturating_sub(2).max(1);
+        let first = (on + 1).saturating_sub(fit);
+        if drawn > 0 {
+            queue!(
+                out,
+                cursor::MoveUp(drawn),
+                terminal::Clear(ClearType::FromCursorDown)
+            )?;
+        }
+        drawn = 0;
+        for (index, row) in rows.iter().enumerate().skip(first).take(fit) {
+            let text = cut(&line(row), usize::from(columns).saturating_sub(3));
+            match index == on {
+                true => write!(out, "{}\r\n", format!("> {text}").cyan().bold())?,
+                false => write!(out, "  {text}\r\n")?,
+            }
+            drawn += 1;
+        }
+        out.flush()?;
+        let Event::Key(key) = input.next().await? else {
+            continue;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match key.code {
+            KeyCode::Enter => return Ok(on),
+            KeyCode::Up => on = on.saturating_sub(1),
+            KeyCode::Down => on = (on + 1).min(rows.len().saturating_sub(1)),
+            KeyCode::Left => rows
+                .get_mut(on)
+                .into_iter()
+                .for_each(|row| turn(row, Turn::Left)),
+            KeyCode::Right => rows
+                .get_mut(on)
+                .into_iter()
+                .for_each(|row| turn(row, Turn::Right)),
+            _ if cancels(key) => anyhow::bail!("cancelled"),
+            _ => {}
+        }
+    }
+}
+
+fn cancels(key: KeyEvent) -> bool {
+    key.code == KeyCode::Esc
+        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+}
+
+/// As much of `text` as fits `width` columns, so that a row takes one line.
+fn cut(text: &str, width: usize) -> String {
+    let mut left = width;
+    text.graphemes(true)
+        .take_while(|grapheme| {
+            let fits = grapheme.width() <= left;
+            left = left.saturating_sub(grapheme.width());
+            fits
+        })
+        .collect()
+}
+
+/// Shows the cursor again, however the choice ends.
+struct ShownCursor;
+
+impl Drop for ShownCursor {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), cursor::Show);
+    }
+}

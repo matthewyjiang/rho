@@ -10,6 +10,7 @@
 use rho_providers::{model::catalog::LoginTarget, provider, provider::OpenAiCompatibleApi};
 
 use super::{
+    bedrock_login::AwsSignIn,
     login::{KeyLogin, SecretInput},
     text_input::TextInput,
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
@@ -62,6 +63,16 @@ pub(super) enum CustomHostStep {
         name: String,
     },
     ProxyUrl(Box<ProxySetup>),
+    /// The AWS CLI profile of Bedrock's AWS login; blank for the CLI's
+    /// default credentials (`bedrock_login.rs`).
+    BedrockProfile {
+        target: LoginTarget,
+    },
+    /// Bedrock's region, after an AWS login's profile or before an API key.
+    BedrockRegion {
+        target: LoginTarget,
+        profile: Option<String>,
+    },
 }
 
 impl CustomHostStep {
@@ -69,6 +80,8 @@ impl CustomHostStep {
         match self {
             Self::Name { .. } => "provider name",
             Self::CustomUrl { .. } | Self::BuiltinUrl { .. } | Self::ProxyUrl(_) => "base URL",
+            Self::BedrockProfile { .. } => "AWS profile",
+            Self::BedrockRegion { .. } => "AWS region",
         }
     }
 }
@@ -219,11 +232,13 @@ impl App {
         self.set_status(status);
     }
 
+    /// Takes `value` for `step` and opens the next one. The last step of
+    /// Bedrock's AWS login hands back the login to start.
     pub(super) fn submit_custom_host_step(
         &mut self,
         step: CustomHostStep,
         value: String,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<AwsSignIn>> {
         match step {
             CustomHostStep::ProxyUrl(setup) => self.choose_proxy_api(setup, value),
             CustomHostStep::Name { api } => self.submit_custom_provider_name(api, value),
@@ -231,7 +246,15 @@ impl App {
                 self.submit_custom_provider_url(name, api, value)
             }
             CustomHostStep::BuiltinUrl { name } => self.submit_builtin_endpoint_url(name, value),
+            CustomHostStep::BedrockProfile { target } => {
+                self.submit_bedrock_profile(target, value);
+                Ok(())
+            }
+            CustomHostStep::BedrockRegion { target, profile } => {
+                return Ok(self.submit_bedrock_region(target, profile, value));
+            }
         }
+        .map(|()| None)
     }
 
     fn submit_custom_provider_name(
@@ -286,41 +309,11 @@ impl App {
         self.set_status("enter API key or leave blank");
     }
 
-    /// Saves the address `login` collected, if any. `false` when that
-    /// failed, which ends the login.
-    pub(super) fn save_login_host(&mut self, login: &KeyLogin) -> bool {
-        let Some(host) = &login.host else {
-            return true;
-        };
-        match host.save(&self.info.services.config_repository) {
-            Ok(()) => true,
-            Err(error) => {
-                self.fail_sign_in(
-                    "login failed",
-                    format!("could not save {}: {error:#}", host.name()),
-                );
-                false
-            }
-        }
-    }
-
-    /// Takes back the address [`Self::save_login_host`] saved, for a login
-    /// that failed for `reason`. Returns the reason to report.
-    pub(super) fn undo_login_host(&self, login: &KeyLogin, reason: String) -> String {
-        let Some(host) = &login.host else {
-            return reason;
-        };
-        match host.undo(&self.info.services.config_repository) {
-            Ok(()) => reason,
-            Err(error) => format!("{reason}; could not remove {}: {error:#}", host.name()),
-        }
-    }
-
     pub(super) fn announce_login_host(&mut self, login: &KeyLogin) {
         if let Some(host) = &login.host {
             self.insert_entry(&Entry::Notice(saved_endpoint_notice(
                 host.name(),
-                host.base_url(),
+                &host.describe(),
             )));
         }
     }
@@ -345,6 +338,9 @@ impl App {
 
 fn saved_endpoint_notice(name: &str, base_url: &str) -> String {
     match provider::provider_descriptor(name) {
+        Some(descriptor) if descriptor.enabled_by_config_table() => {
+            format!("saved {} {base_url}", descriptor.display_name)
+        }
         Some(descriptor) if descriptor.collects_login_endpoint() => {
             format!("saved {} endpoint {base_url}", descriptor.display_name)
         }

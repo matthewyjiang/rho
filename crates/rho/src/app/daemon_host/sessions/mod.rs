@@ -81,6 +81,7 @@ mod attach;
 mod awaited;
 mod background;
 mod background_history;
+mod bot;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -184,6 +185,7 @@ mod unattended;
 mod unload;
 mod unloaded;
 pub(super) mod uploads;
+mod waiting;
 mod workflows;
 mod worktree;
 mod worktree_delete;
@@ -278,13 +280,15 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The environment of the user's login shell, which a session no client
     /// opens runs in (see [`unattended`]).
-    login: Arc<crate::app::user_login::UserLogin>,
+    login: Arc<crate::daemon::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
     /// The messages that wait in each session (see [`queue`]).
     queues: queue::Queues,
+    /// The machine's bot (see [`bot`]).
+    bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -652,6 +656,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // First, so a client that hears of the end has the count that stays.
+        self.recount_waiting();
         // Where the questions this session holds go up, should it report
         // to its starter (see `held_questions`).
         let up = self.peer_wake.report_target();
@@ -750,6 +756,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
+            bot: bot::open(rho_home, &jobs),
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -896,6 +903,7 @@ impl Sessions {
                     // Before its first activity: questions it waits on keep
                     // it from reading as settled.
                     let reopening = self.reopen_self_questions(&entry);
+                    self.follow_waiting(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);

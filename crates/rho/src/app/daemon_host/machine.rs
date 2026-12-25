@@ -42,16 +42,12 @@ use super::{
     sessions::{session_environment, Asker},
 };
 use crate::{
-    app::{
-        mesh::identity::ThisMachine,
-        pull_requests::ForgeRegistry,
-        triggers::By,
-        user_login::{Login, UserLogin},
-    },
+    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
     claude_runtime::install::has_npm,
+    daemon::user_login::{Login, UserLogin},
 };
 
-pub(super) use crate::app::user_login::{Origin, LOGIN_SHELL_DEADLINE};
+pub(super) use crate::daemon::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 #[cfg(unix)]
 pub(super) use crate::process_tree::{kill_group, signal_group};
 
@@ -289,7 +285,7 @@ impl Machine {
         self.folder_repos.look(&self.forges, folder).await
     }
 
-    fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
+    pub(super) fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()
             .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
@@ -633,6 +629,11 @@ impl HostService for Machine {
     }
 
     fn queue(&self) -> &impl rho_protocol::QueueService {
+        self
+    }
+
+    /// Answered in `machine_bot.rs`.
+    fn bot(&self) -> &impl rho_protocol::BotService {
         self
     }
 }

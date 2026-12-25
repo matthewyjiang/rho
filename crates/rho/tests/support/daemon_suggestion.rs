@@ -410,3 +410,43 @@ async fn another_runtimes_session_suggests_once_a_model_is_chosen() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: with only an AWS login, a suggestion model on Bedrock whose entry
+// names no auth asks for an API key.
+// Owner: internal agent auth, for suggestions
+// Unix: its `aws` is a shell script.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_suggestion_on_bedrock_signs_in_with_the_aws_login() {
+    use super::bedrock::{client_with_aws, prompt};
+
+    let host = Host::spawn();
+    let sandbox = Sandbox::new();
+    host.configure(
+        &sandbox,
+        /*on*/ true,
+        "[providers.aws-bedrock]\nregion = \"us-west-2\"\n\n\
+         [internal_agents.prompt-suggestion]\nprovider = \"aws-bedrock\"\n\
+         model = \"us.anthropic.claude-haiku-4-5-20251001-v1:0\"\n",
+    );
+    let ran = sandbox.workspace.join("ran");
+    let environment = client_with_aws(
+        &sandbox,
+        &format!("echo \"$*\" >> '{}'; exit 1", ran.display()),
+    );
+    let client = host.start(&sandbox).await;
+    let session = sandbox
+        .new_session_with_environment(&client, environment.clone())
+        .await;
+    prompt(&client, &session, environment).await;
+    let printed = sandbox
+        .poll_until("the suggestion to export credentials", async || {
+            let printed = std::fs::read_to_string(&ran).ok()?;
+            printed.ends_with('\n').then_some(printed)
+        })
+        .await;
+    assert_eq!(
+        printed.lines().next(),
+        Some("configure export-credentials --format process")
+    );
+}
