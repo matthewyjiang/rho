@@ -151,3 +151,71 @@ async fn parent_cancellation_interrupts_script_without_nested_calls() {
         "Evaluation cancelled"
     );
 }
+
+// Covers: scripts written as in Python work: `sum` counts bools and keeps
+// floats, and tool text that is JSON decodes to native values and back.
+// Owner: codemode evaluator globals.
+#[tokio::test]
+async fn scripts_sum_and_take_json_text_apart() {
+    let evaluation = evaluate(
+        r#"
+rows = json.decode('[{"n": 2, "ok": true}, {"n": 3000000000, "ok": null}, {"n": 0.5, "ok": true}]')
+result = {
+    "sums": [sum([row["n"] for row in rows]), sum([row["ok"] == True for row in rows]), sum([], 4), sum((1, 2), start=3)],
+    "again": json.decode(json.encode(rows)) == rows,
+    "text": json.encode({"a": [1, None, "[é\""]}),
+}
+"#
+        .to_owned(),
+        rho_sdk::CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(
+        evaluation.result.unwrap(),
+        json!({
+            "sums": [3000000002.5, 2, 4, 6],
+            "again": true,
+            "text": r#"{"a":[1,null,"[é\""]}"#,
+        })
+    );
+}
+
+// Covers: a script whose JSON or sum is bad, huge or deeply nested ends with
+// an error at that step. Without the limits it overflows the stack or fills
+// the memory, which ends the process and every session in it.
+// Owner: codemode evaluator limits.
+#[test]
+fn bad_and_oversized_values_end_the_script_where_they_are() {
+    // The stack a script has in rho. Cargo's RUST_MIN_STACK gives tests more.
+    tokio::runtime::Builder::new_current_thread()
+        .thread_stack_size(2 * 1024 * 1024)
+        .build()
+        .unwrap()
+        .block_on(check_bad_and_oversized_values());
+}
+
+async fn check_bad_and_oversized_values() {
+    let deepest = "t = '[' * 127 + ']' * 127\nresult = json.encode(json.decode(t)) == t";
+    let evaluation = evaluate(deepest.to_owned(), rho_sdk::CancellationToken::new()).await;
+    assert_eq!(evaluation.result.unwrap(), json!(true));
+
+    let nested = "x = []\nfor _ in range(1000):\n    x = [x]\nprint('before')\n";
+    let shared = "x = ['a']\nfor _ in range(40):\n    x = [x, x]\nprint('before')\n";
+    for script in [
+        "print('before')\njson.decode('{\"a\": oops}')\nprint('after')".to_owned(),
+        "print('before')\njson.decode('[1e999]')\nprint('after')".to_owned(),
+        "print('before')\njson.decode('[' * 100000)\nprint('after')".to_owned(),
+        "t = '[' + '[],' * 400000 + '0]'\nprint('before')\njson.decode(t)\nprint('after')"
+            .to_owned(),
+        "print('before')\nsum(range(2000000000))\nprint('after')".to_owned(),
+        format!("{nested}json.encode(x)\nprint('after')"),
+        format!("{nested}call_tool('t', {{'x': x}})\nprint('after')"),
+        format!("{nested}result = x"),
+        format!("{shared}json.encode(x)\nprint('after')"),
+        format!("{shared}result = x"),
+    ] {
+        let evaluation = evaluate(script.clone(), rho_sdk::CancellationToken::new()).await;
+        assert!(evaluation.result.is_err(), "no error: {script}");
+        assert_eq!(evaluation.prints, ["before"], "{script}");
+    }
+}

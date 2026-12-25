@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use self::json::{json_api, to_json};
 use super::{bridge::ToolHostBridge, script_output};
 use rho_sdk::tool::ToolOutput;
 use schemars::JsonSchema;
@@ -14,6 +15,9 @@ use starlark::syntax::{AstModule, Dialect};
 use starlark::values::none::NoneType;
 use starlark::values::Value;
 use starlark::{any::ProvidesStaticType, PrintHandler};
+
+#[path = "engine_json.rs"]
+mod json;
 
 const CODEMODE_DIALECT: Dialect = Dialect {
     enable_top_level_stmt: true,
@@ -69,6 +73,7 @@ pub(super) struct Evaluation {
 struct GuestState {
     bridge: Arc<ToolHostBridge>,
     runtime: tokio::runtime::Handle,
+    max_heap_bytes: usize,
 }
 
 /// Print strings live outside the Starlark heap. Charge separators too, so even
@@ -155,10 +160,12 @@ pub(super) fn evaluate_code_mode(
     let state = GuestState {
         bridge,
         runtime: tokio::runtime::Handle::current(),
+        max_heap_bytes: limits.max_heap_bytes,
     };
     let print_handler = StatePrint(Mutex::default());
     let mut builder = GlobalsBuilder::extended_by(&[LibraryExtension::Print]);
     code_mode_api(&mut builder);
+    json_api(&mut builder);
     let globals = builder.build();
     let result =
         AstModule::parse("codemode.star", source.to_owned(), &CODEMODE_DIALECT).and_then(|ast| {
@@ -176,8 +183,9 @@ pub(super) fn evaluate_code_mode(
                 eval.eval_module(ast, &globals)?;
                 module
                     .get("result")
-                    .map(starlark_to_json)
+                    .map(|value| to_json(value, limits.max_heap_bytes))
                     .transpose()
+                    .map_err(starlark::Error::new_value)
                     .map(|value| value.unwrap_or(JsonValue::Null))
             })
         });
@@ -191,6 +199,16 @@ fn guest<'a>(eval: &'a Evaluator<'_, '_, '_>) -> anyhow::Result<&'a GuestState> 
     eval.extra
         .and_then(|extra| extra.downcast_ref::<GuestState>())
         .ok_or_else(|| anyhow::anyhow!("missing codemode guest state"))
+}
+
+/// Ends a script that is over its heap limit. The interpreter itself looks only
+/// every 1,000 ticks, and one call of a native function can take many megabytes.
+fn check_heap(eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<()> {
+    let limit = guest(eval)?.max_heap_bytes;
+    if eval.heap().peak_allocated_bytes() > limit {
+        anyhow::bail!("Heap memory limit of {limit} bytes exceeded");
+    }
+    Ok(())
 }
 
 /// `{name, description}` rows: discovery stays small; `describe_tool` has schemas.
@@ -238,12 +256,12 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
         #[starlark(default = NoneType)] args: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
+        let state = guest(eval)?;
         let arguments = if args.is_none() {
             json!({})
         } else {
-            starlark_to_json(args).map_err(starlark::Error::into_anyhow)?
+            to_json(args, state.max_heap_bytes)?
         };
-        let state = guest(eval)?;
         let output = state
             .runtime
             .block_on(state.bridge.call_tool(name, arguments))?;
@@ -257,7 +275,8 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
         calls: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        let items = match starlark_to_json(calls).map_err(starlark::Error::into_anyhow)? {
+        let state = guest(eval)?;
+        let items = match to_json(calls, state.max_heap_bytes)? {
             JsonValue::Array(items) => items,
             _ => anyhow::bail!("call_tools expects a list of (name, args) pairs"),
         };
@@ -265,7 +284,6 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
             .into_iter()
             .map(batch_item)
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let state = guest(eval)?;
         let results = state.runtime.block_on(state.bridge.call_tools(calls))?;
         let values = results
             .into_iter()
@@ -303,10 +321,26 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
             None => Value::new_none(),
         })
     }
-}
 
-fn starlark_to_json(value: Value<'_>) -> starlark::Result<JsonValue> {
-    value.to_json_value().map_err(starlark::Error::new_value)
+    /// Python's `sum`, where `True` counts as 1. The heap check also ends a sum
+    /// over a huge `range`, whose total soon takes heap at each addition.
+    fn sum<'v>(
+        #[starlark(require = pos)] iterable: Value<'v>,
+        #[starlark(default = 0)] start: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> starlark::Result<Value<'v>> {
+        let heap = eval.heap();
+        let mut total = start;
+        for item in iterable.iterate(heap)? {
+            let item = match item.unpack_bool() {
+                Some(counted) => heap.alloc(i32::from(counted)),
+                None => item,
+            };
+            total = total.add(item, heap)?;
+            check_heap(eval)?;
+        }
+        Ok(total)
+    }
 }
 
 /// What the model reads of `output`. A script that gave it nothing to read
