@@ -32,6 +32,19 @@ use super::{
     sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
 
+/// The runtime [`run`] runs `cli` on: a thread per core, but only the calling
+/// thread for the workflow planner worker. Each further thread takes about
+/// 64 MiB of address space for its memory arena, so on a machine with many
+/// cores they alone would exceed the worker's address-space limit.
+pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
+    let mut builder = if workflow_cli::planner_worker_requested(cli) {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    builder.enable_all().build()
+}
+
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if !daemon_cli::runs_daemon(cli.command.as_ref()) {
         crate::logging::install_from_env();
