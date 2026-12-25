@@ -56,6 +56,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                 },
                 starter_hears: StarterHears::TurnEnds,
                 session_model: SessionModel::StartedSessions,
+                compact_when_quiet: false,
             },
             requires_own_model: false,
             accepts_claude_runtime: false,
@@ -74,6 +75,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                 },
                 starter_hears: StarterHears::TurnEnds,
                 session_model: SessionModel::StartedSessions,
+                compact_when_quiet: false,
             },
             // An advisor that mirrors the executor adds nothing, so it stays
             // unconfigured until a model is selected.
@@ -102,6 +104,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                 },
                 starter_hears: StarterHears::TurnEnds,
                 session_model: SessionModel::StartedSessions,
+                compact_when_quiet: false,
             },
             requires_own_model: true,
             accepts_claude_runtime: false,
@@ -123,6 +126,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                 },
                 starter_hears: StarterHears::TurnEnds,
                 session_model: SessionModel::StartedSessions,
+                compact_when_quiet: false,
             },
             requires_own_model: false,
             accepts_claude_runtime: false,

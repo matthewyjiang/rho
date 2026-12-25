@@ -264,7 +264,7 @@ impl SessionsView {
             let style = node
                 .pull_request
                 .as_ref()
-                .map_or(Theme::dim(), pull_request_style);
+                .map_or(Theme::dim(), |named| pull_request_style(&named.summary));
             spans.extend(column(
                 &node.pull_request_number(),
                 columns.pull_request,

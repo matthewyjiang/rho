@@ -2,8 +2,10 @@
 //! request, through a forge adapter that is a script over a folder of files.
 
 use std::{
+    fs::File,
     path::{Path, PathBuf},
     process::Command,
+    time::SystemTime,
 };
 
 use anyhow::{ensure, Context, Result};
@@ -269,6 +271,65 @@ pub(super) const LIST: Scenario = Scenario::new(
 )
 .with_setup(setup);
 
+// Covers: in a folder that is no repository and holds two, the status line
+// names the open pull request of the one used last, `/pr` shows both and which repository
+// each is of, and the one on screen merges though the session links neither,
+// with no unlink offered.
+// Owner: interactive TUI (PTY)
+pub(super) const FOLDER: Scenario = Scenario::new(
+    "pull_request_folder",
+    "Read and merge in /pr the pull requests of the repositories a folder holds",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("hello"),
+        Step::WaitText {
+            text: "fixture response: hello",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "parcel #12",
+            timeout: STREAM,
+        },
+        Step::Phase("read"),
+        Step::SubmitText("/pr"),
+        Step::WaitText {
+            text: "src/router.py:42",
+            timeout: STREAM,
+        },
+        Step::AssertText("Title of 12"),
+        Step::AssertText("team/parcel"),
+        Step::AssertText("m merge"),
+        Step::AssertTextGone("u unlink"),
+        Step::Phase("merge"),
+        Step::Custom(merge),
+        Step::Phase("next"),
+        Step::Key(Key::Tab),
+        Step::WaitText {
+            text: "Title of 15",
+            timeout: STREAM,
+        },
+        Step::AssertText("team/atlas"),
+        // The other is merged, so this one stands for the folder now.
+        Step::WaitText {
+            text: "atlas #15",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Esc close",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup_folder);
+
 fn merge(harness: &mut PtyHarness) -> Result<()> {
     // Typed as one, so nobody read the question.
     harness.inject_bytes(b"m\r")?;
@@ -276,7 +337,7 @@ fn merge(harness: &mut PtyHarness) -> Result<()> {
     ensure!(acts(harness, "merge")?.is_empty(), "an early Enter merged");
 
     // A push the view has not seen.
-    write_pull_request(&forge_of(harness)?, 12, "open", PUSHED)?;
+    write_pull_request(&forge_of(harness)?, 12, "parcel", "open", PUSHED)?;
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("could not merge #12", STREAM)?;
     harness.wait_for_text(&PUSHED[..7], STREAM)?;
@@ -319,12 +380,34 @@ fn forge_of(harness: &PtyHarness) -> Result<PathBuf> {
 }
 
 fn setup(home: &IsolatedHome) -> Result<()> {
+    set_up_forge(home)?;
+    check_out(&home.workspace, "parcel")
+}
+
+/// The workspace is in no repository, and holds two.
+fn setup_folder(home: &IsolatedHome) -> Result<()> {
+    set_up_forge(home)?;
+    write_pull_request(&home.path().join(FORGE), 15, "atlas", "open", FIRST)?;
+    for repository in ["parcel", "atlas"] {
+        let folder = home.workspace.join(repository);
+        std::fs::create_dir(&folder)?;
+        check_out(&folder, repository)?;
+    }
+    // The one used last stands for the folder.
+    let head = File::options()
+        .append(true)
+        .open(home.workspace.join("atlas/.git/HEAD"))?;
+    head.set_modified(SystemTime::UNIX_EPOCH)?;
+    Ok(())
+}
+
+fn set_up_forge(home: &IsolatedHome) -> Result<()> {
     let forge = home.path().join(FORGE);
     std::fs::create_dir(&forge)?;
     std::fs::write(forge.join("acts"), "")?;
-    write_pull_request(&forge, 12, "open", FIRST)?;
-    write_pull_request(&forge, 15, "open", FIRST)?;
-    write_pull_request(&forge, 0, "merged", PUSHED)?;
+    write_pull_request(&forge, 12, "parcel", "open", FIRST)?;
+    write_pull_request(&forge, 15, "parcel", "open", FIRST)?;
+    write_pull_request(&forge, 0, "parcel", "merged", PUSHED)?;
     let script = forge.join("adapter.sh");
     let dir = forge.display();
     std::fs::write(
@@ -339,7 +422,7 @@ act*)
   *'"kind":"merge"'*) mv '{dir}/0.json' '{dir}/12.json' ;;
   esac
   echo '{{}}' ;;
-*'"number":15'*) cat '{dir}/15.json' ;;
+*'"number":15'* | *'"name":"atlas"'*) cat '{dir}/15.json' ;;
 *) cat '{dir}/12.json' ;;
 esac
 "#
@@ -351,18 +434,19 @@ esac
         "\n[forges.\"git.example.com\"]\ncommand = {command}\n"
     ));
     std::fs::write(&home.config_path, config)?;
+    Ok(())
+}
+
+/// Makes `folder` a repository of `repository`, on the branch `fix`.
+fn check_out(folder: &Path, repository: &str) -> Result<()> {
+    let origin = format!("https://git.example.com/team/{repository}.git");
     for args in [
         &["init", "--quiet", "--initial-branch=fix"][..],
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://git.example.com/team/parcel.git",
-        ],
+        &["remote", "add", "origin", &origin],
     ] {
         let git = Command::new("git")
             .args(args)
-            .current_dir(&home.workspace)
+            .current_dir(folder)
             .status()
             .context("run git")?;
         ensure!(git.success(), "git {args:?} failed");
@@ -372,18 +456,24 @@ esac
 
 /// Has the adapter answer that a pull request is so. File 0 is the branch's
 /// once it merged.
-fn write_pull_request(forge: &Path, file: u32, state: &str, head_oid: &str) -> Result<()> {
+fn write_pull_request(
+    forge: &Path,
+    file: u32,
+    repository: &str,
+    state: &str,
+    head_oid: &str,
+) -> Result<()> {
     let number = if file == 0 { 12 } else { file };
     let pull_request = serde_json::json!({
-        "repo": { "owner": "team", "name": "parcel" },
+        "repo": { "owner": "team", "name": repository },
         "number": number,
         "title": format!("Title of {number}"),
-        "url": format!("https://git.example.com/team/parcel/pulls/{number}"),
+        "url": format!("https://git.example.com/team/{repository}/pulls/{number}"),
         "state": state,
         "rollup": "failing",
         "head_oid": head_oid,
         "repos": [
-            { "repo": { "owner": "team", "name": "parcel" }, "head_oid": head_oid },
+            { "repo": { "owner": "team", "name": repository }, "head_oid": head_oid },
             { "repo": { "owner": "team", "name": "depot" }, "head_oid": ELSEWHERE },
         ],
         "author": "maya",

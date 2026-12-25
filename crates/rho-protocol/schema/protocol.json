@@ -3535,7 +3535,7 @@
         },
         {
           "const": "automatic",
-          "description": "The session, within a model turn: the context reached its threshold,\nor a request overflowed the model's window.",
+          "description": "The session itself. Within a model turn: the context reached its\nthreshold, or a request overflowed the model's window. Or between\nturns, with none under way: the session was quiet, and its provider's\nprompt cache was about to run out. A prompt sent meanwhile waits.",
           "type": "string"
         },
         {
@@ -3827,8 +3827,15 @@
       "type": "string"
     },
     "ConfigSchemaAnswer": {
-      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
+      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
       "properties": {
+        "automatic": {
+          "description": "The settings rho chooses a value for while they are unset, which a\nclient shows as automatic. While that value is not one number, such as\none that follows the model's context window, the setting has no\n[`SettingEntry::value`]. A daemon that predates it names none.",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "type": "array"
+        },
         "categories": {
           "description": "The pages settings sit on, in display order.",
           "items": {
@@ -5446,7 +5453,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -24887,7 +24894,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

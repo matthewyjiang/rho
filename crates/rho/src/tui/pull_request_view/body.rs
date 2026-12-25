@@ -50,12 +50,16 @@ pub(super) fn commits(summary: &PullRequestSummary) -> Vec<String> {
 }
 
 /// The numbers to go through, the shown one marked, and its repository at the
-/// right. Leaves out the first ones where not all fit up to the shown one.
+/// right, which gets half of the row where it needs that. Leaves out the
+/// first ones where not all fit up to the shown one.
 pub(super) fn strip_line(
     numbers: &[(&PullRequestId, Style)],
     shown: usize,
     width: usize,
 ) -> Line<'static> {
+    let id = numbers[shown].0;
+    let repository = format!("{}/{}", id.owner, id.name);
+    let numbers_width = width - (display_width(&repository) + 2).min(width / 2);
     let label = |id: &PullRequestId| format!("#{}", id.number);
     // Two columns of mark before each number and two after.
     let columns = |id: &PullRequestId| display_width(&label(id)) + 4;
@@ -63,7 +67,7 @@ pub(super) fn strip_line(
     let mut first = shown;
     for at in (0..=shown).rev() {
         let next = used + columns(numbers[at].0);
-        if at < shown && next + 2 > width {
+        if at < shown && next + 2 > numbers_width {
             break;
         }
         used = next;
@@ -76,27 +80,24 @@ pub(super) fn strip_line(
     }
     for (at, (id, style)) in numbers.iter().enumerate().skip(first) {
         if at > shown {
-            used += columns(id);
-            if used > width {
+            if used + columns(id) > numbers_width {
                 // In place of the two columns after the last one.
                 spans.pop();
                 spans.push(Span::styled(" …", Theme::dim()));
-                return Line::from(spans);
+                break;
             }
+            used += columns(id);
         }
         let mark = if at == shown { "→ " } else { "  " };
         spans.push(Span::styled(mark, Theme::accent()));
         spans.push(Span::styled(label(id), *style));
         spans.push(Span::raw("  "));
     }
-    let id = numbers[shown].0;
-    let repository = format!("{}/{}", id.owner, id.name);
     let room = width.saturating_sub(used + 1);
-    if display_width(&repository) <= room {
-        let gap = room - display_width(&repository);
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(repository, Theme::dim()));
-    }
+    let repository = truncate_one_line(&repository, room.saturating_sub(1));
+    let gap = room.saturating_sub(display_width(&repository));
+    spans.push(Span::raw(" ".repeat(gap)));
+    spans.push(Span::styled(repository, Theme::dim()));
     Line::from(spans)
 }
 

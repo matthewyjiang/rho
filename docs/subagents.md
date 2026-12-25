@@ -89,6 +89,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
 | `options` | no | For `runtime: claude-cli`, `antigravity`, `devin`, or `kiro`: the agent's own session options, one indented `id: value` per line, such as Devin's `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)) |
 | `session_model` | no | `started_sessions` (default) or `starter`, with `runtime: rho` and no `model` or `reasoning` of its own. With `starter`, a session another session starts as this agent opens on its starter's own runtime, model and reasoning, on Rho's loop or Claude Code, instead of the ones chosen for the sessions its starter starts |
+| `compact_when_quiet` | no | `true` or `false` (default), with `runtime: rho` only. With `true`, a session of this agent is [compacted once it is quiet](/configuration/compaction#quiet-sessions), just before the provider's prompt cache runs out |
 
 ## Leading a goal
 
