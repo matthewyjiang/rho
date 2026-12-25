@@ -495,6 +495,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.run_saved_queues(unload_idle_after).await }
     });
+    let lost_tasks = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
+    };
     let bot = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_bot().await })
@@ -605,6 +609,7 @@ async fn run_foreground(
     kept_up.abort();
     pull_request_polls.abort();
     triggers.abort();
+    lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {

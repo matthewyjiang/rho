@@ -19,6 +19,7 @@ mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
 pub(crate) mod child_choice;
+pub(crate) mod clearing;
 mod delete;
 mod display_marks;
 mod display_rows;

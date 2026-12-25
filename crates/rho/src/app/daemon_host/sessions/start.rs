@@ -270,7 +270,23 @@ impl Sessions {
                     &params.session,
                     &with,
                     FirstTurn::Prompt,
-                    |session, turn| self.take_prompt(session, turn, &message, limit),
+                    |session, turn| {
+                        let entered = self.take_prompt(session, turn, &message, limit)?;
+                        // As it is sent, not as it runs: one that waited may
+                        // run after a crash, with nobody there.
+                        let new = matches!(
+                            entered,
+                            Entered::Started(_)
+                                | Entered::Queued {
+                                    sent_again: false,
+                                    ..
+                                }
+                        );
+                        if new && prompted_by == PromptedBy::Person {
+                            self.background_history.prompted(&session.id);
+                        }
+                        Ok(entered)
+                    },
                 )
                 .await?;
             match entered {

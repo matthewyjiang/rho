@@ -21,8 +21,7 @@ pub(super) fn left_on_disk(
     ids: &HashSet<&str>,
 ) -> anyhow::Result<HashMap<String, PathBuf>> {
     let looked = || format!("could not look for saved sessions in {}", root.display());
-    let index = root.join(index::INDEX_FILE_NAME);
-    fs::metadata(index).with_context(looked)?;
+    fs::metadata(index::database_path(root)).with_context(looked)?;
     let mut found = HashMap::new();
     for entry in fs::read_dir(root).with_context(looked)? {
         let dir = entry.with_context(looked)?.path();

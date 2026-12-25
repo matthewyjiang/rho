@@ -7,17 +7,21 @@
 //! (`held_by`). The spell starts when the first such request opens, the
 //! moment the `input_requested` hook fires, or when a question a session
 //! held comes back to the person as the holder's turn ends unanswered or
-//! the holder goes, and ends once none is left. The feed,
-//! which keeps the session's open requests, decides each change under its
-//! own lock from the requests open before and after, and names the request
-//! that started the spell, so nothing here can drift from it, as while push
-//! is off. Only once push is on does [`due_for`] make it a push.
+//! the holder goes. It ends once none is left, or once its push told no one,
+//! as it reached no device or its request was answered first: then the next
+//! request whose push has not gone starts another. The feed, which keeps the
+//! session's open requests, decides each change under its own lock from the
+//! requests open before and after and from whether the last push told anyone,
+//! and names the request that started the spell, so nothing here can drift
+//! from it, as while push is off. Only once push is on does [`due_for`] make
+//! it a push.
 //!
 //! The push waits out the grace period first and goes only if the spell is
 //! still the one under way and the request that started it is still open
 //! and the person's: answered meanwhile, as at the desk, it never goes, and
 //! a later spell, even on the same request, sends its own push instead. A
-//! request opened later in the same spell sends nothing.
+//! request opened later in the same spell sends nothing, unless that spell's
+//! push tells no one, or it is a turn's and only the bot's waited.
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 

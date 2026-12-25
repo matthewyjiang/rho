@@ -296,6 +296,7 @@ impl Delegation {
                 processes.has_pending_notification()
                     || (holds && processes.has_live_task_started_since(started))
             }
+            BoundarySource::LostProcesses(inbox) => inbox.has_any(),
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
             BoundarySource::Triggers(inbox) => inbox.has_runs(),

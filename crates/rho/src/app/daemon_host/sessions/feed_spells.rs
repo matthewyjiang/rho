@@ -2,8 +2,8 @@
 //! requests, or questions a session held coming back to the person, started
 //! the session waiting on the person, decided under the feed's lock from the
 //! requests it keeps open, before and after the change, so it never drifts
-//! from them. Push schedules a notification for
-//! each spell (see `app::push::trigger`).
+//! from them, and from whether the last spell's push told anyone. Push
+//! schedules a notification for each spell (see `app::push::trigger`).
 
 use rho_protocol as wire;
 
@@ -22,8 +22,10 @@ impl Feed {
     /// [`Self::publish`]es `events`, a change of the session's input
     /// requests, and returns the waiting spell the change started, if it
     /// started one: the session went from no open request waiting on the
-    /// person to one ([`wire::InputRequest::for_person`]). What the bot asks
-    /// can wait for days, so it holds back no spell of a turn's request.
+    /// person to one ([`wire::InputRequest::for_person`]), or the push of the
+    /// last spell told no one ([`Self::push_missed`]) and one waits whose push
+    /// has not gone. What the bot asks can wait for days, so it holds back no
+    /// spell of a turn's request.
     pub(in crate::app::daemon_host::sessions) fn publish_inputs(
         &self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
@@ -68,50 +70,85 @@ impl Feed {
         (moved, started)
     }
 
-    /// Whether `spell` is still the one under way and its request still
-    /// waits on the person: the check a push makes as its grace period
-    /// ends. A spell that ended and another that began, even on the same
-    /// request, as when a question reopened after a restart goes to its
-    /// holder and comes back, fails it, so that one is pushed once.
-    pub(in crate::app::daemon_host::sessions) fn spell_waits(&self, spell: &Spell) -> bool {
-        let state = self.state();
-        state.spells == spell.number
+    /// The push of `spell` reached no device, or never went as its request
+    /// waited no more, which ends the spell. Returns the one that starts at
+    /// once if a request waits on the person whose push has not gone; else the
+    /// next to open starts it.
+    pub(in crate::app::daemon_host::sessions) fn push_missed(
+        &self,
+        spell: &Spell,
+    ) -> Option<Spell> {
+        let mut state = self.state();
+        if state.spells != spell.number {
+            return None;
+        }
+        state.last_push_missed = true;
+        state.start_spell(/*bot_may*/ true)
+    }
+
+    /// Whether the push of `spell` may go now, which it then does: the spell
+    /// is still the one under way and its request still waits on the person.
+    /// A spell that ended and another that began, even on the same request, as
+    /// when a question reopened after a restart goes to its holder and comes
+    /// back, fails it, so that one is pushed once.
+    pub(in crate::app::daemon_host::sessions) fn begin_push(&self, spell: &Spell) -> bool {
+        let mut state = self.state();
+        let goes = state.spells == spell.number
             && state
                 .inputs
                 .get(&spell.request.id)
-                .is_some_and(wire::InputRequest::for_person)
+                .is_some_and(wire::InputRequest::for_person);
+        if goes {
+            state.pushed.insert(spell.request.id);
+        }
+        goes
     }
 }
 
 impl FeedState {
     /// Pushes `events`, a change of the open requests, and returns the
-    /// waiting spell it started: the one place a spell is decided, from
-    /// whether the person was waiting before the change and is after it.
+    /// waiting spell it started: it may start one if the person was not
+    /// waiting before the change, or the last spell's push missed. What the
+    /// bot asks holds back only the bot's.
     fn publish_inputs(
         &mut self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
     ) -> Option<Spell> {
-        let bot_waited = self.waits_on_person(Asks::Bot).is_some();
-        let turn_waited = self.waits_on_person(Asks::Turn).is_some();
+        let bot_waited = self.waiting(Asks::Bot).next().is_some();
+        let turn_waited = self.waiting(Asks::Turn).next().is_some();
         for event in events {
             self.push(event);
         }
-        if turn_waited {
+        // One that left the person, as to a session, is new if it comes back.
+        let inputs = &self.inputs;
+        self.pushed
+            .retain(|id| inputs.get(id).is_some_and(wire::InputRequest::for_person));
+        if turn_waited && !self.last_push_missed {
             return None;
         }
-        let of_turn = self.waits_on_person(Asks::Turn);
-        let of_bot = || self.waits_on_person(Asks::Bot).filter(|_| !bot_waited);
-        let request = of_turn.or_else(of_bot)?.clone();
+        self.start_spell(/*bot_may*/ !bot_waited || self.last_push_missed)
+    }
+
+    /// Starts a spell, if a request waits on the person whose push has not
+    /// gone: the oldest of a turn, else of the bot if `bot_may`.
+    fn start_spell(&mut self, bot_may: bool) -> Option<Spell> {
+        let next = |by| {
+            self.waiting(by)
+                .find(|request| !self.pushed.contains(&request.id))
+        };
+        let of_bot = || next(Asks::Bot).filter(|_| bot_may);
+        let request = next(Asks::Turn).or_else(of_bot)?.clone();
         self.spells += 1;
+        self.last_push_missed = false;
         Some(Spell {
             number: self.spells,
             request,
         })
     }
 
-    /// The oldest request `by` such that waits on the person.
-    fn waits_on_person(&self, by: Asks) -> Option<&wire::InputRequest> {
-        self.inputs.values().find(|request| {
+    /// The requests `by` such that wait on the person, oldest first.
+    fn waiting(&self, by: Asks) -> impl Iterator<Item = &wire::InputRequest> {
+        self.inputs.values().filter(move |request| {
             let of_bot = asked_by_bot(&request.ask).is_some();
             request.for_person() && of_bot == (by == Asks::Bot)
         })
