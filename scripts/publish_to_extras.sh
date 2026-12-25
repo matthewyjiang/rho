@@ -28,33 +28,37 @@ die() {
   exit 1
 }
 
+# curl that gives up on a connection where nothing arrives for a minute.
+fetch() {
+  curl -fsSL --connect-timeout 60 --speed-limit 1 --speed-time 60 "$@"
+}
+
 # api TOKEN METHOD PATH_OR_URL [curl args...]
 api() {
   local token="$1" method="$2" url="$3"
   shift 3
   [[ "$url" == http* ]] || url="$GITHUB_API_URL/repos/$extras/$url"
-  curl -fsSL -X "$method" -H "Authorization: Bearer $token" "$@" "$url"
+  fetch -X "$method" -H "Authorization: Bearer $token" "$@" "$url"
 }
 
 # Prints the id of the release that holds this build, uploading it if none does.
+# Drafts of other builds stay: a run may be publishing one right now. Drafts can
+# share a tag, but only one of them can be published.
 release_with_package() {
-  local found id draft release
+  local found id release
   found="$(api "$EXTRAS_TOKEN" GET "releases?per_page=100" |
-    jq -c --arg tag "$file" '.[] | select(.tag_name == $tag)')"
-  while read -r release; do
-    [[ -n "$release" ]] || continue
-    id="$(jq -r .id <<<"$release")" draft="$(jq -r .draft <<<"$release")"
-    # Signing replaces the unsigned upload, so either name will do.
-    if jq -e --arg sha "$sha256" --arg file "$file" --arg upload "$upload_name" '
-      .body == $sha and any(.assets[]; .state == "uploaded" and (.name == $file or .name == $upload))
-    ' <<<"$release" >/dev/null; then
-      echo "$id"
-      return
-    fi
-    [[ "$draft" == true ]] ||
-      die "$file is already published with other contents: raise pkgrel (Arch) or Release (Fedora)"
-    api "$EXTRAS_TOKEN" DELETE "releases/$id"
-  done <<<"$found"
+    jq -c --arg tag "$file" '[.[] | select(.tag_name == $tag)]')"
+  if jq -e --arg sha "$sha256" 'any(.[]; (.draft | not) and .body != $sha)' <<<"$found" >/dev/null; then
+    die "$file is already published with other contents: raise pkgrel (Arch) or Release (Fedora)"
+  fi
+  # Signing replaces the unsigned upload, so either name will do.
+  id="$(jq -r --arg sha "$sha256" --arg file "$file" --arg upload "$upload_name" '
+    [.[] | select(.body == $sha and any(.assets[]; .state == "uploaded" and (.name == $file or .name == $upload)))]
+    | sort_by(.draft)[0].id // empty' <<<"$found")"
+  if [[ -n "$id" ]]; then
+    echo "$id"
+    return
+  fi
 
   release="$(jq -n --arg tag "$file" --arg sha "$sha256" \
     '{tag_name: $tag, name: $tag, body: $sha, draft: true}' |
@@ -68,12 +72,12 @@ release_with_package() {
 indexed_sha256() {
   local primary
   if [[ "$file" == *.rpm ]]; then
-    primary="$(curl -fsSL "$site/$dir/repodata/repomd.xml" | grep -o 'repodata/[^"]*-primary.xml.gz')"
-    curl -fsSL "$site/$dir/$primary" | gzip -dc | awk -F'[<>]' -v href="href=\"$file\"" '
+    primary="$(fetch "$site/$dir/repodata/repomd.xml" | grep -o 'repodata/[^"]*-primary.xml.gz')"
+    fetch "$site/$dir/$primary" | gzip -dc | awk -F'[<>]' -v href="href=\"$file\"" '
       /<checksum type="sha256" pkgid="YES">/ { sum = $3 }
       index($0, href) { print sum }'
   else
-    curl -fsSL "$site/$dir/mjiang-extras.db" | tar -xzO "${file%-x86_64.pkg.tar.*}/desc" |
+    fetch "$site/$dir/mjiang-extras.db" | tar -xzO "${file%-x86_64.pkg.tar.*}/desc" |
       sed -n '/^%SHA256SUM%$/{n;p}'
   fi
 }
@@ -93,7 +97,7 @@ is_live() {
     echo "the index has checksum '$indexed' for $file, not $released" >&2
     return 1
   fi
-  served="$(curl -fsSL "$site/$dir/$file" | sha256sum | cut -d' ' -f1)"
+  served="$(fetch "$site/$dir/$file" | sha256sum | cut -d' ' -f1)"
   if [[ "$served" != "$released" ]]; then
     echo "$site/$dir/$file has checksum $served, not $released" >&2
     return 1
