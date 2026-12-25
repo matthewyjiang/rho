@@ -305,9 +305,9 @@ pub struct SessionPullRequests {
     /// workspace is in, has checked out. What it did not reach is then as
     /// the daemon last knew it: `repos` holds those it found, then the others
     /// known from before, and `branch` is the last known one of a workspace
-    /// in a repository. There may be more, and some may be gone. With nothing known from before,
-    /// `branch` may say [`BranchLookup::NotGit`] of a workspace that is in a
-    /// repository or holds some. Absent otherwise.
+    /// in a repository. There may be more, and some may be gone. With nothing
+    /// known from before, `branch` may say [`BranchLookup::NotGit`] of a
+    /// workspace that is in a repository or holds some. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repos_cut_short: bool,
 }

@@ -93,8 +93,6 @@ pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
 /// also when `folder` is gone, git's search ends at a mount below the
 /// repository, or the `.git` it finds names a git dir that is gone.
 /// One on a drive that is not mounted now reads as gone, as git reads it.
-/// `GIT_DISCOVERY_ACROSS_FILESYSTEM`, with which git searches on past a
-/// mount, is not read.
 pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
     let started = folder
         .canonicalize()
@@ -104,9 +102,11 @@ pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
         Ok(_) => return false,
         Err(error) => return !is_missing(&error),
     };
+    // Git, which inherits it, searches on past a mount unless it says no.
+    let past_mounts = std::env::var_os("GIT_DISCOVERY_ACROSS_FILESYSTEM").is_some();
     for dir in real.ancestors() {
         match std::fs::metadata(dir) {
-            Ok(here) if same_device(&here, &start) => {}
+            Ok(here) if past_mounts || same_device(&here, &start) => {}
             Ok(_) => return false,
             Err(_) => return true,
         }

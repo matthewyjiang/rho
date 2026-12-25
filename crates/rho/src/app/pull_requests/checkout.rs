@@ -303,11 +303,11 @@ impl Checkout {
 /// What `workspace`, which is `worktree`, has checked out: `git
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
 /// `rev-parse --short HEAD` names the commit), and `origin` its repository,
-/// when `forges` trusts its host. On a host whose adapter goes by commit, a branch is looked up with its
-/// commit, and so are a detached head and the default branch, which have
-/// no pull request of their own, when HEAD has commits `origin`'s default
-/// branch doesn't ([`by_commit`]). It asks `git` alone, never an adapter, so
-/// one that hangs holds up no list of sessions.
+/// when `forges` trusts its host. On a host whose adapter goes by commit, a
+/// branch is looked up with its commit, and so are a detached head and the
+/// default branch, which have no pull request of their own, when HEAD has
+/// commits `origin`'s default branch doesn't ([`by_commit`]). It asks `git`
+/// alone, never an adapter, so one that hangs holds up no list of sessions.
 ///
 /// # Errors
 ///
