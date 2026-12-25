@@ -168,11 +168,11 @@ async fn a_late_lookup_holds_up_no_prompt_and_marks_no_working_session_done() {
                     let first = first.as_ref().expect("it waits for the forge");
                     first.ended.cancelled().await;
                     fixture.session.cancel_turn();
-                    drop(held);
                 };
                 let both = async { tokio::join!(prompted, cancelled) };
                 let (prompted, ()) = timeout(TEST_BUDGET, both).await.expect("it is cancelled");
                 prompted.expect_err("the turn never begins");
+                drop(held);
             }
             Daemon | DaemonAtWork | DaemonAfterReport | DaemonAfterReportAtWork => {
                 fixture.daemon_turn()
