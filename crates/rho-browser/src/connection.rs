@@ -1,6 +1,6 @@
 use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
-use crate::{CdpError, CloseReason};
+use crate::{CdpError, CloseReason, Crash};
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -223,6 +223,18 @@ impl Connection {
         self.inner.shared.attached_targets()
     }
 
+    /// Has the browser say from now on how the process of a page or frame died,
+    /// for [`PageSession::crash`]. On a session of its own, since the events of
+    /// the other targets that come with it are of no use here.
+    pub(crate) async fn tell_crashes(&self) -> Result<(), CdpError> {
+        let own = self.call(&cdp::target::AttachToBrowserTarget {}).await?;
+        let discover = cdp::target::SetDiscoverTargets { discover: true };
+        let scope = Scope::Session(own.session_id);
+        self.call_in(&scope, &discover, Answer::ToCaller)
+            .await
+            .map(drop)
+    }
+
     /// A handle that can close this connection without keeping its pipe
     /// open.
     pub(crate) fn closer(&self) -> Closer {
@@ -261,7 +273,7 @@ impl Connection {
         };
         let mut frame = message.to_string().into_bytes();
         frame.push(0);
-        let reply = match self.inner.shared.register(id, scope, answer) {
+        let reply = match self.inner.shared.register(id, scope, method, answer) {
             Ok(receiver) => {
                 // Forgets the call if this future is dropped before the reply.
                 let _forget = Forget {
@@ -285,6 +297,9 @@ impl Connection {
             }),
             Ok(Reply::Closed(reason)) => Err(closed(reason)),
             Ok(Reply::Detached) => Err(CdpError::Detached {
+                method: method.to_owned(),
+            }),
+            Ok(Reply::Crashed) => Err(CdpError::Crashed {
                 method: method.to_owned(),
             }),
             // Unreachable: every path that removes a waiting call replies
@@ -346,6 +361,16 @@ impl PageSession {
 
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
+    }
+
+    /// How the process of the page the target showed died, until the target
+    /// shows another, or the same one loaded again. A session needs `Page` on
+    /// to hear of that. Calls that need the process fail at once with
+    /// [`CdpError::Crashed`] until a load gives the target a new one. The status
+    /// and the code are known only while the browser is
+    /// [captured](crate::capture::Capture).
+    pub fn crash(&self) -> Option<Crash> {
+        self.connection.inner.shared.crash(&self.target_id)
     }
 
     /// Sends a command to this target and decodes its result.
