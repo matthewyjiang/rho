@@ -41,7 +41,7 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 
 pub(crate) use self::record::Sighting;
-use self::record::{DaemonPhase, InFlight, LoadId, Record};
+use self::record::{DaemonPhase, InFlight, LoadId, Record, StoppedBy};
 use crate::{
     app::{
         lost_processes::{LostInbox, LostProcess},
@@ -97,6 +97,9 @@ struct State {
 pub(super) struct LoadHistory {
     history: Arc<SessionHistory>,
     load: LoadId,
+    /// The ending daemon tears the load down: it stops the processes that
+    /// end from now on.
+    torn_down: AtomicBool,
 }
 
 impl BackgroundHistory {
@@ -185,7 +188,11 @@ impl BackgroundHistory {
             }
         };
         let load = LoadId(history.next_load.fetch_add(1, Ordering::Relaxed));
-        LoadHistory { history, load }
+        LoadHistory {
+            history,
+            load,
+            torn_down: AtomicBool::new(false),
+        }
     }
 
     /// `rho/session/background/ended` for `session`.
@@ -261,10 +268,18 @@ impl LoadHistory {
     pub(super) fn observe(&self, sightings: &[Sighting]) {
         let mut state = self.history.state();
         let now = super::super::jobs::unix_now();
-        let phase = self.history.phase();
-        if state.record.observe(self.load, sightings, now, phase) {
+        let stops = match self.torn_down.load(Ordering::Relaxed) {
+            true => StoppedBy::Daemon,
+            false => StoppedBy::Request,
+        };
+        if state.record.observe(self.load, sightings, now, stops) {
             state.save(&self.history.session);
         }
+    }
+
+    /// The ending daemon tears the load down next.
+    pub(super) fn teardown_begins(&self) {
+        self.torn_down.store(true, Ordering::Relaxed);
     }
 
     /// Whether a client asked that the session's results wait for its next

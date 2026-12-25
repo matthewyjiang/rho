@@ -113,6 +113,15 @@ pub(super) enum DaemonPhase {
     Ending,
 }
 
+/// Whose doing a process seen cancelled is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StoppedBy {
+    /// The agent, or a person.
+    Request,
+    /// The daemon, as it tears the session down to end.
+    Daemon,
+}
+
 /// One piece of work as recorded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
@@ -156,7 +165,9 @@ impl Entry {
             Status::Completed => LostEnd::Exited(self.work.exit_code),
             Status::Failed => LostEnd::Failed,
             Status::Cancelled => LostEnd::Stopped,
-            // Still running as its daemon died.
+            // Still running as its daemon died, or in a status only a later
+            // rho knows.
+            Status::Running | Status::Lost | Status::Unknown => LostEnd::OutOfSight,
             _ => LostEnd::OutOfSight,
         };
         Some(LostProcess {
@@ -237,7 +248,7 @@ impl Record {
         load: LoadId,
         sightings: &[Sighting],
         now: u64,
-        phase: DaemonPhase,
+        stopped_by: StoppedBy,
     ) -> bool {
         let mut changed = false;
         let mut sighted = HashSet::new();
@@ -249,7 +260,7 @@ impl Record {
         {
             let untold_end = untold.map(|kind| Untold {
                 kind,
-                by_daemon: phase == DaemonPhase::Ending
+                by_daemon: stopped_by == StoppedBy::Daemon
                     && work.status == wire::BackgroundStatus::Cancelled,
                 held: self.held,
             });

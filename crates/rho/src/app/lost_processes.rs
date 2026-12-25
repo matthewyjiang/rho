@@ -393,7 +393,10 @@ impl LostProcess {
             subtitle: None,
             body: match self.end {
                 LostEnd::OutOfSight => "It may still be running.".into(),
-                _ => String::new(),
+                LostEnd::ByDaemon { .. }
+                | LostEnd::Exited(_)
+                | LostEnd::Failed
+                | LostEnd::Stopped => String::new(),
             },
             output: None,
             details: vec![

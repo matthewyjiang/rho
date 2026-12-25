@@ -9,7 +9,7 @@ use rho_protocol::{
     SessionBackgroundEndedResponse, SessionId,
 };
 
-use super::{DaemonPhase, InFlight, LoadId, Record, Sighting, ENDED_PER_SESSION};
+use super::{DaemonPhase, InFlight, LoadId, Record, Sighting, StoppedBy, ENDED_PER_SESSION};
 use crate::app::lost_processes::{LostEnd, LostKind, LostProcess};
 
 const LOAD: LoadId = LoadId(0);
@@ -60,7 +60,7 @@ fn observed(looks: &[Vec<Sighting>]) -> (Vec<bool>, SessionBackgroundEndedRespon
     let mut record = Record::default();
     let changed = (1..)
         .zip(looks)
-        .map(|(now, work)| record.observe(LOAD, work, now, DaemonPhase::Running));
+        .map(|(now, work)| record.observe(LOAD, work, now, StoppedBy::Request));
     let changed = changed.collect();
     (changed, record.listing(InFlight::Running))
 }
@@ -170,7 +170,7 @@ fn the_cap_drops_the_oldest_ended_work_once() {
         .collect();
     let mut record = Record::default();
     for now in [1, 2] {
-        record.observe(LOAD, &all, now, DaemonPhase::Running);
+        record.observe(LOAD, &all, now, StoppedBy::Request);
     }
 
     let kept: Vec<_> = (1..=ENDED_PER_SESSION)
@@ -198,7 +198,7 @@ fn a_run_no_live_load_has_is_lost() {
         old,
         &[first(process("p1", Running, None))],
         1,
-        DaemonPhase::Running,
+        StoppedBy::Request,
     );
     record.observe(
         new,
@@ -207,7 +207,7 @@ fn a_run_no_live_load_has_is_lost() {
             first(process("p3", Completed, Some(0))),
         ],
         2,
-        DaemonPhase::Running,
+        StoppedBy::Request,
     );
     let in_sight = ended(process("p3", Completed, Some(0)), 2, Some(2));
 
@@ -275,7 +275,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             "ended by the stop",
             |record| {
                 let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[ended], 5, Ending);
+                record.observe(LOAD, &[ended], 5, StoppedBy::Daemon);
                 record.unload(LOAD, Ending);
             },
             lost(false, LostEnd::ByDaemon { at: Some(5) }),
@@ -285,7 +285,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             |record| {
                 record.set_held(true);
                 let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[ended], 5, Ending);
+                record.observe(LOAD, &[ended], 5, StoppedBy::Daemon);
                 record.unload(LOAD, Ending);
             },
             lost(true, LostEnd::ByDaemon { at: Some(5) }),
@@ -296,7 +296,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
                 record.set_held(true);
                 record.set_held(false);
                 let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[ended], 5, Ending);
+                record.observe(LOAD, &[ended], 5, StoppedBy::Daemon);
                 record.unload(LOAD, Ending);
             },
             lost(false, LostEnd::ByDaemon { at: Some(5) }),
@@ -307,7 +307,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
                 *record = Record::default();
                 record.set_held(true);
                 let started = first(process("p1", Running, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[started], 2, DaemonPhase::Running);
+                record.observe(LOAD, &[started], 2, StoppedBy::Request);
             },
             lost(true, LostEnd::OutOfSight),
         ),
@@ -315,11 +315,21 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             "exited just before the stop",
             |record| {
                 let exited = first(process("p1", Completed, Some(3))).untold(LostKind::Task);
-                record.observe(LOAD, std::slice::from_ref(&exited), 2, DaemonPhase::Running);
-                record.observe(LOAD, &[exited], 5, Ending);
+                record.observe(LOAD, std::slice::from_ref(&exited), 2, StoppedBy::Request);
+                record.observe(LOAD, &[exited], 5, StoppedBy::Daemon);
                 record.unload(LOAD, Ending);
             },
             lost(false, LostEnd::Exited(Some(3))),
+        ),
+        (
+            "stopped by the agent just before the stop",
+            |record| {
+                let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
+                record.observe(LOAD, std::slice::from_ref(&ended), 5, StoppedBy::Request);
+                record.observe(LOAD, &[ended], 5, StoppedBy::Daemon);
+                record.unload(LOAD, Ending);
+            },
+            lost(false, LostEnd::Stopped),
         ),
         ("crashed", |_| {}, lost(false, LostEnd::OutOfSight)),
         (
@@ -329,7 +339,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
                     first(process("p1", Completed, Some(0))).untold(LostKind::Task),
                     first(process("p1", Completed, Some(0))),
                 ] {
-                    record.observe(LOAD, &[sighting], 2, DaemonPhase::Running);
+                    record.observe(LOAD, &[sighting], 2, StoppedBy::Request);
                 }
                 record.unload(LOAD, Ending);
             },
@@ -345,7 +355,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
     ];
     for (name, until, untold) in cases {
         let mut record = Record::default();
-        record.observe(LOAD, &[task(Running, None)], 1, DaemonPhase::Running);
+        record.observe(LOAD, &[task(Running, None)], 1, StoppedBy::Request);
         until(&mut record);
         let mut next = next_daemon(&record);
         // A second restart before the agent read it.

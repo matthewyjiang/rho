@@ -110,9 +110,8 @@ impl Sessions {
                     ),
                     Err(_) => false,
                 };
-                // As they are now, so that those the teardown ends count as
-                // the daemon's doing, which a later one tells the agent.
-                session.background.record();
+                // What the teardown ends, a later daemon tells the agent.
+                session.background.teardown_begins();
                 engine.shutdown().await;
                 session.background.record();
                 return (retired, (!saved).then_some(session));

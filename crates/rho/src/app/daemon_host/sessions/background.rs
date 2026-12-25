@@ -246,6 +246,16 @@ impl SessionBackground {
         let _ = self.history.set(history);
     }
 
+    /// The daemon is ending and tears the session down next: records its
+    /// processes as they are, and counts those cancelled from now on as the
+    /// daemon's doing, not the agent's.
+    pub(super) fn teardown_begins(&self) {
+        self.record();
+        if let Some(history) = self.history.get() {
+            history.teardown_begins();
+        }
+    }
+
     /// Whether a client asked that the session's results wait for its next
     /// turn, which a later daemon keeps to as well.
     pub(super) fn set_held(&self, held: bool) {

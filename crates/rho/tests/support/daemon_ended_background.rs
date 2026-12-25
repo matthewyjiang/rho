@@ -240,12 +240,16 @@ async fn a_task_the_stop_ended_wakes_its_session_once() {
         sessions.push(session);
     }
     let [service, task] = <[_; 2]>::try_from(sessions).unwrap();
-    // The notices a session's file holds of the process it lost.
+    // The notices a session's file holds that the daemon ended its process,
+    // which the agent did not stop.
     let notices = |session: &SessionId| {
         let records = sandbox.session_records(session);
         let notices = records.iter().filter(|record| {
-            let record = record.to_string();
-            record.contains("[process notification]") && record.contains("exec sleep 600")
+            // The card is saved as JSON in a string, its quotes escaped.
+            let record = record.to_string().replace('\\', "");
+            record.contains("[process notification]")
+                && record.contains("exec sleep 600")
+                && record.contains(r#""outcome":"interrupted""#)
         });
         notices.count()
     };
