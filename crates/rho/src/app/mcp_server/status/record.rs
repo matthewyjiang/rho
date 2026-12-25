@@ -102,20 +102,32 @@ impl Drop for Registration {
 /// The records of the servers running now in `dir`, `<rho home>/mcp-serve`,
 /// oldest first. Changes nothing.
 pub(crate) fn running(dir: &Path) -> anyhow::Result<Vec<ServerRecord>> {
-    let servers = dir.join(SERVERS);
-    let mut records: Vec<ServerRecord> = records(&servers)?
-        .into_iter()
-        .filter_map(|(path, lock_path)| match runs(&lock_path) {
+    Ok(survey(dir)?.0)
+}
+
+/// [`running`], and how many more run, or may, whose record or lock does not
+/// read, which the log says.
+fn survey(dir: &Path) -> anyhow::Result<(Vec<ServerRecord>, usize)> {
+    let mut running = Vec::new();
+    let mut unread = 0;
+    for (path, lock_path) in records(&dir.join(SERVERS))? {
+        let record = match runs(&lock_path) {
+            Ok(false) => continue,
             Ok(true) => read(&path),
-            Ok(false) => None,
+            Err(error) => Err(error.into()),
+        };
+        match record {
+            Ok(Some(record)) => running.push(record),
+            // It stopped since.
+            Ok(None) => {}
             Err(error) => {
-                tracing::warn!(path = %lock_path.display(), %error, "could not tell whether an MCP server runs");
-                None
+                tracing::warn!(path = %path.display(), error = %format!("{error:#}"), "could not read an MCP server record");
+                unread += 1;
             }
-        })
-        .collect();
-    records.sort_by_key(|record| (record.started_at, record.pid));
-    Ok(records)
+        }
+    }
+    running.sort_by_key(|record: &ServerRecord| (record.started_at, record.pid));
+    Ok((running, unread))
 }
 
 /// An HTTP server that runs now.
@@ -129,17 +141,28 @@ pub(crate) struct RunningHttp {
     pub(crate) credential_store: Option<CredentialStoreBackend>,
 }
 
-/// The HTTP servers running now in `dir`, `<rho home>/mcp-serve`, oldest
-/// first: one for each address of the daemon's own, whose pid is the
-/// daemon's, and each `rho mcp serve --http`. Leaves out one that could not
-/// record itself, or whose record does not read, which the log says. Changes
+/// The HTTP servers running now, as far as they say so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RunningHttpServers {
+    /// Oldest first: one for each address of the daemon's own, whose pid is
+    /// the daemon's, and each `rho mcp serve --http`.
+    pub(crate) servers: Vec<RunningHttp>,
+    /// How many more servers run, or may, whose record does not read.
+    pub(crate) unread: usize,
+}
+
+/// The HTTP servers running now in `dir`, `<rho home>/mcp-serve`. One can
+/// still accept a token and be in neither count: one that could not record
+/// itself, or that restarts just now. So this says where a new token opens
+/// something, but never that a revoked one is refused everywhere. Changes
 /// nothing. Blocking.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the token commands read it next")
 )]
-pub(crate) fn running_http(dir: &Path) -> anyhow::Result<Vec<RunningHttp>> {
-    let http = running(dir)?
+pub(crate) fn running_http(dir: &Path) -> anyhow::Result<RunningHttpServers> {
+    let (running, unread) = survey(dir)?;
+    let http = running
         .into_iter()
         .filter_map(|server| match server.transport {
             RecordedTransport::Stdio => None,
@@ -153,7 +176,10 @@ pub(crate) fn running_http(dir: &Path) -> anyhow::Result<Vec<RunningHttp>> {
                     .and_then(|store| CredentialStoreBackend::parse(&store).ok()),
             }),
         });
-    Ok(http.collect())
+    Ok(RunningHttpServers {
+        servers: http.collect(),
+        unread,
+    })
 }
 
 /// Each record in `servers`, with its lock's path.
@@ -191,17 +217,12 @@ fn runs(lock_path: &Path) -> io::Result<bool> {
     Ok(!try_lock(&lock)?)
 }
 
-/// The record at `path`; `None`, logged, when it cannot be read.
-fn read(path: &Path) -> Option<ServerRecord> {
-    let parsed = fs::read(path)
-        .map_err(anyhow::Error::from)
-        .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
-    match parsed {
-        Ok(record) => Some(record),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), error = %format!("{error:#}"), "could not read an MCP server record");
-            None
-        }
+/// The record at `path`; `None` when there is none.
+fn read(path: &Path) -> anyhow::Result<Option<ServerRecord>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

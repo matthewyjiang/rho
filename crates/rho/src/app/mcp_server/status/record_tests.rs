@@ -44,14 +44,16 @@ fn a_server_reads_as_running_only_while_it_holds_its_lock() {
     let http_server = Registration::register(dir, "43-http", &http).unwrap();
     let stdio_server = Registration::register(dir, "42-stdio", &stdio).unwrap();
     assert_eq!(running(dir).unwrap(), vec![stdio.clone(), http.clone()]);
-    let running_http = running_http(dir).unwrap();
     assert_eq!(
-        running_http,
-        [RunningHttp {
-            url: "http://127.0.0.1:8765/mcp".to_owned(),
-            pid: 43,
-            credential_store: Some(CredentialStoreBackend::File),
-        }]
+        running_http(dir).unwrap(),
+        RunningHttpServers {
+            servers: vec![RunningHttp {
+                url: "http://127.0.0.1:8765/mcp".to_owned(),
+                pid: 43,
+                credential_store: Some(CredentialStoreBackend::File),
+            }],
+            unread: 0,
+        }
     );
     let mut left: Vec<_> = fs::read_dir(&servers)
         .unwrap()
@@ -74,30 +76,44 @@ fn a_server_reads_as_running_only_while_it_holds_its_lock() {
     assert_eq!(fs::read_dir(&servers).unwrap().count(), 0);
 }
 
-// Covers: the record of an HTTP server an earlier rho runs, which names no
-// credential store, still reads, as does one that names a store this rho does
-// not know. Owner: MCP server status records.
+// Covers: whoever changes the tokens of the servers that run learns of each
+// one: an earlier rho's, whose record names no credential store, or one in a
+// store this rho does not know, is listed without it, and one whose record
+// does not read is counted. Owner: MCP server status records.
 #[test]
-fn an_http_server_whose_store_is_not_known_is_listed_without_it() {
-    for credential_store in ["", r#", "credential_store": "vault""#] {
-        let home = tempfile::tempdir().unwrap();
-        let servers = home.path().join(SERVERS);
-        fs::create_dir_all(&servers).unwrap();
-        let url = "http://127.0.0.1:8765/mcp";
-        let record = format!(
-            r#"{{"transport": "http", "url": "{url}", "pid": 43, "started_at": 1{credential_store}}}"#
-        );
-        fs::write(servers.join("43.json"), record).unwrap();
-        let lock = open_lock(&servers.join("43.lock")).unwrap();
+fn a_running_server_that_does_not_say_its_store_is_not_passed_over() {
+    let home = tempfile::tempdir().unwrap();
+    let servers = home.path().join(SERVERS);
+    fs::create_dir_all(&servers).unwrap();
+    let url = "http://127.0.0.1:8765/mcp";
+    let http = |rest: &str| {
+        format!(r#"{{"transport": "http", "url": "{url}", "pid": 43, "started_at": 1{rest}}}"#)
+    };
+    let mut locks = Vec::new();
+    for (id, record) in [
+        ("earlier", http("")),
+        ("unknown", http(r#", "credential_store": "vault""#)),
+        (
+            "later",
+            r#"{"transport": "carrier_pigeon", "pid": 43, "started_at": 1}"#.to_owned(),
+        ),
+    ] {
+        fs::write(servers.join(format!("{id}.json")), record).unwrap();
+        let lock = open_lock(&servers.join(format!("{id}.lock"))).unwrap();
         assert!(try_lock(&lock).unwrap());
-
-        assert_eq!(
-            running_http(home.path()).unwrap(),
-            [RunningHttp {
-                url: url.to_owned(),
-                pid: 43,
-                credential_store: None,
-            }]
-        );
+        locks.push(lock);
     }
+
+    let without_store = RunningHttp {
+        url: url.to_owned(),
+        pid: 43,
+        credential_store: None,
+    };
+    assert_eq!(
+        running_http(home.path()).unwrap(),
+        RunningHttpServers {
+            servers: vec![without_store.clone(), without_store],
+            unread: 1,
+        }
+    );
 }

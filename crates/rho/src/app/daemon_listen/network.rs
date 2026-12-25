@@ -140,13 +140,8 @@ impl Network {
         let mut kept = std::mem::take(&mut self.open);
         let mut tried = Vec::new();
         for entry in record.addresses {
-            let same = kept.iter().position(|open| open.entry.listens_like(&entry));
-            let open = match same {
-                Some(at) => {
-                    let mut open = kept.swap_remove(at);
-                    open.entry = entry;
-                    open
-                }
+            let open = match kept.iter().position(|open| open.entry == entry) {
+                Some(at) => kept.swap_remove(at),
                 None => {
                     let open = self.open(entry, &asked, shared);
                     tried.push(open.tried());
@@ -185,18 +180,23 @@ impl Network {
         applied: &Applied,
     ) -> Vec<Claim> {
         let mut wanted: Vec<_> = record.addresses.iter().collect();
-        for open in std::mem::take(&mut self.open) {
-            match wanted
-                .iter()
-                .position(|entry| entry.listens_like(&open.entry))
-            {
-                Some(at) => {
-                    wanted.swap_remove(at);
-                    self.open.push(open);
+        // Those that are the same in full first, or one of two that differ in
+        // what devices are told alone could stay in place of the other.
+        let same: [fn(&ListenAddress, &ListenAddress) -> bool; 2] =
+            [ListenAddress::eq, ListenAddress::listens_like];
+        let mut left = std::mem::take(&mut self.open);
+        for same in same {
+            for mut open in std::mem::take(&mut left) {
+                match wanted.iter().position(|entry| same(entry, &open.entry)) {
+                    Some(at) => {
+                        open.entry = wanted.swap_remove(at).clone();
+                        self.open.push(open);
+                    }
+                    None => left.push(open),
                 }
-                None => self.leaving.push(open),
             }
         }
+        self.leaving.extend(left);
         // What is left of `wanted` is new or changed.
         let mut gone = Vec::new();
         while let Some(open) = self.leaving.last_mut() {
