@@ -1469,6 +1469,38 @@
       ],
       "type": "object"
     },
+    "BotAction": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BotWork",
+          "description": "Start work in a project.",
+          "properties": {
+            "kind": {
+              "const": "start_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What the bot asks to do. Protocol minors may add kinds."
+    },
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
       "properties": {
@@ -1482,6 +1514,51 @@
       "required": [
         "name",
         "face"
+      ],
+      "type": "object"
+    },
+    "BotApproval": {
+      "description": "The bot asks to do exactly `action`. Built with [`BotApproval::new`],\nso a later minor can add an optional field.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/BotAction"
+        },
+        "asker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotAsker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who had the bot ask, on Discord; absent when nobody there did."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "BotAsker": {
+      "description": "An account on Discord that had the bot ask for something.",
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/BotChannelName",
+          "description": "Where it asked."
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, which another account may share.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "channel"
       ],
       "type": "object"
     },
@@ -1595,6 +1672,22 @@
         "channel",
         "account",
         "level"
+      ],
+      "type": "object"
+    },
+    "BotChannelName": {
+      "description": "A channel the bot answers in, to show and to find.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ],
       "type": "object"
     },
@@ -1973,6 +2066,29 @@
         "id",
         "name",
         "server"
+      ],
+      "type": "object"
+    },
+    "BotWork": {
+      "description": "Work the bot starts for `asker`: a session of the person's own with\n`task`, in a new worktree of `folder`.",
+      "properties": {
+        "folder": {
+          "description": "The project, as a person reads it: from `~` under their home.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "What the session may do without asking."
+        },
+        "task": {
+          "description": "All of it, word for word, with its line breaks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "task",
+        "mode"
       ],
       "type": "object"
     },
@@ -10538,7 +10654,7 @@
         },
         {
           "const": "session",
-          "description": "The session itself, asking without waiting: a session that reports\nto the session that started it asks, ends its turn, and takes the\nanswer in a later turn. No turn waits on the request: only an\nanswer, or the timeout of a question with fallback answers, ends it.\nThe daemon keeps it across restarts.",
+          "description": "The session itself, asking without waiting: a session that reports\nto the session that started it asks, ends its turn, and takes the\nanswer in a later turn, and Rho does what an [`Operation::Bot`]\nallowed. No turn waits on the request: only an answer, the timeout of\na question with fallback answers, or the bot withdrawing what it asks\nends it.\nThe daemon keeps it across restarts.",
           "type": "string"
         },
         {
@@ -16289,6 +16405,30 @@
           "type": "object"
         },
         {
+          "description": "How something the machine's bot asked its person ended\n([`crate::Operation::Bot`]). Such a card is for the person alone; no\nmodel reads it.",
+          "properties": {
+            "kind": {
+              "const": "bot_approval",
+              "type": "string"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session a yes started; absent when it started none."
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Something none of the other kinds names.",
           "properties": {
             "kind": {
@@ -16567,6 +16707,20 @@
           "required": [
             "kind",
             "title"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/BotApproval",
+          "description": "What the machine's bot asks for, of its person alone\n([`InputAsker::Session`]). Rho keeps it and does just that itself\nonce it is allowed, so no turn waits, and the request outlives a\nrestart. The ask's `reason` says all of it in plain lines, for a\nclient that doesn't know the kind. Answer [`InputAnswer::AllowOnce`]\nor [`InputAnswer::Deny`]; [`InputAnswer::AllowForSession`] is refused.",
+          "properties": {
+            "kind": {
+              "const": "bot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

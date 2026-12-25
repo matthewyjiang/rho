@@ -88,6 +88,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BackgroundStatus",
             reads_as(unseen(), BackgroundStatus::Unknown),
         ),
+        ("BotAction", reads_as(unseen_kind(), BotAction::Unknown)),
         (
             "BotConnection",
             reads_as(unseen_kind(), BotConnection::Unknown),

@@ -18,6 +18,7 @@
 //! - [`backlog`]: what a turn reads.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
+//! - [`approvals`]: work that waits for the person's yes.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -40,6 +41,7 @@ pub(crate) fn is_on() -> bool {
 
 mod addressed;
 mod answering;
+mod approvals;
 mod backlog;
 mod chat;
 mod connection;
@@ -59,6 +61,7 @@ mod shown;
 pub(crate) mod test_support;
 
 pub(crate) use answering::AskedTurn;
+pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use owed::TurnWas;

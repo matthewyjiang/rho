@@ -18,11 +18,13 @@ use tokio::{
 };
 
 use super::{
+    approvals::Work,
     discord::{gateway::Event, wire::Guild, Hosts},
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
-    service::Bots,
+    service::{Bots, Refused},
 };
+use crate::permission::PermissionMode;
 
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
@@ -181,6 +183,16 @@ impl Fake {
         bots.set_level(CHANNEL, JOHN, ask).await.unwrap();
         self.world().asked.clear();
         bots
+    }
+
+    /// John asks for work in the channel.
+    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) -> Result<(), Refused> {
+        let work = Work {
+            folder: "/code/shop".into(),
+            task: task.to_owned(),
+            mode: PermissionMode::Bypass,
+        };
+        bots.ask_for_work(CHANNEL, JOHN, work)
     }
 
     /// Begins a new session, as after one that could not be resumed.

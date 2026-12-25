@@ -3,7 +3,7 @@
 //!
 //! - A request that opens over an empty message box takes the keyboard. One
 //!   that opens beside a draft waits, drawn above it: `Tab` goes to the
-//!   request, and back.
+//!   request, and back. What the bot asks always waits so.
 //! - `Esc` leaves an approval or a form open and goes to the message box,
 //!   where it means what it always does. It never answers.
 //! - One that opens while the keyboard is on the transcript's cards waits
@@ -152,11 +152,19 @@ enum TextTarget {
     Nowhere,
 }
 
+/// Whether `request` leaves the keyboard to the message box also when that
+/// is empty.
+fn waits_beside(request: &ComposerMode) -> bool {
+    matches!(request, ComposerMode::Approval(approval) if approval.waits_beside())
+}
+
 impl InputUi {
     fn open_request(&mut self, request: ComposerMode, interrupted: Interrupted) {
         let on_cards = matches!(self.composer(), ComposerMode::Cards(_));
         let waits = match interrupted {
-            Interrupted::Message => on_cards || self.message_has_content(),
+            Interrupted::Message => {
+                on_cards || self.message_has_content() || waits_beside(&request)
+            }
             // It shows the request too, and holds what is typed there.
             Interrupted::Sessions => true,
             Interrupted::Side | Interrupted::Other => false,
@@ -300,7 +308,12 @@ impl InputUi {
             self.request_focus().interrupted,
             Interrupted::Message | Interrupted::Sessions
         );
-        if from_message && self.message_has_content() {
+        let waits = self
+            .request_focus()
+            .beside
+            .as_ref()
+            .is_some_and(waits_beside);
+        if from_message && (waits || self.message_has_content()) {
             self.request_focus_mut().at_message();
         } else if let Some(request) = self.request_focus_mut().beside.take() {
             self.set_composer(request);
@@ -352,7 +365,9 @@ impl App {
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
         let interrupted = match self.input_ui.composer() {
-            ComposerMode::Input if !self.surfaces.has_keyboard() => Interrupted::Message,
+            ComposerMode::Input if !self.surfaces.has_keyboard() || waits_beside(&request) => {
+                Interrupted::Message
+            }
             ComposerMode::Cards(_) => Interrupted::Message,
             ComposerMode::Side => Interrupted::Side,
             ComposerMode::Panel(PanelOverlay::Sessions(_)) => Interrupted::Sessions,
