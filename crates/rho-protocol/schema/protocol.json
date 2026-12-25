@@ -30201,7 +30201,7 @@
       "type": "object"
     },
     "TriggerFailure": {
-      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it and it was not continued.",
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
       "properties": {
         "at": {
           "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
