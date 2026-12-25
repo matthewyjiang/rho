@@ -21,7 +21,7 @@ use rho_providers::auth::browser::{self, BrowserAvailability};
 use super::{
     automation::AutomationExit,
     automation_protocol::TerminalReason,
-    bot::{self, Refused},
+    bot::Refused,
     daemon_cli::{self, Reach},
     inline_rows::{choose, Turn},
     machines_cli::shown_folder,
@@ -96,7 +96,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
 /// Runs `command`; without one, shows the bot, as JSON when `json`.
 pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
     let refused = command.as_ref().and_then(for_a_person);
-    if let Some(what) = refused.filter(|_| bot::is_on() && of_an_agent()) {
+    if let Some(what) = refused.filter(|_| of_an_agent()) {
         anyhow::bail!("An agent can't {what}. Do it in Settings, or in a terminal of your own.");
     }
     let mut rho = connect().await?;
@@ -112,9 +112,6 @@ pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Resu
 const RESTART: &str = "run `rho daemon restart` once its jobs finish, then try again";
 
 async fn connect() -> anyhow::Result<Connection> {
-    if !bot::is_on() {
-        anyhow::bail!("this Rho has no bot");
-    }
     // A frontend's connection, which alone may change what others can ask.
     let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {

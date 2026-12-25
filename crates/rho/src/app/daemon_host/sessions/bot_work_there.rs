@@ -202,8 +202,7 @@ impl Sessions {
             }
             _ => unanswered(NoAnswer::Away, machine),
         })?;
-        let bot = self.bot().map_err(NotOpened::Failed)?;
-        if !self.is_nothing_here(bot, &opened.session).await {
+        if !self.is_nothing_here(&self.bot, &opened.session).await {
             tracing::warn!(session = ?opened.session, machine = %machine.name, "a linked machine gave the bot's work the id of something here, or none");
             return Err(NotOpened::failed(format!(
                 "{} could not open a session for this. The log says why.",

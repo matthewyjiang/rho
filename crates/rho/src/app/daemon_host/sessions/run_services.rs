@@ -22,8 +22,8 @@ pub(super) struct RunServices<'a> {
     pub(super) rho_home: &'a Path,
     pub(super) pull_requests: &'a PullRequestWake,
     pub(super) triggers: &'a Triggers,
-    /// The machine's bot, unless it is off; gives a channel's session its tools.
-    pub(super) bot: Option<&'a Bots>,
+    /// The machine's bot; gives a channel's session its tools.
+    pub(super) bot: &'a Bots,
     pub(super) background_history: &'a BackgroundHistory,
     /// `None` in a build without the browser.
     pub(super) browsers: Option<&'a Arc<Browsers>>,

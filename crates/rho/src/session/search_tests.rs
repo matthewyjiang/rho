@@ -994,9 +994,6 @@ fn a_busy_index_answers_and_says_it_may_be_behind() {
 // Owner: session storage/search integration.
 #[test]
 fn only_the_bots_chat_finds_its_channels() {
-    if !crate::app::bot::test_support::has_bot() {
-        return;
-    }
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

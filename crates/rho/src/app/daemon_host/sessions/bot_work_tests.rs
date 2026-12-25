@@ -6,7 +6,7 @@ use rho_protocol::{
 use super::*;
 use crate::{
     app::{
-        bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
+        bot::test_support::{Fake, CHANNEL, JOHN},
         daemon_host::{
             jobs::{JobRegistry, JobStore},
             sessions::{
@@ -52,7 +52,7 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
-        let bot = Some(bots.clone());
+        let bot = bots.clone();
         let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
         let session = load(&sessions, &root, Load::Saved).await;
         let code = tempfile::tempdir().unwrap();
@@ -90,9 +90,6 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
 // Owner: daemon bot work
 #[tokio::test]
 async fn work_approved_as_rho_ends_starts_once_with_the_next() {
-    if !has_bot() {
-        return;
-    }
     let Some(home) = isolated_delete_home() else {
         return;
     };
@@ -127,7 +124,7 @@ async fn work_approved_as_rho_ends_starts_once_with_the_next() {
     fake.asks_for_work_in(&bots, &shop, "Fix the door");
     let daemon = |bots: &Bots| {
         let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-        Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()))
+        Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone())
     };
 
     let first = daemon(&bots);

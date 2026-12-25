@@ -62,21 +62,6 @@ pub(super) struct World {
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-/// Whether the test runs in a process whose Rho has the bot. In one without,
-/// it runs the test again in one with it, and the caller is done.
-pub(crate) fn has_bot() -> bool {
-    if super::is_on() {
-        return true;
-    }
-    let thread = std::thread::current();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", thread.name().unwrap(), "--nocapture"])
-        .env(super::SWITCH, "1")
-        .status();
-    assert!(status.unwrap().success());
-    false
-}
-
 pub(in crate::app) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,

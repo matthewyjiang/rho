@@ -301,7 +301,7 @@ pub(super) struct Sessions {
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
     /// The machine's bot (see [`bot`]).
-    bot: Option<crate::app::bot::Bots>,
+    bot: crate::app::bot::Bots,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// Told as a person sets whether projects' hooks are trusted.
@@ -762,12 +762,12 @@ impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
     /// home, and their pull requests are read through `forges`.
-    /// `bot` is the machine's; none while that is off.
+    /// `bot` is the machine's.
     fn with_bot(
         jobs: Arc<JobRegistry>,
         rho_home: &Path,
         forges: impl Into<ForgeRegistry>,
-        bot: Option<crate::app::bot::Bots>,
+        bot: crate::app::bot::Bots,
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
@@ -826,7 +826,7 @@ impl Sessions {
             rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
             triggers: &self.triggers,
-            bot: self.bot.as_ref(),
+            bot: &self.bot,
             background_history: &self.background_history,
             browsers: self.browsers.as_ref(),
         }

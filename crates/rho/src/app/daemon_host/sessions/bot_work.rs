@@ -433,9 +433,7 @@ impl Sessions {
     /// A person wrote in session `id`: how it ends is theirs to tell, if it is
     /// work of the bot.
     pub(super) fn person_wrote_in(&self, id: &SessionId) {
-        if let Some(bot) = &self.bot {
-            bot.person_wrote_in(id.as_str());
-        }
+        self.bot.person_wrote_in(id.as_str());
     }
 }
 

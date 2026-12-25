@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
@@ -113,8 +113,8 @@ impl Sessions {
         // One of a channel that was removed is named no more.
         let id = parse_session(id)?;
         let loaded = || self.loaded().get(&id).cloned();
-        let is_channels = self.bot.as_ref().is_some_and(named)
-            || loaded().is_some_and(|session| session.channel().is_some());
+        let is_channels =
+            named(&self.bot) || loaded().is_some_and(|session| session.channel().is_some());
         if sender == PromptedBy::Person || !is_channels {
             return Ok(());
         }
@@ -132,13 +132,12 @@ impl Sessions {
         folder: &std::path::Path,
         opener: &Opener,
     ) -> Result<(), RpcError> {
-        // By where it is, so that a daemon with the bot off refuses it too.
         let place = crate::paths::bot_place(folder, &self.rho_home);
         let refused = match (place, opener) {
             (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
             (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
             // It would lose its folder with the bot.
-            (None, _) if bot::is_on() && crate::paths::is_in_bot(folder, &self.rho_home) => {
+            (None, _) if crate::paths::is_in_bot(folder, &self.rho_home) => {
                 "That folder is in the bot's, which goes when the bot is deleted."
             }
             (None, _) => return Ok(()),
@@ -160,7 +159,7 @@ impl Sessions {
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
         let session = self
-            .bot_session(self.bot()?, place, Presence::NobodyThere)
+            .bot_session(&self.bot, place, Presence::NobodyThere)
             .await?;
         Ok(session_to_wire(session.id.clone()))
     }
