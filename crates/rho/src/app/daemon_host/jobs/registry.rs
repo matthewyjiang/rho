@@ -655,6 +655,23 @@ impl JobRegistry {
         }
     }
 
+    /// Job `id`'s last turn, if the daemon stopped, or died, during it and
+    /// none started since.
+    pub(in crate::app::daemon_host) fn interrupted_turn(
+        &self,
+        id: &JobId,
+    ) -> Option<rho_protocol::TurnId> {
+        let jobs = self.lock();
+        let record = jobs.get(id)?;
+        match record.state.ended()? {
+            TurnEnd::Interrupted => Some(record.turn.as_ref()?.id.clone()),
+            TurnEnd::Completed
+            | TurnEnd::Cancelled
+            | TurnEnd::TimedOut { .. }
+            | TurnEnd::Failed(_) => None,
+        }
+    }
+
     /// Records that job `id`'s turn under way took `steer` under its
     /// idempotency key, and writes the record before the steer is answered,
     /// so a later load knows the key. Does nothing for a job with no turn.

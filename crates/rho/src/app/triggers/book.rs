@@ -5,7 +5,7 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
 use chrono::TimeZone;
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget};
+use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -493,18 +493,25 @@ impl Book {
         }
     }
 
-    /// Whether a run's turn ends when `session`'s does.
-    pub(super) fn has_run_in(&self, session: &SessionId) -> bool {
-        self.triggers.iter().any(|record| {
-            let runs = [&record.last_run, &record.last_failure];
-            runs.into_iter().flatten().any(|run| run.ends_with(session))
-        })
+    /// Whether the turn of `session` under way read a run.
+    pub(super) fn is_read_in(&self, session: &SessionId) -> bool {
+        self.triggers
+            .iter()
+            .flat_map(Record::read_runs)
+            .any(|run| run.is_under_way_in(session))
     }
 
-    /// A turn of `session` ended so.
-    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: RunTurn) {
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
         for record in &mut self.triggers {
             record.turn_ended(session, turn);
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off.
+    pub(super) fn continued(&mut self, turn: &TurnId) {
+        for record in &mut self.triggers {
+            record.continued(turn);
         }
     }
 

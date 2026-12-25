@@ -170,7 +170,8 @@ impl ListedTrigger {
 }
 
 /// A run of a trigger whose turn did not finish: it failed, ran past its
-/// limit, or Rho stopped during it and it was not continued.
+/// limit, or Rho stopped during it. One that Rho continues after a restart ends
+/// as the continuation does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct TriggerFailure {

@@ -93,7 +93,7 @@ impl TriggerInbox {
     }
 
     /// The session's turn ended.
-    pub(crate) fn turn_ended(&self, turn: RunTurn) {
+    pub(crate) fn turn_ended(&self, turn: &RunTurn) {
         self.triggers.turn_ended(&self.session, turn);
     }
 }

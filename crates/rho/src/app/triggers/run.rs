@@ -1,6 +1,6 @@
 //! A run of one trigger, from when it is due until a turn read it.
 
-use rho_protocol::SessionId;
+use rho_protocol::{SessionId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::{check::DEADLINE, limits::SHORTEST_EVERY, service::CLOCK_LOOK};
@@ -282,7 +282,7 @@ pub(super) struct LastRun {
 }
 
 /// Where the turn that read a run is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RunTurn {
     UnderWay,
@@ -291,8 +291,9 @@ pub(crate) enum RunTurn {
     Done,
     /// It failed or ran past its limit.
     Failed,
-    /// Rho stopped during it. Should it be continued, it ends anew.
-    CutOff,
+    /// Rho stopped during this turn. Should Rho continue it, it is under way
+    /// again; any other turn of its session changes nothing.
+    CutOff(TurnId),
 }
 
 impl RunTurn {
@@ -305,18 +306,14 @@ impl LastRun {
     /// Whether its turn ended without finishing.
     pub(super) fn failed(&self) -> bool {
         match self.turn {
-            RunTurn::Failed | RunTurn::CutOff => true,
+            RunTurn::Failed | RunTurn::CutOff(_) => true,
             RunTurn::UnderWay | RunTurn::Done => false,
         }
     }
 
-    /// Whether the end of `session`'s turn is that of the one that read it.
-    pub(super) fn ends_with(&self, session: &SessionId) -> bool {
-        let open = match self.turn {
-            RunTurn::UnderWay | RunTurn::CutOff => true,
-            RunTurn::Done | RunTurn::Failed => false,
-        };
-        open && self.session == *session
+    /// Whether the turn of `session` under way is the one that read it.
+    pub(super) fn is_under_way_in(&self, session: &SessionId) -> bool {
+        self.turn == RunTurn::UnderWay && self.session == *session
     }
 }
 

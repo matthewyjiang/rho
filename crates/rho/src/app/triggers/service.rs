@@ -9,7 +9,9 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TurnId,
+};
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
@@ -58,6 +60,9 @@ pub(crate) trait TriggerHost: Send + Sync {
 
     /// `output.max_output_bytes`, as the settings have it now.
     fn max_output_bytes(&self) -> usize;
+
+    /// `session`'s last turn, if Rho stopped during it.
+    fn cut_off_turn(&self, session: &SessionId) -> Option<TurnId>;
 
     /// `session`'s rights over others; `None` for one it does not know.
     fn rights(&self, session: &SessionId) -> Option<Rights>;
@@ -501,10 +506,10 @@ impl Triggers {
         self.record(|book| book.taken(session, runs));
     }
 
-    /// A turn of `session` ended.
-    pub(super) fn turn_ended(&self, session: &SessionId, turn: RunTurn) {
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
         // Asked at the end of each turn.
-        if self.book().has_run_in(session) {
+        if self.book().is_read_in(session) {
             self.record(|book| book.turn_ended(session, turn));
         }
     }
@@ -513,10 +518,16 @@ impl Triggers {
     /// sessions' jobs say. Call once, as Rho starts.
     pub(crate) fn find_cut_off(&self) {
         for session in self.sessions() {
-            if self.0.host.state(&session) == Some(JobState::Interrupted) {
-                self.turn_ended(&session, RunTurn::CutOff);
+            if let Some(turn) = self.0.host.cut_off_turn(&session) {
+                self.turn_ended(&session, &RunTurn::CutOff(turn));
             }
         }
+    }
+
+    /// Rho continues `turn`, which its stop cut off: how that ends is how the
+    /// turn ended for the runs it read.
+    pub(crate) fn continued(&self, turn: &TurnId) {
+        self.record(|book| book.continued(turn));
     }
 
     /// `by` sent `session` a message: after a person's, its agent may add

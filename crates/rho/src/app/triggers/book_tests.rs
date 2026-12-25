@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     JobState, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun, TriggerTarget,
-    TriggerTime,
+    TriggerTime, TurnId,
 };
 
 use super::{
@@ -474,30 +474,74 @@ fn a_run_whose_turn_failed_is_shown_for_a_day_and_told_to_the_next() {
         list.triggers[0].last_failure.clone()
     };
     let failure = Some(TriggerFailure::new(NOW, first.clone()));
-    let cases: [(&[RunTurn], _); 5] = [
+    let cases: [(&[RunTurn], _); 4] = [
         (&[RunTurn::Done], None),
         (&[RunTurn::Failed], failure.clone()),
         // A person who goes on in its session doesn't undo it.
         (&[RunTurn::Failed, RunTurn::Done], failure.clone()),
-        (&[RunTurn::CutOff], failure),
-        (&[RunTurn::CutOff, RunTurn::Done], None),
+        (&[cut_off("turn")], failure),
     ];
     for (ends, failure) in cases {
         let mut book = book_of([fresh("ci")]);
         read(&mut book, &first, NOW);
         for end in ends {
-            book.turn_ended(&first, *end);
+            book.turn_ended(&first, end);
             book = restarted(&book);
         }
         let told = read(&mut book, &second, NOW + hour);
         // Continued after a stop of Rho, it takes back only its own failure.
-        book.turn_ended(&second, RunTurn::CutOff);
-        book.turn_ended(&second, RunTurn::Done);
+        book.turn_ended(&second, &cut_off("next"));
+        book.continued(&TurnId::new("next"));
+        book.turn_ended(&second, &RunTurn::Done);
         assert_eq!(told, failure.clone().map(|run| run.session), "{ends:?}");
         assert_eq!(shown(&book, NOW + 23 * hour), failure, "{ends:?}");
         assert_eq!(shown(&book, NOW + 24 * hour), None, "{ends:?}");
         // The one that worked is the last one now.
         assert_eq!(read(&mut book, &first, NOW + 2 * hour), None, "{ends:?}");
+    }
+}
+
+fn cut_off(turn: &str) -> RunTurn {
+    RunTurn::CutOff(TurnId::new(turn))
+}
+
+// Covers: a run that a stop of Rho cut off taken for finished as another
+// trigger's run in its session finishes, and one that Rho continued shown as
+// failed, as the turn that continues it takes the next run
+// Owner: pure unit
+#[test]
+fn only_its_own_continuation_undoes_a_run_cut_off() {
+    let home = session("home");
+    let read = |book: &mut Book, name: &str, now: u64| {
+        book.run(name, None, MAX_BYTES, now).unwrap();
+        let runs = book.take(&home, now);
+        book.taken(&home, &runs);
+    };
+    let failed_at = |book: &Book| {
+        let list = book.listed(NOW + 3, &chrono::Utc, |_| None);
+        list.triggers[0].last_failure.as_ref().map(|run| run.at)
+    };
+    let mut other = limited(None);
+    other.name = "other".into();
+    let mut book = book_of([limited(None), other]);
+    read(&mut book, "ci", NOW);
+    book.turn_ended(&home, &cut_off("first"));
+
+    let mut unrelated = restarted(&book);
+    read(&mut unrelated, "other", NOW + 1);
+    unrelated.turn_ended(&home, &RunTurn::Done);
+    assert_eq!(failed_at(&unrelated), Some(NOW));
+
+    for (ends, failed) in [
+        (RunTurn::Done, None),
+        (RunTurn::Failed, Some(NOW + 1)),
+        (cut_off("second"), Some(NOW + 1)),
+    ] {
+        let mut continued = restarted(&book);
+        continued.continued(&TurnId::new("first"));
+        read(&mut continued, "ci", NOW + 1);
+        continued.turn_ended(&home, &ends);
+        assert_eq!(failed_at(&continued), failed, "{ends:?}");
     }
 }
 

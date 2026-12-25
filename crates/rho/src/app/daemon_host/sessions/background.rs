@@ -124,15 +124,15 @@ impl SessionBackground {
         }
     }
 
-    /// Tells the triggers whose runs the session's turn read how it ended.
-    pub(super) fn tell_triggers(&self, end: &TurnEnd) {
+    /// Tells the triggers whose runs the session's `turn` read how it ended.
+    pub(super) fn tell_triggers(&self, turn: &wire::TurnId, end: &TurnEnd) {
         let Some(triggers) = self.sources().triggers.clone() else {
             return;
         };
-        triggers.turn_ended(match end {
+        triggers.turn_ended(&match end {
             TurnEnd::Completed | TurnEnd::Cancelled => RunTurn::Done,
             TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunTurn::Failed,
-            TurnEnd::Interrupted => RunTurn::CutOff,
+            TurnEnd::Interrupted => RunTurn::CutOff(turn.clone()),
         });
     }
 

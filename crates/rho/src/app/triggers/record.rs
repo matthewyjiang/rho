@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use chrono::{NaiveTime, TimeZone};
 use rho_protocol::{
     JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun,
-    TriggerTarget, TriggerTime,
+    TriggerTarget, TriggerTime, TurnId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -317,27 +317,41 @@ impl Record {
 
     /// A turn read `run`, which is the last one now.
     pub(super) fn taken(&mut self, run: LastRun) {
-        if let Some(mut old) = self.last_run.take().filter(LastRun::failed) {
-            // Its session got another run in its place.
-            if old.session == run.session {
-                old.turn = RunTurn::Failed;
-            }
-            self.last_failure = Some(old);
+        let before = self.last_run.replace(run);
+        if let Some(failure) = before.filter(LastRun::failed) {
+            self.last_failure = Some(failure);
         }
-        self.last_run = Some(run);
     }
 
-    /// A turn of `session` ended so.
-    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: RunTurn) {
-        for run in [&mut self.last_run, &mut self.last_failure]
+    /// The last run, and the one before it that failed last.
+    pub(super) fn read_runs(&self) -> impl Iterator<Item = &LastRun> {
+        [&self.last_run, &self.last_failure].into_iter().flatten()
+    }
+
+    fn read_runs_mut(&mut self) -> impl Iterator<Item = &mut LastRun> {
+        [&mut self.last_run, &mut self.last_failure]
             .into_iter()
             .flatten()
-            .filter(|run| run.ends_with(session))
-        {
-            run.turn = turn;
+    }
+
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
+        for run in self.read_runs_mut() {
+            if run.is_under_way_in(session) {
+                run.turn = turn.clone();
+            }
         }
         // Cut off by a stop of Rho, then continued and finished.
-        self.last_failure.take_if(|run| !run.failed());
+        self.last_failure.take_if(|run| run.turn == RunTurn::Done);
+    }
+
+    /// Rho continues `turn`, which its stop cut off.
+    pub(super) fn continued(&mut self, turn: &TurnId) {
+        for run in self.read_runs_mut() {
+            if matches!(&run.turn, RunTurn::CutOff(cut_off) if cut_off == turn) {
+                run.turn = RunTurn::UnderWay;
+            }
+        }
     }
 
     /// Until when no run starts by itself, as the session of the last one
@@ -405,8 +419,8 @@ impl Record {
 
     /// The last run whose turn did not finish, for a day.
     fn shown_failure(&self, now: u64) -> Option<TriggerFailure> {
-        let last = self.last_run.as_ref().filter(|run| run.failed());
-        last.or(self.last_failure.as_ref())
+        self.read_runs()
+            .find(|run| run.failed())
             .filter(|run| now.saturating_sub(run.at) < DAY)
             .map(|run| TriggerFailure::new(run.at, run.session.clone()))
     }
