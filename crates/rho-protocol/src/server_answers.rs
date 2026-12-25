@@ -181,14 +181,19 @@ impl TriggerCall {
 impl BotCall {
     fn answers(&self) -> Answers {
         match self {
-            // They ask Discord, or use the credential store.
-            Self::DiscordAdd(_)
+            // They ask Discord, or use the credential store, or will: setting
+            // the bot's face answers whether Discord took it.
+            Self::Set(_)
+            | Self::DiscordAdd(_)
+            | Self::DiscordRemove(_)
             | Self::Remove(_)
             | Self::Channels(_)
             | Self::ChannelAdd(_)
             | Self::ChannelWriters(_)
             | Self::ChannelLevel(_) => Answers::Eventually,
-            Self::ChannelRemove(_) | Self::ChannelCanRead(_) => Answers::Promptly,
+            // They may start the session of the bot's chat or of a channel.
+            Self::Open(_) | Self::ChannelOpen(_) => Answers::Eventually,
+            Self::Add(_) | Self::ChannelRemove(_) | Self::ChannelCanRead(_) => Answers::Promptly,
         }
     }
 }
@@ -208,6 +213,7 @@ impl HostCall {
             | Self::RuntimeSignInStatus(_)
             | Self::RuntimeLoginCode(_)
             | Self::Shell(_)
+            | Self::GuestInstall(_)
             | Self::GuestCreate(_)
             | Self::GuestRevoke(_) => Answers::Eventually,
             // Some ask other machines.
