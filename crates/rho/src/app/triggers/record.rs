@@ -15,7 +15,7 @@ use super::{
     due::{Look, Schedule, Since},
     limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
     rights::Rights,
-    run::{LastRun, Opened, Pending, Run, RunTurn, LATE},
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn, LATE},
     seen::Seen,
     told::{Problem, Told},
 };
@@ -99,16 +99,6 @@ pub(crate) struct Saved {
     pub(crate) added_by: Option<SessionId>,
     /// [`Record::max_mode`].
     pub(super) max_mode: Option<ModeCap>,
-}
-
-/// What the sessions of a trigger's runs are opened for. One opened for
-/// something else, as before the trigger was replaced, takes no run of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OpenedFor {
-    target: TriggerTarget,
-    /// Who added it and the mode kept with it, which limit its new sessions;
-    /// `None` for one that always runs in the same session.
-    limit: Option<(Option<SessionId>, Option<ModeCap>)>,
 }
 
 /// One trigger as the state file holds it.
@@ -268,17 +258,6 @@ impl Record {
         self.trigger.check == trigger.check && self.trigger.target == trigger.target
     }
 
-    pub(super) fn opened_for(&self) -> OpenedFor {
-        let limit = match &self.trigger.target {
-            TriggerTarget::Session { .. } => None,
-            _ => Some((self.added_by.clone(), self.max_mode)),
-        };
-        OpenedFor {
-            target: self.trigger.target.clone(),
-            limit,
-        }
-    }
-
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
     /// that has seen and the run no turn has read yet, though not the session
@@ -286,7 +265,6 @@ impl Record {
     /// to be told while it is a problem.
     pub(super) fn replace(&mut self, old: Self, now: u64) {
         let checks_as_before = old.checks_as(&self.trigger);
-        let same_sessions = old.opened_for() == self.opened_for();
         self.told = old.told;
         if !checks_as_before {
             // A new check just went through.
@@ -297,6 +275,10 @@ impl Record {
             self.told.run_read();
         }
         if checks_as_before {
+            // Who added it and the mode kept with it limit the new sessions.
+            let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
+            let same_sessions =
+                same_limit || matches!(self.trigger.target, TriggerTarget::Session { .. });
             self.seen = old.seen;
             self.pending = old.pending;
             if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
@@ -385,10 +367,10 @@ impl Record {
     }
 
     /// The session of the pending run is about to be opened.
-    pub(super) fn opening(&mut self, now: u64) {
+    pub(super) fn opening(&mut self, opening: Opening, now: u64) {
         self.count(now);
         if let Some(pending) = &mut self.pending {
-            pending.opening();
+            pending.opening(opening);
         }
     }
 

@@ -19,6 +19,11 @@ pub(super) const TRIES: u8 = 3;
 /// seconds.
 const LONGEST_WAIT: u64 = 60 * 60;
 
+/// One opening of a session for a run, told apart from any before it, whose
+/// run may have been given up or left since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Opening(pub(super) u64);
+
 /// A run no turn has read yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pending {
@@ -47,6 +52,9 @@ pub(super) struct Pending {
     /// tries it at once.
     #[serde(skip)]
     waits_until: u64,
+    /// The opening of its session that is under way, or tried again soon.
+    #[serde(skip)]
+    pub(super) opening: Option<Opening>,
     /// Where it is. After a restart it waits again.
     #[serde(skip)]
     place: Place,
@@ -95,6 +103,7 @@ impl Pending {
             counted: false,
             failures: 0,
             waits_until: 0,
+            opening: None,
             place: Place::Waiting,
         }
     }
@@ -188,8 +197,9 @@ impl Pending {
     }
 
     /// Its session is about to be opened.
-    pub(super) fn opening(&mut self) {
+    pub(super) fn opening(&mut self, opening: Opening) {
         self.tries += 1;
+        self.opening = Some(opening);
         if self.place == Place::Waiting {
             self.place = Place::Opening;
         }
@@ -209,6 +219,7 @@ impl Pending {
             Opened::Failed(why) => Place::Failed(why),
             Opened::Busy => return,
         };
+        self.opening = None;
         if self.place == Place::Opening {
             if let Place::Failed(_) = place {
                 let wait = SHORTEST_EVERY.saturating_mul(1 << self.failures.min(6));
@@ -221,6 +232,7 @@ impl Pending {
 
     /// Its session, busy before, is to be opened again.
     pub(super) fn retry(&mut self) {
+        self.opening = None;
         if self.place == Place::Opening {
             self.place = Place::Waiting;
         }
@@ -244,7 +256,7 @@ impl Pending {
     /// The session opened for it, or being opened, is not for its trigger as
     /// that is now, so it gets another. A turn that has it reads it as it was.
     pub(super) fn leave_session(&mut self) {
-        self.session = None;
+        (self.session, self.opening) = (None, None);
         match self.place {
             Place::Opening => {
                 // Nothing is heard of that opening.

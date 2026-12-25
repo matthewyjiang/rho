@@ -23,7 +23,7 @@ use super::{
     delivery::TriggerInbox,
     record::{By, Check, HeldTrigger, Refused, Saved},
     rights::{Act, Rights},
-    run::{Opened, Run, RunTurn},
+    run::{Opened, Opening, Run, RunTurn},
     store::Store,
 };
 
@@ -542,23 +542,24 @@ impl Triggers {
         self.book().undelivered()
     }
 
-    /// The session of the run of `name` is about to be opened.
-    pub(crate) fn opening(&self, name: &str) {
-        self.record(|book| book.opening(name, unix_now_secs()));
+    /// The session of `run` is about to be opened; `None` if it isn't to be
+    /// any more.
+    pub(crate) fn opening(&self, run: &Undelivered) -> Option<Opening> {
+        self.record(|book| book.opening(run, unix_now_secs()))
     }
 
-    /// What came of opening the session of `run`.
-    pub(crate) fn opened(&self, run: &Undelivered, opened: Opened) {
+    /// What came of `opening`, for the run of `name`.
+    pub(crate) fn opened(&self, name: &str, opening: Opening, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(run, opened, unix_now_secs()));
-        if is_there {
-            self.tell_arrived(&run.name);
+        let heard = self.record(|book| book.opened(name, opening, opened, unix_now_secs()));
+        if is_there && heard {
+            self.tell_arrived(name);
         }
     }
 
-    /// The session of `run`, busy before, is to be opened again.
-    pub(crate) fn retry(&self, run: &Undelivered) {
-        self.record(|book| book.retry(run));
+    /// The session of the run of `name`, busy before, is to be opened again.
+    pub(crate) fn retry(&self, name: &str, opening: Opening) {
+        self.record(|book| book.retry(name, opening));
     }
 
     /// The runs that wait for `session`, for its turn to read.

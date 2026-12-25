@@ -13,9 +13,9 @@ use crate::caller_context::ModeCap;
 use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, HeldTrigger, OpenedFor, Record, Refused, Saved},
+    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused, Saved},
     rights::{permit_limit, Rights},
-    run::{LastRun, Opened, Pending, Run, RunTurn},
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
 
@@ -38,6 +38,9 @@ pub(super) struct Book {
     /// When the clock last started a trigger.
     #[serde(skip)]
     started: Option<u64>,
+    /// The last session opened for a run.
+    #[serde(skip)]
+    last_opening: Opening,
 }
 
 /// What running a trigger takes next.
@@ -62,7 +65,6 @@ pub(crate) enum Checked {
 pub(crate) struct Undelivered {
     pub(crate) name: String,
     pub(crate) to: Destination,
-    pub(super) opened_for: OpenedFor,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,7 +394,6 @@ impl Book {
                 Some(Undelivered {
                     name: record.trigger.name.clone(),
                     to,
-                    opened_for: record.opened_for(),
                 })
             })
             .collect()
@@ -402,32 +403,42 @@ impl Book {
         self.get_mut(name).ok()?.pending.as_mut()
     }
 
-    /// The session of the run of `name` is about to be opened. Save the book
-    /// first.
-    pub(super) fn opening(&mut self, name: &str, now: u64) {
-        if let Ok(record) = self.get_mut(name) {
-            record.opening(now);
+    /// The session of `run` is about to be opened, unless the run is another
+    /// by now, as its trigger was replaced. Save the book first.
+    pub(super) fn opening(&mut self, run: &Undelivered, now: u64) -> Option<Opening> {
+        if !self.undelivered().contains(run) {
+            return None;
         }
+        self.last_opening = Opening(self.last_opening.0 + 1);
+        let opening = self.last_opening;
+        self.get_mut(&run.name).ok()?.opening(opening, now);
+        Some(opening)
     }
 
-    /// The trigger of `run`, unless it is one now that the session being
-    /// opened for `run` is not for.
-    fn still_of(&mut self, run: &Undelivered) -> Option<&mut Record> {
-        let record = self.get_mut(&run.name).ok()?;
-        (record.opened_for() == run.opened_for).then_some(record)
+    /// The trigger `name`, while its run waits for what comes of `opening`.
+    fn waits_on(&mut self, name: &str, opening: Opening) -> Option<&mut Record> {
+        let record = self.get_mut(name).ok()?;
+        let of_run = record.pending.as_ref()?.opening;
+        (of_run == Some(opening)).then_some(record)
     }
 
-    /// What came of opening the session of `run`, which waits on when that
-    /// failed: for its next try, or until someone opens the session.
-    pub(super) fn opened(&mut self, run: &Undelivered, opened: Opened, now: u64) {
-        if let Some(record) = self.still_of(run) {
-            record.opened(opened, now);
-        }
+    /// What came of `opening`, for the run of `name`, which waits on when
+    /// that failed: for its next try, or until someone opens the session.
+    /// Whether that run still waited to hear.
+    pub(super) fn opened(
+        &mut self,
+        name: &str,
+        opening: Opening,
+        opened: Opened,
+        now: u64,
+    ) -> bool {
+        let record = self.waits_on(name, opening);
+        record.map(|record| record.opened(opened, now)).is_some()
     }
 
-    /// The session of `run`, busy before, is to be opened again.
-    pub(super) fn retry(&mut self, run: &Undelivered) {
-        let record = self.still_of(run);
+    /// The session of the run of `name`, busy before, is to be opened again.
+    pub(super) fn retry(&mut self, name: &str, opening: Opening) {
+        let record = self.waits_on(name, opening);
         if let Some(pending) = record.and_then(|record| record.pending.as_mut()) {
             pending.retry();
         }

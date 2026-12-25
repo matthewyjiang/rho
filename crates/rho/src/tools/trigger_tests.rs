@@ -105,8 +105,8 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     }
     let (ran, ()) = tokio::join!(triggers.run("opened-this", None), async {
         let run = triggers.undelivered().remove(0);
-        triggers.opening("opened-this");
-        triggers.opened(&run, Opened::Session(own.clone()));
+        let opening = triggers.opening(&run).unwrap();
+        triggers.opened(&run.name, opening, Opened::Session(own.clone()));
     });
     ran.unwrap();
     let reads = CallerContext {
