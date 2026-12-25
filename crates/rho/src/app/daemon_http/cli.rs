@@ -116,13 +116,15 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
     let stores = TokenStores::of_devices(own)?;
     match command {
         DaemonTokenCommand::Rotate { name } => {
-            let secret = stores.update(|tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
+            let (secret, elsewhere) =
+                stores.rotate(name, |tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
             // The secret alone on stdout, so a script can capture it.
             println!("{}", secret.secret());
             eprintln!(
                 "saved daemon token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`. A running `rho daemon serve --http` closes connections that use its old secret within {} s.",
                 (RECHECK_INTERVAL + CUT_OFF_DRAIN + CUT_OFF_CLOSE).as_secs()
             );
+            elsewhere?;
         }
         DaemonTokenCommand::List { json } => {
             let tokens = DaemonTokenSet::load(&*stores.store()?)?;

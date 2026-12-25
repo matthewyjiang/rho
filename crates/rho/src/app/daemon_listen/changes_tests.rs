@@ -20,69 +20,90 @@ fn record(addresses: Vec<ListenAddress>) -> ListenRecord {
 // Covers: pairing opens the overlay's address, and loopback on a machine
 // that listened nowhere, unless another program has it there. MCP clients
 // come along unless a server or an address of their own is for them; what
-// was set stays, an address left to them gets the bridge back, and a port
-// another program has refuses.
+// was set stays, and a port another program has refuses.
 // Owner: daemon_listen::changes.
 #[test]
 fn pairing_adds_what_is_missing() {
     let paired = |serves| vec![entry(OVERLAY, serves, &["mac"]), entry(LOCAL, serves, &[])];
+    let local = entry(LOCAL, Both, &[]);
+    let elsewhere = entry("127.0.0.1:8765", Mcp, &[]);
+    let overlay = |serves| entry(OVERLAY, serves, &["mac"]);
+    let taken = Err(NotOpened::Taken(OVERLAY.parse().unwrap()));
     let cases = [
-        (vec![], false, vec![], Some(paired(Both))),
+        (vec![], false, vec![], Ok(paired(Both))),
+        (vec![], false, vec![LOCAL], Ok(vec![overlay(Both)])),
+        (vec![], true, vec![], Ok(paired(Bridge))),
+        (vec![], false, vec![OVERLAY], taken),
         (
-            vec![],
+            vec![local.clone()],
             false,
             vec![LOCAL],
-            Some(vec![entry(OVERLAY, Both, &["mac"])]),
-        ),
-        (vec![], true, vec![], Some(paired(Bridge))),
-        (vec![], false, vec![OVERLAY], None),
-        (
-            vec![entry(LOCAL, Both, &[])],
-            false,
-            vec![LOCAL],
-            Some(vec![
-                entry(LOCAL, Both, &[]),
-                entry(OVERLAY, Both, &["mac"]),
-            ]),
+            Ok(vec![local, overlay(Both)]),
         ),
         (
-            vec![entry("127.0.0.1:8765", Mcp, &[])],
+            vec![elsewhere.clone()],
             false,
             vec![],
-            Some(vec![
-                entry("127.0.0.1:8765", Mcp, &[]),
-                entry(OVERLAY, Bridge, &["mac"]),
-            ]),
+            Ok(vec![elsewhere, overlay(Bridge)]),
         ),
-        (
-            paired(Both),
-            false,
-            vec![OVERLAY, LOCAL],
-            Some(paired(Both)),
-        ),
-        (
-            vec![entry(OVERLAY, Mcp, &["mac"])],
-            false,
-            vec![OVERLAY],
-            Some(vec![entry(OVERLAY, Both, &["mac"])]),
-        ),
+        (paired(Both), false, vec![OVERLAY, LOCAL], Ok(paired(Both))),
     ];
     for (there, mcp_apart, taken, expected) in cases {
-        let mut opened = record(there.clone());
-        let hosts = vec!["mac".to_owned()];
-        let answer = opened.open(OVERLAY.parse().unwrap(), hosts, mcp_apart, |address| {
-            if taken.contains(&address.to_string().as_str()) {
-                Err(io::ErrorKind::AddrInUse.into())
-            } else {
-                Ok(())
-            }
-        });
-        assert_eq!(
-            answer.ok().map(|()| opened.addresses),
-            expected,
-            "{there:?} {mcp_apart} {taken:?}"
-        );
+        let opened = open(there.clone(), AskedFor::Others, mcp_apart, &taken);
+        assert_eq!(opened, expected, "{there:?} {mcp_apart} {taken:?}");
     }
+}
+
+// Covers: an address for MCP clients alone gets the bridge only from a person
+// who pairs or links, and never where a host or origin allowed there may be
+// a public proxy's.
+// Owner: daemon_listen::changes.
+#[test]
+fn a_public_mcp_address_never_gets_the_bridge_unasked() {
+    let private = entry(OVERLAY, Mcp, &[]);
+    let by_host = entry(OVERLAY, Mcp, &["mcp.example.com"]);
+    let by_origin = ListenAddress {
+        allowed_origins: vec!["https://example.com".to_owned()],
+        ..private.clone()
+    };
+    let refused = Err(NotOpened::McpOnly(OVERLAY.parse().unwrap()));
+    let cases = [
+        (
+            &private,
+            AskedFor::Others,
+            Ok(vec![entry(OVERLAY, Both, &["mac"])]),
+        ),
+        (&by_host, AskedFor::Others, refused.clone()),
+        (&by_origin, AskedFor::Others, refused),
+        (&private, AskedFor::Mcp, Ok(vec![private.clone()])),
+        (&by_host, AskedFor::Mcp, Ok(vec![by_host.clone()])),
+    ];
+    for (there, asked, expected) in cases {
+        // The daemon itself has the port.
+        let opened = open(vec![there.clone()], asked, false, &[OVERLAY]);
+        assert_eq!(opened, expected, "{there:?} {asked:?}");
+    }
+}
+
+/// What the record of `there` holds once `OVERLAY`, of the name `mac`, is
+/// opened in it, where other programs have `taken`.
+fn open(
+    there: Vec<ListenAddress>,
+    asked: AskedFor,
+    mcp_apart: bool,
+    taken: &[&str],
+) -> Result<Vec<ListenAddress>, NotOpened> {
+    let mut opened = record(there);
+    let hosts = vec!["mac".to_owned()];
+    let free = |address: SocketAddr| {
+        if taken.contains(&address.to_string().as_str()) {
+            Err(io::ErrorKind::AddrInUse.into())
+        } else {
+            Ok(())
+        }
+    };
+    opened.open(OVERLAY.parse().unwrap(), hosts, asked, mcp_apart, free)?;
+    Ok(opened.addresses)
 }
 
 // Covers: `rho daemon bridge setup` moves the bridge to the address it names

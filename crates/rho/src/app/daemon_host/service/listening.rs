@@ -18,8 +18,8 @@ use std::{
 use anyhow::Context as _;
 use rho_protocol::{
     AfterLogout, Caller, DaemonNetworkApplyResponse, DaemonServiceOffParams,
-    DaemonServiceOffResponse, ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress,
-    NetworkService, NetworkStatus, RpcError,
+    DaemonServiceOffResponse, ErrorCode, ListenRefusal, MeshListenParams, MeshListenResponse,
+    NetworkAddress, NetworkService, NetworkStatus, RpcError,
 };
 use rho_providers::credentials::CredentialStoreBackend;
 
@@ -37,7 +37,7 @@ use crate::{
             setup_overlay::{find_overlay, Overlay},
         },
         daemon_listen::{
-            changes::{self, Taken, NOT_CHANGED},
+            changes::{self, AskedFor, NotOpened, NOT_CHANGED},
             record::ListenRecord,
             NetworkHandle,
         },
@@ -59,6 +59,15 @@ pub(in crate::app::daemon_host) struct Listening {
 }
 
 impl Listening {
+    /// `listening`, or the answer of a daemon without it, as a test's.
+    pub(in crate::app::daemon_host) fn required(
+        listening: Option<&Arc<Self>>,
+    ) -> Result<&Self, RpcError> {
+        listening
+            .map(Arc::as_ref)
+            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, "this daemon listens nowhere"))
+    }
+
     pub(in crate::app::daemon_host) fn new(
         network: NetworkHandle,
         service: Arc<HostedService>,
@@ -132,7 +141,7 @@ impl Listening {
             return Ok(MeshListenResponse::already(target.url.to_string()));
         }
         match (find_overlay().await, reached) {
-            (Ok(overlay), _) => self.turn_on(Some(overlay), Asked::ByOthers).await,
+            (Ok(overlay), _) => self.turn_on(Some(overlay), AskedFor::Others).await,
             (Err(_), Reached::NotNow(address)) if !reached::has_address(address.ip()) => {
                 let address = address.ip().to_string();
                 Err(refused(ListenRefusal::AddressGone { address }))
@@ -158,7 +167,7 @@ impl Listening {
         if let Some(address) = served {
             return Ok(MeshListenResponse::already(ws_url(address)?.to_string()));
         }
-        self.turn_on(find_overlay().await.ok(), Asked::ForMcp).await
+        self.turn_on(find_overlay().await.ok(), AskedFor::Mcp).await
     }
 
     /// Has the daemon listen on the overlay's address, or without one on
@@ -166,7 +175,7 @@ impl Listening {
     async fn turn_on(
         &self,
         overlay: Option<Overlay>,
-        asked: Asked,
+        asked: AskedFor,
     ) -> Result<MeshListenResponse, ListenFailed> {
         let port = listen_port()?;
         let home = self.paths.home.clone();
@@ -200,7 +209,7 @@ impl Listening {
         overlay: Option<Overlay>,
         port: u16,
         mcp_apart: bool,
-        asked: Asked,
+        asked: AskedFor,
     ) -> Result<SocketAddr, ListenFailed> {
         let wanted = overlay
             .as_ref()
@@ -211,23 +220,21 @@ impl Listening {
             // The store this daemon's environment chose, which the service
             // would not know.
             let record = changes::begun(record, credential_store::environment_backend()?);
-            let there = record.addresses.iter().any(|entry| entry.address == wanted);
-            // Only a person who pairs or links adds the bridge to an address
-            // that is there; for MCP clients it is as it should be.
-            if asked == Asked::ByOthers || !there {
-                let hosts = overlay.as_ref().map(Overlay::names).unwrap_or_default();
-                record.open(wanted, hosts, mcp_apart, |address| {
-                    TcpListener::bind(address).map(drop)
-                })?;
-            }
+            let hosts = overlay.as_ref().map(Overlay::names).unwrap_or_default();
+            record.open(wanted, hosts, asked, mcp_apart, |address| {
+                TcpListener::bind(address).map(drop)
+            })?;
             Ok((before, record.clone()))
         };
         let ((before, after), status) = match self.network.change(edit).await {
             Ok(changed) => changed,
             Err(error) => {
-                return Err(match error.downcast::<Taken>() {
-                    Ok(Taken(address)) => refused(ListenRefusal::PortTaken {
+                return Err(match error.downcast() {
+                    Ok(NotOpened::Taken(address)) => refused(ListenRefusal::PortTaken {
                         address: address.to_string(),
+                    }),
+                    Ok(why @ NotOpened::McpOnly(_)) => refused(ListenRefusal::NotStarted {
+                        why: why.to_string(),
                     }),
                     Err(error) => ListenFailed::Failed(error.context(NOT_CHANGED)),
                 })
@@ -258,15 +265,6 @@ impl Listening {
             .await
             .is_ok_and(|store| matches!(store, Ok(Some(CredentialStoreBackend::Os))))
     }
-}
-
-/// Who asked this machine to listen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
-    /// A person who pairs a device or links a machine.
-    ByOthers,
-    /// A person who made a token for an MCP client.
-    ForMcp,
 }
 
 /// Where the daemon listens now for the address `wanted`, or why it does not.

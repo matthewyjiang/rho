@@ -117,7 +117,7 @@ pub(in crate::app) async fn token(command: &McpTokenCommand, cli: &Cli) -> anyho
                         .map_err(|error| anyhow::anyhow!("--machine {error}"))?,
                 ),
             };
-            let secret = stores.update(|tokens: &mut TokenSet| {
+            let (secret, elsewhere) = stores.rotate(name, |tokens: &mut TokenSet| {
                 tokens.rotate(
                     name,
                     Rotation {
@@ -133,6 +133,7 @@ pub(in crate::app) async fn token(command: &McpTokenCommand, cli: &Cli) -> anyho
                     "saved token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`."
                 );
             listen::serve_clients().await;
+            elsewhere?;
         }
         McpTokenCommand::List { json } => {
             let tokens = TokenSet::load(&*stores.store()?)?;

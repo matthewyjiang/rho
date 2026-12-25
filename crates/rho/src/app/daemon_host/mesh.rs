@@ -545,10 +545,7 @@ impl MeshService for Mesh {
     ) -> Result<MeshListenResponse, RpcError> {
         let this = self.identity()?;
         self.pairing.pairs(&caller);
-        let listening = self.listening.as_ref().ok_or_else(|| {
-            RpcError::new(ErrorCode::InternalError, "this daemon listens nowhere")
-        })?;
-        let listening = listening
+        let listening = Listening::required(self.listening.as_ref())?
             .listen(params)
             .await
             .map_err(|failed| match failed {

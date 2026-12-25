@@ -14392,7 +14392,7 @@
       "description": "Params of [`MESH_LISTEN`].",
       "properties": {
         "for_mcp": {
-          "description": "MCP clients are to connect, rather than other machines and devices.\nAny address that serves them is enough then, and a machine without a\nTailscale or NetBird address listens on loopback alone rather than\nrefusing.",
+          "description": "MCP clients are to connect, rather than other machines and devices.\nEach address that serves the bridge then serves them too, any address\nthat does is enough, and a machine without a Tailscale or NetBird\naddress listens on loopback alone. Without this, loopback alone is not\nenough, and such a machine refuses.",
           "type": "boolean"
         }
       },

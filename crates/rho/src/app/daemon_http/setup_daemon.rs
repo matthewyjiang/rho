@@ -268,14 +268,13 @@ pub(super) async fn remove() -> anyhow::Result<Vec<SocketAddr>> {
     })
     .context(NOT_CHANGED)?;
     // Also where nothing changed: an earlier try may have got no further.
-    match client {
-        Some(client) => match apply(&client).await {
+    if let Some(client) = client {
+        match apply(&client).await {
             Err(error) if error.is::<EarlierDaemon>() && dropped.is_empty() => {}
             applied => {
                 applied?;
             }
-        },
-        None => {}
+        }
     }
     Ok(dropped)
 }

@@ -736,9 +736,10 @@ impl MeshGrantSetParams {
 #[non_exhaustive]
 pub struct MeshListenParams {
     /// MCP clients are to connect, rather than other machines and devices.
-    /// Any address that serves them is enough then, and a machine without a
-    /// Tailscale or NetBird address listens on loopback alone rather than
-    /// refusing.
+    /// Each address that serves the bridge then serves them too, any address
+    /// that does is enough, and a machine without a Tailscale or NetBird
+    /// address listens on loopback alone. Without this, loopback alone is not
+    /// enough, and such a machine refuses.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub for_mcp: bool,
 }

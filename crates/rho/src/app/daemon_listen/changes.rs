@@ -14,10 +14,23 @@ use super::record::{ListenAddress, ListenRecord, Serves};
 pub(in crate::app) const NOT_CHANGED: &str =
     "could not change where this machine accepts connections";
 
-/// Another program has the port.
-#[derive(Debug, thiserror::Error)]
-#[error("another program listens on {0}")]
-pub(in crate::app) struct Taken(pub(in crate::app) SocketAddr);
+/// Why an address could not be opened, as a person reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(in crate::app) enum NotOpened {
+    #[error("another program listens on {0}")]
+    Taken(SocketAddr),
+    #[error("{0} is for MCP clients only; run `rho daemon bridge setup`")]
+    McpOnly(SocketAddr),
+}
+
+/// Who is to connect, as the person asked who has the machine listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum AskedFor {
+    /// A device or another machine, which the person pairs or links.
+    Others,
+    /// An MCP client, which the person made a token for.
+    Mcp,
+}
 
 /// The record in `record`, a new one where this machine listens nowhere, which
 /// then keeps its tokens in the `chosen` store.
@@ -62,6 +75,13 @@ impl ListenAddress {
         }
     }
 
+    /// Whether it may serve the bridge without a person naming it. A host or
+    /// origin allowed on an address for MCP clients alone may be a public
+    /// proxy's, which then would lead to the bridge.
+    fn may_bridge(&self) -> bool {
+        self.serves.bridge() || (self.allowed_hosts.is_empty() && self.allowed_origins.is_empty())
+    }
+
     /// Has it serve the bridge too, by the names `hosts` as well.
     fn bridge_too(&mut self, hosts: &[String]) {
         self.serves = match self.serves {
@@ -77,36 +97,43 @@ impl ListenAddress {
 }
 
 impl ListenRecord {
-    /// Has the machine take devices, linked machines and, unless `mcp_apart`
-    /// or an address of their own is for them, MCP clients on `wanted`, by the
-    /// names `hosts`. One that listened nowhere also gets loopback, for its
-    /// own programs, unless another program has the port there. `free` tells
-    /// whether an address can be listened on.
+    /// Has the machine listen on `wanted`, by the names `hosts`, for whom it
+    /// was `asked`: for everyone, unless MCP clients have an address or, with
+    /// `mcp_apart`, a server of their own. One that listened nowhere also gets
+    /// loopback, for its own programs, unless another program has the port
+    /// there. `free` tells whether an address can be listened on.
     pub(in crate::app) fn open(
         &mut self,
         wanted: SocketAddr,
         hosts: Vec<String>,
+        asked: AskedFor,
         mcp_apart: bool,
         free: impl Fn(SocketAddr) -> io::Result<()>,
-    ) -> Result<(), Taken> {
+    ) -> Result<(), NotOpened> {
         let in_use = |address| {
             free(address).is_err_and(|error: io::Error| error.kind() == io::ErrorKind::AddrInUse)
         };
         let first = self.addresses.is_empty();
         let there = |entry: &&mut ListenAddress| entry.address == wanted;
-        // A person asked for it there, so also where only MCP clients came.
         if let Some(there) = self.addresses.iter_mut().find(there) {
-            there.bridge_too(&hosts);
-            return Ok(());
+            return match asked {
+                AskedFor::Mcp => Ok(()),
+                AskedFor::Others if there.may_bridge() => {
+                    there.bridge_too(&hosts);
+                    Ok(())
+                }
+                AskedFor::Others => Err(NotOpened::McpOnly(wanted)),
+            };
         }
         if in_use(wanted) {
-            return Err(Taken(wanted));
+            return Err(NotOpened::Taken(wanted));
         }
         let mcp_alone = |entry: &ListenAddress| entry.serves == Serves::Mcp;
-        let serves = if mcp_apart || self.addresses.iter().any(mcp_alone) {
-            Serves::Bridge
-        } else {
-            Serves::Both
+        let mcp_has_own = mcp_apart || self.addresses.iter().any(mcp_alone);
+        let serves = match asked {
+            _ if !mcp_has_own => Serves::Both,
+            AskedFor::Others => Serves::Bridge,
+            AskedFor::Mcp => Serves::Mcp,
         };
         self.addresses
             .push(ListenAddress::new(wanted, serves, hosts));

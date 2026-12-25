@@ -113,9 +113,7 @@ impl Machine {
     }
 
     fn listening(&self) -> Result<&Listening, RpcError> {
-        self.listening
-            .as_deref()
-            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, "this daemon listens nowhere"))
+        Listening::required(self.listening.as_ref())
     }
 
     fn service(&self) -> Result<&HostedService, RpcError> {

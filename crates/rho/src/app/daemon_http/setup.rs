@@ -1,7 +1,7 @@
 //! `rho daemon bridge setup`, `pair` and `remove`: the one-time setup of a
-//! machine rho-ui reaches over the WebSocket bridge. Setup leaves
-//! `rho daemon serve --http` running as a service that survives reboots,
-//! and prints a pairing string ([`rho_protocol::Pairing`]) once. Pair,
+//! machine rho-ui reaches over the WebSocket bridge. Setup has the daemon
+//! serve the bridge itself and keeps it running across reboots
+//! ([`setup_daemon`]), and prints a pairing string ([`rho_protocol::Pairing`]) once. Pair,
 //! deprecated for `rho machines pair`, prints one for another device, under
 //! a token of its own, from where setup recorded clients reach the bridge.
 //! Remove undoes setup.
@@ -14,8 +14,8 @@
 //!   the only way a public address is reached (`ws://` would carry the token
 //!   over the internet in the clear).
 //!
-//! That service is only set up again where an earlier rho installed it. Any
-//! other bridge is the daemon's own ([`setup_daemon`]).
+//! Where an earlier rho left `rho daemon serve --http` running as a service of
+//! its own, the bridge stays that service's, which this module writes.
 //!
 //! Re-running setup converges: the service is rewritten and restarted only
 //! when what it runs changed, and the named token is rotated, since only its

@@ -6,14 +6,19 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use anyhow::Context as _;
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 
 use super::{
-    daemon_http::bridge_store,
+    daemon_http::{
+        bridge_store,
+        tokens::{DaemonTokenRecord, DaemonTokenSet},
+    },
     daemon_listen::record,
     mcp_server::{
         running_http,
         token_store::{self, StoredSet},
+        tokens::{TokenRecord, TokenSet},
         watch,
     },
 };
@@ -21,6 +26,29 @@ use crate::{
     credential_store,
     daemon::{self, DaemonPaths},
 };
+
+/// A set of tokens, each with a name and a secret's hash.
+pub(super) trait Tokens: StoredSet {
+    type Token: Clone;
+
+    fn named(&mut self, name: &str) -> Option<&mut Self::Token>;
+}
+
+impl Tokens for TokenSet {
+    type Token = TokenRecord;
+
+    fn named(&mut self, name: &str) -> Option<&mut TokenRecord> {
+        self.tokens.iter_mut().find(|token| token.name == name)
+    }
+}
+
+impl Tokens for DaemonTokenSet {
+    type Token = DaemonTokenRecord;
+
+    fn named(&mut self, name: &str) -> Option<&mut DaemonTokenRecord> {
+        self.tokens.iter_mut().find(|token| token.name == name)
+    }
+}
 
 /// The stores of one kind of tokens.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,10 +64,16 @@ impl TokenStores {
     /// store this command would use.
     pub(super) fn of_devices(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
-        let running = bridge_store::running_on(&paths.home)?.map(|bridges| bridges.backend);
-        let recorded = recorded(&paths, |entry| entry.serves.bridge())?;
-        let read = running.into_iter().chain(recorded);
-        Ok(Self::first_of(paths.home, read, own))
+        let running = bridge_store::running_on(&paths.home)
+            .map(|bridges| bridges.map(|bridges| bridges.backend));
+        let recorded = recorded(&paths, |entry| entry.serves.bridge());
+        let unsure = running.is_err() || recorded.is_err();
+        let read = running.into_iter().chain(recorded).flatten();
+        let mut stores = Self::first_of(paths.home, read, own);
+        if unsure {
+            stores.also_any();
+        }
+        Ok(stores)
     }
 
     /// Those of MCP clients, and what else an MCP server reads: its webhooks
@@ -54,7 +88,9 @@ impl TokenStores {
             .servers
             .into_iter()
             .partition(|server| Some(server.pid) == daemon);
+        let recorded = recorded(&paths, |entry| entry.serves.mcp());
         let unsure = running.unread > 0
+            || recorded.is_err()
             || daemons
                 .iter()
                 .chain(&apart)
@@ -63,12 +99,11 @@ impl TokenStores {
         let read = daemons
             .iter()
             .filter_map(of)
-            .chain(recorded(&paths, |entry| entry.serves.mcp())?)
+            .chain(recorded.into_iter().flatten())
             .chain(apart.iter().filter_map(of));
         let mut stores = Self::first_of(paths.home, read, own);
         if unsure {
-            stores.also(CredentialStoreBackend::Os);
-            stores.also(CredentialStoreBackend::File);
+            stores.also_any();
         }
         Ok(stores)
     }
@@ -87,6 +122,13 @@ impl TokenStores {
         // a server that just restarts, so is in no list, may read them.
         stores.also(own);
         stores
+    }
+
+    /// Adds every store, where what says which one is read does not read: a
+    /// token must be revocable all the same.
+    fn also_any(&mut self) {
+        self.also(CredentialStoreBackend::Os);
+        self.also(CredentialStoreBackend::File);
     }
 
     fn also(&mut self, backend: CredentialStoreBackend) {
@@ -108,6 +150,28 @@ impl TokenStores {
         token_store::update_in(&*self.store()?, change)
     }
 
+    /// Has `rotate` give the token `name` a new secret in the store new tokens
+    /// go to, and what it answers. Another store that has the token gets the
+    /// same one, so what reads that store takes the new secret too, and the
+    /// old one nowhere; the second answer says where that failed.
+    pub(super) fn rotate<S: Tokens, T>(
+        &self,
+        name: &str,
+        rotate: impl FnOnce(&mut S) -> anyhow::Result<T>,
+    ) -> anyhow::Result<(T, anyhow::Result<()>)> {
+        let (made, token) = self.update(|set: &mut S| {
+            let made = rotate(set)?;
+            let token = set.named(name).context("no token was made")?.clone();
+            Ok((made, token))
+        })?;
+        let elsewhere = self.each(&self.backends[1..], |set: &mut S| {
+            if let Some(there) = set.named(name) {
+                *there = token.clone();
+            }
+        });
+        Ok((made, elsewhere))
+    }
+
     /// Has `remove` take something out of the set in every store; whether it
     /// was in one. Fails where a store could not be changed, once it was
     /// taken out of the others.
@@ -116,22 +180,33 @@ impl TokenStores {
         remove: impl Fn(&mut S) -> bool,
     ) -> anyhow::Result<bool> {
         let mut removed = false;
-        let mut failed = None;
-        for &backend in &self.backends {
-            let taken = self
-                .open(backend)
-                .and_then(|store| token_store::update_in(&*store, |set| Ok(remove(set))));
-            match taken {
-                Ok(taken) => removed |= taken,
-                Err(error) => {
-                    failed = Some(error.context(format!(
-                        "could not look in the {} credential store",
-                        backend.as_str()
-                    )));
-                }
+        self.each(&self.backends, |set| removed |= remove(set))?;
+        Ok(removed)
+    }
+
+    /// Has `change` change the set in each store of `backends`. Fails where
+    /// one could not be changed, once the others are.
+    fn each<S: StoredSet>(
+        &self,
+        backends: &[CredentialStoreBackend],
+        mut change: impl FnMut(&mut S),
+    ) -> anyhow::Result<()> {
+        let mut failed = Ok(());
+        for &backend in backends {
+            let changed = self.open(backend).and_then(|store| {
+                token_store::update_in(&*store, |set| {
+                    change(set);
+                    Ok(())
+                })
+            });
+            if let Err(error) = changed {
+                failed = Err(error.context(format!(
+                    "could not look in the {} credential store",
+                    backend.as_str()
+                )));
             }
         }
-        failed.map_or(Ok(removed), Err)
+        failed
     }
 
     fn open(&self, backend: CredentialStoreBackend) -> anyhow::Result<Arc<dyn CredentialStore>> {
