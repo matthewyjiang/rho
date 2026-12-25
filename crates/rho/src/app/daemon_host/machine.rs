@@ -40,14 +40,11 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    service::{HostedService, Listening},
+    service::Listening,
     sessions::{session_environment, GuestInstalls},
 };
 use crate::{
-    app::{
-        daemon_listen::NetworkHandle, mesh::identity::ThisMachine, pull_requests::ForgeRegistry,
-        triggers::By,
-    },
+    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
     claude_runtime::install::has_npm,
     daemon::user_login::{Login, UserLogin},
 };
@@ -236,7 +233,6 @@ impl Machine {
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
             sessions: Default::default(),
-            service: None,
             listening: None,
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             // Its own; the daemon's machine shares the sessions' searches.

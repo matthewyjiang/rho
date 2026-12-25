@@ -23,6 +23,7 @@ use super::{
     DaemonHost,
 };
 use crate::{
+    app::daemon_listen::NetworkHandle,
     daemon::{
         own_service::{self, Daemon},
         DaemonPaths,

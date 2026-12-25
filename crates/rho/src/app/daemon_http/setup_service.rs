@@ -58,7 +58,6 @@ impl Installed {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Installed {
     /// The program the launchd agent setup installed runs.
     pub(super) fn program(&self) -> Option<PathBuf> {
@@ -206,7 +205,6 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
 
 /// The program the launchd agent `text`, as [`render`] writes it, runs:
 /// its first `ProgramArguments` string.
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
     let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
     let (_, first) = arguments.split_once("<string>")?;
