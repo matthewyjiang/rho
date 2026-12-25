@@ -28,7 +28,11 @@ impl Sessions {
             };
             match error.error_code() {
                 Some(ErrorCode::DaemonStopping) => return,
-                Some(ErrorCode::SessionNotFound) => self.queues.forget(&id),
+                Some(ErrorCode::SessionNotFound) => {
+                    if let Err(error) = self.queues.forget(&id) {
+                        tracing::warn!(session = %id, %error, "could not delete a deleted session's queue");
+                    }
+                }
                 _ => {
                     tracing::warn!(session = %id, %error, "could not open a session to run its queue");
                     self.hold_queue_of(&id, Some(error.message));

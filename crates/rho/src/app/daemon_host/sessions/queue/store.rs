@@ -16,6 +16,8 @@ use super::Message;
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
 const SUFFIX: &str = ".json";
+/// The extension of a file that did not read (see [`read_all`]).
+const ASIDE: &str = "unreadable";
 
 /// A queue as its file holds it.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -56,6 +58,17 @@ impl QueueFile {
         write_bytes_atomically_with_durability(&self.0, &contents, WriteDurability::Durable)?;
         crate::daemon::sync_dir(dir)
     }
+
+    /// Deletes the file, and the one set aside for it.
+    pub(super) fn delete(&self) -> io::Result<()> {
+        for path in [&self.0, &self.0.with_extension(ASIDE)] {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Every queue saved in `dir`. A file that does not read is logged and set
@@ -82,7 +95,7 @@ pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
         match saved {
             Ok(saved) => queues.push((session, saved)),
             Err(error) => {
-                let aside = path.with_extension("unreadable");
+                let aside = path.with_extension(ASIDE);
                 let kept = fs::rename(&path, &aside).is_ok();
                 tracing::error!(path = %path.display(), aside = %aside.display(), kept, %error, "could not read a session's queue");
             }

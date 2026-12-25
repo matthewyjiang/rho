@@ -104,11 +104,16 @@ impl Queues {
     }
 
     /// Session `id` is gone, with every message that waited.
-    pub(super) fn forget(&self, id: &SessionId) {
+    ///
+    /// # Errors
+    ///
+    /// When a file on disk may still hold their text; call it again then.
+    pub(super) fn forget(&self, id: &SessionId) -> io::Result<()> {
         let queue = self.lock().remove(id);
         if let Some(queue) = queue {
             queue.edit(|state| state.messages.clear());
         }
+        QueueFile::of(&self.dir, id).delete()
     }
 
     /// What becomes of the message whose turn the last daemon's end cut off

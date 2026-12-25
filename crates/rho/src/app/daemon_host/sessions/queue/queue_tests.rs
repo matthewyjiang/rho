@@ -262,3 +262,34 @@ fn an_earlier_turn_still_names_its_message() {
         (true, QueueRemoval::Removed, QueueRemoval::NotFound)
     );
 }
+
+// Covers: a deleted session's queued text stays in no file, also when the
+// queue's file was damaged and set aside, which no list of queues shows.
+// Owner: the queues' files.
+#[test]
+fn a_forgotten_session_leaves_no_file() {
+    for contents in [None, Some("{ damaged")] {
+        let home = TempDir::new().unwrap();
+        let id = SessionId::from_string(SESSION).unwrap();
+        let dir = home.path().join("queues");
+        let queues = match contents {
+            None => {
+                let queues = queues(&home);
+                let first = message("first", Owner::Person);
+                queue(&queues).add(&first, Place::Last).unwrap();
+                queues
+            }
+            Some(contents) => {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(format!("{SESSION}.json")), contents).unwrap();
+                queues(&home)
+            }
+        };
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(files(), 1, "{contents:?}");
+
+        queues.forget(&id).unwrap();
+
+        assert_eq!(files(), 0, "{contents:?}");
+    }
+}
