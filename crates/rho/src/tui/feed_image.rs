@@ -32,6 +32,10 @@ pub(super) const TALL_IMAGE_HEIGHT: u16 = 32;
 /// Max rows for an image preview above the composer text.
 pub(super) const COMPOSER_IMAGE_HEIGHT: u16 = 6;
 
+/// Sizes of one image kept ready to draw: a surface can show a file small and
+/// large in one frame, and making either anew sends its pixels again.
+const MAX_SIZES_KEPT: usize = 4;
+
 /// Terminal-height floors and the feed-image band each floor unlocks.
 ///
 /// One table owns both preferred terminal budgeting and content-cap
@@ -134,7 +138,9 @@ pub(super) struct FeedImage {
 struct FeedImageState {
     source: DynamicImage,
     picker: Picker,
-    protocol: RefCell<Option<SlicedRenderState>>,
+    /// One for each size it is drawn at, the last drawn last. At most
+    /// [`MAX_SIZES_KEPT`].
+    protocols: RefCell<Vec<SlicedRenderState>>,
 }
 
 struct SlicedRenderState {
@@ -234,8 +240,11 @@ impl FeedImage {
     ) {
         let full_height = u16::try_from(full_height).unwrap_or(u16::MAX).max(1);
         let size = self.size_for(usize::from(area.width), full_height);
-        let mut cached = self.inner.protocol.borrow_mut();
-        if cached.as_ref().is_none_or(|cached| cached.size != size) {
+        let mut kept = self.inner.protocols.borrow_mut();
+        if let Some(index) = kept.iter().position(|kept| kept.size == size) {
+            let last = kept.remove(index);
+            kept.push(last);
+        } else {
             let Ok(protocol) = SlicedProtocol::new_with_resize(
                 &self.inner.picker,
                 self.inner.source.clone(),
@@ -244,10 +253,13 @@ impl FeedImage {
             ) else {
                 return;
             };
-            *cached = Some(SlicedRenderState { size, protocol });
+            if kept.len() == MAX_SIZES_KEPT {
+                kept.remove(0);
+            }
+            kept.push(SlicedRenderState { size, protocol });
         }
 
-        let Some(cached) = cached.as_ref() else {
+        let Some(cached) = kept.last() else {
             return;
         };
         let skip_rows = i16::try_from(skip_rows)
@@ -270,7 +282,7 @@ impl DecodedFeedImage {
             inner: Rc::new(FeedImageState {
                 source: self.image.clone(),
                 picker: picker.clone(),
-                protocol: RefCell::new(None),
+                protocols: RefCell::default(),
             }),
         }
     }

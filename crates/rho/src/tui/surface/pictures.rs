@@ -24,6 +24,8 @@ pub(super) struct Wanted {
     /// anew, so the picture is read again.
     pub(super) call: ToolCallId,
     pub(super) url: String,
+    /// The file `url` names.
+    pub(super) path: PathBuf,
 }
 
 /// What a surface draws of an `Image` that names a file.
@@ -31,6 +33,8 @@ pub(super) struct Wanted {
 pub(super) enum Picture {
     Reading,
     Ready(FeedImage),
+    /// Newer pictures take all of [`MAX_MARKDOWN_IMAGE_CACHE_BYTES`].
+    NoRoom,
 }
 
 /// A surface's pictures by the address its `Image`s give.
@@ -60,9 +64,10 @@ struct OpenPicture {
 }
 
 enum Read {
-    Waiting(PathBuf),
+    Waiting,
     Running(ImageRead),
     Done,
+    NoRoom,
 }
 
 impl Drop for OpenPicture {
@@ -74,8 +79,9 @@ impl Drop for OpenPicture {
 }
 
 impl SurfacePictures {
-    /// Keeps the pictures of `wanted` and notes which files to read.
-    pub(super) fn keep(&mut self, wanted: Vec<Wanted>, cwd: &Path) {
+    /// Keeps the pictures of `wanted`, the newest surface's first, and notes
+    /// which files to read.
+    pub(super) fn keep(&mut self, wanted: Vec<Wanted>) {
         let mut before = std::mem::take(&mut self.0);
         for wanted in wanted {
             let known = before.iter().position(|open| {
@@ -91,7 +97,7 @@ impl SurfacePictures {
                 image = known.image.take();
             }
             self.0.push(OpenPicture {
-                read: file(&wanted.url, cwd).map_or(Read::Done, Read::Waiting),
+                read: Read::Waiting,
                 wanted,
                 image,
             });
@@ -99,13 +105,14 @@ impl SurfacePictures {
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        self.0.iter().any(|open| !matches!(open.read, Read::Done))
+        self.0
+            .iter()
+            .any(|open| matches!(open.read, Read::Waiting | Read::Running(_)))
     }
 
     /// Takes in finished reads and starts waiting ones, and says whether a
     /// surface now draws something else.
     pub(super) fn poll(&mut self, picker: &Picker) -> bool {
-        let mut held: usize = self.0.iter().map(OpenPicture::bytes).sum();
         let mut running = 0;
         let mut changed = false;
         for open in &mut self.0 {
@@ -123,19 +130,26 @@ impl SurfacePictures {
                     continue;
                 }
             }
-            held -= open.bytes();
-            open.image = decoded
-                .filter(|image| held + image.estimated_bytes() <= MAX_MARKDOWN_IMAGE_CACHE_BYTES)
-                .map(|image| image.to_feed_image(picker));
-            held += open.bytes();
+            open.image = decoded.map(|image| image.to_feed_image(picker));
             changed = true;
+        }
+        let mut held = 0;
+        for open in &mut self.0 {
+            let bytes = open.image.as_ref().map_or(0, FeedImage::estimated_bytes);
+            if held + bytes > MAX_MARKDOWN_IMAGE_CACHE_BYTES {
+                open.image = None;
+                open.read = Read::NoRoom;
+                changed = true;
+            } else {
+                held += bytes;
+            }
         }
         for open in &mut self.0 {
             if running == MAX_CONCURRENT_IMAGE_READS {
                 break;
             }
-            if let Read::Waiting(path) = &open.read {
-                open.read = Read::Running(spawn_image_read(path.clone()));
+            if matches!(open.read, Read::Waiting) {
+                open.read = Read::Running(spawn_image_read(open.wanted.path.clone()));
                 running += 1;
             }
         }
@@ -151,7 +165,8 @@ impl SurfacePictures {
             .filter_map(|open| {
                 let picture = match (&open.image, &open.read) {
                     (Some(image), _) => Picture::Ready(image.clone()),
-                    (None, Read::Waiting(_) | Read::Running(_)) => Picture::Reading,
+                    (None, Read::Waiting | Read::Running(_)) => Picture::Reading,
+                    (None, Read::NoRoom) => Picture::NoRoom,
                     (None, Read::Done) => return None,
                 };
                 Some((open.wanted.url.clone(), picture))
@@ -167,12 +182,6 @@ impl SurfacePictures {
     }
 }
 
-impl OpenPicture {
-    fn bytes(&self) -> usize {
-        self.image.as_ref().map_or(0, FeedImage::estimated_bytes)
-    }
-}
-
 /// The file `url` names. Unlike a reply's address, it may also hold the
 /// picture itself, which is no file.
 fn file(url: &str, cwd: &Path) -> Option<PathBuf> {
@@ -182,17 +191,26 @@ fn file(url: &str, cwd: &Path) -> Option<PathBuf> {
     resolve_markdown_image_path(url, cwd)
 }
 
-/// The pictures `tree` draws, once each.
-pub(super) fn wanted(surface: &str, call: &ToolCallId, tree: &SurfaceTree) -> Vec<Wanted> {
+/// The pictures of files that `tree` draws, once each.
+pub(super) fn wanted(
+    surface: &str,
+    call: &ToolCallId,
+    tree: &SurfaceTree,
+    cwd: &Path,
+) -> Vec<Wanted> {
     let mut urls = Vec::new();
     tree.root.picture_urls(&mut urls);
     let mut wanted: Vec<Wanted> = Vec::with_capacity(urls.len());
     for url in urls {
-        if wanted.iter().all(|other| other.url != url) {
+        if wanted.iter().any(|other| other.url == url) {
+            continue;
+        }
+        if let Some(path) = file(url, cwd) {
             wanted.push(Wanted {
                 surface: surface.to_owned(),
                 call: call.clone(),
                 url: url.to_owned(),
+                path,
             });
         }
     }

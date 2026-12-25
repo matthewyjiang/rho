@@ -112,8 +112,9 @@ pub(super) enum ButtonVariant {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MediaKind {
-    /// With the size to draw the picture at. `None` for an icon or an avatar,
-    /// which are too small for a terminal to draw.
+    /// With the size to draw the picture at. `None` stays a line: an icon or
+    /// an avatar, too small for a terminal to draw, and one among the actions
+    /// of a Collapsible, which show while it is closed.
     Image(Option<PictureSize>),
     Video,
     Audio,
@@ -267,9 +268,7 @@ pub(super) enum Node {
 }
 
 impl Node {
-    /// Adds the address of every `Image` in it that a terminal can draw. A
-    /// picture among a Collapsible's `actions` shows while the item is closed,
-    /// so it stays a line.
+    /// Adds the address of every `Image` in it that is drawn as a picture.
     pub(super) fn picture_urls<'a>(&'a self, urls: &mut Vec<&'a str>) {
         match self {
             Self::Media {
@@ -368,6 +367,7 @@ pub(super) fn build(
         parent: None,
         field_checks: HashSet::new(),
         focusables: Vec::new(),
+        among_actions: false,
         nodes: 0,
     };
     let root = ChildRef {
@@ -391,6 +391,8 @@ struct Builder<'a> {
     parent: Option<Target>,
     field_checks: HashSet<Failure>,
     focusables: Vec<Focusable>,
+    /// Whether it reads the actions of a Collapsible.
+    among_actions: bool,
     nodes: usize,
 }
 
@@ -476,6 +478,7 @@ impl Builder<'_> {
             "Icon" => Node::Icon(properties.literal("name").unwrap_or_default().to_owned()),
             "Image" => {
                 let size = match properties.literal("variant") {
+                    _ if self.among_actions => None,
                     Some("icon" | "avatar") => None,
                     Some("smallFeature") => Some(PictureSize::Small),
                     Some("largeFeature") => Some(PictureSize::Large),
@@ -557,7 +560,9 @@ impl Builder<'_> {
                     .copied()
                     .unwrap_or_else(|| properties.flag("open"));
                 let focus = self.focusable(target, Control::Collapsible { open });
+                let outside = std::mem::replace(&mut self.among_actions, true);
                 let actions = self.nodes_of(properties.children("actions"), depth);
+                self.among_actions = outside;
                 let content = properties
                     .child("content")
                     .filter(|_| open)

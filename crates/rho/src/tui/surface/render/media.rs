@@ -1,9 +1,10 @@
 //! An `Image`, a `Video` or an `AudioPlayer`: two lines that say what it is
 //! and where, or the picture where the terminal draws it.
 
-use super::{secondary, wrapped, Block, Line, Painter, Span, Theme};
+use super::{clip_line, secondary, wrapped, Block, Line, Painter, Span, Theme};
 use crate::tui::{
-    feed_image::RenderedImagePlacement,
+    feed_image::{FeedImage, RenderedImagePlacement},
+    markdown_image::MAX_MARKDOWN_IMAGE_CACHE_BYTES,
     surface::{
         pictures::Picture,
         tree::{MediaKind, PictureSize},
@@ -25,49 +26,61 @@ impl Painter<'_> {
         url: &str,
         width: usize,
     ) -> Block {
-        let Some((picture, size)) = self.picture(kind, url) else {
-            return Block::plain(self.lead(
-                media_lines(kind, description, url, width),
-                /*focus*/ None,
-                /*at*/ 0,
-            ));
+        let Some((image, PictureBox { rows, columns })) = self.boxed(kind, url, width) else {
+            let mut lines = media_lines(kind, description, url, width);
+            if let Some(Picture::NoRoom) = self.picture(url) {
+                let most = MAX_MARKDOWN_IMAGE_CACHE_BYTES / (1024 * 1024);
+                let why = format!("Not drawn: newer open pictures take {most} MiB, the most.");
+                lines.extend(wrapped(&why, width, secondary()));
+            }
+            return Block::plain(self.lead(lines, /*focus*/ None, /*at*/ 0));
         };
-        let PictureBox { rows, columns } = self.picture_box(size, width);
         let mut lines = vec![Line::default(); rows];
-        let mut pictures = Vec::new();
-        match picture {
-            Picture::Reading => {
-                lines[0] = Line::from(Span::styled("Loading picture…", Theme::dim()));
-            }
-            Picture::Ready(image) => {
-                let left = self.gutter();
-                pictures.push(RenderedImagePlacement {
-                    image: image.clone(),
-                    rows: 0..rows,
-                    columns: left..left + columns,
-                });
-            }
+        if image.is_none() {
+            let reading = Line::from(Span::styled("Loading picture…", Theme::dim()));
+            lines[0] = clip_line(reading, columns);
         }
         if !description.is_empty() {
             lines.extend(wrapped(description, width, secondary()));
         }
+        let left = self.gutter();
+        let place = |image: &FeedImage| RenderedImagePlacement {
+            image: image.clone(),
+            rows: 0..rows,
+            columns: left..left + columns,
+        };
         Block {
-            pictures,
+            pictures: image.map(place).into_iter().collect(),
             ..Block::plain(self.lead(lines, /*focus*/ None, /*at*/ 0))
         }
     }
 
     /// The width a drawn picture asks for, or `None` where lines stand for it.
     pub(super) fn picture_width(&self, kind: MediaKind, url: &str, width: usize) -> Option<usize> {
-        let (_, size) = self.picture(kind, url)?;
-        Some(self.picture_box(size, width).columns)
+        let (_, shape) = self.boxed(kind, url, width)?;
+        Some(shape.columns)
     }
 
-    fn picture(&self, kind: MediaKind, url: &str) -> Option<(&Picture, PictureSize)> {
-        let MediaKind::Image(size) = kind else {
+    /// The box of an `Image` that is drawn, and its picture once it is read.
+    fn boxed(
+        &self,
+        kind: MediaKind,
+        url: &str,
+        width: usize,
+    ) -> Option<(Option<&FeedImage>, PictureBox)> {
+        let MediaKind::Image(Some(size)) = kind else {
             return None;
         };
-        Some((self.view.pictures.as_ref()?.get(url)?, size?))
+        let image = match self.picture(url)? {
+            Picture::Reading => None,
+            Picture::Ready(image) => Some(image),
+            Picture::NoRoom => return None,
+        };
+        Some((image, self.picture_box(size, width)))
+    }
+
+    fn picture(&self, url: &str) -> Option<&Picture> {
+        self.view.pictures.as_ref()?.get(url)
     }
 
     /// The box of a picture in `width` cells: Rho UI's for its size, at 16

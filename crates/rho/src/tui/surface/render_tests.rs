@@ -569,13 +569,19 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
             "two share a row",
             row(vec![image(PictureSize::Large), image(PictureSize::Large)]),
             80,
-            vec![(1..11, 4..38), (1..11, 40..74)],
+            vec![(1..11, 4..39), (1..11, 41..76)],
         ),
         (
             "small, beside text",
             row(vec![text("Ada"), image(PictureSize::Small)]),
             80,
             vec![(1..5, 9..22)],
+        ),
+        (
+            "small, before text",
+            row(vec![image(PictureSize::Small), text("Ada")]),
+            80,
+            vec![(1..5, 4..17)],
         ),
         (
             "at the bottom of its row",
@@ -595,7 +601,7 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
                 PictureSize::Medium,
             ))))]),
             80,
-            vec![(3..11, 7..33)],
+            vec![(3..11, 5..31)],
         ),
         (
             "narrow",
@@ -628,15 +634,28 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
             .map(|picture| (picture.rows.clone(), picture.columns.clone()))
             .collect();
         assert_eq!(places, expected, "{name}");
-        for (rows, columns) in places {
-            for line in &block.lines[rows] {
+        // The rows of `block` with the cells of the pictures left out.
+        let around = |block: &Block| -> Vec<String> {
+            let mut around: Vec<Vec<char>> = block
+                .lines
+                .iter()
+                .map(|line| line.to_string().chars().collect())
+                .collect();
+            for (rows, columns) in &places {
+                for row in &mut around[rows.clone()] {
+                    row[columns.clone()].fill('#');
+                }
+            }
+            around.into_iter().map(String::from_iter).collect()
+        };
+        assert_eq!(around(&draw(Picture::Reading)), around(&block), "{name}");
+        for (rows, columns) in &places {
+            for line in &block.lines[rows.clone()] {
                 let line = line.to_string();
-                let mut free = line.chars().skip(columns.start).take(columns.len());
-                assert!(free.all(|cell| cell == ' '), "{name}: {line}");
+                let mut cells = line.chars().skip(columns.start).take(columns.len());
+                assert!(cells.all(|cell| cell == ' '), "{name}: {line}");
             }
         }
-        let before = draw(Picture::Reading);
-        assert_eq!(before.lines.len(), block.lines.len(), "{name}");
     }
 }
 

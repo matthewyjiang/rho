@@ -170,13 +170,14 @@ impl App {
             .map(str::to_owned);
         let picker = self.image_picker.as_ref();
         if picker.is_some() {
+            let cwd = &self.info.runtime.cwd;
             let mut wanted = Vec::new();
             for surface in store.latest_first() {
                 if let (Some(call), Some(tree)) = (store.drawn_under(surface), tree_of(surface)) {
-                    wanted.extend(pictures::wanted(surface, call, &tree));
+                    wanted.extend(pictures::wanted(surface, call, &tree, cwd));
                 }
             }
-            self.surfaces.pictures.keep(wanted, &self.info.runtime.cwd);
+            self.surfaces.pictures.keep(wanted);
         }
         let pictures = &self.surfaces.pictures;
         let focus = &self.surfaces.focus;

@@ -40,7 +40,7 @@ async fn a_picture_is_read_while_its_item_is_open() {
         Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
     let board = notation
         .compile(
-            r#"root = Collapsible("Merge?", Image("shot.png", description="The board"))"#,
+            r#"root = Collapsible("Merge?", Image("shot.png", description="The board"), actions=[Image("other.png")])"#,
             "s",
         )
         .unwrap();
@@ -51,7 +51,7 @@ async fn a_picture_is_read_while_its_item_is_open() {
     let keep = |pictures: &mut SurfacePictures, store: &SurfaceStore, call: &str| {
         let call = ToolCallId::from_string(call).unwrap();
         let tree = store.tree("s").unwrap();
-        pictures.keep(wanted("s", &call, &tree), folder.path());
+        pictures.keep(wanted("s", &call, &tree, folder.path()));
     };
     let shown = |pictures: &SurfacePictures| {
         let shown = pictures.shown("s", &picker)?;
@@ -108,14 +108,6 @@ fn only_a_file_here_is_read() {
         "//server/share/a.png",
         "data:image/png;base64,AAAA",
     ] {
-        let mut pictures = SurfacePictures::default();
-        let wanted = Wanted {
-            surface: "s".into(),
-            call: ToolCallId::from_string("call").unwrap(),
-            url: url.into(),
-        };
-        pictures.keep(vec![wanted], Path::new("/work"));
-        assert!(!pictures.has_pending(), "{url}");
-        assert_eq!(pictures.shown("s", &Picker::halfblocks()), None, "{url}");
+        assert_eq!(file(url, Path::new("/work")), None);
     }
 }
