@@ -48,6 +48,7 @@ enum Moves {
     Turn,
     Compaction,
     Rewind,
+    FilesRewound,
     SwitchOff,
     Close,
 }
@@ -62,6 +63,7 @@ fn a_session_that_moves_on_withdraws_its_suggestion() {
         Moves::Turn,
         Moves::Compaction,
         Moves::Rewind,
+        Moves::FilesRewound,
         Moves::SwitchOff,
         Moves::Close,
     ] {
@@ -79,6 +81,7 @@ fn a_session_that_moves_on_withdraws_its_suggestion() {
                     status: wire::CompactionStatus::Started { trigger: None },
                 }]),
                 Moves::Rewind => feed.restart(None, || [notice("moved")]),
+                Moves::FilesRewound => feed.outdate_suggestion(),
                 Moves::SwitchOff => feed.withdraw_suggestion(&ask.withdrawn),
                 Moves::Close => feed.close(wire::DetachReason::DaemonStopping),
             }

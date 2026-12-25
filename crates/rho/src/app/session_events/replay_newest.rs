@@ -4,14 +4,11 @@
 
 use std::sync::Arc;
 
-use rho_sdk::model::SemanticMessage;
-
 use super::{turn_events, SavedTranscript, SavedTurn};
 use crate::{
     app::{
         prompt_content::text_of,
-        session_events::{origins::replayed_origin, FeedEvent},
-        session_runtime::IMPLEMENT_PLAN,
+        session_events::{origins::persons_blocks, FeedEvent},
     },
     session::tree::ProjectedMessage,
 };
@@ -36,7 +33,8 @@ impl NewestTurns {
 
 impl SavedTranscript {
     /// The text of each message the person wrote, newest first: none
-    /// another session, a trigger or Rho did, and none with images alone.
+    /// another session, a trigger or Rho did, no shell command's output, and
+    /// none with images alone.
     pub(crate) fn person_messages(&self) -> impl Iterator<Item = String> + '_ {
         self.turns
             .iter()
@@ -47,15 +45,6 @@ impl SavedTranscript {
 }
 
 fn person_text(row: &ProjectedMessage) -> Option<String> {
-    let message = row.message.semantic();
-    let SemanticMessage::User(blocks) = &message else {
-        return None;
-    };
-    if replayed_origin(&message, row.message_origin.as_ref()).is_some() {
-        return None;
-    }
-    let text = text_of(blocks);
-    // Rho starts an approved plan's implementation with a message saved
-    // under no origin.
-    (!text.trim().is_empty() && text != IMPLEMENT_PLAN).then_some(text)
+    let text = text_of(persons_blocks(row)?);
+    (!text.trim().is_empty()).then_some(text)
 }

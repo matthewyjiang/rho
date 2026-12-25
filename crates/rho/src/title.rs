@@ -8,7 +8,7 @@ use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
 use crate::app::prompt_content::text_of;
-use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget, ModelRequired};
+use crate::config::{Config, InternalAgentModelConfig, ModelRequired};
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \
@@ -34,36 +34,28 @@ const TITLE_MAX_CHARS: usize = 80;
 /// selection is ignored and the conversation model is used instead;
 /// [`ModelRequired`] when that is the one it needs and none is set up.
 pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoModel, ModelRequired> {
-    let configured = match config.internal_agents.get(SESSION_TITLE_AGENT_ID) {
-        Some(configured) => configured.clone(),
-        None => {
-            let chosen = config.require_conversation_model()?;
-            InternalAgentModelConfig::new(
-                chosen.provider.clone(),
-                chosen.model.clone(),
-                chosen.auth.clone(),
-            )
-        }
-    };
-    let reasoning = effective_internal_agent_reasoning(SESSION_TITLE_AGENT_ID, &configured);
-    let rho = match configured.target {
-        InternalAgentTarget::Rho(model) => model,
-        InternalAgentTarget::ClaudeCli { .. } => {
-            let chosen = config.require_conversation_model()?;
-            return Ok(ResolvedRhoModel {
-                providers: config.providers.clone(),
-                provider: chosen.provider.clone(),
-                model: chosen.model.clone(),
-                auth: chosen.auth.clone(),
-                reasoning,
-            });
-        }
-    };
+    let configured = config.internal_agents.get(SESSION_TITLE_AGENT_ID);
+    if let Some(title) = configured.and_then(|selection| {
+        ResolvedRhoModel::for_agent(SESSION_TITLE_AGENT_ID, &config.providers, selection)
+    }) {
+        return Ok(title);
+    }
+    let chosen = config.require_conversation_model()?;
+    let conversation = InternalAgentModelConfig::new(
+        chosen.provider.clone(),
+        chosen.model.clone(),
+        chosen.auth.clone(),
+    );
+    // A delegating selection still says how hard to think.
+    let reasoning = effective_internal_agent_reasoning(
+        SESSION_TITLE_AGENT_ID,
+        configured.unwrap_or(&conversation),
+    );
     Ok(ResolvedRhoModel {
         providers: config.providers.clone(),
-        provider: rho.provider,
-        model: rho.model,
-        auth: rho.auth,
+        provider: chosen.provider.clone(),
+        model: chosen.model.clone(),
+        auth: chosen.auth.clone(),
         reasoning,
     })
 }

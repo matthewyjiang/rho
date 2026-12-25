@@ -7,10 +7,10 @@ use std::sync::{mpsc, Mutex};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{ConfigGet, ConfigSet, SessionCancel, SessionPromptQueried},
+    methods::{ConfigGet, ConfigSet, SessionCancel, SessionConfigure, SessionPromptQueried},
     Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, ContentBlock, JobState,
-    PromptAuthor, SessionCancelParams, SessionEvent, SessionId, SessionPromptParams,
-    SessionPromptQuery, SettingChange, SettingKey, SettingValue,
+    PromptAuthor, SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent,
+    SessionId, SessionPromptParams, SessionPromptQuery, SettingChange, SettingKey, SettingValue,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -273,7 +273,8 @@ async fn a_persons_turn_brings_a_suggestion_until_something_starts() {
 
 // Covers: no request is sent while the setting is off, as it is by default,
 // nor after a turn another session prompted, a failed one or a cancelled
-// one; the next turn of the person's asks, with none of that session's words.
+// one; the next turn of the person's asks, with none of that session's words
+// nor a shell command's output added since.
 // Owner: daemon suggestions (`sessions/suggestion.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
@@ -313,6 +314,17 @@ async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
         .await
         .unwrap();
     ended(cancelled, JobState::Cancelled).await;
+    // What the terminal sends for `!cat .env`.
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::Context {
+                text: "TOKEN=1".into(),
+                display: "!cat .env\n\nTOKEN=1".into(),
+            },
+        })
+        .await
+        .unwrap();
 
     sandbox
         .prompt_text(&client, &session, "thanks")

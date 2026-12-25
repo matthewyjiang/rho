@@ -282,6 +282,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
     .into_iter()
     .enumerate()
     .map(|(row, message)| ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: Some(DisplayRowOrigin {

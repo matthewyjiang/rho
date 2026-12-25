@@ -119,6 +119,12 @@ impl Feed {
         }
     }
 
+    /// Withdraws the suggestion, if there is one: what it was made after
+    /// changed in a way no event tells.
+    pub(in crate::app::daemon_host::sessions) fn outdate_suggestion(&self) {
+        self.state().withdraw_suggestion();
+    }
+
     /// Withdraws the suggestion asked for with `withdrawn`, unless it
     /// already was.
     pub(in crate::app::daemon_host::sessions) fn withdraw_suggestion(
