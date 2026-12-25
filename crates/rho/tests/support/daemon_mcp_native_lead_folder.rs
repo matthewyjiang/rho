@@ -31,7 +31,7 @@ fn lead_folders(sandbox: &Sandbox) -> Vec<PathBuf> {
 
 // Covers: a lead that starts two leads with the same prompt and no
 // `workspace` gives each a folder of its own, so neither reads or writes
-// another's `brief.md`; one that then fails to open leaves no folder.
+// another's `BRIEF.md`; one that then fails to open leaves no folder.
 // Owner: session-control new, through the daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
@@ -80,7 +80,7 @@ async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
 }
 
 // Covers: a lead may not start a lead in its own folder, where the second
-// would take or overwrite the first's `brief.md`; a session that is no lead
+// would take or overwrite the first's `BRIEF.md`; a session that is no lead
 // may start one in its folder, one outside the daemon included, and a lead
 // one of another agent.
 // Owner: session-control check, by the starter's agent as the daemon has it.
