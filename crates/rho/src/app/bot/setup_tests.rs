@@ -1,6 +1,6 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
-use rho_protocol::{Bot, BotLevel, BotState, SecretValue};
+use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
 use rho_providers::credentials::CredentialStore as _;
 use serde_json::json;
 use tokio::time::timeout;
@@ -64,7 +64,10 @@ async fn a_bot_need_not_be_on_discord() {
     let fake = Fake::start().await;
     std::fs::write(fake.file(), r#"{"bot":{"name":"rho"}}"#).unwrap();
     let bots = fake.bots();
-    assert_eq!(bots.shown(), BotState::new(Some(Bot::new("rho", None))));
+    assert_eq!(
+        bots.shown(),
+        BotState::new(Some(Bot::new("rho", BotFace::Chat, None, None)))
+    );
     // Ends once nothing is left to connect.
     timeout(TRIPWIRE, bots.stay_connected()).await.unwrap();
     let refused = Some(Refused::NotOnDiscord);

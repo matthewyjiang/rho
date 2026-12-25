@@ -1,7 +1,8 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFace, BotFolder, BotLevel, BotServer, BotState,
+    SessionId,
 };
 
 use super::{
@@ -63,7 +64,7 @@ impl Bots {
         let on_discord = |discord| self.shown_discord(discord, live);
         BotState::new(record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
-            Bot::new(&bot.name, discord)
+            Bot::new(&bot.name, BotFace::default(), /*chat*/ None, discord)
         }))
     }
 

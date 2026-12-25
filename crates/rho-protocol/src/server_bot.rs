@@ -35,6 +35,30 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_GET)
     }
 
+    /// Handles `rho/bot/add`.
+    fn add(&self, params: BotAddParams) -> impl Future<Output = Result<BotState, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_ADD)
+    }
+
+    /// Handles `rho/bot/set`.
+    fn set(
+        &self,
+        params: BotSetParams,
+    ) -> impl Future<Output = Result<BotSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_SET)
+    }
+
+    /// Handles `rho/bot/open`.
+    fn open(
+        &self,
+        params: BotOpenParams,
+    ) -> impl Future<Output = Result<BotOpenResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_OPEN)
+    }
+
     /// Handles `rho/bot/discord/add`: answers once Discord took the token.
     fn add_discord(
         &self,
@@ -42,6 +66,15 @@ pub trait BotService: Send + Sync {
     ) -> impl Future<Output = Result<BotState, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_DISCORD_ADD)
+    }
+
+    /// Handles `rho/bot/discord/remove`.
+    fn remove_discord(
+        &self,
+        params: BotDiscordRemoveParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_DISCORD_REMOVE)
     }
 
     /// Handles `rho/bot/remove`.
@@ -119,7 +152,11 @@ pub trait BotService: Send + Sync {
 
 /// A `rho/bot/*` request, other than `rho/bot/get`, whose params decoded.
 pub(crate) enum BotCall {
+    Add(BotAddParams),
+    Set(BotSetParams),
+    Open(BotOpenParams),
     DiscordAdd(BotDiscordAddParams),
+    DiscordRemove(BotDiscordRemoveParams),
     Remove(BotRemoveParams),
     Channels(BotChannelsParams),
     ChannelAdd(BotChannelParams),
@@ -138,7 +175,13 @@ impl BotCall {
     /// refuses one the protocol does not define.
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
+            BOT_ADD => decode_params::<BotAdd>(params).map(Self::Add),
+            BOT_SET => decode_params::<BotSet>(params).map(Self::Set),
+            BOT_OPEN => decode_params::<BotOpen>(params).map(Self::Open),
             BOT_DISCORD_ADD => decode_params::<BotDiscordAdd>(params).map(Self::DiscordAdd),
+            BOT_DISCORD_REMOVE => {
+                decode_params::<BotDiscordRemove>(params).map(Self::DiscordRemove)
+            }
             BOT_REMOVE => decode_params::<BotRemove>(params).map(Self::Remove),
             BOT_CHANNELS => decode_params::<BotChannels>(params).map(Self::Channels),
             BOT_CHANNEL_ADD => decode_params::<BotChannelAdd>(params).map(Self::ChannelAdd),
@@ -165,7 +208,13 @@ impl BotCall {
     /// The [`Answer`] to the call.
     pub(crate) fn run(self, service: &impl BotService) -> Answer<'_> {
         match self {
+            Self::Add(params) => answer::<BotAdd, _>(|| service.add(params)),
+            Self::Set(params) => answer::<BotSet, _>(|| service.set(params)),
+            Self::Open(params) => answer::<BotOpen, _>(|| service.open(params)),
             Self::DiscordAdd(params) => answer::<BotDiscordAdd, _>(|| service.add_discord(params)),
+            Self::DiscordRemove(params) => {
+                answer::<BotDiscordRemove, _>(|| service.remove_discord(params))
+            }
             Self::Remove(params) => answer::<BotRemove, _>(|| service.remove(params)),
             Self::Channels(params) => answer::<BotChannels, _>(|| service.channels(params)),
             Self::ChannelAdd(params) => answer::<BotChannelAdd, _>(|| service.add_channel(params)),
