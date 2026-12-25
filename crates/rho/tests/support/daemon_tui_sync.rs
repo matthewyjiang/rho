@@ -615,12 +615,15 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     let mut joining = Terminal::open(&node, 60);
     joining.command("/machines", "Finish sync setup");
     joining.enter("Finish sync setup", "2 to choose");
-    joining.enter("Provider retries", "Use 7 on node0");
+    joining.key(Key::Enter);
+    joining.sees("Use 7 on node0");
     joining.key(Key::Char('u'));
     wait_held(&node, RETRIES, Integer(7), Following).await;
     joining.sees("1 to choose");
+    // `Enter` alone goes on to the next question.
+    joining.key(Key::Enter);
+    joining.sees("Keep 120s on node0");
     // The first choice keeps the value here, and it was the last one.
-    joining.enter("Questionnaire timeout", "Keep 120s on node0");
     joining.key(Key::Enter);
     joining.sees("Machines ·");
     joining.clear_search();

@@ -220,9 +220,10 @@ impl App {
     /// Rebuilds a config page so its rows show the current settings.
     /// Filter, selected row, and parent carry over. Nothing is selected where
     /// that row is gone, nothing matched, or it would share what the page
-    /// didn't show, so that no key or click does what the person didn't choose.
-    /// Pickers without a [`ConfigPage`], or whose page is gone, return
-    /// unchanged.
+    /// didn't show, so that no key or click does what the person didn't choose;
+    /// except that a page whose first row changes nothing selects that one
+    /// where the row is gone. Pickers without a [`ConfigPage`], or whose page
+    /// is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
@@ -232,10 +233,21 @@ impl App {
         };
         // One that had no rows, as while syncing starts, opens like a new page.
         if !stale.items.is_empty() {
-            fresh.selected = stale
-                .selected_item()
-                .and_then(|row| fresh.items.iter().position(|item| item.value == row.value))
-                .unwrap_or(fresh.items.len());
+            let without_row = match stale.config_page() {
+                // The first row only goes back or opens a question, whoever
+                // took the selected one away. Not the first match, which may
+                // share or link: a search that hides the first row leaves none
+                // selected.
+                Some(ConfigPage::SyncSetup | ConfigPage::Linking) => fresh.selected,
+                _ => fresh.items.len(),
+            };
+            fresh.selected = match stale.selected_item() {
+                Some(row) => (fresh.items.iter())
+                    .position(|item| item.value == row.value)
+                    .unwrap_or(without_row),
+                // One refresh left none selected, and so does the next.
+                None => fresh.items.len(),
+            };
         }
         if shares_unseen(&stale, &fresh) {
             fresh.selected = fresh.items.len();

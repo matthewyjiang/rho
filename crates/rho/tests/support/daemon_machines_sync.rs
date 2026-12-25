@@ -7,8 +7,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshLink, MeshLinkCode, MeshRename, SharedFollow, SharedFollowParams, SharedGet,
-        SharedGetParams, SharedItem, SharedSet, SharedSetParams, SharedStart, SharedStartParams,
-        SharedStatus, SharedWriter,
+        SharedGetParams, SharedItem, SharedSet, SharedSetParams, SharedSettings, SharedStart,
+        SharedStartParams, SharedStatus, SharedUnavailable, SharedWriter,
     },
     AnyPairing, CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkParams, MeshRenameParams,
     SettingChange, SettingValue,
@@ -221,6 +221,40 @@ async fn a_restore_asked_about_in_bypass_does_not_bring_it_back_later() {
     asks.inject_bytes(b"y\r").unwrap();
     assert_ne!(asks.wait_for_exit(WAIT).unwrap(), 0);
     assert_eq!(is_stricter().await, Some(()));
+}
+
+// Covers: a restore answered while the settings can't be read, as when
+// config.toml is broken, is refused with the reason, not as if a setting had
+// changed.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_answered_while_the_settings_cannot_be_read_says_why() {
+    let (node, _workstation) = in_bypass_beside("bypass").await;
+    let mut asks = at_terminal(&node, &["stop", "--restore"]);
+    asks.wait_for_raw_sequence_occurrences(b"[y/N] ", 1, WAIT)
+        .unwrap();
+
+    std::fs::write(&node.sandbox.isolated.config_path, "permission_mode = ").unwrap();
+    let why = (node.sandbox)
+        .poll_until("settings that can't be read", async || {
+            let get = SharedGetParams::default();
+            let setup = node.client.request::<SharedGet>(&get).await.unwrap();
+            match setup.settings {
+                SharedSettings::Unavailable {
+                    reason: SharedUnavailable::Unreadable { message },
+                } => Some(message),
+                _ => None,
+            }
+        })
+        .await;
+
+    asks.inject_bytes(b"y\r").unwrap();
+    assert_ne!(asks.wait_for_exit(WAIT).unwrap(), 0);
+    let said = String::from_utf8_lossy(asks.raw_output()).into_owned();
+    assert!(said.contains(&why), "{why}: {said}");
+    let get = SharedGetParams::default();
+    let setup = node.client.request::<SharedGet>(&get).await.unwrap();
+    assert!(setup.writer.is_some(), "it still syncs");
 }
 
 // Covers: a person at node0 joins the settings workstation shares, which

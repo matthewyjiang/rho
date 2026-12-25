@@ -216,7 +216,8 @@ impl App {
         Some(picker("Link machine", items))
     }
 
-    /// How linking goes: a row for each machine linked with.
+    /// How linking goes: a row for each machine linked with. `Enter` on the
+    /// first row must change nothing, as a refresh may select it.
     pub(super) fn linking_picker(&self) -> Option<UiPicker> {
         let linking = self.machines.linking.as_ref()?;
         let this = self.this_machine_name();
