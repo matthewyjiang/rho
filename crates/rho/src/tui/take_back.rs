@@ -178,7 +178,10 @@ impl App {
         if self.drafts.taken.is_empty() {
             return Ok(true);
         }
-        if self.ensure_daemon_session(terminal).await?.is_none() {
+        if !self
+            .ensure_promptable_daemon_session("could not send the prompt", terminal)
+            .await?
+        {
             return Ok(false);
         }
         if let Err(why) = self.finish_taking_back().await {

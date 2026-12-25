@@ -332,7 +332,8 @@ impl App {
     /// Asks the daemon to stop its turn; the turn's end shows that it did.
     pub(super) async fn cancel_daemon_turn(&mut self) {
         match self.info.session.daemon.cancel().await {
-            Ok(()) => self.pending.stopped_here = true,
+            // Nothing was sent without a connection.
+            Ok(()) => self.pending.stopped_here = self.info.session.daemon.connected(),
             Err(error) => self.insert_entry(&Entry::Error(format!(
                 "could not cancel the turn: {error:#}"
             ))),
