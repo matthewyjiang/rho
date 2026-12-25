@@ -164,9 +164,9 @@ const GIVES: &str = r##"<input id="field"
 /// to drag and drop across its bottom, that notes in its title what the mouse
 /// and the keyboard do in it. A move with a button held is a `mousemove`, any
 /// other a `pointer`. The page has something to drag too, at its top left, and
-/// counts in its title the moves it hears of, from 1000 once its drag ended.
+/// counts in its title the moves it hears of, and 1000 for each end of its drag.
 const HOLDS: &str = r##"<title>0</title><body style="margin: 0" onmousemove="document.title++">
-<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; width: 80px; height: 40px" ondragend="document.title = 1000">Drag</p>
+<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; width: 80px; height: 40px" ondragend="document.title = +document.title + 1000">Drag</p>
 <iframe src="http://127.0.0.2:PORT/holding"
   style="position: absolute; left: 100px; top: 100px; width: 400px; height: 300px; border: 0; transform-origin: 0 0; transform: scale(0.5)"></iframe>"##;
 const HOLDING: &str = r##"<title></title><body style="margin: 0; user-select: none">
@@ -186,6 +186,10 @@ for (const type of ["mousedown", "mouseup", "mousemove", "keyup"]) addEventListe
   last = now;
 }, true);
 </script>"##;
+
+/// [`HOLDS`] with a second such frame below the first, of the same origin.
+const PAIR: &str = r##"<iframe src="http://127.0.0.2:PORT/taking"
+  style="position: absolute; left: 100px; top: 300px; width: 400px; height: 300px; border: 0; transform-origin: 0 0; transform: scale(0.5)"></iframe>"##;
 
 /// A frame that logs a message.
 const LOGS: &str = r##"<iframe src="http://127.0.0.2:PORT/logged"></iframe>"##;
@@ -230,6 +234,7 @@ fn answer(listener: tokio::net::TcpListener, moves: Arc<Moves>, port: u16, frame
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let turns = PAGE.replace("/frame", "/turning");
                 let covered = format!("{DRAWN}{COVER}");
+                let pair = format!("{HOLDS}{PAIR}");
                 let body = match request.split_whitespace().nth(1) {
                     Some("/frame") => FRAME,
                     Some("/turns") => &turns,
@@ -250,7 +255,8 @@ fn answer(listener: tokio::net::TcpListener, moves: Arc<Moves>, port: u16, frame
                     Some("/places") => PLACES,
                     Some("/gives") => GIVES,
                     Some("/holds") => HOLDS,
-                    Some("/holding") => HOLDING,
+                    Some("/pair") => &pair,
+                    Some("/holding" | "/taking") => HOLDING,
                     Some("/logs") => LOGS,
                     Some("/logged") => LOGGED,
                     Some("/moves") => MOVES,
@@ -436,10 +442,10 @@ impl Fixture {
         values.try_into().expect("a page with one frame")
     }
 
-    /// Waits until the page's frame, at `(x, y)` of the viewport, hears of the
+    /// Waits until the frame at `path`, at `(x, y)` of the viewport, hears of the
     /// pointer: the browser drops input to one in a process of its own that has
     /// not painted yet.
-    pub(in super::super) async fn hears(&self, x: f64, y: f64) {
+    pub(in super::super) async fn hears(&self, path: &str, x: f64, y: f64) {
         const HEARD: &str = r##"(() => {
   if (globalThis.heard === undefined) {
     globalThis.heard = false;
@@ -452,7 +458,9 @@ impl Fixture {
         let hears = async {
             for step in 0.. {
                 let frames = open.tab().frames(CALL_LIMIT).await.unwrap().frames;
-                if frames[1].evaluate(HEARD).await.unwrap() == json!(true) {
+                let frame = frames.iter().find(|frame| frame.url.ends_with(path));
+                let frame = frame.expect("the frame is there once the page loaded");
+                if frame.evaluate(HEARD).await.unwrap() == json!(true) {
                     break;
                 }
                 // Another place each time, as a move to the same one is none.
@@ -758,7 +766,7 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
     let fixture = Fixture::new("/turns").await;
-    fixture.hears(50.0, 120.0).await;
+    fixture.hears("/turning", 50.0, 120.0).await;
     let hosts = [PAGE_HOST, FRAME_HOST, "127.0.0.3"];
     let calls = [click(50, 120), type_text(&"s".repeat(1000))];
     let (outcomes, _) = fixture.call(&hosts, &calls).await;
