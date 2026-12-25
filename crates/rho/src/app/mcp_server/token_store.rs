@@ -30,7 +30,7 @@ const LOCK_FILE: &str = ".rho-mcp-tokens.lock";
 const GUARDED: &str = "MCP server credentials";
 
 /// A set kept as one JSON entry in the credential store, changed only in
-/// [`update_at`]'s transaction, through [`update`], [`update_in`] or
+/// [`update_at`]'s transaction, through [`update_in`] or
 /// [`Accounts::update`]. Implementors name the account and how errors
 /// call the set; an absent entry is the empty set.
 pub(crate) trait StoredSet: Default + Serialize + DeserializeOwned {
@@ -71,14 +71,6 @@ pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow
     store
         .set_secret(S::ACCOUNT, &encoded)
         .with_context(|| format!("could not save the {} in the credential store", S::WHAT))
-}
-
-/// [`update_at`] in the store rho opened. CLI formatting and
-/// printing happen only after this transaction succeeds.
-pub(crate) fn update<S: StoredSet, T>(
-    change: impl FnOnce(&mut S) -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
-    update_in(&UntrackedCredentialStore, change)
 }
 
 /// [`update_at`] in `store`, under the OS user's lock: a command writing what the daemon reads, into

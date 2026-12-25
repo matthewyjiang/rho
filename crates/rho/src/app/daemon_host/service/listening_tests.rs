@@ -33,10 +33,8 @@ fn added(
     mcp_apart: bool,
     taken: &[Ipv4Addr],
 ) -> Option<Vec<ListenAddress>> {
-    let mut record = ListenRecord {
-        addresses: there,
-        ..ListenRecord::default()
-    };
+    let mut record = ListenRecord::default();
+    record.addresses = there;
     let wanted = SocketAddr::from((OVERLAY, 8766));
     let added = add(&mut record, wanted, &overlay(), mcp_apart, |address| {
         if taken.iter().any(|ip| address.ip() == *ip) {

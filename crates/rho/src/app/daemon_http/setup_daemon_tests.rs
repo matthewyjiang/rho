@@ -45,10 +45,8 @@ fn setup_moves_the_bridge_alone() {
         ),
     ];
     for (addresses, expected) in cases {
-        let mut record = ListenRecord {
-            addresses,
-            ..ListenRecord::default()
-        };
+        let mut record = ListenRecord::default();
+        record.addresses = addresses;
         let before = record.clone();
         move_bridge(&mut record, &plan, Some(plan.url.clone()));
         assert_eq!(record.addresses, expected, "{before:?}");

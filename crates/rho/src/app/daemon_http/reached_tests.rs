@@ -63,10 +63,8 @@ fn others_are_sent_where_they_can_connect() {
         (vec![], vec![at(local), at(far)], told(far_url, far)),
     ];
     for (addresses, listening, expected) in cases {
-        let record = ListenRecord {
-            addresses,
-            ..ListenRecord::default()
-        };
+        let mut record = ListenRecord::default();
+        record.addresses = addresses;
         assert_eq!(
             find(&record, &listening).unwrap(),
             expected,
