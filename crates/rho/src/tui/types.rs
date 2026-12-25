@@ -19,6 +19,7 @@ use super::{
     stream_pace::StreamPacer,
     theme::Theme,
 };
+use crate::drafts::DaemonCopies;
 use ratatui::{
     style::{Modifier, Style},
     text::Line,
@@ -364,6 +365,15 @@ pub(super) struct InputDraft {
     pub(in crate::tui) paste_segments: Vec<PasteSegment>,
     pub(in crate::tui) submission_mode: InputSubmissionMode,
     pub(in crate::tui) shell_mode: Option<InlineShellMode>,
+}
+
+/// Typed text the message box shows no longer, as history is recalled over it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RecalledOver {
+    pub(in crate::tui) draft: InputDraft,
+    /// The messages it came from: sending what was recalled must not take
+    /// them out of the queue.
+    pub(in crate::tui) copies: DaemonCopies,
 }
 
 impl From<&str> for QueuedPrompt {

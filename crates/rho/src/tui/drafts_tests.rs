@@ -1,7 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::drafts::{DraftStore, Fingerprint};
+use crate::{
+    drafts::{DraftStore, Fingerprint},
+    tui::composer_buffer::ComposerEditKey,
+};
 
 fn paste(start: usize, content: &str) -> DraftPaste {
     DraftPaste {
@@ -236,4 +239,36 @@ fn surface_input_waits_for_a_file_that_can_take_it() {
             );
         }
     }
+}
+
+// Covers: with history recalled over a message the daemon may have too,
+// sending the recalled one takes that message out of the queue, and its text
+// is gone; or it runs twice once its text is back.
+// Owner: composer drafts
+#[test]
+fn a_message_keeps_its_copies_while_history_is_recalled_over_it() {
+    let copies = DaemonCopies {
+        taken: vec![rho_protocol::TurnId::new("waits")],
+        unanswered: vec![rho_protocol::IdempotencyKey::new("sent")],
+    };
+    let mut app = crate::tui::tests::test_app();
+    app.input_ui.push_history_if_new("earlier");
+    let mut draft = unsent("typed", &[], &[]);
+    draft.message.copies = copies.clone();
+    app.show_draft(draft);
+
+    app.recall_history_entry(0);
+    assert_eq!(
+        (app.input_ui.text(), &app.drafts.copies),
+        ("earlier", &DaemonCopies::default())
+    );
+    // A crash now finds them with the text.
+    let saved = app.message_box().message;
+    assert_eq!((saved.text.as_str(), &saved.copies), ("typed", &copies));
+
+    app.apply_input_edit_key(ComposerEditKey::Down);
+    assert_eq!(
+        (app.input_ui.text(), &app.drafts.copies),
+        ("typed", &copies)
+    );
 }

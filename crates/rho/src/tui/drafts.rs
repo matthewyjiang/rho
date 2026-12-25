@@ -25,7 +25,7 @@ use std::{
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
-    PasteSegment, QueuedPrompt,
+    PasteSegment, QueuedPrompt, RecalledOver,
 };
 use crate::drafts::{
     DaemonCopies, Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell,
@@ -225,11 +225,11 @@ impl App {
         let input = &self.input_ui;
         let message = match input
             .history_draft()
-            .filter(|draft| !draft.input.is_empty())
+            .filter(|over| !over.draft.input.is_empty())
         {
-            Some(draft) => DraftMessage {
+            Some(RecalledOver { draft, copies }) => DraftMessage {
                 shell: draft.shell_mode.map(DraftShell::from),
-                copies: self.drafts.copies.clone(),
+                copies: copies.clone(),
                 ..typed(&draft.input, &draft.paste_segments)
             },
             None => DraftMessage {

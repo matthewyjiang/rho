@@ -2,7 +2,10 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keybindings::{EditingMode, ReservedComposerKey};
+use crate::{
+    drafts::DaemonCopies,
+    keybindings::{EditingMode, ReservedComposerKey},
+};
 
 use super::{
     commands,
@@ -14,7 +17,7 @@ use super::{
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
-    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
+    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment, RecalledOver,
 };
 
 impl App {
@@ -195,12 +198,19 @@ impl App {
         match step {
             HistoryStep::Recall { index, .. } => self.recall_history_entry(index),
             HistoryStep::RestoreDraft => {
-                let draft = self.input_ui.take_history_draft().unwrap_or(InputDraft {
-                    input: String::new(),
-                    paste_segments: Vec::new(),
-                    submission_mode: InputSubmissionMode::ParseCommands,
-                    shell_mode: None,
-                });
+                let draft = match self.input_ui.take_history_draft() {
+                    Some(RecalledOver { draft, copies }) => {
+                        self.drafts.ask_for_taken |= !copies.taken.is_empty();
+                        self.drafts.copies.extend(copies);
+                        draft
+                    }
+                    None => InputDraft {
+                        input: String::new(),
+                        paste_segments: Vec::new(),
+                        submission_mode: InputSubmissionMode::ParseCommands,
+                        shell_mode: None,
+                    },
+                };
                 self.input_ui.apply_input_draft(draft);
                 self.input_ui.set_history_cursor(None);
                 // The draft was live typed text, so palettes reopen if it
@@ -215,12 +225,21 @@ impl App {
     /// the live draft saves it so stepping past the newest entry restores it.
     pub(super) fn recall_history_entry(&mut self, index: usize) {
         if self.input_ui.history_cursor().is_none() {
-            self.input_ui.set_history_draft(Some(InputDraft {
+            let draft = InputDraft {
                 input: self.input_ui.text().to_string(),
                 paste_segments: self.input_ui.paste_segments().to_vec(),
                 submission_mode: self.input_ui.submission_mode(),
                 shell_mode: self.input_ui.shell_mode(),
-            }));
+            };
+            // Attachments alone stay in the message box, and go with what is
+            // sent from it.
+            let copies = if draft.input.is_empty() {
+                DaemonCopies::default()
+            } else {
+                std::mem::take(&mut self.drafts.copies)
+            };
+            self.input_ui
+                .set_history_draft(Some(RecalledOver { draft, copies }));
         }
         self.apply_composer_text(
             self.input_ui.history()[index].clone(),
