@@ -2,7 +2,7 @@
 //! made, the daemon serves them over HTTP itself, unless a server beside it
 //! does. It converges, so every `rho mcp token rotate` asks.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use rho_protocol::{
     methods::MeshListen, ClientError, MeshListenParams, NetworkService, NetworkStatus,
@@ -56,7 +56,7 @@ async fn served_at() -> anyhow::Result<Option<String>> {
     for note in machines_cli::listening_notes(&listening) {
         eprintln!("{note}");
     }
-    address(&apply(&client).await?).map(Some)
+    address(&apply(&client).await?, has_address).map(Some)
 }
 
 /// Whether MCP clients have, or are to have, a server beside the daemon: one
@@ -68,8 +68,8 @@ fn served_elsewhere(paths: &DaemonPaths) -> anyhow::Result<bool> {
 }
 
 /// Where MCP clients connect, one other machines reach before loopback; or
-/// why they can't.
-fn address(status: &NetworkStatus) -> anyhow::Result<String> {
+/// why they can't. `here` tells whether this machine has an address.
+fn address(status: &NetworkStatus, here: impl Fn(IpAddr) -> bool) -> anyhow::Result<String> {
     let mcp = || {
         status
             .addresses
@@ -80,7 +80,7 @@ fn address(status: &NetworkStatus) -> anyhow::Result<String> {
         .filter(|there| there.listening)
         .filter_map(|there| there.address.parse::<SocketAddr>().ok())
         // The socket outlives an address that went, as with Tailscale.
-        .filter(|address| has_address(address.ip()))
+        .filter(|address| here(address.ip()))
         .min_by_key(|address| address.ip().to_canonical().is_loopback());
     if let Some(address) = listening {
         return Ok(address.to_string());

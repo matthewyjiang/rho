@@ -4,7 +4,7 @@ use rho_protocol::NetworkAddress;
 use super::*;
 
 // Covers: the address MCP clients are sent to takes them now, and other
-// machines reach it where one does; without one the person reads why.
+// machines reach it where one does and the machine still has it; without one the person reads why.
 // Owner: mcp_cli::listen.
 #[test]
 fn clients_are_sent_where_they_can_connect() {
@@ -15,23 +15,31 @@ fn clients_are_sent_where_they_can_connect() {
             listening,
         )
     };
-    let bridge = NetworkAddress::new("127.38.76.6:8766", vec![NetworkService::Bridge], true);
+    let bridge = NetworkAddress::new("100.75.19.168:8766", vec![NetworkService::Bridge], true);
     let failing = mcp("127.0.0.1:8766", false).with_problem(Some("the port is taken".to_owned()));
-    let sent = |addresses| address(&NetworkStatus::new(addresses)).map_err(|why| why.to_string());
+    let lost: IpAddr = "100.75.19.4".parse().unwrap();
+    let sent = |addresses| {
+        address(&NetworkStatus::new(addresses), |here| here != lost).map_err(|why| why.to_string())
+    };
     assert_eq!(
         [
             sent(vec![
                 mcp("127.0.0.1:8766", true),
-                mcp("127.38.76.6:8766", true)
+                mcp("100.75.19.168:8766", true)
             ]),
             sent(vec![
-                mcp("127.38.76.6:8766", false),
+                mcp("100.75.19.168:8766", false),
+                mcp("127.0.0.1:8766", true)
+            ]),
+            sent(vec![
+                mcp("100.75.19.4:8766", true),
                 mcp("127.0.0.1:8766", true)
             ]),
             sent(vec![bridge, failing]),
         ],
         [
-            Ok("127.38.76.6:8766".to_owned()),
+            Ok("100.75.19.168:8766".to_owned()),
+            Ok("127.0.0.1:8766".to_owned()),
             Ok("127.0.0.1:8766".to_owned()),
             Err("the port is taken".to_owned()),
         ]
