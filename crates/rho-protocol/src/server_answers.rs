@@ -107,6 +107,9 @@ impl ServiceCall {
             | Self::SharedSet(_)
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_) => Answers::Eventually,
+            // A linked machine asks it, on the one connection that carries its
+            // cancels and pings too, and it runs on once given up as late.
+            Self::SessionEvidence(_) => Answers::Eventually,
             // They wait for what the daemon runs to end.
             Self::Stop | Self::Restart | Self::Replace(_) => Answers::Eventually,
             Self::Host(call) => call.answers(),
