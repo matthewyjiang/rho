@@ -3,10 +3,11 @@
 //! (`docs/mesh.md`).
 //!
 //! [`Links`] is how the rest of the daemon reaches a linked machine:
-//! [`Links::link`] answers a [`Client`] connected to that machine's
-//! daemon as a linked machine, whichever side dialed, or why there is none
-//! now ([`LinkUnavailable`]). The far daemon holds that client's calls to
-//! what it lets this machine do, as it holds any linked machine's.
+//! [`Links::link`] answers a [`Client`](rho_protocol::Client) connected to
+//! that machine's daemon as a linked machine, whichever side dialed, or why
+//! there is none now ([`LinkUnavailable`]). The far daemon holds that
+//! client's calls to what it lets this machine do, as it holds any linked
+//! machine's.
 //!
 //! How a link comes up and stays up:
 //! - For each finished link whose bridge this machine knows, a dial loop
@@ -24,8 +25,8 @@
 //!   same one. What still runs on the one given up finishes on it, and one
 //!   the other side gave up gives way to any (`supervisor/connection.rs`).
 //! - A live connection is pinged every [`PING_INTERVAL`], which times the
-//!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
-//!   again.
+//!   round trip; one silent for [`PING_TIMEOUT`](ping::PING_TIMEOUT) is
+//!   closed, and dialed again.
 //! - Once up, each side reports to the other what it lets it do
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), with whether it takes
 //!   the other's vouches for devices (`vouch.rs`), and again whenever
@@ -61,9 +62,8 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshPing, MeshUnlinked},
-    BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkOpener,
-    LinkPath, LinkState, MeshPingParams, MeshUnlinkedParams,
+    methods::MeshUnlinked, BridgeUrl, ClientEnvironment, DaemonId, DaemonIdentity, LinkOpener,
+    LinkPath, LinkState, MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -82,6 +82,7 @@ use self::{
     connection::{carry, outlive, Signals, Stopped},
     down::Down,
     exchange::Grants,
+    ping::{answers, PING_INTERVAL},
 };
 use super::{
     dial::{self, DialFailed, Opened},
@@ -116,22 +117,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 // file credential store and 0.52 ms from the OS one, so a link the bridge
 // finished is dialed within 5 s at a cost of 0.01 % of one core at most.
 const STORE_POLL: Duration = Duration::from_secs(5);
-
-/// How often a live connection is pinged.
-//
-// The bridge's keepalive interval (`daemon_http::bridge::PING_INTERVAL`),
-// half the idle timeout common proxies default to.
-const PING_INTERVAL: Duration = Duration::from_secs(30);
-
-/// The longest a ping waits for its answer before its connection is taken
-/// for dead and dialed again.
-//
-// On a live but lossy link, silence is TCP's retransmission backoff: the
-// bridge measured 34.0 s of it at most over 4 flows at 3.1 % loss and a
-// 760 ms round trip (`daemon_http::bridge::IDLE_TIMEOUT`). 60 s rides that
-// out, and a machine that went to sleep shows unreachable within
-// PING_INTERVAL + PING_TIMEOUT, 90 s, of its last answer.
-const PING_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The least time the two stay connected after a dial that opened a
 /// connection, for it to count as one that worked, which starts the next
@@ -398,9 +383,10 @@ impl Links {
     /// is its client, as a linked machine, or why there is none now,
     /// including for one that said it is going away while its connection
     /// lasts. One that ended fails each request with
-    /// [`ClientError::Closed`]; one another replaced lasts while the answer
-    /// here is held, within a limit ([`PeerLink`]). The next call here
-    /// answers the connection up by then, if any.
+    /// [`ClientError::Closed`](rho_protocol::ClientError::Closed); one
+    /// another replaced lasts while the answer here is held, within a limit
+    /// ([`PeerLink`]). The next call here answers the connection up by then,
+    /// if any.
     pub(crate) fn link(&self, machine: &DaemonId) -> Result<PeerLink, LinkUnavailable> {
         let peers = self.peers();
         let Some(peer) = peers.by_id.get(machine) else {
@@ -892,40 +878,6 @@ impl Links {
         drop(peers);
         (self.0.gone)(identity, Unlinker::Peer);
     }
-
-    /// Pings `client`, connection `live_id` to `id`, every
-    /// [`PING_INTERVAL`], first at once, keeping the round trip; returns
-    /// once one goes unanswered ([`answers`]).
-    async fn ping(&self, id: &DaemonId, live_id: u64, client: &Client) {
-        loop {
-            let sent = Instant::now();
-            if !answers(client).await {
-                return;
-            }
-            let rtt_ms = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
-            if let Some(peer) = self.peers().by_id.get_mut(id) {
-                peer.last_seen = Some(unix_now());
-                if let Conn::Live(live) = &mut peer.conn {
-                    if live.id == live_id {
-                        live.rtt_ms = Some(rtt_ms);
-                    }
-                }
-            }
-            tokio::time::sleep(PING_INTERVAL).await;
-        }
-    }
-}
-
-/// Whether the daemon on `client` answers a ping within [`PING_TIMEOUT`].
-/// Any answer counts, as a daemon that doesn't know the ping still answers
-/// it.
-async fn answers(client: &Client) -> bool {
-    let answered = tokio::time::timeout(
-        PING_TIMEOUT,
-        client.request::<MeshPing>(&MeshPingParams::default()),
-    )
-    .await;
-    matches!(answered, Ok(Ok(_) | Err(ClientError::Rpc { .. })))
 }
 
 /// The linked machines owed notices: every one kept, but one whose bridge
@@ -994,6 +946,7 @@ mod connection;
 mod down;
 mod exchange;
 mod paths;
+mod ping;
 mod tell;
 mod unavailable;
 
