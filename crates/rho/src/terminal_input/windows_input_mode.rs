@@ -22,14 +22,14 @@ pub(super) fn mode(console: &File) -> io::Result<u32> {
 /// Own only the console VT input bit, leaving raw mode and mouse flags to their
 /// guards. While it is set, `TerminalEvents` decodes paste at the console-record
 /// boundary; unsupported consoles retain the released crossterm Win32 reader.
-pub(in crate::tui) struct VtInput {
+pub(in crate::terminal_input) struct VtInput {
     console: File,
     original_vt: u32,
     enabled: bool,
 }
 
 impl VtInput {
-    pub(in crate::tui) fn acquire() -> io::Result<Self> {
+    pub(in crate::terminal_input) fn acquire() -> io::Result<Self> {
         let console = console()?;
         let original = mode(&console)?;
         if unsafe {
@@ -48,7 +48,7 @@ impl VtInput {
         })
     }
 
-    pub(in crate::tui) fn restore(&mut self) -> io::Result<()> {
+    pub(in crate::terminal_input) fn restore(&mut self) -> io::Result<()> {
         if !self.enabled {
             return Ok(());
         }

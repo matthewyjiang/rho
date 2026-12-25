@@ -21,7 +21,8 @@ use super::{
 };
 use crate::{
     keybindings::Keybindings,
-    tui::{click_sequence::ClickSequence, terminal_events::TerminalEvents, Theme},
+    terminal_input::terminal_events::TerminalEvents,
+    tui::{click_sequence::ClickSequence, Theme},
 };
 
 /// Runs the picker until a row is submitted or it is cancelled. Paste goes to

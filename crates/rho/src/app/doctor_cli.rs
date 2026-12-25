@@ -35,7 +35,7 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     // Register every [providers.custom.*] name before the checks read the
     // provider list. Early dispatch runs before `prepare_startup` does it.
     config.providers.activate()?;
-    let config_path = super::bootstrap::absolute_config_path(&config_repository)?;
+    let config_path = config_repository.absolute_path()?;
     // The store defaults to the OS backend when unset. A store that cannot be
     // opened is reported by the authentication rows instead of aborting.
     if let Err(error) = crate::credential_store::initialize_from_config(&mut config, &config_path) {
