@@ -293,3 +293,28 @@ fn a_forgotten_session_leaves_no_file() {
         assert_eq!(files(), 0, "{contents:?}");
     }
 }
+
+// Covers: what a daemon killed as it wrote a queue left behind is gone once
+// the next one starts, and the queue it was to replace still waits.
+// Kills: a deleted session's text staying in a file nothing names.
+// Owner: the queues' files.
+#[test]
+fn a_cut_off_write_leaves_no_file() {
+    let home = TempDir::new().unwrap();
+    let first = message("first", Owner::Person);
+    queue(&queues(&home)).add(&first, Place::Last).unwrap();
+    let dir = home.path().join("queues");
+    let cut_off = format!(".rho-{}.tmp", uuid::Uuid::new_v4().simple());
+    std::fs::write(dir.join(cut_off), "{ the text of").unwrap();
+
+    let queues = queues(&home);
+
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        (files, texts(&queue(&queues).lock().messages)),
+        (vec![format!("{SESSION}.json")], vec!["first".into()])
+    );
+}
