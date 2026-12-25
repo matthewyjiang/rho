@@ -89,6 +89,8 @@ pub(crate) struct HostCapabilities {
     /// idle turns the daemon starts; `None` leaves the session without the
     /// `trigger` tool, and no trigger runs in it.
     pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
+    /// The processes an earlier daemon's end took from the session.
+    pub(crate) lost_processes: Option<crate::app::lost_processes::LostInbox>,
     /// The session's way to the daemon's browser, for a session the daemon
     /// runs; `None` leaves the session without the browser tools.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
@@ -165,6 +167,7 @@ impl HostCapabilities {
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_processes: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,

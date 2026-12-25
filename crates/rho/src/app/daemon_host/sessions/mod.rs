@@ -94,6 +94,7 @@ mod catalog;
 mod child_feeds;
 mod child_questions;
 mod choices;
+mod clear;
 mod commands_refresh;
 mod configure;
 mod cost;
@@ -126,6 +127,7 @@ mod last_turn;
 mod limit;
 mod line;
 mod locate;
+mod lost_wake;
 mod marks;
 mod mcp;
 mod mcp_reload;
@@ -297,9 +299,13 @@ pub(super) struct Sessions {
     bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
+    /// Told as a person sets whether projects' hooks are trusted.
+    hooks_trust_set: tokio::sync::Notify,
     /// Told when sessions may be gone that the daemon did not forget (see
     /// [`forget`]).
     deleted_elsewhere: tokio::sync::Notify,
+    /// Told when deleted sessions may have text to clear (see [`clear`]).
+    to_clear: tokio::sync::Notify,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
@@ -794,9 +800,11 @@ impl Sessions {
             login,
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
+            to_clear: tokio::sync::Notify::new(),
             background_history: background_history::BackgroundHistory::open(
                 &rho_home.join("daemon"),
             ),
+            hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
             index_build: search::IndexBuild::default(),
             push: Arc::default(),
@@ -814,6 +822,7 @@ impl Sessions {
             pull_requests: &self.pull_requests,
             triggers: &self.triggers,
             bot: self.bot.as_ref(),
+            background_history: &self.background_history,
             browsers: self.browsers.as_ref(),
         }
     }
@@ -882,6 +891,8 @@ impl Sessions {
             &self.settings,
         );
         entry.feed.seed_spend(spend);
+        // Before its idle watcher starts.
+        self.let_lost_wake(&entry).await;
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {
@@ -940,6 +951,7 @@ impl Sessions {
             }
         };
         drop(choices);
+        self.background_history.wake_failed(&entry.id);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

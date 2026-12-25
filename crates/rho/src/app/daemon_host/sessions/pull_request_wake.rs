@@ -255,6 +255,7 @@ impl Sessions {
             .await?;
         tracing::info!(trusted, "set whether projects' hooks are trusted");
         self.request_wakes();
+        self.hooks_trust_set.notify_one();
         Ok(())
     }
 
