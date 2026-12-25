@@ -185,7 +185,7 @@ What you entered and haven't sent is there again when you come back from another
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
-After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
+After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Choices, checkboxes and other input among a `Collapsible`'s actions lock too when the button's event names their values in its context or message: they turn dim until that item changes or the turn ends. `sendDataModel` alone locks none, since it sends every value with every button. In a list whose rows come from data, when the agent changes any row, the choices of all rows unlock. If you go to another session and come back during that turn, a sent choice is open again and shows what the agent last set there. An item you had not answered stays open. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
 
 The terminal draws these components:
 
@@ -202,7 +202,7 @@ The terminal draws these components:
 | `Slider` | The label and current value above a track with both limits, such as `1 ━━━●──── 10` |
 | `Tabs` | A heavy rule marks the active tab, even when the tab bar wraps. The tab's content follows |
 | `Modal` | `▸ label` when closed, `▾ label` with the content indented below it when open |
-| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. A checkbox counts as one action, and so does each option of a `ChoicePicker` shown as chips without a label. Only a chosen one is filled there. Actions fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
 | `Icon` | A terminal glyph, or `◆` for a name without one |
 | `Divider` | A horizontal rule, or a vertical rule between items in a row |
 | `Image`, `Video`, `AudioPlayer` | The kind of media and its description, then the full URL on a separate line |
