@@ -54,6 +54,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::GetCliProxyApi(_)

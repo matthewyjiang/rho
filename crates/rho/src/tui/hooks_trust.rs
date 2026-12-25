@@ -211,6 +211,8 @@ impl App {
         let failure = words.failure();
         if let Err(error) = self.info.session.daemon.set_hooks_trust(trusted, words) {
             self.show_settings_error(format!("{failure}: {error}"));
+        } else {
+            self.expect_own_change();
         }
     }
 }

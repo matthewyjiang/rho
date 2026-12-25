@@ -12,9 +12,9 @@ use super::{
 };
 use crate::control_chars::{escape_controls, LineBreaks};
 
-/// What the link asks for on a server: see channels, send messages, in
-/// threads too, attach files and read the history.
-const PERMISSIONS: u64 = 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
+/// What the link asks for on a server: add reactions, see channels, send
+/// messages, in threads too, attach files and read the history.
+const PERMISSIONS: u64 = 1 << 6 | 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
 
 /// The longest a name is shown and kept, in characters.
 //
@@ -97,7 +97,7 @@ impl Bots {
                     .map(|path| self.shown_folder(path))
                     .collect();
                 match live.unreadable.get(id) {
-                    None => {}
+                    None => shown.lacks = live.unwritable.get(id).map(|&lacks| lacks.to_owned()),
                     Some(Why::Missing) => shown.missing = true,
                     Some(Why::NoHistory) => shown.lacks = Some(HISTORY.to_owned()),
                 }

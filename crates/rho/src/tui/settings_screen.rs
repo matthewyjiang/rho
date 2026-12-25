@@ -22,10 +22,11 @@ use rho_protocol::{
 };
 
 use super::{
+    acting_row::withdraw_unseen,
     config_row::ConfigRow,
     daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
-    sync_config::{shares_unseen, ConfigScope},
+    sync_config::ConfigScope,
     sync_state::{SyncRead, SyncReading},
     text_input::TextInput,
     App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
@@ -219,11 +220,11 @@ impl App {
 
     /// Rebuilds a config page so its rows show the current settings.
     /// Filter, selected row, and parent carry over. Nothing is selected where
-    /// that row is gone, nothing matched, or it would share what the page
-    /// didn't show, so that no key or click does what the person didn't choose;
-    /// except that a page whose first row changes nothing selects that one
-    /// where the row is gone. Pickers without a [`ConfigPage`], or whose page
-    /// is gone, return unchanged.
+    /// that row is gone, nothing matched, or it would do what the page didn't
+    /// show, so that no key or click does what the person didn't choose; except
+    /// that a page whose first row changes nothing selects that one where the
+    /// row is gone. Pickers without a [`ConfigPage`], or whose page is gone,
+    /// return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
@@ -231,6 +232,7 @@ impl App {
         else {
             return stale;
         };
+        let hidden = stale.selected_row().is_some() && stale.selected_item().is_none();
         // One that had no rows, as while syncing starts, opens like a new page.
         if !stale.items.is_empty() {
             let without_row = match stale.config_page() {
@@ -238,10 +240,12 @@ impl App {
                 // took the selected one away. Not the first match, which may
                 // share or link: a search that hides the first row leaves none
                 // selected.
-                Some(ConfigPage::SyncSetup | ConfigPage::Linking) => fresh.selected,
+                Some(ConfigPage::SyncSetup | ConfigPage::Linking) if !hidden => fresh.selected,
                 _ => fresh.items.len(),
             };
-            fresh.selected = match stale.selected_item() {
+            // One that the search hides counts, as deleting the search may
+            // select it again. Enter does nothing until then.
+            fresh.selected = match stale.selected_row() {
                 Some(row) => (fresh.items.iter())
                     .position(|item| item.value == row.value)
                     .unwrap_or(without_row),
@@ -249,10 +253,12 @@ impl App {
                 None => fresh.items.len(),
             };
         }
-        if shares_unseen(&stale, &fresh) {
-            fresh.selected = fresh.items.len();
-        }
+        withdraw_unseen(&stale, &mut fresh);
         fresh.filter = std::mem::take(&mut stale.filter);
+        // The search finds the row only since the change: nobody chose it.
+        if hidden && fresh.selected_item().is_some() {
+            fresh.withdraw_selection();
+        }
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
@@ -269,6 +275,21 @@ impl App {
                 self.input_ui.set_composer(ComposerMode::Picker(picker));
             }
             None => self.input_ui.set_composer(ComposerMode::Input),
+        }
+    }
+
+    /// Keeps the selected row of the open page through the change the person
+    /// just sent from it.
+    pub(super) fn expect_own_change(&mut self) {
+        if let ComposerMode::Picker(picker) = self.input_ui.composer_mut() {
+            picker.own_change = true;
+        }
+    }
+
+    /// The change that [`Self::expect_own_change`] waits for was refused.
+    pub(super) fn forget_own_change(&mut self) {
+        if let ComposerMode::Picker(picker) = self.input_ui.composer_mut() {
+            picker.own_change = false;
         }
     }
 
@@ -317,6 +338,8 @@ impl App {
         };
         if let ComposerMode::Picker(page) = self.input_ui.composer_mut() {
             page.clear_error();
+            // This is the person's next step.
+            page.own_change = false;
         }
         match row {
             ConfigRow::ChildPage { field } => {
@@ -666,6 +689,8 @@ impl App {
         let failure = words.failure();
         if let Err(error) = self.info.session.daemon.set_config(params, words) {
             self.show_settings_error(format!("{failure}: {error}"));
+        } else {
+            self.expect_own_change();
         }
     }
 

@@ -268,6 +268,7 @@ impl Bots {
         let live = &mut self.state().live;
         live.reading.remove(&channel);
         live.unreadable.remove(&channel);
+        live.unwritable.remove(&channel);
         Ok(())
     }
 
@@ -382,9 +383,6 @@ impl Bots {
                 }
                 Level::Ask | Level::Work => {
                     channel.accounts.insert(account, user);
-                    if now == Level::None {
-                        channel.renew();
-                    }
                 }
             }
             Ok(())

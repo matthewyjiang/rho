@@ -5,8 +5,6 @@ use std::{collections::BTreeSet, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[cfg(doc)]
-use super::{DaemonEnding, DaemonStoppingParams};
 use crate::{BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion};
 
 /// Handshake. Must be the first request on every connection.
@@ -20,23 +18,8 @@ pub const DAEMON_STOP: &str = "rho/daemon/stop";
 pub const DAEMON_RESTART: &str = "rho/daemon/restart";
 /// Acknowledge, then stop the daemon for a client that has another daemon
 /// take its place, as [`DAEMON_STOP`] does but telling every client
-/// [`DaemonEnding::Replace`].
+/// [`super::DaemonEnding::Replace`].
 pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
-/// Notification: the daemon is closing every connection, and what it does
-/// next ([`DaemonStoppingParams`]). A daemon that names
-/// [`DaemonFeature::StoppingNotice`] sends it on every connection whose
-/// hello it accepted.
-pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
-
-/// How long a client told [`DaemonEnding::Restart`] or
-/// [`DaemonEnding::Upgrade`] keeps trying to connect again, without
-/// starting a daemon, in seconds. After [`DaemonEnding::Replace`] it waits
-/// as long, and may then start one. The number belongs to the version of
-/// this crate a client is built with, not to the daemon it talks to.
-//
-// The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
-// `daemon/client.rs`; docs/protocol.md repeats the number.
-pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
 
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
@@ -258,7 +241,7 @@ pub enum DaemonFeature {
     /// daemon ignores the field, so a client sends one only to a daemon
     /// that names this.
     SystemPrompts,
-    /// It sends [`DAEMON_STOPPING`] on every connection whose hello it
+    /// It sends [`super::DAEMON_STOPPING`] on every connection whose hello it
     /// accepted before it closes them for a stop, a restart, or an upgrade,
     /// so a connection it closes while its client still sends and reads,
     /// without one, ended some other way, as by a crash. It also serves
@@ -729,6 +712,17 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
     SharedSetup,
+    /// It says what a restore would allow ([`super::SharedSetup::restore`])
+    /// and which machines still have to stop
+    /// ([`super::SharedSetup::stopping`]), and checks what the person saw
+    /// ([`super::SharedStopParams::allows`],
+    /// [`super::SharedSetQuery::replaces`]). An earlier daemon leaves the
+    /// first two out and ignores the others.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.
+    SharedChecks,
     /// It keeps triggers and serves `rho/triggers/*`.
     ///
     /// # Next major
@@ -905,7 +899,7 @@ pub struct StopParams {}
 
 /// Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes
 /// in-flight responses, closes connections, each told
-/// [`DaemonEnding::Stop`] ([`DAEMON_STOPPING`]), interrupts running turns,
+/// [`super::DaemonEnding::Stop`] ([`super::DAEMON_STOPPING`]), interrupts running turns,
 /// and exits.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StopResponse {}
@@ -917,7 +911,7 @@ pub struct RestartParams {}
 /// Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches
 /// every attached client as [`crate::DetachReason::Restarting`], finishes
 /// in-flight responses, closes connections, each told how it restarts
-/// ([`DAEMON_STOPPING`]), records the turns it interrupts
+/// ([`super::DAEMON_STOPPING`]), records the turns it interrupts
 /// as interrupted, and re-executes its executable as the same process. A
 /// client that connects meanwhile waits until the restarted daemon answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -929,7 +923,7 @@ pub struct RestartResponse {}
 pub struct ReplaceParams {}
 
 /// Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for
-/// [`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].
+/// [`DAEMON_STOP`], telling each connection [`super::DaemonEnding::Replace`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ReplaceResponse {}

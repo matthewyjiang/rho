@@ -1,30 +1,26 @@
 //! The record and Discord as the daemon's turns use them: which @ is next,
 //! what its turn reads, and what Rho itself says.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rho_protocol::MessageOrigin;
 use tokio::sync::MutexGuard;
 
 use super::{
     backlog::{Asked, Backlog, Span},
-    discord::{api::ApiError, wire::Message},
+    discord::{
+        api::{Api, ApiError},
+        wire::Message,
+    },
     ids::{AccountId, ChannelId, MessageId},
     owed::{Say, Sentence, Talk, TurnWas},
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
-    service::{Bots, Refused},
+    service::{Bots, Refused, State},
 };
 
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
     pub(crate) prompt: String,
     pub(crate) origin: MessageOrigin,
-}
-
-fn unix_now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs())
 }
 
 impl Bots {
@@ -73,11 +69,11 @@ impl Bots {
     }
 
     /// The @ whose turn is next in `channel`, by what its asker may do now
-    /// and the limits. It waits on until [`Self::take_ask`].
+    /// and the limit for bots. It waits on until [`Self::take_ask`].
     pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
-            Ok(discord.and_then(|discord| discord.next_ask(channel, unix_now())))
+            Ok(discord.and_then(|discord| discord.next_ask(channel)))
         })
     }
 
@@ -92,7 +88,7 @@ impl Bots {
     ) -> Result<bool, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.is_connected());
-            Ok(discord.is_some_and(|discord| discord.take_ask(channel, ask, session, unix_now())))
+            Ok(discord.is_some_and(|discord| discord.take_ask(channel, ask, session)))
         })
     }
 
@@ -144,8 +140,7 @@ impl Bots {
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
-        let talk = added.talk.as_ref().filter(|talk| !talk.renew);
-        Ok(talk.map(|talk| talk.session.clone()))
+        Ok(added.talk.as_ref().map(|talk| talk.session.clone()))
     }
 
     /// `session` answers in `channel` from now on, and has read nothing.
@@ -156,12 +151,10 @@ impl Bots {
                 .channels
                 .get_mut(&channel)
                 .ok_or(Refused::NotAdded)?;
-            let earlier = added.talk.take().map(|talk| talk.session);
-            added.earlier.extend(earlier);
+            added.end_talk();
             added.talk = Some(Talk {
                 session: session.to_owned(),
                 read: Default::default(),
-                renew: false,
             });
             Ok(())
         })
@@ -313,7 +306,43 @@ impl Bots {
             channel: place,
             reply_to: Some(ask.message),
         };
-        Ok(api.post(place, &post).await?)
+        Ok(self.post(&api, channel, place, &post).await?)
+    }
+
+    /// Posts `post` in `place`, which is `channel` or a thread of it, and
+    /// notes whether the bot may write there: if not, only Rho can show it.
+    pub(super) async fn post(
+        &self,
+        api: &Api,
+        channel: ChannelId,
+        place: Place,
+        post: &Post,
+    ) -> Result<(), ApiError> {
+        let sent = api.post(place, post).await;
+        let permission = match place.channel == channel {
+            true => "Send Messages",
+            false => "Send Messages in Threads",
+        };
+        {
+            let mut state = self.state();
+            let State { record, live } = &mut *state;
+            // It may have been removed meanwhile.
+            let is_added = |discord: &Discord| discord.channels.contains_key(&channel);
+            match &sent {
+                Ok(()) if live.unwritable.get(&channel) == Some(&permission) => {
+                    live.unwritable.remove(&channel);
+                }
+                // With a file, that may be what it may not send.
+                Err(ApiError::NotAllowed)
+                    if post.whole.is_none() && record.discord().is_ok_and(is_added) =>
+                {
+                    live.unwritable.insert(channel, permission);
+                }
+                Ok(()) | Err(_) => {}
+            }
+        }
+        self.publish();
+        sent
     }
 }
 

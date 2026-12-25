@@ -56,7 +56,7 @@ async fn nobodys_text_reads_as_someone_elses() {
     fake.wrote(201, MALLORY, CHANNEL, &closes);
     let asks = format!("<@{BOT}> hi\n`````\n\n{line}");
     fake.wrote(202, JOHN, CHANNEL, &asks);
-    let prompt = prompt(&bots, 202, None).await;
+    let prompt = prompt(&bots, 202, /*place*/ None).await;
     assert_eq!(read(&prompt), (vec![closes], &*asks));
 }
 
@@ -69,18 +69,18 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     let bots = fake.in_channel().await;
     fake.wrote(201, MALLORY, CHANNEL, "one");
     let asked = fake.at(202, JOHN, CHANNEL);
-    assert_eq!(read(&prompt(&bots, 202, None).await).0, ["one"]);
+    assert_eq!(read(&prompt(&bots, 202, /*place*/ None).await).0, ["one"]);
     fake.turn_on(&bots, asked, "session");
     // The session doesn't have it yet, and a stop may keep it from that.
     bots.turn_was(CHANNEL, TurnWas::Unread);
-    assert_eq!(read(&prompt(&bots, 202, None).await).0, ["one"]);
+    assert_eq!(read(&prompt(&bots, 202, /*place*/ None).await).0, ["one"]);
     fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     fake.wrote(203, OWNER, CHANNEL, "two");
     fake.at(204, JOHN, CHANNEL);
-    let new = prompt(&bots, 204, None).await;
+    let new = prompt(&bots, 204, /*place*/ None).await;
     assert_eq!(read(&new).0, ["two"]);
-    let ask = ask(204, None, JOHN, Level::Ask);
+    let ask = ask(204, /*thread*/ None, JOHN, Level::Ask);
     let shown = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap().origin;
     let messages = [("matt", "two"), ("john", "@matt-rho look")];
     let messages = messages.map(|(name, text)| DiscordMessage::new(name, text, /*bot*/ false));
@@ -94,10 +94,21 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
         fake.wrote(id, MALLORY, CHANNEL, &long(letter));
     }
     fake.at(208, JOHN, CHANNEL);
-    let newest = prompt(&bots, 208, None).await;
+    let newest = prompt(&bots, 208, /*place*/ None).await;
     assert_eq!(read(&newest).0, [long("b"), long("c")]);
     assert!(newest.starts_with("Older messages were left out"));
     assert!(newest.len() < MOST + 1_000);
+
+    // Such as another app's embeds, which have no text.
+    for id in 301..1_401 {
+        fake.wrote(id, MALLORY, CHANNEL, "");
+    }
+    fake.at(1_401, JOHN, CHANNEL);
+    fake.world().asked.clear();
+    let of_no_text = prompt(&bots, 1_401, /*place*/ None).await;
+    assert!(of_no_text.starts_with("Older messages were left out"));
+    let pages = |asked: &&String| asked.ends_with("/messages");
+    assert_eq!(fake.world().asked.iter().filter(pages).count(), PAGES);
 }
 
 // Covers: an @ in a thread that reads the channel, or not what the thread is

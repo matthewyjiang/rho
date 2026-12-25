@@ -13,9 +13,8 @@ pub(super) const TRIGGERS: usize = 25;
 pub(super) const SHORTEST_EVERY: u64 = 60;
 
 /// The most runs of one trigger in 24 hours, unless a person set another
-/// limit for it: twice what an hourly one needs. As many turns has a channel
-/// of the bot.
-pub(crate) const RUNS_A_DAY: u32 = 50;
+/// limit for it: twice what an hourly one needs.
+pub(super) const RUNS_A_DAY: u32 = 50;
 
 /// The limits a person may set, up to a run at each [`SHORTEST_EVERY`].
 pub(super) const MAY_RUN_A_DAY: RangeInclusive<u32> = 1..=(DAY / SHORTEST_EVERY) as u32;
@@ -51,11 +50,11 @@ pub(super) fn runs_a_day(trigger: &Trigger) -> u32 {
 /// When a trigger ran in the last 24 hours, in unix seconds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct RecentRuns(Vec<u64>);
+pub(super) struct RecentRuns(Vec<u64>);
 
 impl RecentRuns {
     /// Whether one that may run `limit` times a day may at `now`.
-    pub(crate) fn admit(&self, now: u64, limit: u32) -> Result<(), LimitReached> {
+    pub(super) fn admit(&self, now: u64, limit: u32) -> Result<(), LimitReached> {
         let mut recent: Vec<u64> = self.recent(now).collect();
         recent.sort_unstable();
         match recent.len().checked_sub(limit as usize) {
@@ -69,7 +68,7 @@ impl RecentRuns {
     }
 
     /// Counts a run at `now`.
-    pub(crate) fn record(&mut self, now: u64) {
+    pub(super) fn record(&mut self, now: u64) {
         self.0 = self.recent(now).chain([now]).collect();
     }
 
