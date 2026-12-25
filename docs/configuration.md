@@ -365,7 +365,7 @@ The same table sets the model of a read-only [plugin agent](/integrations/plugin
 
 ## Suggested next message
 
-After a reply, Rho can ask a model what you are likely to type next, for an app to show in its empty message box. Nothing is ever sent for you. It is off by default. Turn it on with `/config` → **Agent** → **Suggest next message**, or:
+After a reply, Rho can ask a model what you are likely to type next, and show it in gray in the empty message box, where [`Tab`](/interactive-tui#keyboard-shortcuts) takes it. Nothing is ever sent for you. It is off by default. Turning it on adds one small extra request after each of your turns, on the session's model unless you choose another. Turn it on with `/config` → **Agent** → **Suggest next message**, or:
 
 ```toml
 [behavior]
@@ -374,9 +374,9 @@ suggest_next_message = true
 
 A change applies at once, and turning it off takes back a suggestion that shows. Rho 3.33.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
 
-Each suggestion is one request with low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output, the output of a `!` command, or the rest of the conversation. A file an editor attaches to your message as text counts as part of the message. Messages other sessions and Rho itself wrote are left out, but a saved message that an agent outside Rho sent through [`rho mcp serve`](/mcp-server) reads as yours. The [usage ledger](/usage-ledger) records it as `suggestion`, and it counts in the session's cost.
+The request uses low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output, the output of a `!` command, or the rest of the conversation. A file an editor attaches to your message as text counts as part of the message. Messages other sessions and Rho itself wrote are left out, but a saved message that an agent outside Rho sent through [`rho mcp serve`](/mcp-server) reads as yours. The [usage ledger](/usage-ledger) records the request as `suggestion`, and it counts in the session's cost.
 
-The request goes to the model the conversation runs on. To use another, choose one for the `prompt-suggestion` agent in `/agents`, or in config:
+To use another model, choose one for the `prompt-suggestion` agent in `/agents`, or in config:
 
 ```toml
 [internal_agents.prompt-suggestion]
