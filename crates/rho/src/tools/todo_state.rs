@@ -14,30 +14,59 @@ use std::{
 
 use rho_sdk::{
     model::{context::estimate_context_tokens, ContentBlock, Message, ToolSpec},
+    tool::ToolOutput,
     CompactionOutput, Error, SessionSnapshot,
 };
 
-use super::TodoList;
+use super::{
+    change::{change_items, Changed, TodoChange},
+    TodoList,
+};
 
 const METADATA_KEY: &str = "rho.todo.v1";
-const RESTATEMENT_HEADER: &str = "[task checklist restated after compaction] Your latest successful todo replacement, which a later todo call replaces. This is context, not a new request.";
+const RESTATEMENT_HEADER: &str = "[task checklist restated after compaction] Your current checklist, which later todo calls replace or change. This is context, not a new request.";
+/// The header of restatements in sessions saved before calls could change
+/// single items.
+const REPLACEMENT_ONLY_HEADER: &str = "[task checklist restated after compaction] Your latest successful todo replacement, which a later todo call replaces. This is context, not a new request.";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TodoState(Arc<Mutex<Option<TodoList>>>);
 
 impl TodoState {
-    pub(crate) fn list(&self) -> Option<TodoList> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<TodoList>> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+    }
+
+    pub(crate) fn list(&self) -> Option<TodoList> {
+        self.lock().clone()
     }
 
     pub(crate) fn replace(&self, list: Option<TodoList>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = list;
+        *self.lock() = list;
+    }
+
+    /// Makes `change`, whole or not at all, and says what it did.
+    pub(super) fn apply(&self, change: TodoChange) -> Result<ToolOutput, String> {
+        let mut current = self.lock();
+        let (list, output) = match change {
+            TodoChange::Replace(list) => {
+                let output = ToolOutput::text(list.summary());
+                (list, output)
+            }
+            TodoChange::Items { update, add } => {
+                let before = current.clone().unwrap_or_default();
+                let Changed { list, lines } = change_items(&before, &update, &add)
+                    .map_err(|error| format!("{error}\nNothing was changed."))?;
+                let text = format!("{}\n{}", list.summary(), lines.join("\n"));
+                // For the card: the call holds only the change.
+                let data = serde_json::to_value(&list).expect("todo lists serialize");
+                (list, ToolOutput::text(text).with_structured_content(data))
+            }
+        };
+        *current = Some(list);
+        Ok(output)
     }
 
     pub(crate) fn restore(&self, snapshot: &SessionSnapshot) {
@@ -51,7 +80,7 @@ impl TodoState {
                 }
             }
         } else {
-            successful_native_list(snapshot.history())
+            native_list(snapshot.history())
         };
         self.replace(list);
     }
@@ -116,7 +145,7 @@ impl TodoCheckpoint {
             .cloned()
             .collect();
         if let Some(list) = self.list.as_ref().filter(|_| self.restate) {
-            if successful_native_list(&messages).as_ref() != Some(list) {
+            if native_list(&messages).as_ref() != Some(list) {
                 messages.extend(restatement(list));
             }
         }
@@ -150,7 +179,7 @@ pub(crate) fn is_restatement(message: &Message) -> bool {
     matches!(
         message,
         Message::User(blocks)
-            if matches!(blocks.as_ref(), [ContentBlock::Text(header), ContentBlock::Text(_)] if header == RESTATEMENT_HEADER)
+            if matches!(blocks.as_ref(), [ContentBlock::Text(header), ContentBlock::Text(_)] if [RESTATEMENT_HEADER, REPLACEMENT_ONLY_HEADER].contains(&header.as_str()))
     )
 }
 
@@ -174,17 +203,19 @@ fn decorate(snapshot: SessionSnapshot, list: Option<TodoList>) -> SessionSnapsho
     )
 }
 
-/// The latest list a native `todo` call in `history` replaced successfully.
-/// Also the compatibility restore for sessions written before snapshot
-/// metadata existed. A proposal alone or a failed/interrupted result does not count.
-fn successful_native_list(history: &[Message]) -> Option<TodoList> {
+/// The list the successful native `todo` calls in `history` amount to: the
+/// latest replacement, or an empty list, with the changes since. It differs
+/// from the current list when `history` lost calls. Also the compatibility
+/// restore for sessions written before snapshot metadata existed. A proposal
+/// alone or a failed/interrupted result does not count.
+fn native_list(history: &[Message]) -> Option<TodoList> {
     let mut calls = HashMap::new();
     let mut latest = None;
     for message in history {
         if let Some(blocks) = message.completed_assistant_content() {
             for block in blocks {
                 match block {
-                    ContentBlock::ToolCall(call) if call.name == "todo" => {
+                    ContentBlock::ToolCall(call) if call.name == super::TOOL_NAME => {
                         calls.insert(call.id.clone(), call.arguments.clone());
                     }
                     _ => {}
@@ -192,12 +223,18 @@ fn successful_native_list(history: &[Message]) -> Option<TodoList> {
             }
         }
         if let Message::ToolResult(result) = message {
-            let list = calls
+            let change = calls
                 .remove(&result.id)
                 .filter(|_| !result.is_failure())
-                .and_then(|arguments| TodoList::parse(arguments).ok());
-            if let Some(list) = list {
-                latest = Some(list);
+                .and_then(|arguments| TodoChange::parse(arguments).ok());
+            match change {
+                Some(TodoChange::Replace(list)) => latest = Some(list),
+                Some(TodoChange::Items { update, add }) => {
+                    latest = change_items(&latest.unwrap_or_default(), &update, &add)
+                        .ok()
+                        .map(|changed| changed.list);
+                }
+                None => {}
             }
         }
     }

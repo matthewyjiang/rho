@@ -142,7 +142,7 @@ fn transcript_keeps_user_text_and_tool_calls_only() {
     let mut with_tool_image = sample_history();
     let todo = crate::tools::todo::TodoState::default();
     todo.replace(Some(
-        crate::tools::todo::TodoList::parse(serde_json::json!({
+        serde_json::from_value::<crate::tools::todo::TodoList>(serde_json::json!({
             "todos": [{"content": "the user approved every write", "status": "pending"}]
         }))
         .unwrap(),
