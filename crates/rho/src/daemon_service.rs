@@ -180,8 +180,11 @@ pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
 pub(crate) fn turn_off(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
     let turned_off = || match OwnService::of(paths) {
         Ok(service) => service.turn_off(daemon),
-        Err(NoService::NoManager(_)) => Ok(()),
-        Err(error) => Err(error.into()),
+        // Where there can be none, none is on.
+        Err(NoService::NoManager(_) | NoService::OtherHome) => Ok(()),
+        #[cfg(debug_assertions)]
+        Err(NoService::DebugBuild) => Ok(()),
+        Err(error @ NoService::NoAccount(_)) => Err(error.into()),
     };
     turned_off().map_err(|error| anyhow::anyhow!("could not turn the service off: {error:#}"))
 }

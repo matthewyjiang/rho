@@ -2,8 +2,8 @@
 //! homes, each with its own daemon, credential store and, unless a test
 //! has it set one up, a real `rho daemon serve --http` on loopback.
 //! Linking by a printed link string and over ssh, what each side lists,
-//! shows and allows, unlinking, pairing a device, and `rho/mesh/listen`
-//! setting a bridge up on its own.
+//! shows and allows, unlinking, pairing a device, and the daemon listening
+//! itself.
 //!
 //! Every daemon and command runs with stand-ins first on its `PATH` for
 //! every program rho asks outside itself: the service managers
@@ -48,19 +48,7 @@ struct Listed {
 /// The stand-ins every rho here runs with, each a shell script that logs
 /// its arguments to `calls.log` beside it.
 const STAND_INS: [(&str, &str); 6] = [
-    // Starts the unit `rho/mesh/listen` installed as systemd would, by
-    // running its `ExecStart`, and stops nothing else.
-    (
-        "systemctl",
-        r#"case "$*" in
-  "--user enable --now rho-daemon-http.service")
-    exec_start=$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/rho-daemon-http.service")
-    eval "set -- $exec_start"
-    "$@" >"$here/bridge.log" 2>&1 </dev/null &
-    echo $! >"$here/bridge.pid"
-    ;;
-esac"#,
-    ),
+    ("systemctl", "exit 1"),
     ("launchctl", "exit 1"),
     ("loginctl", r#"[ "$1" = show-user ] && echo no; exit 0"#),
     ("tailscale", "echo 'not logged in' >&2; exit 1"),
@@ -677,14 +665,16 @@ async fn pairing_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
     );
 }
 
-/// `rho/mesh/listen` setting the bridge up through a stand-in systemd,
-/// which only Linux has.
+/// `rho/mesh/listen` and `rho mcp token rotate` having the daemon listen,
+/// beside a stand-in NetBird on an address only Linux has.
 #[cfg(target_os = "linux")]
 mod listening {
-    use std::path::Path;
-
     use pretty_assertions::assert_eq;
-    use rho_protocol::{methods::MeshListen, ListenRefusal, MeshListenParams, MeshListenResponse};
+    use rho_protocol::{
+        methods::{MeshListen, StatusAnswered},
+        ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress, NetworkService,
+        StatusParams,
+    };
 
     use super::{super::auth::rpc_error, Machine};
 
@@ -692,33 +682,56 @@ mod listening {
     /// answers on all of `127/8`, away from any bridge a developer runs.
     const OVERLAY_IP: &str = "127.38.76.6";
 
-    /// Stops the bridge the stand-in `systemctl` started in `bin`.
-    struct StartedBridge<'a>(&'a Path);
+    /// What a machine without a service says of a daemon that listens.
+    const NO_SERVICE: &str = "rho won't come back by itself after a reboot";
 
-    impl Drop for StartedBridge<'_> {
-        fn drop(&mut self) {
-            if let Ok(pid) = std::fs::read_to_string(self.0.join("bridge.pid")) {
-                if let Ok(pid) = pid.trim().parse::<i32>() {
-                    // SAFETY: kill takes a pid and a signal and touches no memory.
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
-                }
+    /// A port nothing listens on, on the overlay's address or loopback.
+    fn free_port() -> u16 {
+        loop {
+            let overlay = std::net::TcpListener::bind((OVERLAY_IP, 0)).unwrap();
+            let port = overlay.local_addr().unwrap().port();
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                return port;
             }
         }
     }
 
-    // Covers: `rho/mesh/listen` refuses, typed, what a person must enable
-    // (no overlay address, the bridge's port taken by another program, a
-    // bridge an earlier rho set up without recording where it listens, then
-    // one set up on an address the machine no longer has) and installs
-    // nothing and replaces nothing; then installs the bridge's service on the
-    // overlay's address, has the service manager start it and keep it after
-    // logout, and answers where it listens once it takes connections; asked
-    // again, it answers the same without asking the service manager anything.
-    // Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
+    async fn network(machine: &Machine) -> Option<Vec<NetworkAddress>> {
+        let status = machine
+            .client
+            .request::<StatusAnswered>(&StatusParams {})
+            .await
+            .unwrap();
+        status.network.map(|network| network.addresses)
+    }
+
+    /// What `rho ARGS` printed on stderr, or on stdout for a command that
+    /// must succeed.
+    async fn run(machine: &Machine, port: &str, args: &[&str]) -> (String, String) {
+        let ran = machine
+            .sandbox_command(args)
+            .env("RHO_TEST_LISTEN_PORT", port)
+            .output()
+            .await
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        let (out, err) = (text(ran.stdout), text(ran.stderr));
+        assert!(ran.status.success(), "rho {args:?} failed: {err}");
+        (out, err)
+    }
+
+    // Covers: `rho/mesh/listen` refuses, typed, what a person must enable (no
+    // overlay address, the port taken by another program, a bridge an
+    // earlier rho set up without recording where it listens, or on an address
+    // the machine no longer has), opens nothing and replaces nothing; then
+    // the daemon listens itself on the overlay's address and loopback, for
+    // devices and MCP clients; asked again, it answers the same;
+    // `rho daemon service off` closes both. No service manager is asked.
+    // Owner: daemon mesh listen, against stand-in service managers and NetBird.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
-        let lab = Machine::start("lab", &[]).await;
-        let _bridge = StartedBridge(&lab.bin);
+    async fn the_daemon_listens_once_it_can_and_says_what_blocks_it() {
+        let port = free_port().to_string();
+        let lab = Machine::start("lab", &[("RHO_TEST_LISTEN_PORT", &port)]).await;
         let listen = async || {
             lab.client
                 .request::<MeshListen>(&MeshListenParams::default())
@@ -729,25 +742,25 @@ mod listening {
         let no_overlay = listen().await.map_err(refusal);
 
         std::fs::write(
-        lab.bin.join("netbird.json"),
-        format!(
-            r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#
-        ),
-    )
-    .unwrap();
-        let address = format!("{OVERLAY_IP}:8766");
+            lab.bin.join("netbird.json"),
+            format!(
+                r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#
+            ),
+        )
+        .unwrap();
+        let address = format!("{OVERLAY_IP}:{port}");
         let taken = std::net::TcpListener::bind(&address).unwrap();
         let port_taken = listen().await.map_err(refusal);
+        let set_while_refused = network(&lab).await;
+        drop(taken);
+
+        // As `rho daemon bridge setup` before 3.12 wrote it: marked, but with
+        // no record of where the bridge listens.
         let unit = lab
             .sandbox
             .isolated
             .home
             .join(".config/systemd/user/rho-daemon-http.service");
-        let installed_while_refused = unit.exists();
-        drop(taken);
-
-        // As `rho daemon bridge setup` before 3.12 wrote it: marked, but with
-        // no record of where the bridge listens.
         let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n[Service]\nExecStart=rho daemon serve --http 192.168.1.20:8766\n";
         std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
         std::fs::write(&unit, earlier).unwrap();
@@ -755,66 +768,130 @@ mod listening {
         let kept_earlier = std::fs::read_to_string(&unit).unwrap() == earlier;
         // TEST-NET-1, which no machine here has.
         let gone = format!(
-        "{earlier}# rho-bridge-pair {{\"url\":\"ws://192.0.2.1:8766/ws\",\"listen\":\"192.0.2.1:8766\"}}\n"
-    );
+            "{earlier}# rho-bridge-pair {{\"url\":\"ws://192.0.2.1:8766/ws\",\"listen\":\"192.0.2.1:8766\"}}\n"
+        );
         std::fs::write(&unit, &gone).unwrap();
         let address_gone = listen().await.map_err(refusal);
         let kept_gone = std::fs::read_to_string(&unit).unwrap() == gone;
         std::fs::remove_file(&unit).unwrap();
+        assert_eq!(
+            (
+                no_overlay,
+                port_taken,
+                set_while_refused,
+                (set_up_earlier, kept_earlier),
+                (address_gone, kept_gone),
+            ),
+            (
+                Err(Some(ListenRefusal::NoOverlayAddress {
+                    why: "Tailscale: `tailscale status` failed with exit status: 1; NetBird: state Disconnected".to_owned(),
+                })),
+                Err(Some(ListenRefusal::PortTaken {
+                    address: address.clone()
+                })),
+                None,
+                (
+                    Err(Some(ListenRefusal::SetUpByEarlierRho {
+                        path: unit.display().to_string(),
+                    })),
+                    true
+                ),
+                (
+                    Err(Some(ListenRefusal::AddressGone {
+                        address: "192.0.2.1".to_owned(),
+                    })),
+                    true
+                ),
+            )
+        );
 
         let started = listen().await;
-        let calls_once_started = lab.calls();
         let again = listen().await;
-        let calls_again = lab.calls();
         let url = format!("ws://{address}/ws");
-        // SAFETY: getuid has no arguments or memory-safety preconditions.
-        let uid = unsafe { libc::getuid() };
+        let opened = network(&lab).await;
+        let off = run(&lab, &port, &["daemon", "service", "off"]).await;
+        let closed = std::net::TcpListener::bind(&address).is_ok();
+        let managers: Vec<String> = lab
+            .calls()
+            .into_iter()
+            .filter(|call| !call.starts_with("tailscale") && !call.starts_with("netbird"))
+            .collect();
+        let both = |address: String| {
+            let serves = vec![NetworkService::Bridge, NetworkService::Mcp];
+            NetworkAddress::new(address, serves, true)
+        };
         assert_eq!(
-        (
-            no_overlay,
-            port_taken,
-            installed_while_refused,
-            set_up_earlier,
-            kept_earlier,
-            address_gone,
-            kept_gone,
-            started,
-            again,
-            calls_once_started
-                .iter()
-                .filter(|call| !call.starts_with("tailscale") && !call.starts_with("netbird"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            calls_again,
-        ),
-        (
-            Err(Some(ListenRefusal::NoOverlayAddress {
-                why: "Tailscale: `tailscale status` failed with exit status: 1; NetBird: state Disconnected".to_owned(),
-            })),
-            Err(Some(ListenRefusal::PortTaken {
-                address: address.clone()
-            })),
-            false,
-            Err(Some(ListenRefusal::SetUpByEarlierRho {
-                path: unit.display().to_string(),
-            })),
-            true,
-            Err(Some(ListenRefusal::AddressGone {
-                address: "192.0.2.1".to_owned(),
-            })),
-            true,
-            Ok(MeshListenResponse::started(&url).with_notes(vec![
-                "turned on systemd linger for this user, so the bridge starts at boot and keeps running after logout".to_owned(),
-            ])),
-            Ok(MeshListenResponse::already(&url)),
-            vec![
-                "systemctl --user daemon-reload".to_owned(),
-                "systemctl --user enable --now rho-daemon-http.service".to_owned(),
-                format!("loginctl show-user {uid} --property=Linger --value"),
-                "loginctl --no-ask-password enable-linger".to_owned(),
-            ],
-            calls_once_started.clone(),
+            (started, again, opened, off.0, closed, managers),
+            (
+                Ok(MeshListenResponse::started(&url).with_notes(vec![NO_SERVICE.to_owned()])),
+                Ok(MeshListenResponse::already(&url)),
+                Some(vec![both(address), both(format!("127.0.0.1:{port}"))]),
+                "service off; paired devices and linked machines can no longer connect\n"
+                    .to_owned(),
+                true,
+                Vec::<String>::new(),
+            )
+        );
+    }
+
+    // Covers: a new MCP token opens loopback on a machine without an overlay
+    // and says where clients connect, its secret alone on stdout; no device
+    // is paired there, as none could connect; a pairing then adds the
+    // overlay's address, and `rho daemon bridge setup` moves the bridge,
+    // leaving MCP clients what they had.
+    // Owner: rho mcp token rotate and bridge setup, through the real binary.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_mcp_token_opens_loopback_and_pairing_adds_the_overlay() {
+        let port = free_port().to_string();
+        let lab = Machine::start("lab", &[("RHO_TEST_LISTEN_PORT", &port)]).await;
+        let local = format!("127.0.0.1:{port}");
+        let workspace = lab.sandbox.workspace.display().to_string();
+        let mut rotate = vec!["mcp", "token", "rotate", "host", "--scope", "read"];
+        rotate.extend(["--workspace", &workspace]);
+        let (secret, said) = run(&lab, &port, &rotate).await;
+        let said: Vec<_> = said.lines().skip(1).map(str::to_owned).collect();
+        assert_eq!(
+            (secret.lines().count(), secret.starts_with("rho_mcp_"), said),
+            (
+                1,
+                true,
+                vec![
+                    format!("this machine now accepts connections at {local}"),
+                    NO_SERVICE.to_owned(),
+                    format!("MCP clients connect to http://{local}/mcp"),
+                ]
+            )
+        );
+        let unreachable = lab.rho(&["pair", "--name", "phone", "--json"]).await;
+        assert!(!unreachable.status.success(), "{unreachable:?}");
+
+        std::fs::write(
+            lab.bin.join("netbird.json"),
+            format!(r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16"}}"#),
         )
-    );
+        .unwrap();
+        lab.said(&["pair", "--name", "phone", "--json"]).await;
+        let at = |address: String, serves| NetworkAddress::new(address, serves, true);
+        let (bridge, mcp) = (NetworkService::Bridge, NetworkService::Mcp);
+        let overlay = format!("{OVERLAY_IP}:{port}");
+        assert_eq!(
+            network(&lab).await,
+            Some(vec![
+                at(local.clone(), vec![bridge, mcp]),
+                at(overlay, vec![bridge])
+            ])
+        );
+
+        let elsewhere = format!("{OVERLAY_IP}:{}", free_port());
+        run(
+            &lab,
+            &port,
+            &["daemon", "bridge", "setup", "--http", &elsewhere],
+        )
+        .await;
+        assert_eq!(
+            network(&lab).await,
+            Some(vec![at(local, vec![mcp]), at(elsewhere, vec![bridge])])
+        );
     }
 }

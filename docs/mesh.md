@@ -61,14 +61,24 @@ Closing the page doesn't stop a link: it ends in the conversation, and `/machine
 
 ### Both machines listen
 
-Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on, or a firewall that blocks the bridge, on macOS ([The macOS firewall](/bridge#the-macos-firewall)) or Windows ([Windows Firewall](/bridge#windows-firewall)), which it checks every time. When something on a machine has to be enabled first, linking stops and says what:
+Either machine reaches the other over the network, so linking has the daemon of each listen, the one that prints the string and the one that redeems it, unless it already does. It listens on the machine's Tailscale or NetBird address and on loopback, port 8766, and Rho turns on [the service](/daemon#running-as-a-service) that starts it again after a reboot. The first time, it says so, with anything that keeps Rho from running after a logout or a reboot. Each time, it says when a firewall blocks other machines, on macOS ([The macOS firewall](/bridge#the-macos-firewall)) or Windows ([Windows Firewall](/bridge#windows-firewall)):
+
+```console
+mac$ rho machines link
+this machine now accepts connections at 100.75.181.167:8766
+rho now also starts after a reboot; to undo this and stop accepting connections: `rho daemon service off`
+```
+
+When something on a machine has to be enabled first, linking stops and says what:
 
 ```console
 mac$ rho machines link workstation
 Error: could not link workstation: connect mac to Tailscale or NetBird (Tailscale: not installed; NetBird: state Disconnected), or run `rho daemon bridge setup --http <address>`
 ```
 
-The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and, on an OS rho can't run a service on, one with none of systemd, launchd and Task Scheduler, no bridge serving other machines. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening. On Windows the bridge is a scheduled task that starts at your login, so a Windows machine listens once you've logged in ([On Windows](/bridge#on-windows)). On an OS rho can't run a service on, run the bridge [by hand](/bridge#by-hand) on the machine's Tailscale or NetBird address: once it serves there, it counts as listening too, and one on loopback alone doesn't, since other machines can't reach it.
+The other reasons are another program on port 8766, and an address this machine lost while Tailscale or NetBird is disconnected. If the overlay gave the machine another address, linking adds it. An address you chose with [`rho daemon bridge setup`](/bridge) counts as listening, and so does a bridge you run [by hand](/bridge#by-hand) on the machine's Tailscale or NetBird address. One on loopback alone doesn't, since other machines can't reach it. On Windows Rho starts at your login, so a Windows machine listens once you've logged in.
+
+A bridge an earlier Rho set up as a service of its own is kept, and started if it is stopped. Rho never replaces one it can't read: a service file you saved by hand, or a bridge set up before Rho 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with).
 
 Whether the bridge listens, rho learns on the machine from the bridge's own record, and from one connection to it, for at most 5 seconds, which overrules the record only when refused or when nothing holds the port. Some overlays, such as NetBird on macOS, don't route a machine's own address back to it, so that connection never completes. Then linking and pairing go on, and say on stderr that this machine could not reach its bridge, which other machines may still reach ([This machine can't reach its own bridge](/bridge#own-address)).
 
