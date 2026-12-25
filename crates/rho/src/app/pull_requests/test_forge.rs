@@ -4,14 +4,15 @@ use std::{
     collections::{HashMap, VecDeque},
     future::{self, Future},
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
-use tokio::sync::{watch, Notify};
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
 
 use super::{
     forge::Forge,
     gh::{ReadError, GH_ACTIONS},
+    gh_query,
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
         Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
@@ -35,6 +36,13 @@ pub(crate) struct ScriptedForge {
     asked: Mutex<Vec<FetchPlan>>,
     hangs: watch::Sender<bool>,
     waited_on: Notify,
+    /// See [`Self::step`].
+    steps: OnceLock<Steps>,
+}
+
+struct Steps {
+    started: mpsc::UnboundedSender<Vec<String>>,
+    go: Semaphore,
 }
 
 #[derive(Default)]
@@ -185,6 +193,20 @@ impl ScriptedForge {
         self.hangs.closed().await;
     }
 
+    /// From now on each read says here what it asks as it starts, each branch
+    /// by name and each pull request as `#N`, then waits for [`Self::go`].
+    pub(crate) fn step(&self) -> mpsc::UnboundedReceiver<Vec<String>> {
+        let (started, reads) = mpsc::unbounded_channel();
+        let go = Semaphore::new(0);
+        assert!(self.steps.set(Steps { started, go }).is_ok());
+        reads
+    }
+
+    /// Lets `reads` more reads answer.
+    pub(crate) fn go(&self, reads: usize) {
+        self.steps.get().expect("it steps").go.add_permits(reads);
+    }
+
     /// It holds no sign-in from now on.
     pub(crate) fn sign_out(&self) {
         self.world().signed_out = true;
@@ -260,6 +282,7 @@ impl ScriptedForge {
             missing: Vec::new(),
             failed_branches: Vec::new(),
             failed_prs: Vec::new(),
+            out_of_reach: None,
         })
     }
 }
@@ -272,11 +295,26 @@ impl From<Arc<ScriptedForge>> for ForgeRegistry {
 }
 
 impl Forge for ScriptedForge {
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
+    }
+
     fn read<'a>(
         &'a self,
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
+        if let Some(Steps { started, go }) = self.steps.get() {
+            let branches = plan.branches.iter().map(|branch| branch.head.to_string());
+            let prs = plan.links.iter().chain(&plan.details);
+            let asked = branches.chain(prs.map(|pr| format!("#{}", pr.number)));
+            // A test may have seen all it wants to.
+            let _ = started.send(asked.collect());
+            return Box::pin(async move {
+                go.acquire().await.expect("never closed").forget();
+                self.answer(plan)
+            });
+        }
         let mut hangs = self.hangs.subscribe();
         if *hangs.borrow() {
             self.waited_on.notify_one();

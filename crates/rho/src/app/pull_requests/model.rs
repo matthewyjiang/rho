@@ -565,6 +565,26 @@ impl FetchPlan {
         self.branches.is_empty() && self.links.is_empty() && self.details.is_empty()
     }
 
+    /// Itself as plans that ask at most `size` things each, in order.
+    pub(crate) fn chunks(self, size: usize) -> Vec<Self> {
+        let mut branches = self.branches.into_iter();
+        let mut links = self.links.into_iter();
+        let mut details = self.details.into_iter();
+        let next = || {
+            let branches: Vec<_> = branches.by_ref().take(size).collect();
+            let room = size - branches.len();
+            let links: Vec<_> = links.by_ref().take(room).collect();
+            let room = room - links.len();
+            let plan = Self {
+                branches,
+                links,
+                details: details.by_ref().take(room).collect(),
+            };
+            (!plan.is_empty()).then_some(plan)
+        };
+        std::iter::from_fn(next).collect()
+    }
+
     /// Whether it looks any checkout up by its commit.
     pub(crate) fn goes_by_commit(&self) -> bool {
         self.branches
@@ -591,6 +611,9 @@ pub(crate) struct Batch {
     /// from a forge that is asked for each on its own.
     pub(crate) failed_branches: Vec<(BranchId, ReadError)>,
     pub(crate) failed_prs: Vec<(PrId, ReadError)>,
+    /// Why the next read may get no answer either: everything this one asked
+    /// failed as it does when the forge is out of reach.
+    pub(crate) out_of_reach: Option<ReadError>,
 }
 
 /// What a lookup found: a branch's PR, or a linked one.

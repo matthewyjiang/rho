@@ -20,6 +20,7 @@ use serde::Deserialize;
 use tokio::time::timeout_at;
 
 use super::{
+    checkout::RESOLVES_AT_ONCE,
     forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
     gh::{ReadError, DEADLINE},
     model::{Batch, FetchPlan, PrId, RepoId},
@@ -126,6 +127,12 @@ impl Forge for GitLabForge {
         RepoId::from_url_nested(url)
     }
 
+    /// The reads that run at once: all of one read share a deadline, so more
+    /// would fail for those before them.
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        plan.chunks(RESOLVES_AT_ONCE)
+    }
+
     fn read<'a>(
         &'a self,
         host: &'a str,
@@ -226,3 +233,7 @@ impl MachineForge for GitLabForge {
         })
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "gitlab_tests.rs"]
+mod tests;

@@ -414,6 +414,10 @@ async fn read_through(gh: PathBuf, host: &str, plan: &FetchPlan) -> Result<Batch
 }
 
 impl Forge for GhCli {
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
+    }
+
     fn read<'a>(
         &'a self,
         host: &'a str,
