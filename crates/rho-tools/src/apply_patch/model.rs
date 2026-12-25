@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 use rho_sdk::tool::ToolFileChange;
 
-use crate::{diff::unified_diff, host_files::TextRoute};
+use crate::{
+    diff::unified_diff,
+    host_files::TextRoute,
+    text_view::{Place, Receipt},
+};
 
 #[derive(Debug, Clone)]
 pub(super) struct MoveSource {
@@ -39,6 +43,8 @@ pub(super) enum FileChange {
         display_path: String,
         old_content: String,
         new_content: String,
+        /// Where `new_content` differs from `old_content`.
+        places: Vec<Place>,
         move_from: Option<MoveSource>,
         /// Decided once at planning. Always `Disk` when `move_from` is set:
         /// ACP-style hosts cannot rename or delete files.
@@ -79,11 +85,20 @@ impl FileChange {
         }
     }
 
-    pub(super) fn summary_line(&self) -> String {
+    /// The change's line in the result; `receipt` is what
+    /// [`Self::record_saved`] returned for it.
+    pub(super) fn summary_line(&self, receipt: Option<&Receipt>) -> String {
+        let length = receipt.map_or("", |receipt| receipt.length.as_str());
         match self {
-            Self::Add { display_path, .. } => format!("A {display_path}"),
+            Self::Add { display_path, .. } => format!("A {display_path} ({length})"),
             Self::Delete { display_path, .. } => format!("D {display_path}"),
-            Self::Update { display_path, .. } => format!("M {display_path}"),
+            Self::Update { display_path, .. } => {
+                let changed = receipt
+                    .map(|receipt| receipt.changed.as_str())
+                    .filter(|changed| !changed.is_empty())
+                    .unwrap_or("text unchanged");
+                format!("M {display_path} ({length}): {changed}")
+            }
         }
     }
 
@@ -130,35 +145,23 @@ impl FileChange {
         }
     }
 
-    pub(super) fn chain_snapshot(&self) -> Option<String> {
-        match self {
-            Self::Add {
-                display_path,
+    /// Describes the file this change wrote. `saved` is the text a host holds
+    /// after writing it, which it may have formatted: the diff and the file
+    /// changes use that text from here on. `None` for a deletion.
+    pub(super) fn record_saved(&mut self, saved: Option<String>) -> Option<Receipt> {
+        let (places, new_content) = match self {
+            Self::Add { new_content, .. } => (&[][..], new_content),
+            Self::Update {
+                places,
                 new_content,
                 ..
-            }
-            | Self::Update {
-                display_path,
-                new_content,
-                ..
-            } => Some(crate::text_view::format_chain_snapshot(
-                display_path,
-                new_content,
-                &[],
-            )),
-            Self::Delete { .. } => None,
-        }
-    }
-
-    /// Records the text the host holds after writing this change, which it
-    /// may have formatted, so the result and rollback use it.
-    pub(super) fn record_saved(&mut self, saved: String) {
-        match self {
-            Self::Add { new_content, .. } | Self::Update { new_content, .. } => {
-                *new_content = saved;
-            }
-            Self::Delete { .. } => {}
-        }
+            } => (&places[..], new_content),
+            Self::Delete { .. } => return None,
+        };
+        let saved = saved.unwrap_or_else(|| new_content.clone());
+        let receipt = Receipt::new(places, new_content, &saved);
+        *new_content = saved;
+        Some(receipt)
     }
 
     pub(super) fn write_target(&self) -> Option<(&Path, &str)> {

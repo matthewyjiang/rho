@@ -1,14 +1,19 @@
 //! Content matching and replacement for update hunks.
 
-use crate::{file_mutation::preferred_line_ending, tool::ToolError};
+use crate::{
+    file_mutation::preferred_line_ending,
+    text_view::{changed_places, Place, Splice},
+    tool::ToolError,
+};
 
 use super::{parser::UpdateFileChunk, seek_sequence::seek_sequence};
 
+/// The text `chunks` make of `original_contents`, and the places they change.
 pub(super) fn derive_new_contents(
     original_contents: &str,
     path: &str,
     chunks: &[UpdateFileChunk],
-) -> Result<String, ToolError> {
+) -> Result<(String, Vec<Place>), ToolError> {
     let line_ending = preferred_line_ending(original_contents);
     let source_lines = split_source_lines(original_contents);
     let original_lines: Vec<&str> = source_lines.iter().map(|line| line.content).collect();
@@ -16,12 +21,14 @@ pub(super) fn derive_new_contents(
         .last()
         .is_some_and(|line| !line.ending.is_empty());
     let replacements = compute_replacements(&original_lines, path, chunks)?;
-    Ok(apply_replacements(
+    let (updated, splices) = apply_replacements(
         &source_lines,
         &replacements,
         line_ending,
         had_trailing_newline,
-    ))
+    );
+    let places = changed_places(original_contents, &updated, &splices);
+    Ok((updated, places))
 }
 
 struct SourceLine<'a> {
@@ -146,11 +153,19 @@ fn apply_replacements<'a>(
     replacements: &'a [(usize, usize, Vec<String>)],
     preferred_ending: &str,
     trailing_newline: bool,
-) -> String {
+) -> (String, Vec<Splice>) {
+    let source_starts = starts(
+        lines
+            .iter()
+            .map(|line| line.content.len() + line.ending.len()),
+    );
     let mut output_lines = Vec::new();
+    // Which output lines each replacement made.
+    let mut made = Vec::with_capacity(replacements.len());
     let mut source_index = 0;
     for (start, old_len, replacement) in replacements {
         output_lines.extend(lines[source_index..*start].iter().map(OutputLine::Original));
+        made.push(output_lines.len()..output_lines.len() + replacement.len());
         output_lines.extend(
             replacement
                 .iter()
@@ -161,9 +176,11 @@ fn apply_replacements<'a>(
     output_lines.extend(lines[source_index..].iter().map(OutputLine::Original));
 
     let mut output = String::new();
+    let mut output_starts = Vec::with_capacity(output_lines.len() + 1);
     let last = output_lines.len().saturating_sub(1);
     for (index, line) in output_lines.into_iter().enumerate() {
         let has_following_line = index < last;
+        output_starts.push(output.len());
         match line {
             OutputLine::Original(line) => {
                 output.push_str(line.content);
@@ -181,5 +198,26 @@ fn apply_replacements<'a>(
             }
         }
     }
-    output
+    output_starts.push(output.len());
+    let splices = replacements
+        .iter()
+        .zip(made)
+        .map(|((start, old_len, _), made)| Splice {
+            old: source_starts[*start]..source_starts[start + old_len],
+            new: output_starts[made.start]..output_starts[made.end],
+        })
+        .collect();
+    (output, splices)
+}
+
+/// Where each item starts when items of these lengths follow each other, and
+/// where the last one ends.
+fn starts(lengths: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut end = 0;
+    for length in lengths {
+        end += length;
+        starts.push(end);
+    }
+    starts
 }
