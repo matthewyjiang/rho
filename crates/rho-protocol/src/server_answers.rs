@@ -88,7 +88,7 @@ impl ServiceCall {
             | Self::RemovePlugin(_)
             | Self::UpdatePlugins(_) => Answers::Eventually,
             // Sign-ins, and the credential store, which may ask the person to
-            // unlock it.
+            // unlock it. Setting the MCP config waits for it in a sync.
             Self::CancelLogin(_)
             | Self::CompleteMcpLogin(_)
             | Self::SaveAuthKey(_)
@@ -97,6 +97,7 @@ impl ServiceCall {
             | Self::GetCliProxyApi(_)
             | Self::GetMcpStatus(_)
             | Self::ChooseStore(_)
+            | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
             | Self::DeleteMcpSecret(_)
             | Self::Sync(_) => Answers::Eventually,
@@ -111,13 +112,16 @@ impl ServiceCall {
             Self::Stop | Self::Restart | Self::Replace(_) => Answers::Eventually,
             Self::Host(call) => call.answers(),
             // Opening a session that is not loaded can hold up the reads among
-            // these, and ends by itself; they count as their answers are the
-            // largest.
+            // these, credential store included, and ends by itself; they count
+            // as their answers are the largest.
             Self::SessionHistory(_) | Self::SessionToolOutput(_) => Answers::Promptly,
             // It checks the credential store, which ends without another
             // request from the client, and each check holds a thread. So it
             // counts, though the store may be slow.
             Self::Status => Answers::Promptly,
+            // Those on `config.toml` can wait behind a sync that reads the
+            // credential store while it holds the file. That too ends without
+            // another request.
             Self::SessionMcp(_)
             | Self::SessionMcpCatalog(_)
             | Self::SessionProcesses(_)
@@ -142,7 +146,6 @@ impl ServiceCall {
             | Self::ListProviders(_)
             | Self::ListMcpServers(_)
             | Self::GetMcpConfig(_)
-            | Self::SetMcpConfig(_)
             | Self::ListHooks(_)
             | Self::ReadHooksFile(_)
             | Self::WriteHooksFile(_)
@@ -187,7 +190,8 @@ impl HostCall {
             Self::Device(_) => Answers::Eventually,
             // Closing ends what the stream carries.
             Self::Close(_) => Answers::Eventually,
-            Self::GuestStatus(_) => Answers::Promptly,
+            // Behind a guest being made, which reads the credential store.
+            Self::GuestStatus(_) => Answers::Eventually,
             Self::Fs(_) => Answers::Promptly,
             Self::Git(call) => match call {
                 GitCall::Clone(_) => Answers::Eventually,
@@ -213,10 +217,10 @@ impl StreamRequest {
             // It may open the session, which starts what runs it, and waits
             // for a turn that is starting.
             Self::Attach(AttachRequest::Attach(_)) => Answers::Eventually,
-            // It reads the credential store, as listing the sign-ins does.
-            Self::Watch(WatchRequest::Models(_)) => Answers::Eventually,
+            // They read the credential store, as listing the sign-ins does.
+            Self::Watch(WatchRequest::Models(_) | WatchRequest::Shared(_)) => Answers::Eventually,
             Self::Attach(AttachRequest::Observe(_))
-            | Self::Watch(WatchRequest::Shared(_) | WatchRequest::Config(_))
+            | Self::Watch(WatchRequest::Config(_))
             | Self::Jobs(_)
             | Self::Triggers(_) => Answers::Promptly,
         }
