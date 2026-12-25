@@ -39,7 +39,6 @@ use open_cards::OpenCards;
 
 use super::{
     activity::ProviderRetryHint,
-    compaction_display::CompactionUiOutcome,
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_content::{card_text, todo_list, user_text},
@@ -51,6 +50,7 @@ use super::{
     turn_end::{PastTurn, TurnEnd, TurnEnds},
     StreamKind,
 };
+use crate::presentation::compaction::CompactionUiOutcome;
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,

@@ -1,112 +1,14 @@
-use crate::app::interactive_presenter::{hosted_activity_card, InteractiveToolPresenter};
-use rho_protocol::display::ToolCard;
-use rho_sdk::{
-    model::{ContextUsage, ModelUsage},
-    HostInputRequest, ModelCallMetrics, ModelCallProfile, RunEvent,
+//! Translates a headless run's SDK events to view events.
+
+use rho_sdk::{HostInputRequest, RunEvent};
+
+use crate::{
+    app::interactive_presenter::{hosted_activity_card, InteractiveToolPresenter},
+    presentation::{
+        compaction::CompactionUiOutcome,
+        view_model_event::{compact_finished_event, compact_started_event, ViewModelEvent},
+    },
 };
-
-use super::{
-    activity::{ActivityPhase, ProviderRetryHint},
-    compaction_display::compaction_call_id,
-};
-
-pub(super) use super::compaction_display::CompactionUiOutcome;
-
-#[derive(Clone, Debug)]
-pub(super) enum ViewModelEvent {
-    RunStarted,
-    StepStarted(usize),
-    SteeringApplied(Vec<rho_sdk::SteeringId>),
-    SteeringDelivered(rho_sdk::SteeringId),
-    ToolStarted {
-        call_id: rho_sdk::ToolCallId,
-        card: ToolCard,
-    },
-    ProviderStreamReset(ProviderRetryHint),
-    ProviderRetry,
-    OutputDelta(String),
-    ReasoningDelta(String),
-    ContextUsage(ContextUsage),
-    Usage(ModelUsage),
-    ModelCallCompleted {
-        profile: ModelCallProfile,
-        metrics: ModelCallMetrics,
-    },
-    ToolUpdated {
-        call_id: rho_sdk::ToolCallId,
-        card: ToolCard,
-    },
-    /// Display-only stream text for live usage estimates (tool-call JSON, etc.).
-    ///
-    /// Distinct from card/bind events so metering does not force tool previews
-    /// to re-render and card suppress logic stays pure.
-    LiveOutputText(String),
-    ToolCallUpdated {
-        index: usize,
-        call_id: Option<rho_sdk::ToolCallId>,
-        /// Present when the streamed preview card changed. Identity-only binds
-        /// may omit a card so the batch can attach a late call id without a
-        /// forced re-render.
-        card: Option<ToolCard>,
-    },
-    /// Final proposal for a tool call, keyed only by call id.
-    ///
-    /// Distinct from stream `ToolCallUpdated` so proposal never invents a dense
-    /// index in the provider output_index namespace.
-    ToolCallProposed {
-        call_id: rho_sdk::ToolCallId,
-        card: ToolCard,
-    },
-    ToolFinished {
-        call_id: rho_sdk::ToolCallId,
-        presentation: rho_protocol::display::Presentation,
-        image_asset: Option<rho_sdk::tool::ToolAsset>,
-    },
-    ToolDetached {
-        call_id: rho_sdk::ToolCallId,
-    },
-}
-
-impl ViewModelEvent {
-    pub(super) fn activity_phase(&self) -> Option<ActivityPhase> {
-        match self {
-            Self::RunStarted => Some(ActivityPhase::Starting),
-            // Compaction is tool-shaped; keep the dedicated activity phase via call id.
-            Self::ToolFinished { call_id, .. } if call_id == &compaction_call_id() => {
-                Some(ActivityPhase::Starting)
-            }
-            Self::ToolFinished { .. } => None,
-            Self::StepStarted(_) => Some(ActivityPhase::WaitingForProvider),
-            Self::ToolStarted { call_id, .. } if call_id == &compaction_call_id() => {
-                Some(ActivityPhase::Compacting)
-            }
-            Self::ToolStarted { .. } | Self::ToolUpdated { .. } | Self::ToolDetached { .. } => {
-                Some(ActivityPhase::RunningTool)
-            }
-            Self::ToolCallUpdated { .. } | Self::ToolCallProposed { .. } => {
-                Some(ActivityPhase::PreparingTool)
-            }
-            Self::ProviderStreamReset(_) | Self::ProviderRetry => {
-                Some(ActivityPhase::RetryingProvider)
-            }
-            Self::OutputDelta(_) => Some(ActivityPhase::Responding),
-            Self::ReasoningDelta(_) => Some(ActivityPhase::Thinking),
-            Self::LiveOutputText(_) => None,
-            _ => None,
-        }
-    }
-
-    /// Compaction replaced older history, so the next request cannot hit the
-    /// prompt prefix the previous one established.
-    ///
-    /// Keyed on the synthetic compaction call id here, in the module that owns
-    /// that id, so consumers stay free of call-id equality checks. Both the
-    /// main-loop compact job and in-run auto-compact close the card through
-    /// this event, so one predicate covers both.
-    pub(super) fn rewrites_prompt_prefix(&self) -> bool {
-        matches!(self, Self::ToolFinished { call_id, .. } if call_id == &compaction_call_id())
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(super) enum ViewEvent {
@@ -119,7 +21,7 @@ pub(super) enum ViewEvent {
 }
 
 #[derive(Default)]
-pub(crate) struct SdkEventAdapter {
+pub(super) struct SdkEventAdapter {
     presenter: Option<InteractiveToolPresenter>,
     compaction_open: bool,
     /// Provider output_index -> call id already emitted for a streamed preview.
@@ -132,7 +34,7 @@ pub(crate) struct SdkEventAdapter {
 
 impl SdkEventAdapter {
     /// `mcp_tools` identifies the session's MCP calls on their cards.
-    pub(crate) fn new(
+    pub(super) fn new(
         cwd: std::path::PathBuf,
         mcp_tools: crate::tools::mcp::exported_name::McpToolNames,
     ) -> Self {
@@ -155,7 +57,7 @@ impl SdkEventAdapter {
     }
 
     /// Adopt MCP tools that connected after this adapter was built.
-    pub(crate) fn set_mcp_tools(
+    pub(super) fn set_mcp_tools(
         &mut self,
         mcp_tools: crate::tools::mcp::exported_name::McpToolNames,
     ) {
@@ -172,7 +74,7 @@ impl SdkEventAdapter {
 
     /// Stable attachment key for a streaming preview, reusing the index slot when
     /// a call id arrives later.
-    pub(crate) fn attachment_key_for_preview(
+    pub(super) fn attachment_key_for_preview(
         &mut self,
         index: usize,
         call_id: Option<&rho_sdk::ToolCallId>,
@@ -198,7 +100,7 @@ impl SdkEventAdapter {
     }
 
     /// Attachment key for a call-id-addressed event, preferring any prior preview.
-    pub(crate) fn attachment_key_for_call(&mut self, call_id: &rho_sdk::ToolCallId) -> String {
+    pub(super) fn attachment_key_for_call(&mut self, call_id: &rho_sdk::ToolCallId) -> String {
         let id = call_id.to_string();
         self.attachment_call_keys
             .entry(id.clone())
@@ -207,7 +109,7 @@ impl SdkEventAdapter {
     }
 
     /// Consume the key for a finished call so a later call can reuse the slot.
-    pub(crate) fn take_attachment_key_for_call(&mut self, call_id: &rho_sdk::ToolCallId) -> String {
+    pub(super) fn take_attachment_key_for_call(&mut self, call_id: &rho_sdk::ToolCallId) -> String {
         let id = call_id.to_string();
         let key = self
             .attachment_call_keys
@@ -218,7 +120,7 @@ impl SdkEventAdapter {
         key
     }
 
-    pub(crate) fn clear_attachment_preview_keys(&mut self) {
+    pub(super) fn clear_attachment_preview_keys(&mut self) {
         self.bound_stream_call_ids.clear();
         self.attachment_preview_keys.clear();
         self.attachment_call_keys.clear();
@@ -351,7 +253,7 @@ impl SdkEventAdapter {
                 self.presenter().step_started();
                 self.bound_stream_call_ids.clear();
                 vec![ViewEvent::Update(ViewModelEvent::ProviderStreamReset(
-                    ProviderRetryHint { reason, wait: None },
+                    reason,
                 ))]
             }
             RunEvent::ProviderContextUpdated { .. } => Vec::new(),
@@ -409,29 +311,12 @@ impl SdkEventAdapter {
     }
 }
 
-/// Same compact-card open the main-loop job applies.
-pub(super) fn compact_started_event() -> ViewModelEvent {
-    ViewModelEvent::ToolStarted {
-        call_id: compaction_call_id(),
-        card: super::compaction_display::running_card(),
-    }
-}
-
 fn provider_native_activity_finished(name: &str, detail: &str) -> ViewEvent {
     ViewEvent::Update(ViewModelEvent::ToolFinished {
         call_id: rho_sdk::ToolCallId::new(),
         presentation: hosted_activity_card(name, detail).into(),
         image_asset: None,
     })
-}
-
-/// Same compact-card close the main-loop job applies.
-pub(super) fn compact_finished_event(outcome: CompactionUiOutcome) -> ViewModelEvent {
-    ViewModelEvent::ToolFinished {
-        call_id: compaction_call_id(),
-        presentation: outcome.card().into(),
-        image_asset: None,
-    }
 }
 
 #[cfg(test)]

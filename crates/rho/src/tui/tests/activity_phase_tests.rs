@@ -23,10 +23,7 @@ fn provider_stream_reset_clears_attempt_owned_tool_previews() {
     assert_eq!(app.turn.tool_calls().live_entries().count(), 1);
 
     app.handle_agent_event(
-        ViewModelEvent::ProviderStreamReset(crate::tui::activity::ProviderRetryHint {
-            reason: rho_sdk::ProviderStreamResetReason::InvalidResponse,
-            wait: None,
-        }),
+        ViewModelEvent::ProviderStreamReset(rho_sdk::ProviderStreamResetReason::InvalidResponse),
         &mut terminal,
     )
     .unwrap();

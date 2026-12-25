@@ -8,9 +8,7 @@ use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
-    compaction_display::compaction_call_id,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
-    event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     handoff_display,
     notifications::Notification,
     program_status::ProgramStatus,
@@ -18,6 +16,10 @@ use super::{
     tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+};
+use crate::presentation::{
+    compaction::compaction_call_id,
+    view_model_event::{compact_finished_event, compact_started_event, ViewModelEvent},
 };
 use rho_protocol::display::Presentation;
 
