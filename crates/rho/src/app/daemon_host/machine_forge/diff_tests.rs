@@ -183,12 +183,13 @@ fn as_git_reads(patch: &[u8]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-// Covers: when GitHub refuses the diff, or gives one with fewer files than
-// the pull request changes, its list of files makes a patch git reads as
-// the same files with the same counts: added, deleted, renamed and empty
-// ones, and paths with spaces, quotes and other letters. A file whose text
-// the list lacks, or holds in part, is named as left out, and files past
-// the list's end are still counted. gh failing on its own fails the call.
+// Covers: when GitHub refuses the diff, or gives one with fewer or more
+// files than the pull request changes, its list of files makes a patch git
+// reads as the same files with the same counts: added, deleted, renamed and
+// empty ones, and paths with spaces, quotes and other letters. A file whose
+// text the list lacks, or holds in part, is named as left out, and files
+// past the list's end are still counted. gh failing on its own fails the
+// call.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
@@ -244,13 +245,14 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
             "@@ -0,0 +1 @@\n+to"
         ),
     ]);
-    let refusals = [
-        "echo '{\"status\":\"422\"}'; echo 'gh: The diff is taking too long to generate. (HTTP 422)' >&2; exit 1",
-        "echo '<html>'; echo 'gh: HTTP 502' >&2; exit 1",
-        "echo 'diff --git a/one b/one'",
-    ];
-    for compare in refusals {
-        let github = GitHub::new(&[HEAD], 3500, compare, &files);
+    let too_long = "echo '{\"status\":\"422\"}'; echo 'gh: The diff is taking too long to generate. (HTTP 422)' >&2; exit 1";
+    for (changed_files, compare) in [
+        (3500, too_long),
+        (3500, "echo '<html>'; echo 'gh: HTTP 502' >&2; exit 1"),
+        (3500, "echo 'diff --git a/one b/one'"),
+        (9, "seq 10 | sed 's|.*|diff --git a/& b/&|'"),
+    ] {
+        let github = GitHub::new(&[HEAD], changed_files, compare, &files);
         let Read {
             patch, left_out, ..
         } = &read(&github.machine(), "github.com", MIB).await.unwrap();
@@ -283,7 +285,7 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
             ]
         );
     }
-    let github = GitHub::new(&[HEAD], 3500, refusals[0], &files);
+    let github = GitHub::new(&[HEAD], 3500, too_long, &files);
     let answer = read(&github.machine(), "github.com", MIB).await.unwrap();
     assert_eq!((answer.files, answer.end), (3500, HostStreamEnd::Done));
 

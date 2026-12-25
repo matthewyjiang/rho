@@ -3,14 +3,15 @@
 //!
 //! `compare` of the pull request's base and head commits, as a diff, is read
 //! by commit, so what comes is what `head_oid` says. It serves forks,
-//! deleted ones too, and merged and closed pull requests, and gave exactly
-//! the files of each of the 193 pull requests tried (2026-12-24). Unlike the
-//! pull request's own diff (300 files, HTTP 406), it has no limit on files:
-//! it gave the 4,495 of kubernetes/kubernetes#24242 in 1.5 s.
+//! deleted ones too, and merged and closed pull requests. It gave exactly as
+//! many files as GitHub counts for each of 746 pull requests, 556 of them
+//! with merges in their branch and 249 whose base had changed (2026-12-24).
+//! Unlike the pull request's own diff (300 files, HTTP 406), it has no limit
+//! on files: it gave the 4,495 of kubernetes/kubernetes#24242 in 1.5 s.
 //!
 //! When GitHub refuses, as for a diff that takes it too long (HTTP 422) or
-//! two commits with no common ancestor (HTTP 404), the pull request's list
-//! of files says what each changes ([`super::listed`]).
+//! two commits with no common ancestor (HTTP 404), or the counts differ, the
+//! pull request's list of files says what each changes ([`super::listed`]).
 
 use std::path::Path;
 
@@ -138,8 +139,9 @@ impl Api<'_> {
     }
 
     /// The changes from where the head of `now` left its base, or `None`
-    /// when GitHub refuses or gives fewer files than the pull request
-    /// changes.
+    /// when GitHub refuses, or gives fewer or more files than the pull
+    /// request changes: more could be the base's own changes, shown as the
+    /// pull request's.
     async fn compare(&self, now: &PullRequest, limit: u64) -> Result<Option<Changes>, RpcError> {
         let (base, head) = (&now.base.sha, &now.head.sha);
         let mut command = self.command(&format!("compare/{base}...{head}"));
@@ -156,11 +158,11 @@ impl Api<'_> {
             return Err(failed(why));
         }
         let cut = cutter.end();
-        if cut.seen < now.changed_files {
+        if cut.seen != now.changed_files {
             tracing::warn!(
                 files = cut.seen,
                 changed = now.changed_files,
-                "GitHub's diff has fewer files than the pull request changes, so its list of files is read"
+                "GitHub's diff has another number of files than the pull request changes, so its list of files is read"
             );
             return Ok(None);
         }
