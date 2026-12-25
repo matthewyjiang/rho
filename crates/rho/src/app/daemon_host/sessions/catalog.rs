@@ -374,6 +374,9 @@ impl Sessions {
         gone.dedup();
         for gone in &gone {
             self.forget_session(gone);
+            if let Some(bot) = &self.bot {
+                bot.forget_chat(gone);
+            }
         }
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
@@ -482,9 +485,9 @@ impl Sessions {
         })
     }
 
-    /// Waits until `session`'s turn, which a delete cancelled, has ended:
+    /// Waits until `session`'s turn, which the caller cancelled, has ended:
     /// its job no longer runs one.
-    async fn turn_ended(&self, session: &LoadedSession) {
+    pub(super) async fn turn_ended(&self, session: &LoadedSession) {
         loop {
             // Enabled before the look, so an end after it wakes this.
             let changed = self.jobs.changed();
@@ -705,6 +708,10 @@ pub(super) fn summary_to_wire(
     listing: JobListing,
 ) -> wire::DetailedSessionSummary {
     let engine = summary.runtime();
+    let bot_channel = crate::paths::rho_dir()
+        .ok()
+        .and_then(|rho_home| summary.bot_channel(&rho_home))
+        .map(|channel| channel.to_string());
     let SessionSummary {
         id,
         path: _,
@@ -740,6 +747,7 @@ pub(super) fn summary_to_wire(
         .with_seen(listing.seen)
         .with_parent_address(listing.parent_address)
         .with_started_by_machine(listing.started_by_machine)
+        .with_bot_channel(bot_channel)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

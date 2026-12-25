@@ -38,13 +38,16 @@
 //! an agent works in its own between commands. Nothing gives one of those
 //! back once removed.
 //!
+//! What the daemon removes unasked, any of these, also stays while any session
+//! worked in it lately (see [`super::worktree_used`]).
+//!
 //! A folder in the directory that holds worktrees of several repositories is
 //! checked, removed and added back as one (see [`super::worktree_folder`]).
 
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use futures_util::future::join_all;
@@ -60,6 +63,7 @@ use super::{
     open::Workspace,
     worktree_delete::{Checked, NotTaken},
     worktree_folder::{kept_by_changes, verdicts},
+    worktree_used::{in_the_way, quiet_since, used_at},
     Sessions,
 };
 use crate::{
@@ -75,14 +79,14 @@ use crate::{
 // Policy, not a measurement: the cleanup proposal Matt approved in #1917.
 const STALE_AFTER: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// How long a session's job must be unchanged before the daemon's own pass
-/// removes its worktree.
+/// How long no session may have worked in a worktree before the daemon removes
+/// it unasked.
 //
 // Policy: as long as the pass's period, so a worktree goes within two days
 // of its last use. It only has to outlast a client reconnecting after a
 // restart or upgrade, which takes seconds; the daily pass makes anything
 // shorter than a day remove nothing sooner.
-const QUIET_BEFORE_DAILY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const QUIET_BEFORE_DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How often the daemon prunes session worktrees, after the pass it runs
 /// at start.
@@ -104,9 +108,10 @@ const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
 /// What a cleanup pass does with the worktrees it may remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum Prune {
-    /// The daemon's own pass: removes those unused for
-    /// [`QUIET_BEFORE_DAILY`], and skips the rest unreported.
-    Daily,
+    /// Nobody asked, as in the daemon's own pass: removes those no session
+    /// worked in for [`QUIET_BEFORE_DAILY`] ([`Sessions::keeps_used`]), and
+    /// skips the rest unreported.
+    Unasked,
     /// A person's request: removes them all now.
     Now,
     /// Only reports what [`Self::Now`] would remove.
@@ -118,7 +123,7 @@ impl Prune {
     /// `updated_at`, Unix seconds, at `now`.
     fn checks(self, updated_at: u64, now: u64) -> bool {
         match self {
-            Self::Daily => now.saturating_sub(updated_at) >= QUIET_BEFORE_DAILY.as_secs(),
+            Self::Unasked => now.saturating_sub(updated_at) >= QUIET_BEFORE_DAILY.as_secs(),
             Self::Now | Self::DryRun => true,
         }
     }
@@ -376,13 +381,18 @@ impl Sessions {
             )
         };
         // A checkout a daemon added back and died before it recorded so, or
-        // before a read removed it again. Removed first, refused if dirty.
+        // before a read removed it again. Removed first, unless something may lose by it.
         let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
         let worktree = &resolved;
         if crate::worktree::present(&worktree.path).map_err(failed)? {
-            crate::worktree::remove(worktree).await.map_err(failed)?;
+            let removed = self.remove_checkout(record, worktree).await;
+            match (removed, purpose) {
+                (Ok(()), _) => {}
+                (Err(_), Restore::Reading) => return Ok(Restored::Nothing),
+                (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
+            }
         }
         let restore =
             |checkout| crate::worktree::restore(worktree, commit, &record.workspace, checkout);
@@ -418,35 +428,6 @@ impl Sessions {
         }
     }
 
-    /// Removes the checkout a read of `record`'s session had added
-    /// ([`Restored::ForReading`]) once the read is done, so a later reopen
-    /// adds the worktree back on its branch or fails, never running turns
-    /// on the bare commit. The caller still holds the reopen lock.
-    pub(super) async fn end_read_checkout(record: &JobRecord) {
-        let Some(worktree) = &record.worktree else {
-            return;
-        };
-        let git_dir = match record.removed_worktree() {
-            Some(Removed::Folder(_)) => {
-                Self::end_folder_read(&record.workspace, &worktree.path);
-                return;
-            }
-            Some(Removed::Worktree(removed)) => removed.git_dir,
-            None => None,
-        };
-        let cleanup = async {
-            let resolved = crate::worktree::for_restore(worktree, git_dir.as_deref()).await?;
-            crate::worktree::remove(&resolved).await
-        };
-        if let Err(error) = cleanup.await {
-            tracing::warn!(
-                path = %worktree.path.display(),
-                %error,
-                "could not remove the checkout a read of a session added"
-            );
-        }
-    }
-
     /// The workspaces `records`, every job, use now (see [`InUse`]).
     pub(in crate::app::daemon_host) fn worktrees_in_use(&self, records: &[JobRecord]) -> InUse {
         let loaded = self.loaded();
@@ -475,7 +456,7 @@ impl Sessions {
                 () = self.stopping.cancelled() => return,
             }
             let pass = Pass {
-                prune: Prune::Daily,
+                prune: Prune::Unasked,
                 measure: false,
             };
             if self.prune_worktrees(pass).await.is_err() {
@@ -527,7 +508,7 @@ impl Sessions {
                 .iter()
                 .any(|path| surveyed.worktree.origin.starts_with(path));
             let again = match pass.prune {
-                Prune::Daily | Prune::Now => surveyed.verdict.removes() || origin_removed,
+                Prune::Unasked | Prune::Now => surveyed.verdict.removes() || origin_removed,
                 Prune::DryRun => false,
             };
             let report = match again {
@@ -599,7 +580,7 @@ impl Sessions {
         prune: Prune,
         act: Act,
     ) -> Option<WorktreeReport> {
-        match target {
+        let report = match target {
             Target::Session { job, session } => {
                 let reopening = self.reopening.lock(session);
                 let _reopening = self.unless_stopping(reopening).await?;
@@ -608,29 +589,29 @@ impl Sessions {
                 if !prune.checks(record.updated_at, unix_now()) {
                     return None;
                 }
-                let report = self.prune_worktree(&record, act).await;
+                let report = self.prune_worktree(&record, prune, act).await;
                 self.jobs.forget_without_worktree(job);
-                report
+                report?
             }
             Target::Unowned(unowned) => {
                 let checking = self.worktrees.unowned.lock(&unowned.worktree.path);
                 let _checking = self.unless_stopping(checking).await?;
-                let report = self.prune_unowned(unowned, act).await?;
-                // The daemon's own pass skips what was used lately unreported.
-                match (&report.verdict, prune) {
-                    (WorktreeVerdict::Recent, Prune::Daily) => None,
-                    _ => Some(report),
-                }
+                self.prune_unowned(unowned, prune, act).await?
             }
+        };
+        match (&report.verdict, prune) {
+            (WorktreeVerdict::Recent, Prune::Unasked) => None,
+            _ => Some(report),
         }
     }
 
-    /// Checks `record`'s worktree, and removes it when `act` says so and it
-    /// may; `None` when it is not on disk. The caller holds the session's
+    /// Checks `record`'s worktree for `prune`, and removes it when `act` says
+    /// so and it may; `None` when it is not on disk. The caller holds the session's
     /// reopen lock, so the session cannot load meanwhile.
     pub(super) async fn prune_worktree(
         &self,
         record: &JobRecord,
+        prune: Prune,
         act: Act,
     ) -> Option<WorktreeReport> {
         let worktree = record.worktree.as_ref()?;
@@ -643,7 +624,7 @@ impl Sessions {
         let verdict = match present {
             Err(error) => failed(error),
             Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
-            Ok(_) => self.prune_folder(worktree, Some(record), act).await,
+            Ok(_) => self.prune_folder(worktree, Some(record), prune, act).await,
         };
         // A removed worktree is no longer on disk, so it is not stale.
         let stale = worktree_stale(record, &in_use, unix_now());
@@ -670,13 +651,18 @@ impl Sessions {
     /// Checks a worktree no session owns, and removes it when `act` says so
     /// and it may; `None` when it is not on disk. The caller holds the lock
     /// for it.
-    async fn prune_unowned(&self, unowned: &Unowned, act: Act) -> Option<WorktreeReport> {
+    async fn prune_unowned(
+        &self,
+        unowned: &Unowned,
+        prune: Prune,
+        act: Act,
+    ) -> Option<WorktreeReport> {
         let worktree = &unowned.worktree;
         // Gone since the pass listed it.
         if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
             return None;
         }
-        let verdict = self.prune_folder(worktree, /*job*/ None, act).await;
+        let verdict = self.prune_folder(worktree, /*job*/ None, prune, act).await;
         Some(WorktreeReport {
             job: None,
             worktree: worktree.clone(),
@@ -693,6 +679,7 @@ impl Sessions {
         &self,
         worktree: &SessionWorktree,
         job: Option<&JobRecord>,
+        prune: Prune,
         act: Act,
     ) -> WorktreeVerdict {
         let path = &worktree.path;
@@ -705,6 +692,14 @@ impl Sessions {
                 Ok(removable) => removable,
                 Err(kept) => return kept,
             };
+        // Last, so that nothing slow is between it and the removal.
+        let used = match prune {
+            Prune::Unasked => self.keeps_used(path, quiet_since(), /*but*/ None).await,
+            Prune::Now | Prune::DryRun => None,
+        };
+        if let Some(kept) = used {
+            return kept;
+        }
         match act {
             Act::Report => return WorktreeVerdict::Merged { base },
             Act::Remove => {}
@@ -715,17 +710,7 @@ impl Sessions {
         }
         let deleted = match self.take_folder(path, folder, seen, job).await {
             Ok(deleted) => deleted,
-            Err(NotTaken::Refused(why)) => return kept_by(&why),
-            Err(NotTaken::Changed(survey)) => {
-                return kept_by_changes(&survey.loss)
-                    .unwrap_or_else(|| failed("it changed while rho was removing it"));
-            }
-            Err(NotTaken::Failed(error)) => {
-                // It may wait where it was set aside, and nobody reads what
-                // the daemon's own pass reports.
-                tracing::warn!(path = %path.display(), %error, "could not remove a merged worktree");
-                return failed(error);
-            }
+            Err(not_taken) => return kept_by_failing(path, not_taken),
         };
         tracing::info!(
             branch = %worktree.branch,
@@ -892,8 +877,23 @@ pub(super) fn failed(error: impl ToString) -> WorktreeVerdict {
     }
 }
 
+/// The verdict of the folder at `path`, checked but then not taken.
+pub(super) fn kept_by_failing(path: &Path, not_taken: NotTaken) -> WorktreeVerdict {
+    match not_taken {
+        NotTaken::Refused(why) => kept_by(&why),
+        NotTaken::Changed(survey) => kept_by_changes(&survey.loss)
+            .unwrap_or_else(|| failed("it changed while rho was removing it")),
+        NotTaken::Failed(error) => {
+            // It may wait where it was set aside, and nobody reads what the
+            // daemon's own pass reports.
+            tracing::warn!(path = %path.display(), %error, "could not remove a worktree");
+            failed(error)
+        }
+    }
+}
+
 /// The verdict of a worktree a delete would refuse.
-fn kept_by(why: &WorktreeRefusal) -> WorktreeVerdict {
+pub(super) fn kept_by(why: &WorktreeRefusal) -> WorktreeVerdict {
     match why {
         WorktreeRefusal::InUse => WorktreeVerdict::InUse,
         WorktreeRefusal::Occupied => WorktreeVerdict::Occupied,
@@ -967,25 +967,6 @@ impl Pass {
             false => None,
         }
     }
-}
-
-/// When the folder at `path`, whose checkout moved at `moved_at`, was last
-/// used, in Unix seconds, as far as rho can tell: when that was, or when one
-/// of `records`' jobs in it last changed.
-pub(super) fn used_at(
-    records: &[JobRecord],
-    path: &Path,
-    moved_at: Option<SystemTime>,
-) -> Option<u64> {
-    let moved_at = moved_at
-        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-        .map(|since| since.as_secs());
-    records
-        .iter()
-        .filter(|record| record.workspace.starts_with(path))
-        .map(|record| record.updated_at)
-        .chain(moved_at)
-        .max()
 }
 
 #[cfg(test)]

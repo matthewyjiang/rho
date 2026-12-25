@@ -329,7 +329,8 @@ impl rho_protocol::TriggerService for Machine {
 
     async fn save(&self, params: TriggersSaveParams) -> Result<TriggersSaveResponse, RpcError> {
         let sessions = self.sessions()?;
-        let saved = sessions.triggers().save(params.trigger, By::Person);
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        let saved = sessions.triggers().save(params.trigger, by);
         let printed = sessions.answer_on_trigger(saved).await?;
         Ok(TriggersSaveResponse::new(printed))
     }
@@ -344,9 +345,8 @@ impl rho_protocol::TriggerService for Machine {
 
     async fn pause(&self, params: TriggersPauseParams) -> Result<TriggersPauseResponse, RpcError> {
         let sessions = self.sessions()?;
-        sessions
-            .triggers()
-            .pause(&params.name, params.paused, By::Person)?;
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        sessions.triggers().pause(&params.name, params.paused, by)?;
         Ok(TriggersPauseResponse::default())
     }
 

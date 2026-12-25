@@ -35,8 +35,8 @@ printed and the images its calls returned still reach you.
 - `list_tools()` and `search_tools(query)` return `[{name, description}]`; `describe_tool(name)` \
 adds the `parameters` and `returns` schemas. They cover every tool, declared or not, and a \
 script can call any tool it finds.
-- Starlark has `def`, `for`, `if`, comprehensions and f-strings, but no `while`, `try`, imports \
-or exceptions: loop with `for _ in range(N):` and `break`. At most 64 calls per script.
+- Starlark has `def`, `for`, `if`, comprehensions, f-strings, `json.decode` and `sum`, but \
+no `while`, `try` or imports: loop over `range(N)` and `break`. At most 64 calls per script.
 - Calls keep your permissions and pause for approvals. A script gets no process exit \
 notifications: poll a process result's `[\"data\"][\"next_cursor\"]` until \
 `[\"data\"][\"state\"]` is no longer running or starting.";

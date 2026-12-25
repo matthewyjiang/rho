@@ -80,7 +80,7 @@ use crate::{
     app::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
-        pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
+        pull_requests::{checkout::Unanswered, unix_ms, AllMerged, PullRequestInbox, PullRequests},
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -120,7 +120,10 @@ impl Sessions {
                 () = self.stopping.cancelled() => return,
                 else => return,
             };
-            if self.jobs.session_started_in_progress(&session) {
+            // The bot's chat lasts, whatever work it did.
+            if self.jobs.session_started_in_progress(&session)
+                || self.bot.as_ref().is_some_and(|bot| bot.is_chat(&session))
+            {
                 continue;
             }
             let merged_at = at / 1000;
@@ -372,6 +375,8 @@ impl Said {
 /// started still in progress, as one the turn started on hearing of the
 /// merge; nothing marks the session once that job ends.
 ///
+/// Nothing settles a session of the machine's bot, which lasts.
+///
 /// A session that reports to its starter settles on what the turn told it
 /// first, as the module says: a `done` report returns a [`Settle`], and
 /// anything else told clears a done mark now.
@@ -381,6 +386,9 @@ pub(super) fn turn_ended(
     origin: TurnOrigin,
     close: &TurnClose<'_>,
 ) -> Option<Settle> {
+    if session.bot.is_some() {
+        return None;
+    }
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
@@ -496,7 +504,9 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
 /// now links a pull request the turn opened there, as a worker's `gh pr
 /// create` does, which no client may have listed it for. Read from the
 /// service, not the session's tools: a session a lead opens through session
-/// control has no inbox there, as its client asked for no idle wake.
+/// control has no inbox there, as its client asked for no idle wake. When
+/// git doesn't say which branch that is, a pull request may be missing, so
+/// the work is not known to be over.
 async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: WorkOver) -> bool {
     let inbox = pull_requests.inbox(&session.id, &session.workspace);
     let own = session
@@ -505,7 +515,10 @@ async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: 
         .pop()
         .flatten();
     let worktree = worktree_of(&session.workspace, own.as_ref());
-    inbox.look_up_own_branch(worktree, unix_ms()).await;
+    if let Err(Unanswered) = inbox.look_up_own_branch(worktree, unix_ms()).await {
+        tracing::info!(session = %session.id, "left a session's mark as its turn ended: git did not say which branch it is on");
+        return false;
+    }
     match over {
         WorkOver::Merged => inbox.all_merged(),
         WorkOver::Reported => inbox.none_unmerged(),

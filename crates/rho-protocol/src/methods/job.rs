@@ -312,6 +312,11 @@ pub struct JobSummary {
     /// where [`Self::agent`] says a daemon does not know or send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The Discord channel the session of a [`JobKind::Session`] job answers
+    /// in as the machine's bot, by id ([`super::BotChannel::id`]), also once
+    /// another session has taken its place; absent for any other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
 /// What waits for a person on a session's surfaces, as

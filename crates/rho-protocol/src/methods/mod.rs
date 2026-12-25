@@ -108,10 +108,15 @@
 //! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
 //! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
 //! | [`BOT_GET`] | [`BotGetParams`] | [`BotState`] |
+//! | [`BOT_ADD`] | [`BotAddParams`] | [`BotState`] |
+//! | [`BOT_SET`] | [`BotSetParams`] | [`BotSetResponse`] |
+//! | [`BOT_OPEN`] | [`BotOpenParams`] | [`BotOpenResponse`] |
 //! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_DISCORD_REMOVE`] | [`BotDiscordRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
 //! | [`BOT_CHANNEL_ADD`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
 //! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
@@ -620,10 +625,15 @@ protocol! {
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
         BotGet = BOT_GET: BotGetParams => BotState,
+        BotAdd = BOT_ADD: BotAddParams => BotState,
+        BotSet = BOT_SET: BotSetParams => BotSetResponse,
+        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
         BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
         BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
         BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
         BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
+        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
         BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,

@@ -148,6 +148,14 @@ impl ConfigStore {
         )
     }
 
+    /// `behavior.max_session_depth` of the last config that loaded.
+    pub(super) fn max_session_depth(&self) -> u32 {
+        self.config().as_ref().map_or_else(
+            || Config::default().max_session_depth,
+            |config| config.max_session_depth,
+        )
+    }
+
     /// The setting that trusts projects' hooks as last read, `None` while
     /// nobody chose, for what cannot wait for a read.
     pub(super) fn last_hooks_setting(&self) -> Option<bool> {

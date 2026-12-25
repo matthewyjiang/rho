@@ -1,7 +1,6 @@
-//! Markers for methods whose params or result a published struct cannot take
-//! a field of in a minor: each sends or decodes the wider type the daemon
-//! reads or answers, where the method's own marker, which the list in
-//! `mod.rs` declares, keeps to that struct.
+//! The methods whose params or result carry more than their types could take
+//! in a minor, each under a marker of its own that sends or reads them
+//! whole.
 
 use super::*;
 

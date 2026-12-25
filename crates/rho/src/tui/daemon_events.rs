@@ -23,7 +23,10 @@
 //! call's last card, which a call cut off shows as interrupted, and why a
 //! turn failed, which its job state leaves out.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use rho_protocol::{
     display::{Presentation, ToolCard},
@@ -48,6 +51,7 @@ use super::{
     model_switch::LaunchSwitch,
     sent_message::user_view,
     turn_end::{PastTurn, TurnEnd, TurnEnds},
+    unsent_answer::UnsentAnswer,
     StreamKind,
 };
 use crate::presentation::compaction::CompactionUiOutcome;
@@ -372,6 +376,8 @@ pub(super) struct DaemonEvents {
     held_title: Option<String>,
     inputs: OpenInputs,
     handoff_need: HandoffNeed,
+    /// What the turn sent, in the bot's private chat.
+    unsent: Option<UnsentAnswer>,
     /// The model the launch asked for, which waits for the replay to say
     /// whether switching to it hands conversation off.
     launch_switch: Option<LaunchSwitch>,
@@ -392,6 +398,14 @@ enum CompactTurn {
 }
 
 impl DaemonEvents {
+    /// Those of `session`, which works in `workspace`.
+    pub(super) fn of(session: &SessionId, workspace: &Path) -> Self {
+        Self {
+            unsent: UnsentAnswer::of(session, workspace),
+            ..Self::default()
+        }
+    }
+
     /// A reset starts over; a tail preserves rows and open cards, but
     /// rebuilds input prompts from the attachment and its replay.
     pub(super) fn replay(&mut self, replay: Replay) -> DaemonView {
@@ -401,6 +415,7 @@ impl DaemonEvents {
                 // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
+                    unsent: self.unsent.is_some().then(UnsentAnswer::default),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
@@ -521,6 +536,10 @@ impl DaemonEvents {
     fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
         self.handoff_need.observe(&event);
+        let unsent = self.unsent.as_mut();
+        let unsent = unsent
+            .is_some_and(|turn| turn.ends_unsent(&event))
+            .then(|| DaemonView::Notice("not sent to you as a message".into()));
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -625,6 +644,7 @@ impl DaemonEvents {
                     .map(|error| DaemonView::Error(error.message))
                     .into_iter()
                     .chain(row.map(DaemonView::PastTurnEnd))
+                    .chain(unsent)
                     .collect()
             }
             SessionEvent::TurnEnded { turn, outcome } => {
@@ -637,6 +657,7 @@ impl DaemonEvents {
                 // The saved turns' own ends told their reasons.
                 views.retain(|view| !(told && matches!(view, DaemonView::Error(_))));
                 views.extend(past.map(DaemonView::PastTurnEnd));
+                views.extend(unsent.filter(|_| !told));
                 self.end_messages();
                 views
             }

@@ -119,9 +119,10 @@ async fn repos_reads_each_folder_in_order() {
 
 // Covers: `repos` of a folder in no repository, asked by a symlink to it,
 // answers the repositories it holds under its `project`, resolved, as a
-// session in that folder names them in its pull requests; a folder in a
-// repository holds none. Otherwise a client can't list a folder of
-// repositories, or match one to its pull request.
+// session in that folder names them in its pull requests, one git can't read
+// among them without saying there may be more; a folder in a repository
+// holds none. Otherwise a client can't list a folder of repositories, or
+// match one to its pull request.
 // Owner: daemon host calls.
 #[cfg(unix)]
 #[tokio::test]
@@ -130,6 +131,8 @@ async fn repos_answers_the_repositories_a_folder_holds() {
     let work = dir.path().join("work");
     repository(&work.join("app"), &[("a.txt", "a")]);
     repository(&work.join("src/lib"), &[("a.txt", "a")]);
+    repository(&work.join("unreadable"), &[("a.txt", "a")]);
+    std::fs::write(work.join("unreadable/.git/config"), "[not a config\n").unwrap();
     std::fs::create_dir_all(work.join("notes")).unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&work, &link).unwrap();
@@ -160,7 +163,11 @@ async fn repos_answers_the_repositories_a_folder_holds() {
         [
             (
                 real(&work),
-                vec![real(&work.join("app")), real(&work.join("src/lib"))],
+                vec![
+                    real(&work.join("app")),
+                    real(&work.join("src/lib")),
+                    real(&work.join("unreadable"))
+                ],
                 false
             ),
             (real(&work.join("app")), Vec::new(), false),
@@ -319,6 +326,38 @@ async fn diff_reads_a_first_commit_and_refuses_what_it_cannot_diff() {
         too_much.message
     );
     assert_eq!(relative.code, ErrorCode::InvalidParams.code());
+}
+
+// Covers: a submodule at another commit is a file of the patch as any
+// other, also where the person's config shows submodules as a log or a diff,
+// which a client that cuts the patch at each file can't read.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn diff_shows_a_submodule_as_a_file_whatever_the_config_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    repository(&repo, &[("a.txt", "a\n")]);
+    let sub = repo.join("sub");
+    repository(&sub, &[("b.txt", "b\n")]);
+    git(&repo, &["add", "sub"]);
+    git(&repo, &["commit", "-qm", "link sub"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
+    let (machine, caller) = (machine(), caller());
+
+    for shown_as in ["short", "log", "diff"] {
+        git(&repo, &["config", "diff.submodule", shown_as]);
+        let params = GitDiffParams::new(host(&repo), 1 << 20);
+        let diff = machine.diff(caller.clone(), params).await.unwrap();
+        let (bytes, end) = patch(&caller, diff, &repo).await;
+        assert_eq!(
+            (headers(&bytes), end),
+            (
+                vec!["diff --git a/sub b/sub".to_owned()],
+                HostStreamEnd::Done
+            ),
+            "{shown_as}"
+        );
+    }
 }
 
 async fn clone_into(

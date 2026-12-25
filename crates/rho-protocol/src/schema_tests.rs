@@ -92,6 +92,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BotConnection",
             reads_as(unseen_kind(), BotConnection::Unknown),
         ),
+        ("BotFace", reads_as(unseen(), BotFace::Unknown)),
         ("BotLevel", reads_as(unseen(), BotLevel::Unknown)),
         (
             "BranchLookup",

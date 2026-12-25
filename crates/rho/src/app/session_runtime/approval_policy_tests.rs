@@ -42,9 +42,10 @@ use crate::{
 const PROBE: &str = "write_probe";
 
 /// Writes a workspace file through the real authorization path and records
-/// whether it was allowed.
+/// whether it was allowed, and whether its workspace takes a network path.
 struct WriteProbe {
     allowed: Arc<Mutex<Option<bool>>>,
+    takes_network_path: Arc<Mutex<Option<bool>>>,
 }
 
 impl Tool for WriteProbe {
@@ -57,6 +58,9 @@ impl Tool for WriteProbe {
     }
 
     fn call<'a>(&'a self, _invocation: ToolInvocation, context: ToolContext) -> ToolFuture<'a> {
+        let workspace = context.workspace().expect("the session has a workspace");
+        *self.takes_network_path.lock().unwrap() =
+            Some(workspace.resolve("//localhost/share/file.txt").is_ok());
         let path = context
             .workspace_root()
             .expect("the session has a workspace")
@@ -86,12 +90,13 @@ impl ApprovalHandler for AllowEverything {
 }
 
 /// What one session came to: whether its host was asked about a
-/// supervised write, whether the write was allowed, and whether plan mode
-/// then offered `exit_plan_mode`.
+/// supervised write, whether the write was allowed, whether a tool could name
+/// a file on the network, and whether plan mode then offered `exit_plan_mode`.
 #[derive(Debug, PartialEq)]
 struct Outcome {
     host_asked: bool,
     allowed: Option<bool>,
+    takes_network_path: Option<bool>,
     plan_exit: bool,
 }
 
@@ -99,7 +104,8 @@ struct Outcome {
 // shows the request to its host. An unattended session answers it itself:
 // with nothing inherited it denies the write, and an inherited workflow
 // approval session decides instead. Neither waits on the host, and neither
-// offers a plan exit only a host could approve.
+// offers a plan exit only a host could approve. The tools' workspace follows
+// the mode as well: Supervised refuses a network path, which Windows has.
 // Owner: session runtime approval wiring, from the session's first build
 // through permission mode rebuilds (scripted provider, no credentials).
 #[tokio::test]
@@ -111,6 +117,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             Outcome {
                 host_asked: true,
                 allowed: Some(true),
+                takes_network_path: Some(cfg!(unix)),
                 plan_exit: true,
             },
         ),
@@ -120,6 +127,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             Outcome {
                 host_asked: false,
                 allowed: Some(false),
+                takes_network_path: Some(cfg!(unix)),
                 plan_exit: false,
             },
         ),
@@ -131,6 +139,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             Outcome {
                 host_asked: false,
                 allowed: Some(true),
+                takes_network_path: Some(cfg!(unix)),
                 plan_exit: false,
             },
         ),
@@ -155,9 +164,11 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             ],
         ));
         let allowed = Arc::new(Mutex::new(None));
+        let takes_network_path = Arc::new(Mutex::new(None));
         let mut tools = AppToolSet::disabled();
         tools.add_bundle(StaticToolBundle::new(vec![Arc::new(WriteProbe {
             allowed: Arc::clone(&allowed),
+            takes_network_path: Arc::clone(&takes_network_path),
         })]));
         // The session is made with the policy from the start, and its first
         // build adds the tools the policy offers, as `build_session` does.
@@ -216,6 +227,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
         );
         drop(prompt);
         let allowed = *allowed.lock().unwrap();
+        let takes_network_path = *takes_network_path.lock().unwrap();
         runtime
             .set_permission_mode(PermissionMode::Plan, &config)
             .await
@@ -226,6 +238,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
             Outcome {
                 host_asked,
                 allowed,
+                takes_network_path,
                 plan_exit,
             },
             expected,
@@ -332,11 +345,13 @@ async fn classifier_template_records_allows_on_the_session_write_log() {
             PermissionMode::Auto,
             session_writes,
             /*search_path*/ None,
+            /*channel*/ None,
         );
         let template_policy = AppPolicy::for_mode(
             PermissionMode::Auto,
             template_writes,
             /*search_path*/ None,
+            /*channel*/ None,
         );
         assert_eq!(session_policy.evaluate(&request), require_approval);
 

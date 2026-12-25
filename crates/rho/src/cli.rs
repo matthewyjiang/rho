@@ -19,7 +19,7 @@ mod mcp;
 #[path = "cli_triggers.rs"]
 mod triggers;
 
-pub use bot::{BotChannelCommand, BotCommand, BotLevelName, BotServiceName};
+pub use bot::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,
@@ -428,9 +428,10 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[arg(long)]
         json: bool,
     },
-    /// Set up the bot people can @ in a Discord channel.
+    /// Talk to your bot, and set it up: people can also @ it in a Discord
+    /// channel.
     ///
-    /// Without a subcommand, shows it. It is connected while Rho runs.
+    /// Without a subcommand, shows it.
     #[command(args_conflicts_with_subcommands = true, hide = true)]
     Bot {
         #[command(subcommand)]
@@ -816,6 +817,24 @@ pub enum CredentialStoreCommand {
         #[arg(value_name = "BACKEND", value_parser = parse_credential_store_backend)]
         backend: CredentialStoreBackend,
     },
+}
+
+impl Cli {
+    /// Whether it opens the interactive terminal, as every launch without a
+    /// command does.
+    pub(crate) fn opens_terminal(&self) -> bool {
+        self.command.is_none() || self.opens_bot_chat()
+    }
+
+    pub(crate) fn opens_bot_chat(&self) -> bool {
+        matches!(
+            self.command,
+            Some(Command::Bot {
+                command: Some(BotCommand::Chat),
+                ..
+            })
+        )
+    }
 }
 
 #[cfg(test)]

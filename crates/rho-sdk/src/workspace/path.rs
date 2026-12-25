@@ -3,7 +3,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use super::PathScope;
+use super::{
+    network::{is_network_path, is_within_share},
+    PathScope,
+};
 
 /// Stable classification for workspace path validation failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +116,7 @@ pub struct Workspace {
     root: PathBuf,
     granted_roots: Vec<PathBuf>,
     unrestricted_file_access: bool,
+    refuses_network_paths: bool,
 }
 
 impl Workspace {
@@ -132,6 +136,7 @@ impl Workspace {
             root,
             granted_roots: Vec::new(),
             unrestricted_file_access: false,
+            refuses_network_paths: false,
         })
     }
 
@@ -177,6 +182,18 @@ impl Workspace {
     /// read or write capabilities.
     pub fn with_unrestricted_file_access(mut self) -> Self {
         self.unrestricted_file_access = true;
+        self
+    }
+
+    /// Refuses Windows network paths outside the workspace and granted roots,
+    /// even with [`Self::with_unrestricted_file_access`].
+    ///
+    /// A path is refused by the way it is written: a share, such as
+    /// `\\server\share` or `\\?\UNC\server\share`, or a device other than a
+    /// drive. The shares of WSL are on this machine and resolve. Paths on
+    /// other platforms name no share, so this changes nothing there.
+    pub fn without_network_paths(mut self) -> Self {
+        self.refuses_network_paths = true;
         self
     }
 
@@ -349,9 +366,15 @@ impl Workspace {
     /// Returns [`WorkspacePathErrorKind::ChangedAfterAuthorization`] if the
     /// target now resolves differently, or any error from re-resolving it.
     pub fn revalidate(&self, resolved: &ResolvedWorkspacePath) -> Result<(), WorkspacePathError> {
+        // The path was authorized as it resolved, which may be on a share a
+        // drive or a link leads to.
+        let workspace = Self {
+            refuses_network_paths: false,
+            ..self.clone()
+        };
         let current = match resolved.state {
-            WorkspacePathState::Existing => self.resolve_for_read(&resolved.path),
-            WorkspacePathState::MissingWriteTarget => self.resolve_for_write(&resolved.path),
+            WorkspacePathState::Existing => workspace.resolve_for_read(&resolved.path),
+            WorkspacePathState::MissingWriteTarget => workspace.resolve_for_write(&resolved.path),
         }?;
         if current == *resolved {
             Ok(())
@@ -377,6 +400,7 @@ impl Workspace {
         }
 
         if requested.is_absolute() {
+            self.check_network_path(requested)?;
             let scope = self
                 .scope_for_absolute(requested)
                 .ok_or_else(|| outside_error(requested))?;
@@ -395,7 +419,27 @@ impl Workspace {
                 ),
             ));
         }
-        Ok((self.root.join(requested), PathScope::PrimaryWorkspace))
+        let path = self.root.join(requested);
+        self.check_network_path(&path)?;
+        Ok((path, PathScope::PrimaryWorkspace))
+    }
+
+    fn check_network_path(&self, path: &Path) -> Result<(), WorkspacePathError> {
+        if !self.refuses_network_paths
+            || !is_network_path(path)
+            || std::iter::once(&self.root)
+                .chain(&self.granted_roots)
+                .any(|root| is_within_share(path, root))
+        {
+            return Ok(());
+        }
+        Err(WorkspacePathError::new(
+            WorkspacePathErrorKind::OutsideGrantedRoots,
+            format!(
+                "path '{}' is a network path outside the workspace; add its folder to the workspace to use it",
+                path.display()
+            ),
+        ))
     }
 
     fn scope_for_absolute(&self, path: &Path) -> Option<PathScope> {
