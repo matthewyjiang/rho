@@ -20,7 +20,7 @@ use crate::{
         agent_rail::ChildTarget,
         daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
         pull_request_set::{found_in_repos, is_open, name_in},
-        session_states::{is_child, newest_jobs, state_of, SessionState},
+        session_states::{is_child, is_listed, newest_jobs, state_of, SessionState},
     },
 };
 
@@ -166,10 +166,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             nodes.push(node(sources, &jobs, Entry::Job(job), None));
         }
     }
-    // The bot's chat, which `rho bot chat` opens, is listed only while it
-    // waits on the person, who has to find it.
-    let shows_chat = |node: &Node| !node.bot_chat || node.state == SessionState::NeedsYou;
-    nodes.retain(|node| sources.scope.holds(node) && shows_chat(node));
+    nodes.retain(|node| sources.scope.holds(node) && is_listed(node.bot_chat, node.state));
     let keys: HashSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
     for node in &mut nodes {
         // A starter that is not listed, such as a deleted one, is none.
