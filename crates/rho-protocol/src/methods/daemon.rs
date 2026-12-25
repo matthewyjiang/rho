@@ -817,9 +817,9 @@ pub struct DaemonStatus {
     /// How many things stopping or restarting the daemon would interrupt:
     /// the jobs counted in `jobs`, logins, runtime installs
     /// ([`super::RUNTIME_INSTALL`]) and guest pack installs
-    /// ([`super::GUEST_INSTALL`]) under way, and sessions with work of
-    /// their own, such as a background process. Zero is what the daemon
-    /// waits for before it upgrades in place.
+    /// ([`super::GUEST_INSTALL`]) under way, sessions being opened, and
+    /// sessions with work of their own, such as a background process. Zero
+    /// is what the daemon waits for before it upgrades in place.
     pub in_progress: u64,
     /// The socket the daemon listens on.
     pub socket: PathBuf,

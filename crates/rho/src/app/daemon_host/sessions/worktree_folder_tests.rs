@@ -1116,8 +1116,15 @@ async fn a_deleted_session_does_not_come_back_with_its_worktrees() {
     delete_session(&sessions);
     let with = OpenWith::under(CallerContext::ROOT, &Default::default(), Default::default());
 
+    let open = sessions.begin_open();
     let reopened = sessions
-        .reopen(&id, &with.unwrap(), FirstTurn::Prompt, /*within*/ None)
+        .reopen(
+            &open,
+            &id,
+            &with.unwrap(),
+            FirstTurn::Prompt,
+            /*within*/ None,
+        )
         .await;
 
     assert_eq!(
