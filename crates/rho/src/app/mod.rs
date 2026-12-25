@@ -45,6 +45,7 @@ mod inline_rows;
 mod interactive;
 pub(crate) mod interactive_presenter;
 mod login;
+pub(crate) mod lost_processes;
 pub(crate) mod machines_cli;
 pub(crate) mod machines_sync;
 mod mcp_cli;

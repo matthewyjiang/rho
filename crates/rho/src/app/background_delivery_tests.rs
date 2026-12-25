@@ -93,6 +93,7 @@ async fn commit_takes_the_batch_and_only_the_notices_it_offered() {
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_processes: None,
             peer_sessions: None,
             answers: None,
         },
@@ -147,6 +148,7 @@ async fn held_notices_reach_the_next_delivery() {
         surfaces: None,
         pull_requests: None,
         triggers: None,
+        lost_processes: None,
         peer_sessions: None,
         answers: None,
     };
@@ -271,6 +273,7 @@ async fn only_running_work_is_live_work() {
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_processes: None,
             peer_sessions: None,
             answers: None,
         };
