@@ -654,13 +654,13 @@ impl OpenTab {
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn load(&mut self, url: &str) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.load(url, NAVIGATION_LIMIT).await
+        self.tab.load_and_follow(url, NAVIGATION_LIMIT).await
     }
 
     /// Takes `step` through the tab's history; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn go(&mut self, step: Step) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.go(step, NAVIGATION_LIMIT).await
+        self.tab.go_and_follow(step, NAVIGATION_LIMIT).await
     }
 
     /// The tab's URL, or empty if the browser did not say.
