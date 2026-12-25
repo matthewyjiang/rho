@@ -794,7 +794,7 @@ fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
             "{this}'s bridge service, {path}, was set up by an earlier rho, which did not record where it listens, or holds a record this rho can't read, so rho leaves it alone; run `rho daemon bridge setup` there again, with the flags you set it up with"
         ),
         ListenRefusal::AddressGone { address } => reached::no_longer_has(this, address),
-        ListenRefusal::NotStarted { why } => format!("{this}'s bridge did not start: {why}"),
+        ListenRefusal::NotStarted { why } => format!("{this} can't accept connections: {why}"),
         _ => format!("{this} can't listen for other machines"),
     };
     let error = RpcError::new(ErrorCode::CannotListen, prompt);

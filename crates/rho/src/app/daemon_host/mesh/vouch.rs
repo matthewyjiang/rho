@@ -186,17 +186,15 @@ const NO_VOUCH: &str = "this machine cannot vouch for a device";
 /// device in. Asked before the linked machine mints a code and again before
 /// the code is handed out.
 fn reachable_store() -> Result<Arc<dyn CredentialStore>, RpcError> {
-    let store = open_bridge_store(NO_VOUCH)?;
     let home = DaemonPaths::of_this_process().map_err(store_error)?.home;
-    match reached::audience(&home).map_err(store_error)? {
-        Some(Audience::ThisMachine) => Err(refused(
+    if reached::audience(&home).map_err(store_error)? == Some(Audience::ThisMachine) {
+        return Err(refused(
             VouchRefusal::NotReachable,
             &device_pair::machine_name(),
-        )),
-        // One that stopped since the store was opened is seen at the next
-        // ask.
-        Some(Audience::Others) | None => Ok(store),
+        ));
     }
+    // Refuses where none runs, also one that stopped just now.
+    open_bridge_store(NO_VOUCH)
 }
 
 /// What authorizes the vouch, both before and after the linked machine mints.
