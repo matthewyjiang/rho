@@ -1,0 +1,47 @@
+use std::sync::Arc;
+
+use tempfile::TempDir;
+use tokio::time::timeout;
+
+use super::*;
+use crate::daemon::{
+    server,
+    shutdown::{Ending, Shutdown},
+    test_support::{RefusingListener, StubHost},
+};
+
+// Covers: a client of a restart reaches the daemon that stays, where the
+// restarted one makes way for it while the client connects, as it does for
+// the process of rho's service.
+// Owner: daemon client.
+#[tokio::test]
+async fn a_client_of_a_restart_outlasts_a_daemon_that_makes_way() {
+    let root = TempDir::new().unwrap();
+    let paths = DaemonPaths::resolve(root.path(), |_| None).unwrap();
+    let lock = lock::acquire(&paths).unwrap();
+    let restarted = RefusingListener::bind(&paths);
+    let shutdown = Shutdown::default();
+
+    let client = async {
+        let hello = ConnectAs::Command.hello();
+        let connected = timeout(DAEMON_RESTART_TIMEOUT, connect_restarting(&paths, hello)).await;
+        shutdown.request(Ending::Stop, |_| {});
+        connected.expect("the daemon that stays answers in time")
+    };
+    let daemons = async {
+        restarted.leave_next().await;
+        let stays = server::bind(&paths, lock).unwrap();
+        let served = stays.serve(
+            StubHost::new(&shutdown),
+            shutdown.clone(),
+            crate::daemon::pipes().1,
+            Arc::new(|_, _| {}),
+            |_| std::future::ready(()),
+        );
+        served.await.release().unwrap();
+    };
+    let (connected, ()) = tokio::join!(client, daemons);
+
+    let connected = connected.map(|connection| connection.hello.daemon.pid);
+    assert_eq!(connected.unwrap(), std::process::id());
+}

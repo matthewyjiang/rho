@@ -42,7 +42,7 @@ use crate::{
             supervisor::PeerLink,
         },
     },
-    daemon::{ConnectAs, Connection},
+    daemon::{self, ConnectAs, Connection},
 };
 
 /// Which daemon a follow connects to.
@@ -114,14 +114,22 @@ impl Attached {
         };
         let (observer, response) = match via {
             Via::Own(connect) => {
-                let connection = match connect {
+                let mut connection = match connect {
                     Connect::Reach(reach) => {
                         daemon_cli::connect_with(reach, ConnectAs::Agent).await?
                     }
                     Connect::Restarted => daemon_cli::connect_restarted(ConnectAs::Agent).await?,
                 };
-                let response = connection.client.request::<SessionObserve>(&params).await?;
-                (Observer::Own(Box::new(connection)), response)
+                let mut observed = connection.client.request::<SessionObserve>(&params).await;
+                // The restarted daemon may make way once more, for the
+                // service's process, which then stays.
+                if connect == Connect::Restarted
+                    && observed.as_ref().is_err_and(daemon::is_connection_lost)
+                {
+                    connection = daemon_cli::connect_restarted(ConnectAs::Agent).await?;
+                    observed = connection.client.request::<SessionObserve>(&params).await;
+                }
+                (Observer::Own(Box::new(connection)), observed?)
             }
             Via::Link { machine, link } => {
                 let route = link

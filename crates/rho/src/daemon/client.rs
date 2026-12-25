@@ -3,13 +3,15 @@
 use std::{io, path::PathBuf, time::Duration};
 
 use super::{
+    lock::{self, LockHolder},
+    own_service,
     paths::DaemonPaths,
     platform::{self, Stream},
     served_here,
 };
 use rho_protocol::{
-    Client, ClientError, ClientHello, ClientInfo, HandshakeOptions, HelloResponse, Notifications,
-    VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
+    Client, ClientError, ClientHello, ClientInfo, FrameError, HandshakeOptions, HelloResponse,
+    Notifications, VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
@@ -143,15 +145,47 @@ pub(crate) async fn connect_raw(paths: &DaemonPaths) -> Result<Stream, ConnectEr
     }
 }
 
-/// Connects to a daemon that began restarting in place, once the restarted
-/// daemon answers, and completes the handshake. Bound it with
-/// [`DAEMON_RESTART_TIMEOUT`]: where a restart closes the endpoint, this
-/// waits until one listens again.
+/// How often [`connect_restarting`] looks for the next daemon. A look is a
+/// connect and two lock probes, all on local files.
+const NEXT_DAEMON_POLL: Duration = Duration::from_millis(50);
+
+/// Connects to the daemon that comes after one that began restarting or
+/// making way, once it answers, and completes the handshake. That need not be
+/// the first to listen again: a restarted daemon outside rho's service makes
+/// way at once for the service's process that waits for it. Starts none, and
+/// fails as soon as none runs and none waits to, except on Windows, where a
+/// restart leaves such a gap. Bound it with [`DAEMON_RESTART_TIMEOUT`]: it
+/// waits for as long as one may still answer.
 pub(crate) async fn connect_restarting(
     paths: &DaemonPaths,
     hello: ClientHello,
 ) -> Result<Connection, ConnectError> {
-    handshake(paths, platform::connect_restarting(paths).await, hello).await
+    loop {
+        let connected = platform::connect_restarting(paths).await;
+        match handshake(paths, connected, hello.clone()).await {
+            // It ended before it answered; the next look says what follows.
+            Err(ConnectError::Handshake(error)) if is_connection_lost(&error) => {}
+            Err(ConnectError::NotRunning) if next_daemon_comes(paths) => {}
+            connected => return connected,
+        }
+        tokio::time::sleep(NEXT_DAEMON_POLL).await;
+    }
+}
+
+/// Whether a daemon that does not listen yet, or no longer, holds the lock or
+/// waits for it. The one that waits is looked for first: it stops waiting only
+/// once it holds the lock.
+fn next_daemon_comes(paths: &DaemonPaths) -> bool {
+    own_service::successor_waits(paths) || lock::holder(paths) != LockHolder::Nobody
+}
+
+/// Whether `error` is the connection's end rather than an answer, as from a
+/// daemon that ended.
+pub(crate) fn is_connection_lost(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Closed | ClientError::Frame(FrameError::Io(_))
+    )
 }
 
 async fn handshake(
@@ -178,3 +212,7 @@ async fn handshake(
         hello,
     })
 }
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

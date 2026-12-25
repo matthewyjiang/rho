@@ -52,8 +52,8 @@ pub(crate) mod test_support;
 pub(crate) mod user_login;
 
 pub(crate) use client::{
-    connect, connect_raw, connect_restarting, is_incompatible_handshake, ConnectAs, ConnectError,
-    Connection, DAEMON_RESTART_TIMEOUT,
+    connect, connect_raw, connect_restarting, is_connection_lost, is_incompatible_handshake,
+    ConnectAs, ConnectError, Connection, DAEMON_RESTART_TIMEOUT,
 };
 pub(crate) use definition::{utf8, Definition};
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};

@@ -45,9 +45,13 @@ pub(super) async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         drop((client, notifications));
         return move_into_gui(paths).await;
     }
-    client
-        .request::<methods::Restart>(&RestartParams {})
-        .await?;
+    match client.request::<methods::Restart>(&RestartParams {}).await {
+        // It already makes way for the next one, as for rho's service.
+        Err(error) if daemon::is_connection_lost(&error) => {}
+        asked => {
+            asked?;
+        }
+    }
     let pid = hello.daemon.pid;
     let restarted = tokio::time::timeout(DAEMON_RESTART_TIMEOUT, async {
         // The daemon closes this connection as it restarts. The restarted
