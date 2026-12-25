@@ -10,8 +10,8 @@ use super::{
     served_here,
 };
 use rho_protocol::{
-    Client, ClientError, ClientHello, ClientInfo, FrameError, HandshakeOptions, HelloResponse,
-    Notifications, VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
+    Client, ClientError, ClientHello, ClientInfo, ErrorCode, FrameError, HandshakeOptions,
+    HelloResponse, Method, Notifications, VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
@@ -167,6 +167,27 @@ pub(crate) async fn connect_restarting(
             Err(ConnectError::Handshake(error)) if is_connection_lost(&error) => {}
             Err(ConnectError::NotRunning) if next_daemon_comes(paths) => {}
             connected => return connected,
+        }
+        tokio::time::sleep(NEXT_DAEMON_POLL).await;
+    }
+}
+
+/// Connects as [`connect_restarting`] does and asks the daemon that stays
+/// `M`, which must change nothing: a daemon that makes way refuses it or
+/// loses it, and the next one is asked again.
+pub(crate) async fn request_restarting<M: Method>(
+    paths: &DaemonPaths,
+    hello: ClientHello,
+    params: &M::Params,
+) -> Result<(Connection, Result<M::Result, ClientError>), ConnectError> {
+    loop {
+        let connection = connect_restarting(paths, hello.clone()).await?;
+        let answer = connection.client.request::<M>(params).await;
+        let ending = answer.as_ref().is_err_and(|error| {
+            is_connection_lost(error) || error.error_code() == Some(ErrorCode::DaemonStopping)
+        });
+        if !ending {
+            return Ok((connection, answer));
         }
         tokio::time::sleep(NEXT_DAEMON_POLL).await;
     }

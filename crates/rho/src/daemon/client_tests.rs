@@ -10,7 +10,7 @@ use crate::daemon::{
     test_support::{RefusingListener, StubHost},
 };
 
-// Covers: a client of a restart reaches the daemon that stays, where the
+// Covers: a client of a restart is answered by the daemon that stays, where the
 // restarted one makes way for it while the client connects, as it does for
 // the process of rho's service.
 // Owner: daemon client.
@@ -24,9 +24,11 @@ async fn a_client_of_a_restart_outlasts_a_daemon_that_makes_way() {
 
     let client = async {
         let hello = ConnectAs::Command.hello();
-        let connected = timeout(DAEMON_RESTART_TIMEOUT, connect_restarting(&paths, hello)).await;
+        let asked =
+            request_restarting::<rho_protocol::methods::Status>(&paths, hello, &Default::default());
+        let answered = timeout(DAEMON_RESTART_TIMEOUT, asked).await;
         shutdown.request(Ending::Stop, |_| {});
-        connected.expect("the daemon that stays answers in time")
+        answered.expect("the daemon that stays answers in time")
     };
     let daemons = async {
         restarted.leave_next().await;
@@ -40,8 +42,11 @@ async fn a_client_of_a_restart_outlasts_a_daemon_that_makes_way() {
         );
         served.await.release().unwrap();
     };
-    let (connected, ()) = tokio::join!(client, daemons);
+    let (answered, ()) = tokio::join!(client, daemons);
 
-    let connected = connected.map(|connection| connection.hello.daemon.pid);
-    assert_eq!(connected.unwrap(), std::process::id());
+    let (connection, status) = answered.unwrap();
+    assert_eq!(
+        (connection.hello.daemon.pid, status.unwrap().version),
+        (std::process::id(), "test".to_owned())
+    );
 }

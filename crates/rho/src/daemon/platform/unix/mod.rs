@@ -35,8 +35,8 @@ pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
 pub(crate) use open_files::raise_open_file_limit;
 pub(in crate::daemon) use own_service::{
-    disable_own_service, login_restarting_services, own_service_enabled, register_own_service,
-    service_manager, start_own_service, stop_own_service, unit_that_started,
+    disable_own_service, login_restarting_services, own_service_enabled, record_waiting,
+    register_own_service, service_manager, start_own_service, stop_own_service, unit_that_started,
     unregister_own_service, wait_for_predecessor,
 };
 pub(crate) use process::end_process;
