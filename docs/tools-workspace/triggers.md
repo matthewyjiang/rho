@@ -45,10 +45,13 @@ rho triggers add issues "Read each new issue and say what you'd do about it. Cha
 
 - **Print one line for each thing worth telling, with an id in it**, such as a URL. A line is new if the check hasn't printed it lately: Rho remembers the last 2,000 different lines. A line with the current time in it is always new.
 - **Exit with 0**, also when there is nothing to say. Any other exit counts as a failed check: nothing is sent, and the list shows `Check failed` with what it said. `grep` exits with 1 when it finds nothing, so end such a check with `|| true`.
+- **Start a check that has a pipe with `set -o pipefail;`.** Without it only the last command's exit counts: when the first one fails, the check looks as if there were nothing to say.
+- **Ask for enough lines.** `gh` lists 20 to 30 unless you pass `--limit`, so with more than that between two runs, some are never seen.
+- **Keep a check's script outside the folders agents edit**, such as in `~/.local/bin`. Rho asks about the command when the trigger is added, not when the script it calls changes.
 - A check that prints nothing clears what Rho remembers, so a problem that went away and comes back is told again.
 - It runs in the session's folder, with your login shell's environment, for up to 60 seconds.
 
-When you add a trigger, its check runs once. A check that fails is refused, and what it prints counts as seen.
+When you add a trigger, its check runs once. A check that fails is refused, and what it prints counts as seen: the trigger starts with what is new from then on. For what is open already, ask an agent once.
 
 What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself. Neither can the agent of a session it then prompts, steers or answers, also with `rho run --detach` in its shell, until you write in that one. The rule doesn't follow a message to a session on a [linked machine](/mesh).
 
@@ -89,9 +92,13 @@ Only a person can set it. Pausing and resuming keep it. A trigger that is added 
 | `Waiting` | A run waits until its session is free. More runs join that one. |
 | `Check failed` | The check failed, so nothing was sent. It runs again when next due. |
 | `Not opened` | Its session couldn't be opened, or Rho stopped 3 times as the run started. |
-| `Turn failed` | The last turn in its session failed; the session says why. |
+| `Turn failed` | The last turn in its session failed, or Rho stopped during its last run; the session says more. |
 | `Limit reached` | It reached its limit of runs in 24 hours: 50, or [its own limit](#let-one-run-more-often). |
 | `Paused` | It runs only when you run it. |
+
+If a session can't be opened, Rho tries again after a minute, then waits twice as long each time, up to an hour; a trigger that is paused or runs only by hand isn't tried again until you run it or Rho restarts.
+
+A run whose turn fails, or that Rho's stop cuts off, isn't sent again, as it may have done part of its work. The list shows it for a day, such as `failed 14:20`, also when a later run went well, unless Rho continued it after a restart and it finished. If each run gets a new session, the next one is told in which session the last didn't finish.
 
 Deleting a session deletes the triggers that run in it and those its agent added. A fork of a session has none.
 
@@ -109,4 +116,4 @@ This is a rule for agents, not a sandbox: a command runs as your user. What a se
 
 A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
 
-A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours unless [a person sets another limit](#let-one-run-more-often); a check that finds nothing new doesn't count, unless a run that couldn't start is tried again. Triggers that are due together start 2 seconds apart.
+A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours unless [a person sets another limit](#let-one-run-more-often); a check that finds nothing new doesn't count, and neither does a run whose session couldn't be opened. Triggers that are due together start 2 seconds apart.

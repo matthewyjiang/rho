@@ -103,7 +103,7 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         let trigger = Trigger::new(name, "Look at it.", target);
         triggers.save(trigger, by).await.unwrap();
     }
-    let (ran, ()) = tokio::join!(triggers.run("opened-this", None), async {
+    let (ran, ()) = tokio::join!(triggers.run("opened-this", None, By::Person), async {
         triggers.opening("opened-this");
         triggers.opened("opened-this", Opened::Session(own.clone()));
     });
