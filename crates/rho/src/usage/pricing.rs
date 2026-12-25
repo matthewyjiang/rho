@@ -27,18 +27,26 @@ impl CatalogEstimate {
     }
 }
 
+/// Prompt tokens neither read from the prompt cache nor written to it: what
+/// is billed as input, and what clients show as such.
+///
+/// Always derived from the inclusive prompt size. Preferring `input_tokens`
+/// when Some drops mute turns after a later cache split: accumulated
+/// `input_tokens` holds only the split remainder.
+pub(super) fn uncached_prompt_tokens(usage: &ModelUsage) -> Option<u64> {
+    usage.inclusive_prompt_tokens().map(|prompt| {
+        prompt
+            .saturating_sub(usage.cache_read_tokens.unwrap_or_default())
+            .saturating_sub(usage.cache_write_tokens.unwrap_or_default())
+    })
+}
+
 pub(super) fn catalog_estimate(
     usage: &ModelUsage,
     metadata: &ModelMetadata,
 ) -> Option<CatalogEstimate> {
-    let cache_read = usage.cache_read_tokens.unwrap_or_default();
     let inclusive = usage.inclusive_prompt_tokens().unwrap_or_default();
-    // Always derive billed input from inclusive prompt size. Preferring
-    // `input_tokens` when Some drops mute turns after a later cache split:
-    // accumulated `input_tokens` holds only the split remainder.
-    let input = inclusive
-        .saturating_sub(cache_read)
-        .saturating_sub(usage.cache_write_tokens.unwrap_or_default());
+    let input = uncached_prompt_tokens(usage).unwrap_or_default();
     let cost = metadata.cost_for_input_tokens(inclusive)?;
     let components = [
         (Some(input), cost.input_micros_per_m),
@@ -63,7 +71,7 @@ pub(super) fn catalog_estimate(
 }
 
 /// Dollars for `tokens` at a per-million rate; a missing rate is free.
-pub(crate) fn cost_component(tokens: u64, micros_per_million: Option<u64>) -> u128 {
+fn cost_component(tokens: u64, micros_per_million: Option<u64>) -> u128 {
     tokens as u128 * micros_per_million.unwrap_or_default() as u128 / 1_000_000
 }
 

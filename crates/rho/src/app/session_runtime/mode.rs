@@ -249,6 +249,7 @@ impl SessionRuntime {
         }
         .build_workspace(&self.added_dirs)
         .map_err(|error| SettingChangeError::Apply(error.into()))?;
+        let workspace = mode.tool_workspace(workspace);
         // The whole run shape, as when the session opened: a rebuild keeps
         // its step limit, attribution and hook labels.
         let RunShape {

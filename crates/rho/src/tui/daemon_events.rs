@@ -172,6 +172,8 @@ pub(super) enum DaemonView {
     },
     /// The daemon's cumulative session spend, independent of context tokens.
     Spend(Option<u64>),
+    /// The tokens the session has used, over the same requests.
+    Tokens(rho_protocol::TokenUsage),
     /// The host's keep-warm: its ping counter while it warms the prompt
     /// cache, and what its pings have cost since the daemon loaded the
     /// session, which [`Self::Spend`] counts too.
@@ -583,6 +585,7 @@ impl DaemonEvents {
                 },
                 DaemonView::Spend(cost_usd_micros),
             ],
+            SessionEvent::TokenUsage(tokens) => vec![DaemonView::Tokens(tokens)],
             SessionEvent::Compaction { id, status } => {
                 let views = self
                     .compactions

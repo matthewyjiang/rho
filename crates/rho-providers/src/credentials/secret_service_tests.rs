@@ -79,7 +79,7 @@ impl LockedItem {
 async fn locked_search_result_does_not_unlock() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let (server, client) = UnixStream::pair().expect("create private socket pair");
-        let server = Builder::unix_stream(server)
+        let server = Builder::async_io_unix_stream(server)
             .server(Guid::generate())
             .expect("configure peer server")
             .p2p()
@@ -87,7 +87,7 @@ async fn locked_search_result_does_not_unlock() {
             .expect("register fake Secret Service")
             .serve_at(LOCKED_PATH, LockedItem)
             .expect("register locked item");
-        let client = Builder::unix_stream(client).p2p();
+        let client = Builder::async_io_unix_stream(client).p2p();
         let (server, client) = tokio::try_join!(server.build(), client.build())
             .expect("authenticate private D-Bus peers");
         let service = SecretService::connect_with_existing(EncryptionType::Plain, client)

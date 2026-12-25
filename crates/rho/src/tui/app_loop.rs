@@ -701,15 +701,10 @@ impl App {
     }
 
     pub(super) fn reset_usage(&mut self) {
-        self.usage.cumulative_usage = None;
-        self.usage.usage_cost_tracker.reset();
-        self.usage.usage_before_current_run = None;
-        self.usage.run_usage.clear();
+        self.usage.main_cost_usd_micros = None;
         self.usage.extra = Default::default();
         self.usage.daemon_spend = None;
-        self.usage.latest_usage = None;
-        self.usage.model_performance.clear();
-        self.usage.cache_stats.reset();
+        self.usage.tokens = None;
         self.usage.daemon_cache_warm = None;
     }
 }

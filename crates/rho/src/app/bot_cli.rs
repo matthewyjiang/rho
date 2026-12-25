@@ -27,6 +27,7 @@ use super::{
     secret_input,
 };
 use crate::{
+    caller_context::SESSION_ID_ENV,
     cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
     daemon::{ConnectAs, Connection},
     stdio::stdin_is_terminal,
@@ -41,13 +42,57 @@ const NOT_YET: u8 = 75;
 
 const REMOVED: &str = "the bot was removed meanwhile";
 
-/// Whether someone can choose from rows here.
+/// Whether a person can choose from rows here.
 fn in_terminal() -> bool {
-    stdin_is_terminal() && std::io::stdout().is_terminal()
+    !of_an_agent() && stdin_is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// Whether this runs in the shell of an agent's session, or in what one
+/// started, such as a tmux server. The daemon names its sessions there; a
+/// `rho run` outside it names none.
+fn of_an_agent() -> bool {
+    std::env::var_os(SESSION_ID_ENV).is_some()
+}
+
+/// What `command` does that only a person may: it lets the bot reach more, or
+/// others reach it, or removes what was said. An agent could be talked into
+/// it by what it reads. Showing and taking access away stay open.
+fn for_a_person(command: &BotCommand) -> Option<&'static str> {
+    match command {
+        BotCommand::Add { service: None, .. } => Some("add a bot"),
+        BotCommand::Add {
+            service: Some(BotServiceName::Discord),
+            ..
+        } => Some("put the bot on Discord"),
+        BotCommand::Rm => Some("remove the bot"),
+        BotCommand::Channel {
+            command: Some(BotChannelCommand::Add { .. }),
+        } => Some("add a channel"),
+        BotCommand::Channel {
+            command: Some(BotChannelCommand::Rm { .. }),
+        } => Some("remove a channel"),
+        BotCommand::Access {
+            level: Some(BotLevelName::Ask),
+            ..
+        } => Some("give someone access"),
+        BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
+        BotCommand::Access {
+            level: Some(BotLevelName::None) | None,
+            ..
+        }
+        | BotCommand::CanRead { rm: true, .. }
+        | BotCommand::Channel { command: None }
+        | BotCommand::Chat
+        | BotCommand::Set { .. } => None,
+    }
 }
 
 /// Runs `command`; without one, shows the bot, as JSON when `json`.
 pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
+    let refused = command.as_ref().and_then(for_a_person);
+    if let Some(what) = refused.filter(|_| bot::is_on() && of_an_agent()) {
+        anyhow::bail!("An agent can't {what}. Do it in Settings, or in a terminal of your own.");
+    }
     let mut rho = connect().await?;
     ask(&mut rho, command, json)
         .await
