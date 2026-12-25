@@ -128,13 +128,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
 
     harness.set_phase("stream");
     harness.submit_text(SECOND)?;
-    harness.wait_for_screen("turn footer below the answer", STREAM, |screen| {
-        let rows = screen.rows_text();
-        let last = rows
-            .iter()
-            .position(|row| row.contains(&format!("{SECOND} line {BULK_ROWS}")));
-        last.is_some_and(|last| rows[last..].iter().any(|row| row.contains("Worked for")))
-    })?;
+    harness.wait_for_turn_end(&format!("{SECOND} line {BULK_ROWS}"), STREAM)?;
     let screen = harness.screen();
     assert_rows_once(&screen.history_rows(), &bulk_row(SECOND), BULK_ROWS)?;
     anyhow::ensure!(

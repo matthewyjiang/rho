@@ -55,6 +55,7 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
+    child_sessions::{Edit, Lookup, Update},
     daemon_background::BackgroundUpdate,
     daemon_events::{DaemonView, PreviewAsked},
     daemon_failure::DaemonFailure,
@@ -268,6 +269,7 @@ enum Control {
 
 /// A control request that may change something, or reads what one may.
 enum Change {
+    ChildSessions(Edit),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     /// Stops a piece of the session's background work.
@@ -518,6 +520,16 @@ impl DaemonRequests {
                         let _ = control_views.send(DaemonView::Report {
                             report: SessionReport::Hooks,
                             result: report_answer(answer),
+                        });
+                    }
+                    Change::ChildSessions(edit) => {
+                        // A daemon that can't apply it during a turn answers
+                        // after the turn, which must not hold up the queue.
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let result = edit.send(&mut target).await;
+                            let _ = views.send(DaemonView::ChildSessions(Update::Saved(result)));
                         });
                     }
                     Change::Rename(title) => {
@@ -781,6 +793,18 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Read(Read::Processes(output)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn read_child_sessions(&self, lookup: Lookup) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::ChildSessions(lookup)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn edit_child_sessions(&self, edit: Edit) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::ChildSessions(edit)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

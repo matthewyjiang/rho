@@ -68,7 +68,7 @@ impl Command for ResolveNode {
 #[serde(rename_all = "camelCase")]
 pub struct SetFileInputFiles {
     pub files: Vec<String>,
-    pub backend_node_id: BackendNodeId,
+    pub object_id: RemoteObjectId,
 }
 
 impl Command for SetFileInputFiles {
@@ -158,4 +158,23 @@ pub struct BoxModel {
 impl Command for GetBoxModel {
     const METHOD: &'static str = "DOM.getBoxModel";
     type Response = BoxModelResult;
+}
+
+/// `DOM.getFrameOwner`: the element that holds a frame, asked of the session
+/// that serves the document around it. The frame's own refuses.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetFrameOwner {
+    pub frame_id: FrameId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameOwner {
+    pub backend_node_id: BackendNodeId,
+}
+
+impl Command for GetFrameOwner {
+    const METHOD: &'static str = "DOM.getFrameOwner";
+    type Response = FrameOwner;
 }

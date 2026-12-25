@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use crate::app::daemon_install::{self, Installed};
+use crate::daemon_install::{self, Installed};
 use crate::installation::{
     self, cargo_install_root_contains_crate, cargo_update_root_for_exe, InstallHint,
     ManagedInstallation, Probe, ScoopInstallScope, ThisProcess,

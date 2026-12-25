@@ -303,14 +303,9 @@ impl App {
                 None
             }
             ViewModelEvent::ModelCallCompleted { profile, metrics } => {
-                let now = Instant::now();
-                self.usage.cache_stats.record_request(
-                    &profile,
-                    metrics,
-                    self.model_metadata.as_ref(),
-                    now,
-                    self.info.runtime.prompt_cache_ttl,
-                );
+                self.usage
+                    .cache_stats
+                    .record_request(self.model_metadata.as_ref());
                 self.usage.model_performance.record(profile, metrics);
                 None
             }
@@ -417,7 +412,7 @@ impl App {
                     self.history.last(),
                     Some(Entry::Assistant(previous))
                         if previous.receipt.is_none() && assistant.receipt.is_none()
-                );
+                ) && !self.turn.last_row_closed(self.history.len());
                 if can_append {
                     let added = assistant.text;
                     if let Some(Entry::Assistant(previous)) = self.history.last_mut() {

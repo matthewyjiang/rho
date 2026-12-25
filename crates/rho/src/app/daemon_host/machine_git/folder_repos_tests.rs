@@ -16,10 +16,10 @@ use rho_sdk::SessionId;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked, MAX_REPOS};
+use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked};
 use crate::{
     app::pull_requests::{
-        checkout::{Checkout, HeldRepo, Worktree},
+        checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
         BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
     git::test_git::git,
@@ -162,7 +162,7 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
                 on_branch(root.join("src/web"), "web", "fix"),
                 held(root.join("src/lib")),
             ],
-            cut_short: false,
+            cut_short: None,
         }
     );
 }
@@ -232,7 +232,7 @@ async fn a_folder_in_a_repository_holds_none_whatever_git_says() {
 // Covers: a session in a folder follows at most `MAX_REPOS` of its
 // repositories, the most recently used, and counts the rest as left out
 // rather than dropping them silently; one that follows none reads as no
-// repository, unless its search was cut short, which says so.
+// repository.
 // Owner: daemon host (`folder_repos`).
 #[test]
 fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
@@ -241,7 +241,7 @@ fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
             .map(|ix| on_branch(PathBuf::from(format!("/work/r{ix}")), "app", "feature"))
             .collect()
     };
-    let following = |count, left_out, cut_short| Checkout::Repos {
+    let following = |count, left_out| Checkout::Repos {
         repos: repos(count)
             .into_iter()
             .map(|Repo { folder, checkout }| HeldRepo {
@@ -250,22 +250,22 @@ fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
             })
             .collect(),
         left_out,
-        cut_short,
     };
-    let unfollowed = || vec![held(PathBuf::from("/work/on-default"))];
     let cases = [
-        ("none", unfollowed(), false, Checkout::NotGit),
-        ("none yet", unfollowed(), true, following(0, 0, true)),
-        ("two", repos(2), false, following(2, 0, false)),
+        (
+            "none",
+            vec![held(PathBuf::from("/work/on-default"))],
+            Checkout::NotGit,
+        ),
+        ("two", repos(2), following(2, 0)),
         (
             "one past the most",
             repos(MAX_REPOS + 1),
-            true,
-            following(MAX_REPOS, 1, true),
+            following(MAX_REPOS, 1),
         ),
     ];
-    for (name, repos, cut_short, expected) in cases {
-        assert_eq!(followed(repos, cut_short), expected, "{name}");
+    for (name, repos, expected) in cases {
+        assert_eq!(followed(repos), expected, "{name}");
     }
 }
 
@@ -301,7 +301,7 @@ async fn each_look_searches_the_folder_anew() {
 
     let folder = |repos| Found::Folder {
         repos,
-        cut_short: false,
+        cut_short: None,
     };
     assert_eq!(
         (before, after),
@@ -395,16 +395,16 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
         let Found::Folder { repos, cut_short } = found.clone() else {
             panic!("{found:?}");
         };
-        assert!(!cut_short, "{says}");
+        assert_eq!(cut_short, None, "{says}");
         for repo in repos {
             let single = resolve(service.forges(), &repo.folder, Worktree::Shared).await;
             let looked_up = !repo.folder.ends_with("behind");
             assert_eq!(repo.checkout, looked_up.then_some(single), "{says}");
         }
-        let checkout = found
+        let look = found
             .checkout(service.forges(), &root, Worktree::Shared)
             .await;
-        service.list(&session, checkout, NOW);
+        service.list(&session, look, NOW);
         assert_eq!(folders(NOW), both, "{says}: before it described itself");
 
         write_program(
@@ -491,7 +491,7 @@ fn a_search_past_its_limit_answers_what_it_found_and_holds_up_no_stop() {
 
     let cut_short = || Found::Folder {
         repos: vec![on_branch(root.join("app"), "app", "feature")],
-        cut_short: true,
+        cut_short: Some(CutShort::Walking),
     };
     assert_eq!(
         (looks, again, waited_again),
@@ -512,8 +512,8 @@ fn walk_and_say(folder: &Path, tell: &UnboundedSender<Walked>) {
 // Covers: a repository whose git hangs, as one whose config includes a
 // file on a dead disk, holds up none of the others: at the limit the
 // search answers each one its files say, and that one with no branch,
-// marked cut short. Otherwise one bad clone hides the pull requests of
-// every repository beside it.
+// as the one it could not read. Otherwise one bad clone hides the pull
+// requests of every repository beside it.
 // Owner: daemon host (`folder_repos`), filesystem and git.
 #[cfg(unix)]
 #[test]
@@ -550,7 +550,9 @@ fn a_git_that_hangs_hides_no_other_repository() {
                 held(root.join("a")),
                 on_branch(root.join("b"), "b", "feature"),
             ],
-            cut_short: true,
+            cut_short: Some(CutShort::Reading {
+                unread: [root.join("a")].into(),
+            }),
         }
     );
 }

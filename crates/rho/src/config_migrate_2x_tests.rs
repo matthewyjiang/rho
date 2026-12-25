@@ -89,7 +89,6 @@ max_tool_output_lines = 20
 check_for_updates = false
 output_streaming = "off"
 prompt_history_limit = 50
-cache_miss_notices = true
 show_header_hints = false
 notifications = false
 editing_mode = "vim"

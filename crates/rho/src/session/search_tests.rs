@@ -667,6 +667,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         .into_iter()
         .enumerate()
         .map(|(row, message)| tree::ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(tree::DisplayRowOrigin {
@@ -682,6 +683,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         })
         .collect::<Vec<_>>();
     rows.push(tree::ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: None,

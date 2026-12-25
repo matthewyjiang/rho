@@ -5,16 +5,17 @@ use std::collections::HashMap;
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
-    ToolCallId as WireCallId, ToolStatus,
+    ToolCallId as WireCallId, ToolKind, ToolStatus,
 };
 use rho_sdk::ToolCallId;
 
 use super::DaemonView;
 use crate::presentation::close_running_card;
 
-/// Each open call's last running card.
+/// Each open call's kind, which only its first update says, and its last
+/// running card.
 #[derive(Default)]
-pub(super) struct OpenCards(HashMap<WireCallId, ToolCard>);
+pub(super) struct OpenCards(HashMap<WireCallId, (ToolKind, ToolCard)>);
 
 impl OpenCards {
     /// What an update does to the call's card.
@@ -22,6 +23,7 @@ impl OpenCards {
         &mut self,
         id: WireCallId,
         call: ToolCallId,
+        kind: Option<ToolKind>,
         status: Option<ToolStatus>,
         display: Option<Presentation>,
     ) -> Option<DaemonView> {
@@ -41,7 +43,7 @@ impl OpenCards {
             }
             (Some(status), None) => {
                 // Its last card, closed; a call never drawn has none.
-                let mut card = self.0.remove(&id)?;
+                let (_, mut card) = self.0.remove(&id)?;
                 close_running_card(&mut card, status);
                 Some(DaemonView::ToolFinished {
                     call,
@@ -49,8 +51,11 @@ impl OpenCards {
                 })
             }
             (None, Some(Presentation::Card(card) | Presentation::SummaryCard(card))) => {
-                self.0.insert(id, card.clone());
-                Some(DaemonView::ToolRunning { call, card })
+                let kind = kind
+                    .or_else(|| self.0.get(&id).map(|(kind, _)| *kind))
+                    .unwrap_or(ToolKind::Other);
+                self.0.insert(id, (kind, card.clone()));
+                Some(DaemonView::ToolRunning { call, kind, card })
             }
             // A running call carries a card; a notification is a final
             // presentation, shown once the call closes.

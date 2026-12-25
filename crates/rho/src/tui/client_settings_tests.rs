@@ -11,7 +11,8 @@ fn write(dir: &std::path::Path, relative: &str, text: &str) {
 }
 
 // Covers: the TUI reads its client settings and its local theme and chords
-// from their own files, with defaults for anything unset.
+// from their own files, with defaults for anything unset. A setting rho has
+// removed since the file was written does not keep it from loading.
 // Owner: TUI settings
 #[test]
 fn loads_client_and_local_files() {
@@ -19,7 +20,7 @@ fn loads_client_and_local_files() {
     write(
         dir.path(),
         "clients/tui.toml",
-        "zen_mode = true\noutput_streaming = \"paragraph\"\nprompt_history_limit = 0\nediting_mode = \"vim\"\n",
+        "zen_mode = true\ncache_miss_notices = true\noutput_streaming = \"paragraph\"\nprompt_history_limit = 0\nediting_mode = \"vim\"\n",
     );
     write(
         dir.path(),

@@ -1,0 +1,93 @@
+use pretty_assertions::assert_eq;
+
+use super::{parse, read, ListenAddress, ListenRecord, Serves, Unread};
+use rho_protocol::ClientEnvironment;
+use rho_providers::credentials::CredentialStoreBackend;
+
+// Covers: a record is read whole, with the daemon's own store and
+// environment left to it where it names none, and no record is no error.
+// Owner: daemon_listen::record.
+#[test]
+fn a_record_says_where_to_listen_and_what_to_serve() {
+    let state = tempfile::tempdir().unwrap();
+    assert!(matches!(read(state.path()), Ok(None)));
+
+    let record = parse(
+        br#"{
+            "version": 1,
+            "credential_store": "file",
+            "addresses": [
+                {"address": "100.64.0.1:8766", "serves": "bridge"},
+                {
+                    "address": "127.0.0.1:8765",
+                    "serves": "both",
+                    "allowed_hosts": ["rho.example.com"],
+                    "allowed_origins": ["https://ui.example.com"],
+                    "mcp_server_name": "rho-desk",
+                    "environment": {"PATH": "/bin"}
+                }
+            ]
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        record,
+        ListenRecord {
+            _version: 1,
+            credential_store: Some(CredentialStoreBackend::File),
+            addresses: vec![
+                ListenAddress {
+                    address: "100.64.0.1:8766".parse().unwrap(),
+                    serves: Serves::Bridge,
+                    allowed_hosts: Vec::new(),
+                    allowed_origins: Vec::new(),
+                    mcp_server_name: None,
+                    environment: None,
+                },
+                ListenAddress {
+                    address: "127.0.0.1:8765".parse().unwrap(),
+                    serves: Serves::Both,
+                    allowed_hosts: vec!["rho.example.com".to_owned()],
+                    allowed_origins: vec!["https://ui.example.com".to_owned()],
+                    mcp_server_name: Some("rho-desk".to_owned()),
+                    environment: Some(ClientEnvironment::from_iter([(
+                        "PATH".to_owned(),
+                        "/bin".to_owned()
+                    )])),
+                },
+            ],
+        }
+    );
+}
+
+// Covers: a record this rho does not wholly understand is refused, one of
+// a later version as that whatever else it holds, and the reason,
+// which the status shows any client, quotes nothing of it.
+// Owner: daemon_listen::record.
+#[test]
+fn a_record_not_understood_is_refused_without_quoting_it() {
+    let entry = |rest: &str| {
+        format!(
+            r#"{{"version": 1, "addresses": [{{"address": "127.0.0.1:1", "serves": "bridge"{rest}}}]}}"#
+        )
+    };
+    for malformed in [
+        r#"{"version": 1, "addresses": [], "sEcret": 1}"#.to_owned(),
+        r#"{"version": 1, "credential_store": "sEcret", "addresses": []}"#.to_owned(),
+        r#"{"version": 1}"#.to_owned(),
+        r#"{"addresses": []}"#.to_owned(),
+        r#"{"version": 0, "addresses": []}"#.to_owned(),
+        r#"{"version": "sEcret", "addresses": []}"#.to_owned(),
+        entry(r#", "sEcret": true"#),
+        entry(r#", "environment": "sEcret""#),
+        entry(r#", "environment": {"TOKEN": "sEcret""#),
+        entry("").replace("bridge", "sEcret"),
+        entry("").replace("127.0.0.1:1", "sEcret"),
+    ] {
+        let refused = parse(malformed.as_bytes()).unwrap_err();
+        assert!(matches!(refused, Unread::Malformed { .. }), "{malformed}");
+        assert!(!refused.to_string().contains("sEcret"), "{refused}");
+    }
+    let later = parse(br#"{"version": 2, "listeners": {}}"#).unwrap_err();
+    assert!(matches!(later, Unread::Newer), "{later}");
+}

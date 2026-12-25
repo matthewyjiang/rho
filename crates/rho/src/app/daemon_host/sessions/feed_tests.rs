@@ -45,6 +45,7 @@ fn saved_texts(texts: &[&str]) -> Vec<ProjectedMessage> {
     texts
         .iter()
         .map(|text| ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(DisplayRowOrigin {
@@ -888,6 +889,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         )
     };
     let unsaved = |message| ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: None,
@@ -900,6 +902,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     };
     let rows = [
         ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(DisplayRowOrigin {

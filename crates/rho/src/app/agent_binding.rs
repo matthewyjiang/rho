@@ -431,7 +431,7 @@ impl AgentBinder {
             definition,
             fingerprint,
             runtime,
-            step_limit: super::sdk_config::run_step_limit().get() as u64,
+            step_limit: crate::sdk_config::run_step_limit().get() as u64,
         })
     }
 
@@ -472,7 +472,7 @@ impl AgentBinder {
                     host_config,
                 )?,
                 definition,
-                step_limit: super::sdk_config::run_step_limit().get() as u64,
+                step_limit: crate::sdk_config::run_step_limit().get() as u64,
             }),
         }
     }

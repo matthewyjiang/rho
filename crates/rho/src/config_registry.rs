@@ -43,6 +43,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
+    &SUGGEST_NEXT_MESSAGE,
     &AUTO_COMPACT,
     &COMPACT_THRESHOLD,
     &COMPACT_TARGET,
@@ -444,6 +445,21 @@ static KEEP_CACHE_WARM: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+static SUGGEST_NEXT_MESSAGE: Setting<Config, bool> = Setting {
+    key: "behavior.suggest_next_message",
+    meta: meta(
+        "agent",
+        Some("Workspace"),
+        "Suggest next message",
+        "Shows your likely next message. Uses tokens after each reply.",
+        Apply::Immediately,
+    ),
+    spec: (),
+    get: |config| config.suggest_next_message,
+    set: |config, enabled| config.suggest_next_message = enabled,
+    validate: any_value,
+};
+
 static AUTO_COMPACT: Setting<Config, bool> = Setting {
     key: "compaction.auto_compact",
     meta: meta(
@@ -746,6 +762,14 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     set: |config, enabled| config.worktree_from_remote = enabled,
     validate: any_value,
 };
+
+/// Default for `push.grace_secs`, how long a request waits on the person
+/// before the daemon pushes it.
+//
+// A guess: long enough for a person at the desk to answer before their
+// phone buzzes, short enough that one away from it hears soon. To measure
+// on the device (M7).
+pub(crate) const DEFAULT_PUSH_GRACE_SECS: u64 = 10;
 
 static PUSH_GRACE: Setting<Config, u64> = Setting {
     key: "push.grace_secs",

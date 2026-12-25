@@ -93,3 +93,25 @@ fn token_updates_exclude_other_writers_from_reload_through_save() {
     // The completed transaction releases the same lock to the next command.
     drop(lock_account_file(&store.lock_path, GUARDED).unwrap());
 }
+
+// Covers: the error of a damaged set says which set and where it breaks, and
+// quotes no saved value, as serde's own would, since servers log it.
+// Owner: token_store.
+#[test]
+fn a_damaged_set_is_said_without_quoting_it() {
+    let store = rho_providers::credentials::MemoryCredentialStore::default();
+    store
+        .set_secret(TokenSet::ACCOUNT, "{\n\"tokens\": \"sEcret\"}")
+        .unwrap();
+
+    let error = load::<TokenSet>(&store).unwrap_err();
+    assert!(
+        !format!("{error:#} {error:?}").contains("sEcret"),
+        "{error:?}"
+    );
+    let said = error.to_string();
+    assert!(
+        said.contains(TokenSet::WHAT) && said.contains("line 2"),
+        "{said}"
+    );
+}

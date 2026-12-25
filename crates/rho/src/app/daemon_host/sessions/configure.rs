@@ -338,6 +338,8 @@ impl Sessions {
                 notice,
                 response,
             }) => {
+                // Its files changed, wherever the conversation is.
+                session.feed.outdate_suggestion();
                 if moved {
                     super::turn::restart_transcript(&session, runtime).await;
                 }

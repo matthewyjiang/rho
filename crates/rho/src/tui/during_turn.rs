@@ -133,7 +133,7 @@ impl App {
                 return Ok(());
             }
         }
-        if self.handle_request_tab(key) {
+        if self.handle_request_tab(key, Instant::now()) {
             return Ok(());
         }
         if self.handle_file_palette_key(key)? {
@@ -386,6 +386,7 @@ impl App {
             | CommandId::Exit
             | CommandId::Theme
             | CommandId::Config
+            | CommandId::ChildSessions
             | CommandId::Info
             | CommandId::Help
             | CommandId::Skills
@@ -449,6 +450,7 @@ impl App {
             CommandId::New => self.execute_new_command(terminal).await,
             CommandId::Resume => self.execute_resume_command(invocation, terminal).await,
             CommandId::Theme => self.open_theme_picker(),
+            CommandId::ChildSessions => self.open_child_sessions(),
             CommandId::Config => {
                 self.open_daemon_config();
                 Ok(())

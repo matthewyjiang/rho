@@ -18,7 +18,27 @@ use crate::cdp::TargetId;
 use crate::tab::Viewport;
 use crate::{CdpError, Connection, EventStream, PageSession};
 use base64::Engine;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::Instant;
+
+/// What the browser refuses a screencast with while it swaps the tab's page:
+/// from the server's answer until the new page's renderer has taken over.
+/// The same session can start one right after.
+const NO_ACTIVE_PAGE: &str = "Not attached to an active page";
+
+/// How long [`Screencast::start`] waits for the page the tab is swapping in. A
+/// tripwire: a swap refused screencasts for at most 29 ms more, but for as
+/// long as a script kept the renderer busy (chrome-headless-shell 158). rho's
+/// daemon waits for a watch that is starting before it stops, and has 4 s
+/// (`DRAIN_TIMEOUT`) to save its sessions, so a longer limit could cost it
+/// those.
+const PAGE_LIMIT: Duration = Duration::from_secs(3);
+
+/// The pause before asking again, about as long as the refusals of a first
+/// page went on (median 3.5 to 5 ms). No call that is held until the new page
+/// answers takes its place: that page's first script would hold it too, long
+/// after the browser can start the screencast.
+const ASK_AGAIN: Duration = Duration::from_millis(5);
 
 /// The largest frame a watcher draws, in pixels: frames are scaled down to
 /// fit it, keeping their shape, and never up.
@@ -64,7 +84,9 @@ pub struct FrameAck(i64);
 
 impl Screencast {
     /// Starts a screencast of tab `target` at JPEG `quality` (0 to 100),
-    /// its frames scaled to `fit`.
+    /// its frames scaled to `fit`. A tab that is swapping its page in is waited
+    /// for, for at most 3 s. Await it to its end: dropped earlier, it leaves
+    /// its session attached until the tab closes.
     pub async fn start(
         connection: &Connection,
         target: &TargetId,
@@ -73,17 +95,16 @@ impl Screencast {
     ) -> Result<Self, CdpError> {
         let page = connection.attach(target).await?;
         let events = page.events();
-        let started = page
-            .call(&StartScreencast {
-                format: ImageFormat::Jpeg,
-                quality,
-                max_width: fit.max_width,
-                max_height: fit.max_height,
-                // Without it, a page that comes to rest while three frames
-                // wait for their acks never shows its last change.
-                send_last_frame: true,
-            })
-            .await;
+        let command = StartScreencast {
+            format: ImageFormat::Jpeg,
+            quality,
+            max_width: fit.max_width,
+            max_height: fit.max_height,
+            // Without it, a page that comes to rest while three frames
+            // wait for their acks never shows its last change.
+            send_last_frame: true,
+        };
+        let started = start_on_active_page(&page, &command).await;
         let screencast = Self {
             connection: connection.clone(),
             page,
@@ -91,7 +112,7 @@ impl Screencast {
             order: Order::default(),
         };
         match started {
-            Ok(_) => Ok(screencast),
+            Ok(()) => Ok(screencast),
             Err(error) => {
                 screencast.stop().await;
                 Err(error)
@@ -153,6 +174,39 @@ impl Screencast {
                 session_id: self.page.session_id().clone(),
             })
             .await;
+    }
+}
+
+/// Sends `command`, again while the browser refuses it with
+/// [`NO_ACTIVE_PAGE`], for at most [`PAGE_LIMIT`]. Any other error ends it at
+/// once, as a closed tab or a gone browser does.
+async fn start_on_active_page(
+    page: &PageSession,
+    command: &StartScreencast,
+) -> Result<(), CdpError> {
+    let asked = Instant::now();
+    loop {
+        match page.call(command).await {
+            Err(CdpError::Protocol {
+                method,
+                code,
+                message,
+            }) if message == NO_ACTIVE_PAGE => {
+                let waited = asked.elapsed();
+                if waited >= PAGE_LIMIT {
+                    return Err(CdpError::Protocol {
+                        method,
+                        code,
+                        message: format!(
+                            "{message}, still after waiting {} s for the tab's next page",
+                            waited.as_secs()
+                        ),
+                    });
+                }
+                tokio::time::sleep(ASK_AGAIN).await;
+            }
+            answered => return answered.map(drop),
+        }
     }
 }
 

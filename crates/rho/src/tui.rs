@@ -123,6 +123,7 @@ pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -270,11 +271,13 @@ mod smoke_injection;
 mod status_overlay;
 mod statusline;
 pub(in crate::tui) use statusline::reasoning_is_configurable;
+mod running_calls;
 mod stream;
 mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
+mod suggestion;
 mod surface;
 mod synced_backend;
 mod terminal_events;
@@ -405,10 +408,6 @@ pub struct RuntimeModelView {
     pub zen_mode: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub cache_miss_notices: bool,
-    /// Resolved cache lifetime for the active provider, shared by scheduling and notices.
-    pub prompt_cache_ttl: Duration,
     /// Show the keyboard hint block in the session header.
     pub show_header_hints: bool,
     /// Notify through the terminal when a turn finishes or needs the user
@@ -654,6 +653,8 @@ struct App {
     drafts: drafts::Drafts,
     /// The asides of the sessions this TUI left, by session id.
     left_side_chats: HashMap<String, side_chat::SideChat>,
+    /// What the daemon suggests as the next message; see `suggestion`.
+    suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
@@ -673,6 +674,7 @@ struct App {
     /// What the `/machines` pages show.
     machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
     /// `session_engine`.
