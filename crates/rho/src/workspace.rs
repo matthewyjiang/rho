@@ -196,8 +196,8 @@ impl ProjectTrusts {
 /// folder does, and nothing an agent wrote in the new one.
 ///
 /// Where rho does not know whose files apply they are those there, which an
-/// agent may have written: what runs a command from them, or writes to them,
-/// asks [`known_project_root`].
+/// agent may have written: what runs a command from them asks
+/// [`known_project_root`].
 pub fn project_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
     match project_place(cwd) {
         Place::Known(place) | Place::Unknown(place) => own_ancestor_dirs(&place),

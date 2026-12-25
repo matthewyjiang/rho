@@ -16,7 +16,10 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
-use super::{canonical, folder::admin_named_by, repository::dot_git_named_by, WorktreeError};
+use super::{
+    canonical, folder::admin_named_by, repository::dot_git_named_by, succeeded, tip_of,
+    WorktreeError,
+};
 
 /// A worktree rho made, or a folder of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +89,31 @@ impl Made {
     pub(crate) fn remember(self) {
         let mut all = MADE.write().unwrap_or_else(PoisonError::into_inner);
         all.insert(self.worktree.path.clone(), self);
+    }
+
+    /// Whether a branch rho made for it has commits that no other ref of its
+    /// repository has, nor what the repository has checked out, from which it
+    /// may have started. Wherever the worktree is now: it may have left it.
+    pub(crate) async fn has_commits(&self) -> Result<bool, WorktreeError> {
+        let SessionWorktree { origin, branch, .. } = &self.worktree;
+        let origins = match &self.kind {
+            Kind::Single => vec![origin.clone()],
+            Kind::Folder(repos) => repos.iter().map(|repo| origin.join(repo)).collect(),
+        };
+        let made = format!("refs/heads/{branch}");
+        let but = format!("--exclude={made}");
+        for origin in origins {
+            if tip_of(&origin, branch).await?.is_none() {
+                continue;
+            }
+            // Else `--all` has the new worktree's own `HEAD`.
+            let own = ["rev-list", "--count", "--single-worktree", &made];
+            let args = own.into_iter().chain(["--not", &but, "--all"]);
+            if succeeded(&origin, "rev-list", args).await? != "0" {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Removes it and its branches, which hold nothing but their start, for

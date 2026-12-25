@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use rho_protocol::{ErrorCode, RpcError, SessionNewResponse, SessionWorktree};
 use rho_sdk::CancellationToken;
 
-use super::{open::Workspace, Sessions};
+use super::{open::Workspace, worktree_used::why_kept, Sessions};
 use crate::{
     app::{
         daemon_host::{
@@ -24,7 +24,7 @@ use crate::{
         },
         pull_requests::checkout::CutShort,
     },
-    worktree::{is_opening_in, Kind, Made, Opening, Start, Started, WorktreeError},
+    worktree::{Kind, Made, Opening, Start, Started, WorktreeError},
 };
 
 /// A worktree added for a session, and the workspace in it the session
@@ -160,8 +160,8 @@ impl Sessions {
     /// Undoes the open of `opened`, a session refused with `error` once it
     /// had opened, whose job is `job`: deletes it, then does as [`undo`].
     /// Its worktree stays, and the error says so, when the session could not
-    /// be deleted, or when another has opened in it since. Call once its
-    /// [`ForSession::opening`] dropped.
+    /// be deleted, or when another opened or worked in it since. Call once
+    /// its [`ForSession::opening`] dropped.
     pub(super) async fn undo_opened(
         &self,
         mut error: RpcError,
@@ -170,21 +170,21 @@ impl Sessions {
         made: Option<&Made>,
     ) -> RpcError {
         let deleted = self.discard_opened(opened).await;
-        // In this order: a session is loaded before it stops opening. One that
-        // opens after this check, in a folder shown for moments, loses it.
-        let shared = made.is_some_and(|made| {
-            let folder = &made.worktree.path;
-            is_opening_in(folder) || self.worktrees_in_use(&self.jobs.list()).holds(folder)
-        });
-        let why = match (deleted, shared) {
-            (true, false) => {
-                let error = undo(error, made).await;
-                // The delete kept it for the worktree.
-                self.jobs.forget_without_worktree(job);
-                return error;
-            }
-            (true, true) => "another session works in its worktree".to_owned(),
-            (false, _) => format!("session {} could not be deleted again", opened.session),
+        let kept = match (deleted, made) {
+            (false, _) => Some(format!(
+                "session {} could not be deleted again",
+                opened.session
+            )),
+            // One that opens or works there after this check, in a folder
+            // shown for moments, loses it.
+            (true, Some(made)) => self.keeps_opened(made).await.map(why_kept),
+            (true, None) => None,
+        };
+        let Some(why) = kept else {
+            let error = undo(error, made).await;
+            // The delete kept it for the worktree.
+            self.jobs.forget_without_worktree(job);
+            return error;
         };
         let stays = made.map(|made| {
             let SessionWorktree { path, branch, .. } = &made.worktree;
