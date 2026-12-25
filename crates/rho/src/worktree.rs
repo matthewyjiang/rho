@@ -52,7 +52,7 @@ mod squash;
 mod unowned;
 
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
-pub(crate) use bring_back::ToBringBack;
+pub(crate) use bring_back::{on_no_branch, ToBringBack};
 pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
 pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use left::left_of;
