@@ -60,7 +60,7 @@ use super::{
     keyed_locks::KeyedLocks,
     worktree_delete::{Checked, NotTaken},
     worktree_folder::{kept_by_changes, verdicts},
-    worktree_used::{quiet_since, used_at},
+    worktree_used::{in_the_way, quiet_since, used_at},
     Sessions,
 };
 use crate::{
@@ -248,38 +248,27 @@ impl Sessions {
                 ),
             )
         };
-        // A checkout a daemon added back and died before it recorded so, or
-        // before a read removed it again. Removed first, unless something may lose by it.
         let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
         let worktree = &resolved;
-        let clear = || self.clear_place(record, worktree, commit, removed.git_dir.as_deref());
-        if let Err(error) = clear().await {
-            match purpose {
-                Restore::Turns => return Err(failed(error)),
-                // To read, what is there will do.
-                Restore::Reading if crate::worktree::present(&worktree.path).map_err(failed)? => {
-                    return Ok(Restored::Nothing);
-                }
-                Restore::Reading => {}
+        let half = self.take_half_added(worktree, &removed.commit, removed.git_dir.as_deref());
+        // To read, what is there will do.
+        if let (Err(error), Restore::Turns) = (half.await, purpose) {
+            return Err(failed(error));
+        }
+        // A checkout a daemon added back and died before it recorded so, or
+        // before a read removed it again. Removed first, unless something may lose by it.
+        if crate::worktree::present(&worktree.path).map_err(failed)? {
+            let removed = self.remove_checkout(record, worktree).await;
+            match (removed, purpose) {
+                (Ok(()), _) => {}
+                (Err(_), Restore::Reading) => return Ok(Restored::Nothing),
+                (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
             }
         }
-        let workspace = &record.workspace;
-        let restore = async |checkout| {
-            let restored = crate::worktree::restore(worktree, commit, workspace, checkout).await;
-            let Err(error) = restored else {
-                return Ok(());
-            };
-            // Git keeps one whose hook failed.
-            Err(match clear().await {
-                Ok(()) => error,
-                Err(stays) => WorktreeError::Kept {
-                    left: stays.to_string(),
-                    error: Box::new(error),
-                },
-            })
-        };
+        let restore =
+            |checkout| crate::worktree::restore(worktree, commit, &record.workspace, checkout);
         let restored = match (restore(Checkout::Branch).await, purpose) {
             (Ok(()), _) => Ok(Checkout::Branch),
             (Err(error), Restore::Reading) => {

@@ -7,6 +7,9 @@
 //! which alone has a session run outside the daemon. Sessions open in a folder
 //! and processes in it keep it by the check of [`Sessions::take_folder`],
 //! which every removal makes.
+//!
+//! Also makes room for a session's worktree that is added back
+//! ([`Sessions::take_half_added`], [`Sessions::remove_checkout`]).
 
 use std::{
     path::Path,
@@ -14,7 +17,8 @@ use std::{
 };
 
 use rho_protocol::{
-    SessionWorktree, WorktreeInFolderLoss, WorktreeInFolderVerdict, WorktreeLoss, WorktreeVerdict,
+    ErrorCode, RpcError, SessionWorktree, WorktreeInFolderLoss, WorktreeInFolderVerdict,
+    WorktreeLoss, WorktreeVerdict,
 };
 
 use super::{
@@ -28,8 +32,8 @@ use crate::{
     app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
     session::Session as StoredSession,
     worktree::{
-        git_dir_of, identify, is_opening_in, on_no_branch, present, survey, Folder, Head, Made,
-        ToBringBack, Unfit, WorktreeError,
+        git_dir_of, identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, ToBringBack,
+        Unfit, WorktreeError,
     },
 };
 
@@ -145,34 +149,16 @@ impl Sessions {
         is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path)
     }
 
-    /// Clears the place of `record`'s `worktree`, removed at `commit`, for it
-    /// to be added back: of what adding it back before left there, killed or
-    /// failed, or of a checkout for a read. Fails when that may lose something.
-    pub(super) async fn clear_place(
-        &self,
-        record: &JobRecord,
-        worktree: &SessionWorktree,
-        commit: &str,
-        git_dir: Option<&Path>,
-    ) -> Result<(), WorktreeError> {
-        self.take_half_added(worktree, commit, git_dir).await?;
-        if !present(&worktree.path)? {
-            return Ok(());
-        }
-        let removed = self.remove_checkout(record, worktree).await;
-        removed.map_err(|kept| WorktreeError::Left(why_kept(kept)))
-    }
-
     /// Takes away what is left at `worktree`, removed at `commit`, of adding it
     /// back when that was killed ([`ToBringBack::take_half_added`]).
-    async fn take_half_added(
+    pub(super) async fn take_half_added(
         &self,
         worktree: &SessionWorktree,
         commit: &str,
         git_dir: Option<&Path>,
     ) -> Result<(), WorktreeError> {
         if self.is_open_in(&worktree.path) {
-            // `Self::remove_checkout` says so.
+            // `Self::remove_checkout` says so of a folder that is there.
             return Ok(());
         }
         let git_dir = match git_dir {
@@ -296,6 +282,19 @@ fn added_at(path: &Path) -> Option<u64> {
         .ok()?;
     let since = written.duration_since(UNIX_EPOCH).ok()?;
     Some(since.as_secs())
+}
+
+/// Why a session's worktree can't be added back at `path` while the checkout
+/// there is `kept`.
+pub(super) fn in_the_way(path: &Path, kept: WorktreeVerdict) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!(
+            "could not add back the session's worktree at {}: {}",
+            path.display(),
+            why_kept(kept)
+        ),
+    )
 }
 
 /// What keeps the checkout in a session's place, for its refusal.

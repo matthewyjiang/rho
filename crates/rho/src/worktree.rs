@@ -187,8 +187,7 @@ pub(crate) enum WorktreeError {
         #[source]
         error: Box<WorktreeError>,
     },
-    /// What [`Made::discard`] could not remove of a folder of worktrees, or why
-    /// a checkout stays in a place another one needs.
+    /// What [`Made::discard`] could not remove of a folder of worktrees.
     #[error("{0}")]
     Left(String),
     /// Two of the repositories named for one folder of worktrees are
@@ -721,11 +720,8 @@ pub(crate) async fn restore(
         checkout,
     )
     .await?;
-    let args = bring_back::ADD_LOCKED.map(OsString::from).into_iter();
+    let args = ["worktree", "add"].map(OsString::from).into_iter();
     succeeded(origin, "worktree add", args.chain(add.args)).await?;
-    let unlock = ["worktree", "unlock"].map(OsStr::new).into_iter();
-    let unlock = unlock.chain([worktree.path.as_os_str()]);
-    succeeded(origin, "worktree unlock", unlock).await?;
     std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
         path: cwd.to_path_buf(),
         error,

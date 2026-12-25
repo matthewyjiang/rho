@@ -288,7 +288,7 @@ that strips the output from notebooks, what it left out of your commits goes
 too.
 
 If you reopen a daemon session later, the daemon restores its worktree on the
-branch, which needs git 2.33 or later. A worktree no session owns doesn't come back.
+branch. A worktree no session owns doesn't come back.
 
 A folder there that holds worktrees of several repositories is
 [one thing](/daemon#sessions-in-worktrees): it goes only when all of this is

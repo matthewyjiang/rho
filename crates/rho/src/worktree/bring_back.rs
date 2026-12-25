@@ -9,9 +9,9 @@
 //! files as the commit has them, and git's record of it no work of its own.
 //! In doubt, or when git gives no answer, both stay.
 //!
-//! A worktree that is a folder by itself is added back by [`super::restore`],
-//! locked for the same reason, and what is left of a killed one is taken away
-//! here by the same rule ([`ToBringBack::take_half_added`]).
+//! A worktree that is a folder by itself is added back by a plain `git
+//! worktree add` ([`super::restore`]). [`ToBringBack::take_half_added`] takes
+//! away what is left of a killed one, by the same rule.
 
 use std::{
     ffi::OsString,
@@ -30,8 +30,8 @@ use super::{
 /// Why git keeps a worktree locked while rho adds it back.
 const ADDING: &str = "rho is adding it";
 
-/// How to add a worktree that git then keeps locked until it is unlocked.
-pub(super) const ADD_LOCKED: [&str; 5] = ["worktree", "add", "--lock", "--reason", ADDING];
+/// Why git itself keeps one locked until it wrote the index, in English.
+const INITIALIZING: &str = "initializing";
 
 /// A worktree to add back.
 #[derive(Clone, Copy, Debug)]
@@ -109,18 +109,17 @@ impl ToBringBack<'_> {
         })
     }
 
-    /// Takes away what adding it back left there when that was killed, as when
-    /// the machine goes down: its lock would keep it from ever being removed,
-    /// or added again. Refuses when that may lose work, and while git is still
-    /// at it: what writes the files works in the checkout. A file git had
-    /// written half of can't be told from someone's, so it stays too.
+    /// Takes away what a plain `git worktree add` left there when it was
+    /// killed, as when the machine goes down: git's lock would keep it from
+    /// ever being removed, or added again. Refuses when that may lose work, and
+    /// while git is still at it: what writes the files works in the checkout. A
+    /// file git had written half of can't be told from someone's, so it stays
+    /// too.
     ///
-    /// One with all its files is only unlocked. An ordinary removal decides on
-    /// it, which lets go what git ignores, such as what a hook installed.
-    ///
-    /// Before rho locked it itself only git did, until the index was written,
-    /// for a reason in the person's language. A person's own lock on one
-    /// without an index can't be told from that.
+    /// Git writes the index last, then unlocks it, then runs the hook. Its
+    /// reason may be in the person's language, so without an index a person's
+    /// own lock can't be told from git's, and with one git's is known in
+    /// English only.
     pub(crate) async fn take_half_added(
         self,
         left: &mut Vec<PathBuf>,
@@ -131,27 +130,16 @@ impl ToBringBack<'_> {
             remove_empty_folders(&self.at());
             return Ok(());
         };
-        let at = self.at();
-        let adding = is_adding(&linked);
-        // Git writes it last.
         let index = present(&linked.admin.join("index"))?;
-        if !adding && (index || !linked.locked()) {
+        if !linked.locked() || (index && !is_locked_for(&linked, INITIALIZING)) {
             return Ok(());
         }
         self.refuse_links()?;
-        if adding && index && present(&at)? {
-            return self.unlock(&at).await;
-        }
         // Its branch may have moved since it was removed.
         let head = linked.head().await.ok();
         let on_branch = head.as_ref().filter(|head| head.branch().is_some());
         let commit = on_branch.map_or(self.commit, Head::commit);
-        self.take_away(&linked, &at, commit, left).await
-    }
-
-    async fn unlock(&self, at: &Path) -> Result<(), WorktreeError> {
-        let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
-        self.git("worktree unlock", unlock).await
+        self.take_away(&linked, &self.at(), commit, left).await
     }
 
     fn at(&self) -> PathBuf {
@@ -171,7 +159,7 @@ impl ToBringBack<'_> {
         let hooks = self.hooks().await?;
         let args = hooks
             .into_iter()
-            .chain(ADD_LOCKED.map(OsString::from))
+            .chain(["worktree", "add", "--lock", "--reason", ADDING].map(OsString::from))
             .chain(args);
         let args = in_git_dir(self.git_dir, args);
         // From the folder, where a later daemon sees it at work. Where rho
@@ -181,7 +169,8 @@ impl ToBringBack<'_> {
             true => supervised(self.folder, "worktree add", args).await?,
             false => succeeded(self.folder, "worktree add", args).await?,
         };
-        self.unlock(at).await
+        let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
+        self.git("worktree unlock", unlock).await
     }
 
     /// The setting for git to find the repository's hooks from elsewhere: it
@@ -359,8 +348,12 @@ impl ToBringBack<'_> {
 
 /// Whether git keeps `linked` as [`ToBringBack::add`] has it until it is done.
 fn is_adding(linked: &Linked) -> bool {
+    is_locked_for(linked, ADDING)
+}
+
+fn is_locked_for(linked: &Linked, reason: &str) -> bool {
     crate::git::read_small(&linked.admin.join("locked"))
-        .is_some_and(|reason| reason.trim_end() == ADDING)
+        .is_some_and(|locked| locked.trim_end() == reason)
 }
 
 /// What a checkout has that keeps it in its place for `commit`, which no

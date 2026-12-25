@@ -5,7 +5,6 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::ErrorCode;
 use tempfile::TempDir;
 
 use super::*;
@@ -343,16 +342,10 @@ async fn killed_adding_back(fixture: &Fixture) -> JobRecord {
     fixture.sessions.jobs.get(&fixture.owner.id).unwrap()
 }
 
-/// Goes on from [`killed_adding_back`] to where git is done, but rho had not
-/// unlocked it yet.
+/// Goes on from [`killed_adding_back`] to where git wrote the index, but had
+/// not unlocked it yet.
 fn all_files_there(fixture: &Fixture) {
     git(&fixture.path, &["reset", "--quiet", "--hard"]);
-    let path = fixture.path.to_str().unwrap();
-    git(&fixture.repository, &["worktree", "unlock", path]);
-    let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
-    git(&fixture.repository, &lock);
-    // As a hook that installs something does.
-    fixture.ignore_a_file();
 }
 
 // Covers: a half-added worktree is not swapped out under another session that
@@ -406,16 +399,17 @@ async fn a_half_added_worktree_behind_a_link_is_left_alone() {
     assert_eq!(again.unwrap(), Restored::OnBranch);
 }
 
-// Covers: a session's worktree whose adding back was killed while git wrote
-// the files is made again, also when its folder is gone; not when someone's
-// file is there, which stays until it is moved away.
+// Covers: a session's worktree whose adding back was killed is made again,
+// from before git noted whose the folder is until just before it unlocked it,
+// also when its folder is gone; not when someone's file is there, which stays
+// until it is moved away.
 // Owner: daemon worktree cleanup (adding a session's worktree back).
 #[tokio::test]
 async fn a_worktree_git_was_killed_adding_back_comes_back() {
     let cases: [(&str, Other, bool); 6] = [
         ("killed", |_| {}, true),
         (
-            "killed with all files there, before rho unlocked it",
+            "killed with all files there, before git unlocked it",
             all_files_there,
             true,
         ),
@@ -470,46 +464,5 @@ async fn a_worktree_git_was_killed_adding_back_comes_back() {
         assert_eq!(git(&fixture.path, &["status", "--porcelain"]), "", "{case}");
         let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
         assert!(!listed.contains("locked"), "{case}: {listed}");
-    }
-}
-
-// Covers: a session's worktree whose hook fails as it is added back is taken
-// away again with what git ignores, as a hook that installs something leaves;
-// not with any other file. No lock of rho's stays.
-// Owner: daemon worktree cleanup (adding a session's worktree back).
-#[cfg(unix)]
-#[tokio::test]
-async fn a_worktree_whose_hook_fails_as_it_is_added_back_leaves_no_lock() {
-    for (case, during, stays) in [
-        ("nothing", ":", false),
-        ("an ignored file", "echo installed > ignored.txt", false),
-        ("a file", "echo work > notes.txt", true),
-    ] {
-        let fixture = Fixture::new().await;
-        fixture.prune(Prune::Now).await;
-        let mut owner = fixture.sessions.jobs.get(&fixture.owner.id).unwrap();
-        let hook = fixture.repository.join(".git/hooks/post-checkout");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, format!("#!/bin/sh\n{during}\nexit 1\n")).unwrap();
-        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&hook, runs).unwrap();
-
-        let sessions = &fixture.sessions;
-        let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
-
-        let refused = opened.unwrap_err().message;
-        if stays {
-            // It says at once what the next try would.
-            let next = sessions.restore_worktree(&mut owner, Restore::Turns).await;
-            let next = next.unwrap_err().message;
-            let (_, why) = next.split_once(": ").unwrap();
-            assert!(refused.contains(why), "{case}: {refused}\n{next}");
-        }
-        let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
-        assert_eq!(
-            (fixture.path.exists(), listed.contains("locked")),
-            (stays, false),
-            "{case}: {listed}"
-        );
     }
 }
