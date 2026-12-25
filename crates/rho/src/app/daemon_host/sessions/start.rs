@@ -42,7 +42,7 @@ use super::{
 use crate::{
     app::{
         mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
-        session_runtime::CancelCause,
+        pull_requests::unix_ms, session_runtime::CancelCause,
     },
     caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
@@ -256,6 +256,7 @@ impl Sessions {
             unattended,
             kept,
             owed: key.as_ref().is_some_and(PeerInbox::may_claim),
+            sent_ms: unix_ms(),
             brought: Some(Brought {
                 environment: with.environment.clone(),
                 hooks: with.hooks,

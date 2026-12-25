@@ -26,8 +26,8 @@ use crate::app::{
 /// What came of trying to start the next message.
 enum Tried {
     Entered(Entered),
-    /// Another turn, a delete or a setting goes first; the queue is looked at
-    /// again once it is over.
+    /// Another turn, a delete, a setting or what the bot is to answer goes
+    /// first; the queue is looked at again once it is over.
     Waits,
     /// The queue changed meanwhile.
     Changed,
@@ -38,6 +38,7 @@ impl LoadedSession {
     /// Starts the queue's next message in a task of its own, if one may
     /// start. Call whenever what held it back may be over.
     pub(in crate::app::daemon_host::sessions) fn look_at_queue(self: &Arc<Self>) {
+        self.queue.moved.notify_waiters();
         if self.queue.next().is_none() {
             return;
         }
@@ -112,6 +113,9 @@ impl Sessions {
         let still_next = |next: Arc<Message>| Arc::ptr_eq(&next, message);
         if !session.queue.next().is_some_and(still_next) {
             return Tried::Changed;
+        }
+        if session.bot_goes_before(message) {
+            return Tried::Waits;
         }
         if let Some(sent) = turn.keys.sent_before(&message.key) {
             return Tried::Entered(Entered::SentAgain(sent));

@@ -67,8 +67,9 @@ impl Sessions {
         let may_wait =
             message.kept && !session.lists_command(message) && !self.work_waits_to_begin(session);
         // One that may wait does so for a setting too, which holds it when it
-        // does not apply.
-        let waits = self.queue_due(session) || may_wait && session.queue.settings_wait();
+        // does not apply, and for what the bot is to answer before it.
+        let waits = self.queue_due(session)
+            || may_wait && (session.queue.settings_wait() || session.bot_goes_before(message));
         let started = admitted.and_then(|()| match waits {
             // What waits goes first.
             true => Err(busy()),

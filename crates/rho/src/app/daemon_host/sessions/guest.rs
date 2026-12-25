@@ -28,6 +28,7 @@ use crate::app::{
     daemon_http::{bridge_store, tokens::DaemonTokenSet},
     http_guard::sha256_hex,
     prompt_content::Prompt,
+    pull_requests::unix_ms,
 };
 pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
@@ -316,6 +317,7 @@ impl Grant {
                 unattended: false,
                 kept: false,
                 owed: false,
+                sent_ms: unix_ms(),
                 brought: None,
                 claim: None,
             });

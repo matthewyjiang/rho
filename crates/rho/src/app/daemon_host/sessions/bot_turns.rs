@@ -41,6 +41,7 @@ use crate::{
     app::{
         bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
         prompt_content::Prompt,
+        pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
     config::searches_x,
@@ -80,6 +81,13 @@ impl LoadedSession {
             Some(_) => CHANNEL_COMMANDS,
             None => DAEMON_COMMANDS,
         }
+    }
+
+    /// Whether what waits in the channel this session answers came before
+    /// `message`, which so runs after it.
+    pub(super) fn bot_goes_before(&self, message: &Message) -> bool {
+        let channel = self.channel();
+        channel.is_some_and(|channel| channel.goes_before(message.sent_ms))
     }
 
     /// Refuses a model of `provider` to a session that answers in a channel,
@@ -196,16 +204,35 @@ impl Sessions {
     /// Answers in `channel`, which it returns, until nothing waits there.
     async fn answer_channel(self: Arc<Self>, bot: Bots, channel: ChannelId) -> ChannelId {
         let mut pause = MIN_PAUSE;
+        let mut attending = bot.attend(channel);
         loop {
             match self.answer_next(&bot, channel).await {
                 Ok(true) => pause = MIN_PAUSE,
-                Ok(false) => return channel,
+                Ok(false) => {
+                    drop(attending);
+                    self.look_at_queue_of(&bot, channel);
+                    return channel;
+                }
                 Err(error) => {
+                    // What was sent to its session doesn't wait for Discord.
+                    drop(attending);
+                    self.look_at_queue_of(&bot, channel);
                     tracing::warn!(%channel, %error, ?pause, "could not answer in a channel, which is tried again");
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(MAX_PAUSE);
+                    attending = bot.attend(channel);
                 }
             }
+        }
+    }
+
+    /// Nothing in `channel` goes before the messages to its session any more.
+    fn look_at_queue_of(&self, bot: &Bots, channel: ChannelId) {
+        let session = bot.session_of(channel).ok().flatten();
+        let id = session.and_then(|id| parse_session(&wire::SessionId::new(id)).ok());
+        let session = id.and_then(|id| self.loaded().get(&id).cloned());
+        if let Some(session) = session {
+            session.look_at_queue();
         }
     }
 
@@ -259,6 +286,8 @@ impl Sessions {
                 Err(error) => return Err(error.into()),
             },
         };
+        // Before the try, so nothing that is over by its end is missed.
+        let moved = session.queue.moved();
         let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
             let answers = session.id.as_str();
             let taken = match &next {
@@ -272,6 +301,12 @@ impl Sessions {
             not_started => {
                 // Should it have been taken by then.
                 bot.turn_was(channel, TurnWas::Unread);
+                let busy = Some(ErrorCode::SessionBusy);
+                if not_started.as_ref().err().and_then(RpcError::error_code) == busy {
+                    // A turn, or a message sent before this, goes first.
+                    let _ = tokio::time::timeout(MAX_PAUSE, moved).await;
+                    return Ok(true);
+                }
                 return not_started.map(|_| true);
             }
         };
@@ -322,8 +357,9 @@ impl Sessions {
             if let SessionJob::Busy(job) = self.jobs.session_job(&session.id) {
                 return Err(super::writing(&job, &session.id));
             }
-            // What waits there was sent before this could start.
-            if self.queue_due(session) {
+            let next = session.queue.next();
+            let goes_first = next.is_some_and(|next| session.bot_goes_before(&next));
+            if self.queue_due(session) && !goes_first {
                 return Err(busy());
             }
             let Some(asked) = take()? else {
@@ -349,6 +385,7 @@ impl Sessions {
                 unattended: false,
                 kept: false,
                 owed: false,
+                sent_ms: unix_ms(),
                 brought: None,
                 claim: None,
             });

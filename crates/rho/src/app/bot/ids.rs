@@ -56,6 +56,15 @@ ids! {
     RoleId,
 }
 
+impl MessageId {
+    /// When it was written, in unix milliseconds, which its first 42 bits
+    /// count from 2015 on.
+    pub(super) fn written_ms(self) -> u64 {
+        const DISCORDS_FIRST: u64 = 1_420_070_400_000;
+        DISCORDS_FIRST + (self.0 >> 22)
+    }
+}
+
 impl ChannelId {
     /// The bot's place there.
     pub(crate) fn place(self) -> BotPlace {

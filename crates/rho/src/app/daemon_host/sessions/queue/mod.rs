@@ -13,6 +13,7 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -20,6 +21,7 @@ use std::{
 
 use rho_protocol::{ErrorCode, QueueRemoval, RpcError, SessionChange, SessionQueue, TurnId};
 use rho_sdk::SessionId;
+use tokio::sync::Notify;
 
 use super::{prompt_keys::KeyDigest, Sessions};
 use crate::{
@@ -66,6 +68,7 @@ impl Queues {
                         file: Some(QueueFile::of(&dir, &id)),
                         sessions: Weak::clone(&sessions),
                         state: Mutex::new(load::loaded(saved, last.as_ref())),
+                        moved: Notify::new(),
                     };
                     // Clears the mark to run on before anything runs.
                     queue.save(&queue.lock(), /*run_on*/ false).unwrap_or_else(|error| {
@@ -93,6 +96,7 @@ impl Queues {
                 },
                 sessions: Weak::clone(&self.sessions),
                 state: Mutex::default(),
+                moved: Notify::new(),
             })
         });
         Arc::clone(queue)
@@ -166,6 +170,8 @@ pub(super) struct Queue {
     file: Option<QueueFile>,
     sessions: Weak<Sessions>,
     state: Mutex<State>,
+    /// Told as it changes, and whenever its next message may start.
+    moved: Notify,
 }
 
 #[derive(Clone, Default)]
@@ -260,6 +266,7 @@ impl Queue {
             file: None,
             sessions: Weak::new(),
             state: Mutex::default(),
+            moved: Notify::new(),
         })
     }
 
@@ -305,8 +312,14 @@ impl Queue {
     }
 
     /// The message whose turn is next, if one may start now.
-    fn next(&self) -> Option<Arc<Message>> {
+    pub(super) fn next(&self) -> Option<Arc<Message>> {
         self.lock().next().cloned()
+    }
+
+    /// Resolves once it changes, or a turn, a delete or a setting that went
+    /// before its next message is over, from now on.
+    pub(super) fn moved(&self) -> impl Future<Output = ()> + '_ {
+        self.moved.notified()
     }
 
     /// The turn of the message named by `key`, if it waits.

@@ -473,6 +473,21 @@ pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
         .count()
 }
 
+/// The prompts clients of `session` were shown, in order.
+pub(super) fn shown(session: &LoadedSession) -> Vec<String> {
+    let events = session.feed.buffered_for_tests().into_iter();
+    events
+        .filter_map(|event| match event {
+            wire::SessionEvent::UserMessage { content, .. } => content.into_iter().next(),
+            _ => None,
+        })
+        .filter_map(|block| match block {
+            wire::ContentBlock::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every file under `dir` by its path there, with what it holds, or where
 /// a symlink leads; `.git` folders of repositories inside it too.
 pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

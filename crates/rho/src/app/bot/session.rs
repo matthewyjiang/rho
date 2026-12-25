@@ -241,6 +241,13 @@ impl ChannelSession {
         }))
     }
 
+    /// Whether what waits in its channel came before a message sent at
+    /// `sent_ms`, whose turn then waits for that.
+    pub(crate) fn goes_before(&self, sent_ms: u64) -> bool {
+        let since = self.0.bots.waits_since(self.0.channel);
+        since.is_some_and(|since| since <= sent_ms) && self.is_current()
+    }
+
     /// Whether it is the one that answers in its channel, which another may
     /// be by now.
     pub(crate) fn is_current(&self) -> bool {

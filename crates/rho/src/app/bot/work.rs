@@ -21,7 +21,7 @@ use super::{
     service::{Bots, Refused},
 };
 use crate::{
-    app::{machines_cli::shown_folder, prompt_content::fence_context},
+    app::{machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms},
     paths::{home_dir, is_within},
     permission::PermissionMode,
 };
@@ -53,6 +53,9 @@ pub(super) struct Started {
 struct Over {
     /// What it ended with; `None` if it failed or was stopped.
     answer: Option<String>,
+    /// When, in unix milliseconds.
+    #[serde(default)]
+    at_ms: u64,
 }
 
 /// Work that is over, for a turn that tells of it.
@@ -96,6 +99,15 @@ impl OverWork {
 impl Channel {
     pub(super) fn has_work_to_tell(&self) -> bool {
         self.works.iter().any(|started| started.over.is_some())
+    }
+
+    /// When each work that is still to be told of ended.
+    pub(super) fn work_over_since(&self) -> impl Iterator<Item = u64> + '_ {
+        let over = self
+            .works
+            .iter()
+            .filter_map(|started| started.over.as_ref());
+        over.map(|over| over.at_ms)
     }
 
     /// The turn that answered `ask` ended. What it wanted is asked for now,
@@ -287,7 +299,9 @@ impl Bots {
         session: &str,
         answer: Option<String>,
     ) -> Result<(), Refused> {
-        self.change_work(session, |started| started.over = Some(Over { answer }))
+        let at_ms = unix_ms();
+        let over = Over { answer, at_ms };
+        self.change_work(session, |started| started.over = Some(over))
             .map(drop)
     }
 
@@ -332,7 +346,7 @@ impl Bots {
             let works = &mut added.works;
             works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
             let next = works.iter().find_map(|started| {
-                let Over { answer } = started.over.clone()?;
+                let Over { answer, .. } = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
                     session: started.session.clone(),

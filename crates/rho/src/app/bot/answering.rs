@@ -24,7 +24,43 @@ pub(crate) struct AskedTurn {
     pub(crate) origin: MessageOrigin,
 }
 
+/// Held while a task answers in a channel, so what waits there has its place
+/// before the messages sent to its session later ([`Bots::waits_since`]).
+/// Without one, as while Discord can't be reached, it holds up none.
+pub(crate) struct Attending {
+    bots: Bots,
+    channel: ChannelId,
+}
+
+impl Drop for Attending {
+    fn drop(&mut self) {
+        self.bots.state().live.attended.remove(&self.channel);
+    }
+}
+
 impl Bots {
+    /// The caller answers in `channel` until it drops the result.
+    pub(crate) fn attend(&self, channel: ChannelId) -> Attending {
+        self.state().live.attended.insert(channel);
+        Attending {
+            bots: self.clone(),
+            channel,
+        }
+    }
+
+    /// Since when the first of what a turn in `channel` is to answer or tell
+    /// waits, in unix milliseconds, if someone sees to it.
+    pub(super) fn waits_since(&self, channel: ChannelId) -> Option<u64> {
+        let state = self.state();
+        let live = &state.live;
+        if !live.attended.contains(&channel) || !live.can_read(channel) {
+            return None;
+        }
+        let added = state.record.discord().ok()?.channels.get(&channel)?;
+        let asks = added.waiting.iter().map(|ask| ask.message.written_ms());
+        asks.chain(added.work_over_since()).min()
+    }
+
     /// The channels where an @ waits or Rho has something to say, but those
     /// the bot can't read; none while it isn't connected, as its app may have
     /// another owner by then.

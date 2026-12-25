@@ -16,7 +16,9 @@ use crate::app::{
     bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
+        sessions::test_sessions::{
+            insert, isolated_delete_home, load_on, shown, until, Load, TEST_BUDGET,
+        },
     },
     pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
@@ -51,6 +53,17 @@ impl Answers {
             fake,
             _folder: root,
         }
+    }
+
+    /// With the session knowing that it is the channel's, as one that was
+    /// opened there does.
+    fn as_the_channels(self) -> Self {
+        let id = self.session.id.clone();
+        self.sessions.loaded().remove(&id);
+        let session = Arc::into_inner(self.session).unwrap();
+        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let session = insert(&self.sessions, LoadedSession { bot, ..session });
+        Self { session, ..self }
     }
 
     /// Runs the daemon's loop until `done`.
@@ -127,22 +140,32 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     assert_eq!(answers.fake.said(), [""; 0]);
 }
 
-// Covers: what its owner sent while the channel's session was busy, passed
-// by an @ that came after it
+// Covers: an @ and what its owner sent to the channel's session, both
+// waiting, answered in the order they came, and at once
 // Owner: daemon bot loop
 #[tokio::test]
-async fn the_bot_waits_behind_what_its_owner_sent_before() {
-    let answers = Answers::on(scripted([])).await;
-    let session = &answers.session;
-    let owners = message("owner's", Owner::Person);
-    session.queue_message(&owners).unwrap();
+async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
+    const LONG_AGO: u64 = 201;
+    const IN_2084: u64 = 1 << 63;
+    for (ask, owner_first) in [(LONG_AGO, false), (IN_2084, true)] {
+        let answers = Answers::on(scripted([text("One."), text("Two.")])).await;
+        let answers = answers.as_the_channels();
+        let session = &answers.session;
+        let owners = message("owner's", Owner::Person);
+        session.queue_message(&owners).unwrap();
+        answers.fake.asks(&answers.bots, ask);
 
-    let started = answers
-        .sessions
-        .start_bot_turn(session, Asker::Other, || panic!("it took the @"));
+        let both = async {
+            if owner_first {
+                session.look_at_queue();
+            }
+            until(|| shown(session).len() == 2, "one was not answered").await;
+        };
+        answers.until(both).await;
 
-    let refused = started.err().and_then(|error| error.error_code());
-    assert_eq!(refused, Some(ErrorCode::SessionBusy));
+        let first = shown(session).remove(0);
+        assert_eq!(first == "owner's", owner_first, "{first}");
+    }
 }
 
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in

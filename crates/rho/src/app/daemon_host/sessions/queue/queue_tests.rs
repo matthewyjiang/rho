@@ -7,6 +7,7 @@ use crate::{
     app::{
         daemon_host::jobs::JobStore,
         mesh::addressed::{here, Addressed},
+        pull_requests::unix_ms,
     },
     caller_context::CallerContext,
 };
@@ -29,6 +30,7 @@ pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -
         unattended: false,
         kept: true,
         owed: false,
+        sent_ms: unix_ms(),
         brought: None,
         claim: None,
     })
