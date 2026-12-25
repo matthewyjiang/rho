@@ -539,6 +539,7 @@ async fn run_foreground(
         let own_store = || crate::credential_store::current_selection(store_environment).backend;
         network.listen(paths, pipes, own_store, &shutdown)
     });
+    let listened = listening.is_some();
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -623,14 +624,16 @@ async fn run_foreground(
         // ends, as a stop does; the next client starts a new daemon.
         (served, ..) => served.release().map_err(Into::into),
     };
-    if host.abandoned_reads() {
+    // The network's own reads of the credential store are on no connection
+    // the host hears of, and one can hang, as on a keychain that asks.
+    if host.abandoned_reads() || listened {
         exit_past_abandoned_reads(i32::from(ended.is_err()));
     }
     ended
 }
 
-/// How long a stopped daemon's process may take to end once it gave up on a
-/// request that only reads.
+/// How long a stopped daemon's process may take to end where a read it no
+/// longer waits for may still run.
 //
 // Tripwire: ending the runtime drops every task at once and then waits for
 // its blocking threads, which finish in milliseconds unless one runs such a
