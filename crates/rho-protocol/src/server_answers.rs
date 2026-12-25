@@ -8,12 +8,14 @@
 //! runs at most one or two at a time.
 
 use crate::{
+    server_bot::BotCall,
     server_calls::ServiceCall,
     server_host::HostCall,
     server_host_forge::ForgeCall,
     server_host_git::GitCall,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
+    server_triggers::TriggerCall,
 };
 
 /// When a call answers.
@@ -58,8 +60,7 @@ impl ServiceCall {
             | Self::ProbeMcpServer(_)
             | Self::ListRuntimes(_)
             | Self::SurfaceAction(_) => Answers::Eventually,
-            // A turn or its tool may have to take these first, or a check
-            // the user wrote to run.
+            // A turn or its tool may have to take these first.
             Self::CancelSession(_)
             | Self::SteerSession(_)
             | Self::UnsteerSession(_)
@@ -68,9 +69,7 @@ impl ServiceCall {
             | Self::AnswerQuestionByAgent(_)
             | Self::HoldSession(_)
             | Self::SessionBackgroundStop(_)
-            | Self::DeleteSession(_)
-            | Self::SaveTrigger(_)
-            | Self::RunTrigger(_) => Answers::Eventually,
+            | Self::DeleteSession(_) => Answers::Eventually,
             // They ask a forge, a provider or a plugin's source, over the
             // network, or wait for one that does.
             Self::ListSessionPullRequests(_)
@@ -111,6 +110,8 @@ impl ServiceCall {
             // They wait for what the daemon runs to end.
             Self::Stop | Self::Restart | Self::Replace(_) => Answers::Eventually,
             Self::Host(call) => call.answers(),
+            Self::Triggers(call) => call.answers(),
+            Self::Bot(call) => call.answers(),
             // Opening a session that is not loaded can hold up the reads among
             // these, credential store included, and ends by itself; they count
             // as their answers are the largest.
@@ -140,8 +141,6 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
-            | Self::RemoveTrigger(_)
-            | Self::PauseTrigger(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::ListMcpServers(_)
@@ -165,6 +164,31 @@ impl ServiceCall {
             | Self::SetConfigTable(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_) => Answers::Promptly,
+        }
+    }
+}
+
+impl TriggerCall {
+    fn answers(&self) -> Answers {
+        match self {
+            // They run a check the user wrote, or start a turn.
+            Self::Save(_) | Self::Run(_) => Answers::Eventually,
+            Self::Remove(_) | Self::Pause(_) => Answers::Promptly,
+        }
+    }
+}
+
+impl BotCall {
+    fn answers(&self) -> Answers {
+        match self {
+            // They ask Discord, or use the credential store.
+            Self::DiscordAdd(_)
+            | Self::Remove(_)
+            | Self::Channels(_)
+            | Self::ChannelAdd(_)
+            | Self::ChannelWriters(_)
+            | Self::ChannelLevel(_) => Answers::Eventually,
+            Self::ChannelRemove(_) | Self::ChannelCanRead(_) => Answers::Promptly,
         }
     }
 }
@@ -222,7 +246,8 @@ impl StreamRequest {
             Self::Attach(AttachRequest::Observe(_))
             | Self::Watch(WatchRequest::Config(_))
             | Self::Jobs(_)
-            | Self::Triggers(_) => Answers::Promptly,
+            | Self::Triggers(_)
+            | Self::Bot(_) => Answers::Promptly,
         }
     }
 }
