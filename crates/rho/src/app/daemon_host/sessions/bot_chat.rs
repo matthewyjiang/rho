@@ -18,6 +18,7 @@ impl Sessions {
         let session = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
+        self.reload_chat_hooks(&session).await;
         self.name_bot_chat().await;
         Ok(session_to_wire(session.id.clone()))
     }

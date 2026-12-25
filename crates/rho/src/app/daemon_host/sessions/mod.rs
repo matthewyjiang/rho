@@ -80,8 +80,10 @@ mod background_history;
 mod bot;
 mod bot_approvals;
 mod bot_chat;
+mod bot_hooks;
 mod bot_removal;
 mod bot_turns;
+mod bot_work;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -181,6 +183,7 @@ mod test_events;
 mod test_push;
 #[cfg(test)]
 mod test_sessions;
+mod titling;
 mod tool_output;
 mod tool_sources;
 mod transcript;

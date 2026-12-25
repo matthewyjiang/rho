@@ -59,8 +59,8 @@ pub(crate) use definition::{utf8, Definition};
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
 pub(crate) use executable_copy::{is_copy, runs_rho, stage as stage_executable_copy};
 pub(crate) use lock::{
-    acquire as acquire_lock, holder as lock_holder, terminate_recorded_daemon, wait_until_released,
-    DaemonLock, LockHolder,
+    acquire as acquire_lock, holder as lock_holder, successor_runs, terminate_recorded_daemon,
+    wait_until_released, DaemonLock, LockHolder,
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
@@ -86,6 +86,7 @@ pub(crate) use platform::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
     prepare_private_dir, raise_open_file_limit, release_freed_memory, stderr_is_journal_stream,
     sync_dir, FileIdentity, LocalConnected, LocalListener, StopRequests, REPLACEABLE_WHILE_RUNNING,
+    STARTS_BESIDE_A_STOPPED_ONE,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

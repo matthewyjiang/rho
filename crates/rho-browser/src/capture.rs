@@ -455,6 +455,12 @@ impl TabCapture {
         self.lock().store.under_way()
     }
 
+    /// Why the document `loader` was to load did not come, such as
+    /// `net::ERR_CONNECTION_REFUSED`, if it was seen to fail.
+    pub(crate) fn document_failure(&self, loader: &str) -> Option<String> {
+        self.lock().store.document_failure(loader)
+    }
+
     /// One request, if it is still kept.
     pub fn request(&self, id: RequestId) -> Option<Request> {
         self.lock().store.request(id)

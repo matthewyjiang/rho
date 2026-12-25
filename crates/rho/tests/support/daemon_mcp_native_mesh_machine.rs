@@ -717,17 +717,14 @@ impl HeldWorktree {
         let marks = sandbox.isolated.home.join("marks");
         std::fs::create_dir_all(&marks).unwrap();
         let origin = marks.join("origin.sh");
-        std::fs::write(
+        rho_tui_pty::write_program(
             &origin,
-            format!(
+            &format!(
                 "#!/bin/sh\ntouch {0}/asked\nwhile [ ! -e {0}/go ]; do sleep 0.1; done\nexec git upload-pack {1}\n",
                 marks.display(),
                 workspace.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&origin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        );
         for args in [
             vec!["init", "--quiet", "--initial-branch=main"],
             vec![

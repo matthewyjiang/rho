@@ -2,10 +2,7 @@
 //! what the AWS CLI prints as an error reaches nobody, a first API key that
 //! no request could use is refused, and a session's title signs in with it.
 
-use std::{
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -29,8 +26,7 @@ pub(super) fn client_with_aws(sandbox: &Sandbox, body: &str) -> ClientEnvironmen
     let bin = sandbox.workspace.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let aws = bin.join("aws");
-    std::fs::write(&aws, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(&aws, &format!("#!/bin/sh\n{body}\n"));
     let path = format!("{}:/usr/bin:/bin", bin.display());
     sandbox
         .client_environment()

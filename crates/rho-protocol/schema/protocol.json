@@ -2548,6 +2548,17 @@
           "description": "The project, as a person reads it: from `~` under their home.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine `folder` is on and the session starts on; absent\nfor the bot's own."
+        },
         "mode": {
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."
@@ -15377,11 +15388,15 @@
           "type": "object"
         },
         {
-          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "description": "Someone wrote it on Discord, to the bot in a channel, or had the bot\nask for the work it is. The message's text is what the model gets,\nwith notes for it: show `messages`.",
           "properties": {
             "account": {
               "description": "The account's id.",
               "type": "string"
+            },
+            "approved": {
+              "description": "Whether it is the first message of work the account asked for and\nthe person approved ([`super::BotAction::StartWork`]). `messages`\nthen has one, the task, which the bot wrote.",
+              "type": "boolean"
             },
             "channel": {
               "description": "The channel's name as it was then.",
@@ -15430,7 +15445,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a\nkind with `..`."
     },
     "MissingHook": {
       "description": "An entry of a hooks file, or a whole file, that does not run because\nsomething in it is wrong. Every other entry and file still does.",
@@ -16971,6 +16986,17 @@
               "const": "bot_approval",
               "type": "string"
             },
+            "machine": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DaemonId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The linked machine `session` is on; absent when it is on the\nbot's own."
+            },
             "session": {
               "anyOf": [
                 {
@@ -16980,7 +17006,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The session a yes started; absent when it started none."
+              "description": "The session a yes started, by its id on the machine it is on;\nabsent when it started none."
             }
           },
           "required": [

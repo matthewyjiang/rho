@@ -10,8 +10,8 @@ use rho_protocol as wire;
 use super::{Feed, FeedState};
 use crate::app::bot::asked_by_bot;
 
-/// A waiting spell the feed started: the session's `number`th, begun by
-/// `request`. Only the feed numbers spells, so only it makes one.
+/// A waiting spell the feed started: the session's `number`th of its
+/// [`Asks`], begun by `request`. Only the feed numbers spells, so only it makes one.
 #[derive(Debug, PartialEq)]
 pub(in crate::app::daemon_host::sessions) struct Spell {
     number: u64,
@@ -24,8 +24,9 @@ impl Feed {
     /// started one: the session went from no open request waiting on the
     /// person to one ([`wire::InputRequest::for_person`]), or the push of the
     /// last spell told no one ([`Self::push_missed`]) and one waits whose push
-    /// has not gone. What the bot asks can wait for days, so it holds back no
-    /// spell of a turn's request.
+    /// has not gone. What the bot asks can wait for days, so its spells and a
+    /// turn's are told apart: neither holds the other back or ends it. No
+    /// change opens requests of both.
     pub(in crate::app::daemon_host::sessions) fn publish_inputs(
         &self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
@@ -79,11 +80,13 @@ impl Feed {
         spell: &Spell,
     ) -> Option<Spell> {
         let mut state = self.state();
-        if state.spells != spell.number {
+        let by = Asks::of(&spell.request);
+        let spells = &mut state.spells[by as usize];
+        if spells.started != spell.number {
             return None;
         }
-        state.last_push_missed = true;
-        state.start_spell(/*bot_may*/ true)
+        spells.last_push_missed = true;
+        state.start_spell(by)
     }
 
     /// Whether the push of `spell` may go now, which it then does: the spell
@@ -93,7 +96,7 @@ impl Feed {
     /// back, fails it, so that one is pushed once.
     pub(in crate::app::daemon_host::sessions) fn begin_push(&self, spell: &Spell) -> bool {
         let mut state = self.state();
-        let goes = state.spells == spell.number
+        let goes = state.spells[Asks::of(&spell.request) as usize].started == spell.number
             && state
                 .inputs
                 .get(&spell.request.id)
@@ -107,15 +110,17 @@ impl Feed {
 
 impl FeedState {
     /// Pushes `events`, a change of the open requests, and returns the
-    /// waiting spell it started: it may start one if the person was not
-    /// waiting before the change, or the last spell's push missed. What the
-    /// bot asks holds back only the bot's.
+    /// waiting spell it started: it may start one of those [`Asks`] the
+    /// person was not waiting for before the change, or whose last push
+    /// missed.
     fn publish_inputs(
         &mut self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
     ) -> Option<Spell> {
-        let bot_waited = self.waiting(Asks::Bot).next().is_some();
-        let turn_waited = self.waiting(Asks::Turn).next().is_some();
+        let mut may_start = vec![Asks::Turn, Asks::Bot];
+        may_start.retain(|by| {
+            self.spells[*by as usize].last_push_missed || self.waiting(*by).next().is_none()
+        });
         for event in events {
             self.push(event);
         }
@@ -123,35 +128,29 @@ impl FeedState {
         let inputs = &self.inputs;
         self.pushed
             .retain(|id| inputs.get(id).is_some_and(wire::InputRequest::for_person));
-        if turn_waited && !self.last_push_missed {
-            return None;
-        }
-        self.start_spell(/*bot_may*/ !bot_waited || self.last_push_missed)
+        may_start.into_iter().find_map(|by| self.start_spell(by))
     }
 
-    /// Starts a spell, if a request waits on the person whose push has not
-    /// gone: the oldest of a turn, else of the bot if `bot_may`.
-    fn start_spell(&mut self, bot_may: bool) -> Option<Spell> {
-        let next = |by| {
-            self.waiting(by)
-                .find(|request| !self.pushed.contains(&request.id))
-        };
-        let of_bot = || next(Asks::Bot).filter(|_| bot_may);
-        let request = next(Asks::Turn).or_else(of_bot)?.clone();
-        self.spells += 1;
-        self.last_push_missed = false;
+    /// Starts a spell of `by`, if such a request waits on the person whose
+    /// push has not gone, with the oldest.
+    fn start_spell(&mut self, by: Asks) -> Option<Spell> {
+        let request = self
+            .waiting(by)
+            .find(|request| !self.pushed.contains(&request.id))?
+            .clone();
+        let spells = &mut self.spells[by as usize];
+        spells.started += 1;
+        spells.last_push_missed = false;
         Some(Spell {
-            number: self.spells,
+            number: spells.started,
             request,
         })
     }
 
     /// The requests `by` such that wait on the person, oldest first.
     fn waiting(&self, by: Asks) -> impl Iterator<Item = &wire::InputRequest> {
-        self.inputs.values().filter(move |request| {
-            let of_bot = asked_by_bot(&request.ask).is_some();
-            request.for_person() && of_bot == (by == Asks::Bot)
-        })
+        let inputs = self.inputs.values();
+        inputs.filter(move |request| request.for_person() && Asks::of(request) == by)
     }
 }
 
@@ -160,6 +159,26 @@ impl FeedState {
 enum Asks {
     Bot,
     Turn,
+}
+
+impl Asks {
+    fn of(request: &wire::InputRequest) -> Self {
+        match asked_by_bot(&request.ask) {
+            Some(_) => Self::Bot,
+            None => Self::Turn,
+        }
+    }
+}
+
+/// The waiting spells of one of the [`Asks`].
+#[derive(Clone, Copy, Default)]
+pub(super) struct Spells {
+    /// How many started, so a push can tell its spell is still the one under
+    /// way.
+    started: u64,
+    /// Whether the push of the last one told no one, which ended it though
+    /// requests may still wait.
+    last_push_missed: bool,
 }
 
 #[cfg(test)]

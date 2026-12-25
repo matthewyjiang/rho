@@ -52,7 +52,7 @@ use super::{
     last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
-    turn::{spawn_title, DaemonView, Ran},
+    turn::{DaemonView, Ran},
     LoadedSession,
 };
 use crate::{
@@ -525,7 +525,7 @@ impl AcpTurns {
         // A person's prompt, saved: the session's name comes from its first.
         if matches!(save, PromptSave::First(_)) {
             if let Some(title) = self.request_title(&view.session).await {
-                spawn_title(&view.session, title);
+                view.name_session(title);
             }
         }
         let RunEnd { prompted, ended } = self
