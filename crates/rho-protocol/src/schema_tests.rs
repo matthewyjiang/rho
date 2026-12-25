@@ -96,6 +96,19 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("BotFace", reads_as(unseen(), BotFace::Unknown)),
         ("BotLevel", reads_as(unseen(), BotLevel::Unknown)),
         (
+            "BotLinkedFolderResponse",
+            reads_as(unseen_kind(), BotLinkedFolderResponse::Unknown),
+        ),
+        (
+            "BotLinkedReadResponse",
+            reads_as(unseen_kind(), BotLinkedReadResponse::Unknown),
+        ),
+        (
+            "BotLinkedWork",
+            reads_as(unseen_kind(), BotLinkedWork::Unknown),
+        ),
+        ("BotReadTool", reads_as(unseen(), BotReadTool::Unknown)),
+        (
             "BranchLookup",
             reads_as(unseen_kind(), BranchLookup::Unknown),
         ),

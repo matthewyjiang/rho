@@ -102,7 +102,15 @@ impl BotService for Machine {
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         let bot = sessions.bot()?;
-        bot.set_can_read(id(&params.channel)?, &params.path, params.allowed)?;
+        let channel = id(&params.channel)?;
+        match &params.machine {
+            None => bot.set_can_read(channel, &params.path, params.allowed)?,
+            Some(machine) => {
+                let setting =
+                    bot.set_can_read_there(channel, machine, &params.path, params.allowed);
+                setting.await?;
+            }
+        }
         Ok(BotChangeResponse::default())
     }
 }
