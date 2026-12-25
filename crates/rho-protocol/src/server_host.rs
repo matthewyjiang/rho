@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     login_relay::LoginStream,
+    server_bot::BotService,
     server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
@@ -519,6 +520,12 @@ pub trait HostService: Send + Sync {
     fn triggers(&self) -> &impl TriggerService {
         &NoHost
     }
+
+    /// What answers `rho/bot/*`: see [`crate::BotService`]. A host that
+    /// keeps this answers each with [`ErrorCode::MethodNotFound`].
+    fn bot(&self) -> &impl BotService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -550,6 +557,8 @@ impl McpStatusService for NoHost {}
 impl WorktreeService for NoHost {}
 
 impl TriggerService for NoHost {}
+
+impl BotService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

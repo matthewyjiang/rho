@@ -67,6 +67,7 @@ mod jobs;
 mod limits;
 mod logins;
 mod machine;
+mod machine_bot;
 mod machine_forge;
 mod machine_fs;
 mod machine_git;

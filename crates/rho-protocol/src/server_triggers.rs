@@ -3,10 +3,15 @@
 
 use std::{future::Future, sync::Arc};
 
+use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::methods::*;
-use crate::{server_codec::unsupported, RpcError};
+use crate::{
+    server_calls::{answer, Answer},
+    server_codec::{decode_params, unsupported},
+    ErrorCode, RpcError,
+};
 
 /// Every trigger the daemon keeps, published whole each time one changes.
 /// [`TriggerService::list`] returns one; the connection answers with its
@@ -68,5 +73,43 @@ pub trait TriggerService: Send + Sync {
     ) -> impl Future<Output = Result<TriggerRunAnswer, RpcError>> + Send {
         let _ = params;
         unsupported(TRIGGERS_RUN)
+    }
+}
+
+/// A `rho/triggers/*` request, other than `rho/triggers/list`, whose params decoded.
+pub(crate) enum TriggerCall {
+    Save(TriggersSaveParams),
+    Remove(TriggersRemoveParams),
+    Pause(TriggersPauseParams),
+    Run(TriggersRunParams),
+}
+
+impl TriggerCall {
+    /// What the name of each of its methods starts with.
+    pub(crate) const PREFIX: &str = "rho/triggers/";
+
+    /// Decodes a request for a method named under [`Self::PREFIX`], or
+    /// refuses one the protocol does not define.
+    pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
+        match method {
+            TRIGGERS_SAVE => decode_params::<TriggersSave>(params).map(Self::Save),
+            TRIGGERS_REMOVE => decode_params::<TriggersRemove>(params).map(Self::Remove),
+            TRIGGERS_PAUSE => decode_params::<TriggersPause>(params).map(Self::Pause),
+            TRIGGERS_RUN => decode_params::<TriggersRun>(params).map(Self::Run),
+            method => Err(RpcError::new(
+                ErrorCode::MethodNotFound,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    /// The [`Answer`] to the call.
+    pub(crate) fn run(self, service: &impl TriggerService) -> Answer<'_> {
+        match self {
+            Self::Save(params) => answer::<TriggersSave, _>(|| service.save(params)),
+            Self::Remove(params) => answer::<TriggersRemove, _>(|| service.remove(params)),
+            Self::Pause(params) => answer::<TriggersPause, _>(|| service.pause(params)),
+            Self::Run(params) => answer::<TriggersRun, _>(|| service.run(params)),
+        }
     }
 }

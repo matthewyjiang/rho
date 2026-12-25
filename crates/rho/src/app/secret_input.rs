@@ -22,10 +22,16 @@ pub(super) async fn read_optional(label: &str) -> anyhow::Result<String> {
 }
 
 pub(super) async fn read_for(label: &str, action: &str) -> anyhow::Result<String> {
+    let prompt = format!("enter {label} (input hidden; Enter {action}, Esc cancel): ");
+    read_prompted(label, &prompt).await
+}
+
+/// Reads `label` hidden from the terminal after `prompt`. May be empty.
+pub(super) async fn read_prompted(label: &str, prompt: &str) -> anyhow::Result<String> {
     if !crate::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
         anyhow::bail!("entering {label} requires an interactive terminal");
     }
-    let secret = read_hidden(label, action).await;
+    let secret = read_hidden(label, prompt).await;
     // Raw mode has ended, so this newline also returns the cursor.
     let _ = writeln!(io::stderr());
     secret
@@ -53,12 +59,9 @@ pub(super) async fn read_or_stdin(label: &str) -> anyhow::Result<String> {
     Ok(text.to_owned())
 }
 
-async fn read_hidden(label: &str, action: &str) -> anyhow::Result<String> {
+async fn read_hidden(label: &str, prompt: &str) -> anyhow::Result<String> {
     let mut input = InlinePromptInput::acquire()?;
-    write!(
-        io::stderr(),
-        "enter {label} (input hidden; Enter {action}, Esc cancel): "
-    )?;
+    write!(io::stderr(), "{prompt}")?;
     io::stderr().flush()?;
 
     let mut secret = String::new();

@@ -481,8 +481,8 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             }
             return;
         }
-        // `/triggers` asks for its list itself.
-        DaemonNotification::TriggersChanged(_) => return,
+        // `/triggers` asks for its list itself, and `rho bot` for the bot.
+        DaemonNotification::TriggersChanged(_) | DaemonNotification::BotChanged(_) => return,
         // Each session's route hears why from its own `rho/session/detached`,
         // which comes first, and the connection's end follows.
         DaemonNotification::DaemonStopping(_) => return,

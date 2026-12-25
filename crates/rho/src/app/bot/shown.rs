@@ -1,0 +1,113 @@
+//! The bot as clients see it.
+
+use rho_protocol::{
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
+};
+
+use super::{
+    folders,
+    ids::{AccountId, ApplicationId},
+    record::{self, Account},
+    service::{Bots, Live, State},
+};
+use crate::control_chars::{escape_controls, LineBreaks};
+
+/// What the link asks for on a server: see channels, send messages, in
+/// threads too, attach files and read the history.
+const PERMISSIONS: u64 = 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
+
+/// The longest a name is shown and kept, in characters.
+//
+// Discord's own limit for a channel's or a server's; an account's is 32.
+const NAME_CHARS: usize = 100;
+
+/// `name`, which someone on Discord chose, on one line and with nothing that
+/// steers a terminal.
+pub(super) fn cleaned(name: &str) -> String {
+    let name: String = name.trim().chars().take(NAME_CHARS).collect();
+    escape_controls(&name, LineBreaks::Escape)
+}
+
+fn invite(application: ApplicationId) -> String {
+    format!("https://discord.com/oauth2/authorize?client_id={application}&scope=bot&permissions={PERMISSIONS}")
+}
+
+impl record::Discord {
+    /// The owner, and whoever has a level in `channel`, by name.
+    pub(super) fn accounts(&self, channel: &record::Channel) -> Vec<BotAccount> {
+        let mut owner =
+            BotAccount::new(self.owner.id.to_string(), &self.owner.name, BotLevel::Work);
+        owner.owner = true;
+        let mut others: Vec<_> = channel
+            .accounts
+            .iter()
+            .map(|(id, account)| shown_account(*id, account))
+            .collect();
+        others.sort_by(|left, right| left.name.cmp(&right.name));
+        others.insert(0, owner);
+        others
+    }
+}
+
+pub(super) fn shown_account(id: AccountId, account: &Account) -> BotAccount {
+    let mut shown = BotAccount::new(id.to_string(), &account.name, account.level.into());
+    shown.bot = account.bot;
+    shown
+}
+
+impl Bots {
+    /// The bot as it stands.
+    pub(super) fn shown(&self) -> BotState {
+        let state = self.state();
+        let State { record, live } = &*state;
+        let on_discord = |discord| self.shown_discord(discord, live);
+        BotState::new(record.bot.as_ref().map(|bot| {
+            let discord = bot.discord.as_ref().map(on_discord);
+            Bot::new(&bot.name, discord)
+        }))
+    }
+
+    fn shown_discord(&self, discord: &record::Discord, live: &Live) -> BotDiscord {
+        let mut shown = BotDiscord::new(
+            discord.application.to_string(),
+            &discord.owner.name,
+            invite(discord.application),
+        );
+        shown.connection = live.connection.clone();
+        shown.servers = live
+            .servers
+            .iter()
+            .map(|(id, server)| BotServer::new(id.to_string(), &server.name))
+            .collect();
+        shown
+            .servers
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        shown.channels = discord
+            .channels
+            .iter()
+            .map(|(id, channel)| {
+                let server = BotServer::new(channel.server.id.to_string(), &channel.server.name);
+                let mut shown =
+                    BotChannel::new(id.to_string(), &channel.name, server, self.folder(*id));
+                shown.accounts = discord.accounts(channel);
+                shown.can_read = channel
+                    .can_read
+                    .iter()
+                    .map(|path| self.shown_folder(path))
+                    .collect();
+                shown.missing = live.missing.contains(id);
+                shown
+            })
+            .collect();
+        shown.channels.sort_by(|left, right| {
+            (&left.server.name, &left.name).cmp(&(&right.server.name, &right.name))
+        });
+        shown
+    }
+
+    fn shown_folder(&self, path: &std::path::Path) -> BotFolder {
+        let lead = folders::is_lead(path, &self.0.rho_home)
+            .then(|| (self.0.lead_name)(path).unwrap_or_else(|| crate::paths::dir_name(path)));
+        BotFolder::new(path.to_path_buf(), lead)
+    }
+}
