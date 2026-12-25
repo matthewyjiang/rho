@@ -77,6 +77,7 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     });
 
     // Bind before the parent model changes.
