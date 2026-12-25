@@ -79,9 +79,10 @@ impl ConversationModel {
     /// conversation picks another auth for this model than for the ones the
     /// provider lists, as the account may not serve it.
     pub(crate) fn settle_parents_auth(&mut self, available: &[String]) {
-        let fresh = unchosen_auth(&self.provider, &self.model, None, available);
-        let usual = provider::provider_descriptor(&self.provider)
-            .map(|descriptor| provider_auth_with_credentials(descriptor, None, available));
+        let fresh = unchosen_auth(&self.provider, &self.model, /*ran_on*/ None, available);
+        let usual = provider::provider_descriptor(&self.provider).map(|descriptor| {
+            provider_auth_with_credentials(descriptor, /*preferred_auth*/ None, available)
+        });
         let parents = self.auth.clone();
         self.settle_from((fresh == usual).then_some(parents.as_str()), available);
     }
@@ -101,7 +102,7 @@ pub(crate) fn auth_to_run(
         return auth.to_owned();
     }
     let available = provider_auths_with_credentials(provider, store);
-    unchosen_auth(provider, model, None, &available)
+    unchosen_auth(provider, model, /*ran_on*/ None, &available)
         .unwrap_or(auth)
         .to_owned()
 }

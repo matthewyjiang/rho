@@ -494,9 +494,14 @@ impl Snapshot {
             let auth = match model.auth_source.origin() {
                 AuthOrigin::Configured => model.auth.clone(),
                 AuthOrigin::Inferred => {
-                    unchosen_auth(&model.provider, &model.model, None, available)
-                        .unwrap_or(&model.auth)
-                        .to_owned()
+                    unchosen_auth(
+                        &model.provider,
+                        &model.model,
+                        /*ran_on*/ None,
+                        available,
+                    )
+                    .unwrap_or(&model.auth)
+                    .to_owned()
                 }
             };
             require(&model.provider, &auth)?;

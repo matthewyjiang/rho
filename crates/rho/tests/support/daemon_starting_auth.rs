@@ -111,7 +111,7 @@ async fn a_new_session_starts_on_the_auth_with_credentials_unless_config_names_o
         let sandbox = sandbox(&config(provider, auth), signed_in);
         let client = sandbox.start_daemon("fixed").await;
         let opened = [
-            new_session_auth(&sandbox, &client, None).await,
+            new_session_auth(&sandbox, &client, /*asked*/ None).await,
             new_session_auth(&sandbox, &client, Some("grok-4.5")).await,
         ];
         started.push((provider, auth, signed_in, opened));
@@ -158,7 +158,7 @@ async fn a_model_picked_in_settings_starts_sessions_on_the_auth_with_credentials
         .unwrap();
 
     let written = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
-    let opened = new_session_auth(&sandbox, &client, None).await;
+    let opened = new_session_auth(&sandbox, &client, /*asked*/ None).await;
 
     assert_eq!(
         (written.contains("auth"), opened.as_str()),
