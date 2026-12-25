@@ -325,7 +325,9 @@ struct RemoteTip {
 /// as `origin/HEAD`, and returns its tip; `None` when the repository has no
 /// such remote. The remote names its default each time, since git never
 /// moves a recorded `origin/HEAD` when the remote's moves. A fetch that
-/// fails is an error, never a stale commit.
+/// fails is an error, never a stale commit, unless it brought the commit the
+/// remote named: one that finds another fetch of this repository writing the
+/// same refs, by whatever process, fails only once it has.
 async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
     let remotes = succeeded(repository, "remote", ["remote"]).await?;
     if !remotes.lines().any(|remote| remote == REMOTE) {
@@ -339,22 +341,54 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
     .await?;
     // `ref: refs/heads/main<TAB>HEAD`, absent when the remote's HEAD is
     // detached.
-    let branch = listed
+    let mut heads = listed
         .lines()
-        .find_map(|line| {
-            line.strip_prefix("ref: refs/heads/")?
-                .strip_suffix("\tHEAD")
-        })
+        .filter_map(|line| line.strip_suffix("\tHEAD"));
+    let branch = heads
+        .clone()
+        .find_map(|head| head.strip_prefix("ref: refs/heads/"))
         .ok_or_else(|| no_default(repository))?;
-    fetch_branch(repository, branch).await?;
-    let head = format!("refs/remotes/{REMOTE}/HEAD");
+    // Absent when the branch has no commit yet.
+    let commit = heads
+        .find(|head| !head.starts_with("ref: "))
+        .ok_or_else(|| no_default(repository))?;
     let target = format!("refs/remotes/{REMOTE}/{branch}");
+    let commit = match fetch_branch(repository, branch).await {
+        // The remote may have moved since it named its commit.
+        Ok(()) => {
+            let object = format!("{target}^{{commit}}");
+            let verify = ["rev-parse", "--verify", object.as_str()];
+            succeeded(repository, "rev-parse", verify).await?
+        }
+        Err(error) if has_all_of(repository, commit).await? => {
+            tracing::debug!(%error, %commit, "a fetch brought the commit but could not move its ref");
+            commit.to_owned()
+        }
+        Err(error) => return Err(error),
+    };
+    let head = format!("refs/remotes/{REMOTE}/HEAD");
     let record = ["symbolic-ref", head.as_str(), target.as_str()];
-    succeeded(repository, "symbolic-ref", record).await?;
-    remote_tip(repository)
-        .await?
-        .ok_or_else(|| no_default(repository))
-        .map(Some)
+    // This worktree starts right without it, and another fetch that holds
+    // its lock records the same.
+    if let Err(error) = succeeded(repository, "symbolic-ref", record).await {
+        tracing::debug!(%error, "could not record the remote's default branch");
+    }
+    Ok(Some(RemoteTip {
+        label: format!("{REMOTE}/{branch}"),
+        commit,
+    }))
+}
+
+/// Whether `repository` has `commit` with all it holds, as git checks what a
+/// fetch brought: also when no ref names it yet.
+async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeError> {
+    let walk = ["rev-list", "--quiet", "--objects", commit, "--not", "--all"];
+    // A partial clone asks the remote for a commit it lacks.
+    match supervised(repository, "rev-list", walk).await {
+        Ok(_) => Ok(true),
+        Err(WorktreeError::Git { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving

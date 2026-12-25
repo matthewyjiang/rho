@@ -473,14 +473,22 @@ fn path(path: &Path) -> &str {
 // Covers: a worktree started from the remote starts at the branch the
 // remote names its default now, fetched: whether the clone recorded it, a
 // remote added by hand was never fetched, the recorded one is gone from the
-// remote, or the remote's default moved while the old one stays; its branch
-// tracks nothing, and the checkout's own branch does not move.
+// remote, the remote's default moved while the old one stays, or another
+// fetch holds the refs' locks, as when several sessions start at once; its
+// branch tracks nothing, and the checkout's own branch does not move.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    for case in ["recorded", "unrecorded", "unfetched", "gone", "moved"] {
+    for case in [
+        "recorded",
+        "unrecorded",
+        "unfetched",
+        "gone",
+        "moved",
+        "locked",
+    ] {
         let home = TempDir::new().unwrap();
         let (mut repo, newer) = behind_its_remote(home.path());
         let remote = home.path().join("remote.git");
@@ -506,6 +514,11 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
                 git(&remote, &["branch", "trunk", commit.as_str()]);
                 git(&remote, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
                 label = "origin/trunk";
+            }
+            "locked" => {
+                for name in ["main.lock", "HEAD.lock"] {
+                    std::fs::write(repo.join(".git/refs/remotes/origin").join(name), "").unwrap();
+                }
             }
             _ => {}
         }
@@ -540,30 +553,43 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
 
 // Covers: a worktree asked to start from the remote starts from HEAD when
 // the repository has no `origin`, and says it fell back when `origin`
-// cannot be fetched.
+// cannot be fetched, or names a commit it can't send whole.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_falls_back_to_head() {
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    for remote in [None, Some("/nonexistent/remote.git")] {
+    for case in ["no origin", "unreachable", "broken"] {
         let home = TempDir::new().unwrap();
-        let repo = repository(home.path());
-        if let Some(url) = remote {
-            git(&repo, &["remote", "add", "origin", url]);
-        }
+        let repo = match case {
+            "no origin" => repository(home.path()),
+            "unreachable" => {
+                let repo = repository(home.path());
+                git(
+                    &repo,
+                    &["remote", "add", "origin", "/nonexistent/remote.git"],
+                );
+                repo
+            }
+            _ => {
+                let (repo, newer) = behind_its_remote(home.path());
+                let remote = home.path().join("remote.git");
+                let tree = git(&remote, &["rev-parse", &format!("{newer}^{{tree}}")]);
+                let (dir, file) = tree.split_at(2);
+                std::fs::remove_file(remote.join("objects").join(dir).join(file)).unwrap();
+                repo
+            }
+        };
 
         let added = add(&home.path().join("worktrees"), &repo, Start::Remote)
             .await
             .unwrap();
 
         let fell_back = matches!(added.started, Started::FellBack(_));
-        found.push((
-            remote,
-            fell_back,
-            git(&added.worktree.path, &["rev-parse", "HEAD"]),
-        ));
-        expected.push((remote, remote.is_some(), git(&repo, &["rev-parse", "HEAD"])));
+        let at = git(&added.worktree.path, &["rev-parse", "HEAD"]);
+        found.push((case, fell_back, at));
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        expected.push((case, case != "no origin", head));
     }
 
     assert_eq!(found, expected);
