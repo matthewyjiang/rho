@@ -936,6 +936,7 @@ impl Sessions {
             }
         };
         drop(choices);
+        self.background_history.wake_failed(&entry.id);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

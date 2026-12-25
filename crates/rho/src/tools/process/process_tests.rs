@@ -821,6 +821,33 @@ async fn terminal_poll_observes_and_suppresses_notification() {
     assert_eq!((answered, told()), (false, true));
 }
 
+// Covers: a process someone asked to stop is told from one its session's
+// shutdown ended, so the next daemon doesn't tell the agent to start again
+// what it stopped, even when the shutdown comes before the process ended
+// Owner: process manager
+#[tokio::test]
+async fn a_stop_asked_for_is_told_from_the_shutdown() {
+    for asked in [true, false] {
+        let manager = ProcessManager::new(ProcessLimits::default());
+        let started = manager
+            .start(LONG_RUNNING_COMMAND.into(), std::path::Path::new("."), None)
+            .await
+            .unwrap();
+        if asked {
+            manager
+                .stop(&started.process_id, Duration::ZERO)
+                .await
+                .unwrap();
+        }
+        manager.shutdown().await;
+        let kept = &manager.kept_summaries()[0];
+        assert_eq!(
+            (kept.summary.state, kept.stop_asked),
+            (State::Terminated, asked)
+        );
+    }
+}
+
 // Covers: a live background process must not pin the idle loop
 // Owner: process manager
 #[tokio::test]

@@ -15,6 +15,10 @@
 //! turn: one whose last turn was cancelled, or that is marked done with
 //! nothing since. A turn the daemon's end cut off is no cancelled one: it is
 //! recorded as interrupted (see `turn`).
+//!
+//! Nor is one woken again after a daemon that woke it crashed, maybe for what
+//! it did: a lost task may be what brings the daemon down, and its agent may
+//! start it again (see `background_history`).
 
 use std::time::Duration;
 
@@ -35,8 +39,11 @@ impl Sessions {
     /// starts.
     pub(super) async fn let_lost_wake(&self, session: &LoadedSession) {
         if let Some(lost) = session.background.lost_processes() {
-            if lost.has_task() {
-                lost.set_may_wake(!self.is_through_with(&session.id).await);
+            // One without a watcher starts no turn for it.
+            if lost.has_task() && session.idle_wake.is_some() {
+                let may_wake =
+                    !self.is_through_with(&session.id).await && self.try_wake(&session.id).await;
+                lost.set_may_wake(may_wake);
             }
         }
     }
@@ -45,6 +52,14 @@ impl Sessions {
     /// once clients had `reconnect` to open it themselves, until the daemon
     /// starts stopping.
     pub(in crate::app::daemon_host) async fn wake_for_lost_tasks(&self, reconnect: Duration) {
+        let history = self.background_history.clone();
+        let woken = store_blocking("look for sessions woken before a crash", move || {
+            history.find_woken();
+            Ok(())
+        });
+        if let Err(error) = woken.await {
+            tracing::warn!(%error, "could not look for sessions woken before a crash");
+        }
         if self
             .unless_stopping(tokio::time::sleep(reconnect))
             .await
@@ -101,11 +116,17 @@ impl Sessions {
         {
             return false;
         }
+        // Before the opening, which may be what brings the daemon down.
+        if !self.try_wake(id).await {
+            tracing::info!(session = %id, "not waking a session for its lost task; it is told with its next turn");
+            return false;
+        }
         match self.session_unattended(id).await {
             Ok(_) => {
                 tracing::info!(session = %id, "opened a session that lost a background task with an earlier daemon");
             }
             Err(error) => {
+                self.background_history.wake_failed(id);
                 tracing::warn!(
                     session = %id,
                     %error,
@@ -114,6 +135,19 @@ impl Sessions {
             }
         }
         true
+    }
+
+    /// Whether session `id` may be woken for its lost task, which is then
+    /// noted (see `background_history`).
+    async fn try_wake(&self, id: &SessionId) -> bool {
+        let (history, session) = (self.background_history.clone(), id.clone());
+        let noted = store_blocking("note a wake for a lost background task", move || {
+            Ok(history.try_wake(&session))
+        });
+        noted.await.unwrap_or_else(|error| {
+            tracing::warn!(session = %id, %error, "could not note a wake for a lost background task");
+            false
+        })
     }
 
     /// Whether the person is through with session `id` for now: they

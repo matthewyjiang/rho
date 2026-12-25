@@ -71,6 +71,8 @@ pub(crate) struct Sighting {
     started: Instant,
     /// What a process whose end the agent does not have is to its session.
     untold: Option<LostKind>,
+    /// Someone asked for the process's stop.
+    stop_asked: bool,
 }
 
 impl Sighting {
@@ -79,6 +81,16 @@ impl Sighting {
             work,
             started,
             untold: None,
+            stop_asked: false,
+        }
+    }
+
+    /// Someone asked for the stop of this process, so its session's
+    /// shutdown is not what ends it.
+    pub(crate) fn stop_asked(self) -> Self {
+        Self {
+            stop_asked: true,
+            ..self
         }
     }
 
@@ -111,15 +123,6 @@ struct Untold {
 pub(super) enum DaemonPhase {
     Running,
     Ending,
-}
-
-/// Whose doing a process seen cancelled is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StoppedBy {
-    /// The agent, or a person.
-    Request,
-    /// The daemon, as it tears the session down to end.
-    Daemon,
 }
 
 /// One piece of work as recorded.
@@ -205,6 +208,11 @@ pub(super) struct Record {
     /// Ended work, in the order the daemon saw it end; at most
     /// [`ENDED_PER_SESSION`].
     ended: VecDeque<Entry>,
+    /// A daemon woke the session for a lost task, or was about to, and has
+    /// not stopped in order since, nor was the session prompted: so if that
+    /// daemon is gone, it crashed, maybe for what the session did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    woken: bool,
     /// How many ended entries were dropped to keep at most
     /// [`ENDED_PER_SESSION`].
     #[serde(default)]
@@ -243,25 +251,19 @@ impl Record {
     /// A process it saw end stays untold while its sightings say so, for a
     /// later daemon to tell. One the tools keep no more is dropped with its
     /// result, as ever.
-    pub(super) fn observe(
-        &mut self,
-        load: LoadId,
-        sightings: &[Sighting],
-        now: u64,
-        stopped_by: StoppedBy,
-    ) -> bool {
+    pub(super) fn observe(&mut self, load: LoadId, sightings: &[Sighting], now: u64) -> bool {
         let mut changed = false;
         let mut sighted = HashSet::new();
         for Sighting {
             work,
             started,
             untold,
+            stop_asked,
         } in sightings
         {
             let untold_end = untold.map(|kind| Untold {
                 kind,
-                by_daemon: stopped_by == StoppedBy::Daemon
-                    && work.status == wire::BackgroundStatus::Cancelled,
+                by_daemon: work.status == wire::BackgroundStatus::Cancelled && !stop_asked,
                 held: self.held,
             });
             let Some(key) = WorkKey::of(&work.item) else {
@@ -356,6 +358,15 @@ impl Record {
             }
         }
         changed
+    }
+
+    /// See the field. Whether that changed the record.
+    pub(super) fn set_woken(&mut self, woken: bool) -> bool {
+        std::mem::replace(&mut self.woken, woken) != woken
+    }
+
+    pub(super) fn woken(&self) -> bool {
+        self.woken
     }
 
     /// The processes the agent has yet to be told of that no live load has.

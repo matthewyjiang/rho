@@ -38,6 +38,9 @@ pub(super) struct Record {
     pub(super) signal: Option<i32>,
     pub(super) detail: Option<String>,
     pub(super) stop: Option<mpsc::UnboundedSender<Duration>>,
+    /// The agent, a person or a host asked for its stop, not the shutdown
+    /// of its session.
+    pub(super) stop_asked: bool,
     pub(super) tree: Option<Arc<ProcessTree>>,
     pub(super) notify: Arc<Notify>,
     pub(super) observed: bool,
@@ -71,14 +74,15 @@ impl Record {
         self.explicitly_observed = true;
     }
 
-    /// Where to ask the running process to stop.
-    pub(super) fn stop_channel(&self) -> Result<mpsc::UnboundedSender<Duration>, String> {
+    /// Notes that a stop of the running process is asked for, and returns
+    /// where to send it.
+    pub(super) fn ask_stop(&mut self) -> Result<mpsc::UnboundedSender<Duration>, String> {
         if terminal(self.state) {
             return Err("process has exited".into());
         }
-        self.stop
-            .clone()
-            .ok_or_else(|| "process is starting".into())
+        let stop = self.stop.clone().ok_or("process is starting")?;
+        self.stop_asked = true;
+        Ok(stop)
     }
 
     /// Live, or finished with its result not yet delivered: a host rail row.
@@ -281,6 +285,7 @@ impl ProcessManager {
             observed: false,
             explicitly_observed: false,
             told: false,
+            stop_asked: false,
             exit_claims: 0,
             read_to: 0,
             role,
@@ -386,7 +391,7 @@ impl ProcessManager {
     /// Asks process `id` to stop, without waiting for its end, which is told
     /// as any exit: the stop of a person, a host or a service.
     pub async fn stop(&self, id: &str, grace: Duration) -> Result<(), String> {
-        let tx = self.get(id)?.lock().unwrap().stop_channel()?;
+        let tx = self.get(id)?.lock().unwrap().ask_stop()?;
         tx.send(grace).map_err(|_| "process already stopped".into())
     }
     /// Fires when any process becomes terminal. Subscribe before checking
@@ -629,6 +634,7 @@ impl ProcessManager {
                     started: record.started,
                     role: record.role,
                     told: record.told,
+                    stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {
                         process_id: record.id.clone(),
                         command: record.command.clone(),

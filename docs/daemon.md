@@ -40,6 +40,7 @@ The next daemon tells each session's agent which background processes the last o
 
 - A lost task starts a turn in its session, as its exit would have. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
 - A lost service, such as a dev server, starts no turn: the agent hears of it with the session's next turn. So does an agent whose last turn you cancelled, or whose session you marked done. A turn the stop itself cut off is not a cancelled one.
+- After a crash, a session is woken once. If the daemon that woke it crashes too, the next one leaves it asleep until its next turn, since the lost task may be what brings the daemon down. A person's prompt, or a stop or restart in order, starts that count again; another agent's prompt doesn't. A task that itself stops or restarts the daemon in order, as `rho daemon restart` does, is not limited this way: its agent is only told that the task may be what stopped the daemon.
 - A session whose client takes no turns from the daemon hears of it with its next prompt, as does one whose client [held its results](/protocol#session-background-work).
 - A session that started another may hear that the other one stopped, and then hear from it again once its lost task woke it.
 - Subagents and workflow runs are not told this way.

@@ -186,6 +186,8 @@ pub(crate) struct KeptProcess {
     pub(crate) role: ProcessRole,
     /// The saved conversation has its end.
     pub(crate) told: bool,
+    /// Someone asked for its stop, rather than its session's shutdown.
+    pub(crate) stop_asked: bool,
     pub(crate) summary: LiveProcessSummary,
 }
 

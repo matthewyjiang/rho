@@ -91,7 +91,7 @@ impl ExitClaim {
     ) -> Result<(Self, mpsc::UnboundedSender<Duration>), String> {
         let stop = {
             let mut record = record.lock().unwrap();
-            let stop = record.stop_channel()?;
+            let stop = record.ask_stop()?;
             record.exit_claims += 1;
             stop
         };

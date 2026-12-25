@@ -202,6 +202,7 @@ fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
         observed: false,
         explicitly_observed: false,
         told: false,
+        stop_asked: false,
         exit_claims: 0,
         read_to: 0,
         role: ProcessRole::Task {

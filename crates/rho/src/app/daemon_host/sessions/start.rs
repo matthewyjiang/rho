@@ -270,6 +270,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.background_history.prompted(&session.id);
+                            }
                             if let Some(by) = speaker {
                                 self.triggers.spoke(by, &params.session);
                             }
