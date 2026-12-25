@@ -10,8 +10,8 @@ use super::{
     served_here,
 };
 use rho_protocol::{
-    Client, ClientError, ClientHello, ClientInfo, ErrorCode, FrameError, HandshakeOptions,
-    HelloResponse, Method, Notifications, VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
+    methods::Method, Client, ClientError, ClientHello, ClientInfo, ErrorCode, FrameError,
+    HandshakeOptions, HelloResponse, Notifications, VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for

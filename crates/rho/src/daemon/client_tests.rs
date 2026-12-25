@@ -24,8 +24,8 @@ async fn a_client_of_a_restart_outlasts_a_daemon_that_makes_way() {
 
     let client = async {
         let hello = ConnectAs::Command.hello();
-        let asked =
-            request_restarting::<rho_protocol::methods::Status>(&paths, hello, &Default::default());
+        let params = rho_protocol::methods::StatusParams::default();
+        let asked = request_restarting::<rho_protocol::methods::Status>(&paths, hello, &params);
         let answered = timeout(DAEMON_RESTART_TIMEOUT, asked).await;
         shutdown.request(Ending::Stop, |_| {});
         answered.expect("the daemon that stays answers in time")
