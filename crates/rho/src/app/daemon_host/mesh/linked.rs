@@ -43,6 +43,7 @@ use rho_protocol::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_STEER,
     },
+    BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams, BotLinkedReadResponse,
     DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
     SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
@@ -74,6 +75,23 @@ impl Mesh {
         peer: &DaemonIdentity,
         method: &'static str,
     ) -> Result<(&Arc<Sessions>, SessionLimit), RpcError> {
+        let (sessions, limit) = self.may_drive(peer, method).await?;
+        let limit = limit.map_err(|machine| {
+            RpcError::new(
+                ErrorCode::NotForLinkedMachines,
+                format!("{machine} may not call {method} here: this machine lets it list and read sessions, not start or drive them"),
+            )
+        })?;
+        Ok((sessions, limit))
+    }
+
+    /// [`Self::driving`], with what this machine calls `peer` in place of a
+    /// limit when its grant turned sessions off.
+    pub(super) async fn may_drive(
+        &self,
+        peer: &DaemonIdentity,
+        method: &'static str,
+    ) -> Result<(&Arc<Sessions>, Result<SessionLimit, String>), RpcError> {
         let refused = |machine: &str, why: &str| {
             RpcError::new(
                 ErrorCode::NotForLinkedMachines,
@@ -98,9 +116,7 @@ impl Mesh {
             ..
         } = link.may_here.clone();
         if !allowed {
-            return Err(refused(
-                "this machine lets it list and read sessions, not start or drive them",
-            ));
+            return Ok((&this.sessions, Err(link.name.clone())));
         }
         let max_mode = PermissionMode::try_from(max_permission_mode)
             .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
@@ -112,7 +128,7 @@ impl Mesh {
             workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
             sender: None,
         };
-        Ok((&this.sessions, limit))
+        Ok((&this.sessions, Ok(limit)))
     }
 
     /// How this machine names `session`, which `peer` names as one of its
@@ -312,6 +328,22 @@ impl LinkedService for Mesh {
             ));
         };
         this.sessions.evidence(params).await
+    }
+
+    async fn bot_folder(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedFolderParams,
+    ) -> Result<BotLinkedFolderResponse, RpcError> {
+        self.folder_for_bot(peer, params).await
+    }
+
+    async fn bot_read(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedReadParams,
+    ) -> Result<BotLinkedReadResponse, RpcError> {
+        self.read_for_bot(peer, params).await
     }
 }
 

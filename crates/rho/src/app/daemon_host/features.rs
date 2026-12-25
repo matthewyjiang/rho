@@ -81,6 +81,7 @@ impl super::DaemonHost {
         }
         if self.sessions.has_bot() {
             features.insert(DaemonFeature::Bot);
+            features.insert(DaemonFeature::LinkedBot);
         }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);
