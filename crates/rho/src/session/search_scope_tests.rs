@@ -63,7 +63,8 @@ impl Machine {
             ..SessionOrigin::Daemon.into()
         };
         let cwd = self.folder(folder);
-        Session::create_with_id_in_root(self.root.path(), &cwd, id, None, provenance).unwrap()
+        Session::create_with_id_in_root(self.root.path(), &cwd, id, /*agent*/ None, provenance)
+            .unwrap()
     }
 
     fn call(&self, caller: Caller<'_>, args: Value) -> anyhow::Result<Value> {
@@ -139,7 +140,8 @@ fn repo_scope_covers_the_repositories_a_session_works_in() {
         ..SessionOrigin::Subagent.into()
     };
     let root = machine.root.path();
-    Session::create_with_id_in_root(root, &owner.cwd, "subagent", None, subagent).unwrap();
+    Session::create_with_id_in_root(root, &owner.cwd, "subagent", /*agent*/ None, subagent)
+        .unwrap();
     machine.session("orphan", "leads/one/job", Some("deleted"));
     machine.session("ping", "leads/one/job", Some("pong"));
     machine.session("pong", "leads/one/job", Some("ping"));
