@@ -52,7 +52,7 @@ async fn at_the_limit_the_oldest_of_the_busiest_address_closes() {
         ),
     ];
     for (case, hosts, first, expected) in cases {
-        let newcomers = Newcomers::with_limit("test", LIMIT);
+        let newcomers = Newcomers::with_limit(ServerLog::Stderr("test"), LIMIT);
         let mut open = Vec::new();
         for &host in hosts {
             // Waits until the one it takes the place of closed.
@@ -97,7 +97,9 @@ async fn connect(handler: Handler) -> (DuplexStream, JoinHandle<()>) {
 
 /// [`connect`], over `server`.
 async fn serve(server: DuplexStream, handler: Handler) -> JoinHandle<()> {
-    let newcomer = Newcomers::with_limit("test", 1).admit(from(1)).await;
+    let newcomer = Newcomers::with_limit(ServerLog::Stderr("test"), 1)
+        .admit(from(1))
+        .await;
     let progress = newcomer.progress();
     let answer = service_fn(move |request: Request<Incoming>| {
         let progress = progress.clone();

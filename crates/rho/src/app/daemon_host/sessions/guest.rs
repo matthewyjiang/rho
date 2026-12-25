@@ -289,6 +289,7 @@ impl Grant {
             let with = OpenWith::of_open(&session, job.grant);
             let message = Arc::new(Message {
                 turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
+                earlier: Vec::new(),
                 key: KeyDigest::random(),
                 content: content.to_vec(),
                 author: PromptAuthor::Person,

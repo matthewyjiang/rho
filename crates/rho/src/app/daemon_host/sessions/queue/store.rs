@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use rho_protocol::SessionChange;
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,9 @@ pub(super) struct Saved {
     #[serde(default)]
     pub(super) run_on: bool,
     pub(super) messages: Vec<Arc<Message>>,
+    /// The session's settings that wait to apply (see [`super::settings`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) settings: Vec<Arc<SessionChange>>,
 }
 
 /// One session's queue file.

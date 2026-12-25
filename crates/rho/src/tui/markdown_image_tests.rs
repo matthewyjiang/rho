@@ -52,24 +52,44 @@ fn standalone_requires_only_whitespace_around_the_image() {
     );
 }
 
+// Covers: a picture is a file on this machine, named from the session's folder,
+// the root or home. A path that names another computer isn't one, in any
+// spelling Windows takes; a session's folder may still be on a share.
+// Owner: tui markdown images
 #[test]
 fn resolves_paths_against_cwd_absolute_and_home() {
     let cwd = Path::new("/work/project");
+    let share = Path::new("//server/share/project");
+    let home = crate::paths::home_dir().map(|home| home.join("pic.png"));
 
-    assert_eq!(
-        resolve_markdown_image_path("docs/pic.png", cwd),
-        Some(PathBuf::from("/work/project/docs/pic.png"))
-    );
-    assert_eq!(
-        resolve_markdown_image_path("/abs/pic.png", cwd),
-        Some(PathBuf::from("/abs/pic.png"))
-    );
-
-    let home = crate::paths::home_dir();
-    if let Some(home) = home {
+    for (written, cwd, expected) in [
+        (
+            "docs/pic.png",
+            cwd,
+            Some(PathBuf::from("/work/project/docs/pic.png")),
+        ),
+        ("docs/pic.png", share, Some(share.join("docs/pic.png"))),
+        ("/abs/pic.png", cwd, Some(PathBuf::from("/abs/pic.png"))),
+        ("~/pic.png", cwd, home),
+        (r"\\server\share\pic.png", cwd, None),
+        ("//server/share/pic.png", cwd, None),
+        (r"/\server/share/pic.png", cwd, None),
+        (r"\/server/share/pic.png", cwd, None),
+        (r"\\?\UNC\server\share\pic.png", cwd, None),
+        (r"\\.\UNC\server\share\pic.png", cwd, None),
+        (r"\??\UNC\server\share\pic.png", cwd, None),
+        ("/??/UNC/server/share/pic.png", cwd, None),
+        ("~///server/share/pic.png", cwd, None),
+        ("file://server/share/pic.png", cwd, None),
+        ("file:////server/share/pic.png", cwd, None),
+        ("file://localhost//server/share/pic.png", cwd, None),
+        ("file:///%5Cserver/share/pic.png", cwd, None),
+    ] {
         assert_eq!(
-            resolve_markdown_image_path("~/pic.png", cwd),
-            Some(home.join("pic.png"))
+            resolve_markdown_image_path(written, cwd),
+            expected,
+            "{written} in {}",
+            cwd.display()
         );
     }
 }

@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::drafts::DraftStore;
+use crate::drafts::{DraftStore, Fingerprint};
 
 fn paste(start: usize, content: &str) -> DraftPaste {
     DraftPaste {
@@ -192,4 +192,48 @@ fn a_prompt_that_comes_back_joins_what_the_message_box_holds() {
         app.input_ui.attachments(),
         ["a.txt", "b.txt"].map(|name| ComposerAttachment::Ready(document(name)))
     );
+}
+
+// Covers: what was entered on a surface comes back while the TUI runs when no
+// file can take it, as with `--no-save`, and from the file once it can; a
+// place sent since stays empty.
+// Owner: composer drafts
+#[test]
+fn surface_input_waits_for_a_file_that_can_take_it() {
+    let place = |path: &str| InputPlace {
+        surface: "board".into(),
+        path: path.parse().unwrap(),
+    };
+    let entered = SurfaceInput {
+        value: "file".into(),
+        replaced: Fingerprint::of(&serde_json::Value::Null),
+    };
+    let owner = DraftOwner::session("one");
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("drafts");
+    let file = folder.join("drafts.sqlite");
+    // A file where the folder goes.
+    std::fs::write(&folder, "").unwrap();
+    for path in [None, Some(file.clone())] {
+        let (writer, _errors) = DraftWriter::spawn(path.clone());
+        writer.enter(
+            owner.clone(),
+            [
+                (place("/a"), Some(entered.clone())),
+                (place("/b"), Some(entered.clone())),
+            ]
+            .into(),
+        );
+        writer.enter(owner.clone(), [(place("/a"), None)].into());
+        let kept = BTreeMap::from([(place("/b"), entered.clone())]);
+        assert_eq!(writer.entered(owner.clone()), kept, "{path:?}");
+        if path.is_some() {
+            std::fs::remove_file(&folder).unwrap();
+            writer.flush();
+            assert_eq!(
+                DraftStore::open(&file).unwrap().inputs(&owner).unwrap(),
+                kept
+            );
+        }
+    }
 }

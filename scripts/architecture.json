@@ -94,9 +94,9 @@
     {
       "roots": ["crates/rho/src/tui"],
       "sequences": [
-        ["request", "::", "<"],
-        ["daemon", ".", "link", "("],
-        ["daemon", ".", "running_link", "("],
+        ["request", "::"],
+        ["daemon", "link"],
+        ["daemon", "running_link"],
         ["ClientError"],
         ["DaemonError"]
       ],
@@ -134,9 +134,9 @@
         ["toml_edit", "::", "de"],
         ["toml_edit", "::", "TomlError"],
         ["toml_edit", "::", "Document"],
-        ["parse", "::", "<", "DocumentMut"],
-        ["parse", "::", "<", "toml_edit"],
-        ["parse", "::", "<", "toml"]
+        ["parse", "::", "DocumentMut"],
+        ["parse", "::", "toml_edit"],
+        ["parse", "::", "toml"]
       ],
       "allow": [
         "crates/rho/src/toml_text.rs",
@@ -144,6 +144,48 @@
       ],
       "production_only": true,
       "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
+    },
+    {
+      "roots": [
+        "crates/rho/src/cli.rs",
+        "crates/rho/src/cli_*",
+        "crates/rho/src/config*",
+        "crates/rho/src/credential_*",
+        "crates/rho/src/daemon_install.rs",
+        "crates/rho/src/provider_config*",
+        "crates/rho/src/sdk_config*",
+        "crates/rho/src/update*"
+      ],
+      "sequences": [
+        ["app", "::"],
+        ["::", "app"],
+        ["app", "as"]
+      ],
+      "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app"
+    },
+    {
+      "roots": ["crates/rho/src/app"],
+      "sequences": [["tui", "::"], ["::", "tui"], ["tui", "as"]],
+      "allow": [
+        "crates/rho/src/app/bootstrap.rs",
+        "crates/rho/src/app/interactive.rs",
+        "crates/rho/src/app/interactive_daemon.rs",
+        "crates/rho/src/app/model_prompt_cli.rs",
+        "crates/rho/src/app/workflow_cli/runtime_tui.rs"
+      ],
+      "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
+    },
+    {
+      "roots": ["crates/rho/src/terminal_input*"],
+      "sequences": [
+        ["tui", "::"],
+        ["::", "tui"],
+        ["tui", "as"],
+        ["app", "::"],
+        ["::", "app"],
+        ["app", "as"]
+      ],
+      "reason": "reading the terminal is shared by the TUI and by prompts printed outside it; both build on it, never the reverse"
     }
   ]
 }

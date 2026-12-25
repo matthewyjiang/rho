@@ -283,6 +283,63 @@ pub struct JobSummary {
     /// prompted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_by: Option<PromptedBy>,
+    /// What waits for a person on the surfaces of a [`JobKind::Session`]
+    /// job's session, whatever the job's state: a session whose turn ended
+    /// may still show questions. Absent while nothing does, for other jobs,
+    /// and from a daemon of an earlier minor. Not a request that holds a
+    /// turn ([`Self::waits_on_person`]): a client may prompt, snooze or
+    /// delete the session all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<JobWaiting>,
+    /// The agent the session of a [`JobKind::Session`] job runs as, by id,
+    /// whoever started it: as it last opened or an `/agent:` rebind moved
+    /// it. A started session's is its [`ChildInfo::agent`] too. Absent for
+    /// other jobs, for a job an earlier daemon recorded until its session
+    /// reopens, and from a daemon of an earlier minor: a client reads a
+    /// session's from [`super::SESSION_LIST_DETAILED`] then.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the session's turns, known whenever [`Self::agent`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
+    /// What the session of a [`JobKind::Session`] job shows as, whoever
+    /// started it, by the rules of a started session's
+    /// [`ChildInfo::title`]: it stays once the session unloads or the
+    /// daemon restarts, unlike [`JobLive::title`]. Absent until the
+    /// session's first prompt, for a session whose prompt has no text, and
+    /// where [`Self::agent`] says a daemon does not know or send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// What waits for a person on a session's surfaces, as
+/// [`JobSummary::waiting`] says: the parts its agent marked as waiting, and
+/// each `ui` call that waits for an action on a surface with none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct JobWaiting {
+    /// How many wait; never 0. One a person acted on does not count from
+    /// then on, and counts again if the turn that took the action ends with
+    /// it still there.
+    pub count: u32,
+    /// Unix time, in milliseconds, when one last began to wait that had not
+    /// before. For one session it only goes up, also when the daemon's
+    /// clock is set back, and it stays when a surface is written again, one
+    /// counts again, or the daemon restarts: a client that alerts a person
+    /// does so once for each value.
+    pub newest_at_ms: u64,
+}
+
+impl JobWaiting {
+    /// `count` wait, the newest since `newest_at_ms`.
+    pub fn new(count: u32, newest_at_ms: u64) -> Self {
+        Self {
+            count,
+            newest_at_ms,
+        }
+    }
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]

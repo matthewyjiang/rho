@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     login_relay::LoginStream,
+    server_bot::BotService,
     server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
@@ -22,6 +23,7 @@ use crate::{
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
+    server_in_flight::SlowClose,
     server_linked::LinkedService,
     server_mcp_status::McpStatusService,
     server_mesh::MeshService,
@@ -307,6 +309,15 @@ pub trait HostService: Send + Sync {
         let _ = caller;
     }
 
+    /// Hears that a connection the daemon's shutdown closes had requests
+    /// unanswered a second later: those it gave up on, as they only read,
+    /// and those it still waits for. Called at most once per connection, so
+    /// the daemon can log what holds its stop. It must return without
+    /// waiting.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let _ = slow;
+    }
+
     /// Answers `rho/host/info`: what the machine is. A hello that asks for
     /// it ([`crate::methods::HelloQuery::host_info`]) waits for it in the
     /// connection's read loop, so it should answer as fast as that call
@@ -516,6 +527,12 @@ pub trait HostService: Send + Sync {
     fn queue(&self) -> &impl QueueService {
         &NoHost
     }
+
+    /// What answers `rho/bot/*`: see [`crate::BotService`]. A host that
+    /// keeps this answers each with [`ErrorCode::MethodNotFound`].
+    fn bot(&self) -> &impl BotService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -549,6 +566,8 @@ impl WorktreeService for NoHost {}
 impl TriggerService for NoHost {}
 
 impl QueueService for NoHost {}
+
+impl BotService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

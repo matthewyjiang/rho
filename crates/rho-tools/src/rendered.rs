@@ -4,6 +4,7 @@
 #[path = "rendered_tests.rs"]
 mod tests;
 
+use crate::long_text::LongText;
 use rho_sdk::tool::{ToolAsset, ToolError, ToolErrorKind, ToolMetadata, ToolOutput};
 use schemars::{generate::SchemaSettings, JsonSchema};
 use serde::Serialize;
@@ -29,6 +30,37 @@ pub fn json_len<T: Serialize + ?Sized>(value: &T) -> Result<usize, serde_json::E
     let mut counter = Counter(0);
     serde_json::to_writer(&mut counter, value)?;
     Ok(counter.0)
+}
+
+/// How the note about dropped data starts.
+const DROPPED_DATA: &str = "[structured data truncated: ";
+
+/// Says that a result's data was too large, for scripts, which read it. The
+/// model reads the line too: a tool can't tell who calls.
+fn dropped_data_note(max_output_bytes: usize, asked: usize) -> String {
+    format!("{DROPPED_DATA}max_output_bytes {max_output_bytes}, received {asked} bytes]\n")
+}
+
+/// `text` without the note [`Rendered::limit_data`] put in front.
+pub(crate) fn without_dropped_data_note(text: &str) -> &str {
+    match text.split_once('\n') {
+        Some((note, rest)) if note.starts_with(DROPPED_DATA) => rest,
+        _ => text,
+    }
+}
+
+/// The most text a result with `data` has room for, so that
+/// [`Rendered::limit_data`] won't cut it.
+pub(crate) fn text_room<T: Serialize>(
+    max_output_bytes: usize,
+    data: &T,
+) -> Result<usize, serde_json::Error> {
+    let asked = json_len(data)?;
+    Ok(if asked > max_output_bytes {
+        max_output_bytes.saturating_sub(dropped_data_note(max_output_bytes, asked).len())
+    } else {
+        max_output_bytes
+    })
 }
 
 /// A completed result. Missing data means the tool has no script-facing value.
@@ -114,13 +146,25 @@ impl<T: Serialize> Rendered<T> {
 
     /// Apply the data budget using a previously measured serialized JSON size.
     /// `asked` must describe the current data, measured with [`json_len`].
+    ///
+    /// Text that fits, but not together with the note about the data, keeps
+    /// its end, where summaries and exit codes are.
     pub fn limit_data_with_size(mut self, max_output_bytes: usize, asked: usize) -> Self {
         if self.data.is_some() && asked > max_output_bytes {
             self.data = None;
-            self.text = crate::tool::truncate(
-                    format!("[structured data truncated: max_output_bytes {max_output_bytes}, received {asked} bytes]\n{}", self.text),
+            let note = dropped_data_note(max_output_bytes, asked);
+            self.text = if self.text.len() > max_output_bytes {
+                crate::tool::truncate(
+                    note + &self.text,
                     max_output_bytes.saturating_sub(crate::tool::TRUNCATION_MARKER.len()),
-                );
+                )
+            } else {
+                let room = max_output_bytes.saturating_sub(note.len());
+                let text = LongText::whole(self.text).within(room, |bytes| {
+                    format!("[{bytes} bytes left out here; ask for less to read them]")
+                });
+                note + &text
+            };
         }
         self
     }

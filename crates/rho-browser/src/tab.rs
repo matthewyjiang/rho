@@ -149,7 +149,13 @@ impl Tab {
         page.call(&SetLifecycleEventsEnabled { enabled: true })
             .await?;
         render_at(&page, viewport).await?;
-        let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
+        let frame = page
+            .call(&GetFrameTree {})
+            .await?
+            .frame_tree
+            .0
+            .swap_remove(0)
+            .id;
         // The page answered, so a dialog that opened before `Page` was on
         // here is closed, and this tab hears of every later one.
         if let Some(capture) = connection.capture_cell().get() {

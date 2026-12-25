@@ -11,18 +11,21 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
+    crate::{
+        compaction::CompactionPercents, model_aliases::ModelAliases, tools::mcp::config::McpConfig,
+    },
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
 
 use super::{
     document::{encode_table, rendered, ConfigDocument},
-    inferred_provider_auth,
+    filled_in_auth,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
-    Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind, CLAUDE_CLI_RUNTIME_KEY,
+    AuthSource, Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
+    CLAUDE_CLI_RUNTIME_KEY,
 };
 
 /// Non-fatal issue found while loading config.
@@ -371,20 +374,17 @@ pub(crate) fn resolve(
     config.waiting_internal_agents = waiting;
     cross_field(config.resolve_internal_agent_model_aliases(), &mut errors);
     cross_field(config.normalize_provider_profiles(), &mut errors);
-    if config.compact_target_percent >= config.compact_threshold_percent {
-        // The file may set only one of the two, so a default is said.
+    let compaction = config.compaction_levels().own();
+    if let Some(CompactionPercents { threshold, target }) =
+        compaction.filter(|percents| percents.target >= percents.threshold)
+    {
+        // The file may set only one of the two, so the other's is said.
         let default = |key: &str, percent| match doc.get(key) {
             Some(_) => String::new(),
             None => format!("; {key} is unset, so {percent}"),
         };
-        let target = default(
-            "compaction.compact_target_percent",
-            config.compact_target_percent,
-        );
-        let threshold = default(
-            "compaction.compact_threshold_percent",
-            config.compact_threshold_percent,
-        );
+        let target = default("compaction.compact_target_percent", target);
+        let threshold = default("compaction.compact_threshold_percent", threshold);
         errors.push(ConfigError::at(
             "compaction.compact_target_percent",
             doc.placed(
@@ -500,7 +500,7 @@ impl<'a> PersistedInternalAgent<'a> {
                     Some(alias) => format!("@{alias}"),
                     None => rho.model.clone(),
                 }),
-                auth: Some(rho.auth.as_str()),
+                auth: rho.configured_auth(),
                 kind: rho.kind,
                 allow_threshold_percent: rho.allow_threshold_percent,
                 reasoning: selection.reasoning,
@@ -624,10 +624,11 @@ fn internal_agent_selection(
                     )
                 }
             };
-            let auth = group.auth.unwrap_or_else(|| {
-                inferred_provider_auth(&provider, cfg.conversation_model.as_ref())
-            });
-            let mut selection = InternalAgentModelConfig::new(provider, model, auth);
+            let (auth, source) = match group.auth {
+                Some(auth) => (auth, AuthSource::Entry),
+                None => filled_in_auth(&provider, cfg.conversation_model.as_ref()),
+            };
+            let mut selection = InternalAgentModelConfig::on_rho(provider, model, auth, source);
             if let InternalAgentTarget::Rho(rho) = &mut selection.target {
                 rho.kind = group.kind;
                 rho.allow_threshold_percent = group.allow_threshold_percent;
@@ -640,10 +641,12 @@ fn internal_agent_selection(
         // for - a conversation model routed through the entry's credentials.
         InternalAgentRuntimeKey::Rejected => {
             let chosen = conversation_model_to_fill(id, cfg, warnings)?;
-            InternalAgentModelConfig::new(
+            let (auth, source) = filled_in_auth(&chosen.provider, Some(chosen));
+            InternalAgentModelConfig::on_rho(
                 chosen.provider.clone(),
                 chosen.model.clone(),
-                chosen.auth.clone(),
+                auth,
+                source,
             )
         }
         InternalAgentRuntimeKey::ClaudeCli => {

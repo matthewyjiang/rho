@@ -112,7 +112,7 @@ impl App {
         if self.handle_questionnaire_key(key)? {
             return Ok(());
         }
-        if self.handle_text_input_key(key)? {
+        if self.handle_text_input_key(key, terminal).await? {
             return Ok(());
         }
         if self.handle_running_picker_key(key, terminal).await? {
@@ -133,7 +133,7 @@ impl App {
                 return Ok(());
             }
         }
-        if self.handle_request_tab(key) {
+        if self.handle_request_tab(key, Instant::now()) {
             return Ok(());
         }
         if self.handle_file_palette_key(key)? {
@@ -394,6 +394,7 @@ impl App {
             | CommandId::Exit
             | CommandId::Theme
             | CommandId::Config
+            | CommandId::ChildSessions
             | CommandId::Info
             | CommandId::Help
             | CommandId::Skills
@@ -463,6 +464,7 @@ impl App {
             CommandId::New => self.execute_new_command(terminal).await,
             CommandId::Resume => self.execute_resume_command(invocation, terminal).await,
             CommandId::Theme => self.open_theme_picker(),
+            CommandId::ChildSessions => self.open_child_sessions(),
             CommandId::Config => {
                 self.open_daemon_config();
                 Ok(())
@@ -541,8 +543,8 @@ impl App {
         // turn loop polls this sleep before runtime events, so an always-ready
         // deadline would stall the model stream and approvals until indexing
         // finished. Keys are polled first either way.
-        if self.transcript_search_indexing() {
-            return tokio::time::Instant::now() + super::transcript_search::INDEX_SLICE;
+        if self.measuring_transcript() {
+            return tokio::time::Instant::now() + super::older_rows::MEASURE_SLICE;
         }
         let spinner_deadline = Instant::now() + LoadingSpinner::FRAME_INTERVAL;
         let deadline = deferred_frame_deadline.map_or(spinner_deadline, |deferred_deadline| {
@@ -567,6 +569,7 @@ impl App {
     ) -> Result<StreamControl, RunningTerminalError> {
         self.observe_questionnaire_input(&first_event);
         self.observe_focus(&first_event);
+        self.give_up_wanted(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts.
         self.turn.take_approval_resolved();

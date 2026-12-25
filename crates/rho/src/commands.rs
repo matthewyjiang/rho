@@ -21,6 +21,7 @@ pub enum CommandId {
     Tree,
     Triggers,
     Config,
+    ChildSessions,
     Context,
     Permissions,
     Info,
@@ -321,6 +322,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/changelog [latest]",
         description: "show release notes for this install, or the latest published release",
         argument_choices: CHANGELOG_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::ChildSessions,
+        name: "child-sessions",
+        usage: "/child-sessions",
+        description: "settings for child sessions",
+        argument_choices: &[],
     },
     CommandSpec::alias("clear", "/clear", "alias for /new", CommandId::New),
     CommandSpec {

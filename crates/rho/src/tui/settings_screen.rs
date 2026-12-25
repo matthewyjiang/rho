@@ -12,8 +12,9 @@
 //! write sent before `rho/config/changed` for the last one arrives is not
 //! refused for it; nothing changes here until that notification says so, nor
 //! reads as saved until the daemon answered. Then an open page re-renders
-//! with its selection kept, and a `tui` client change takes effect live. A
-//! refusal shows on the open page, which may cover the transcript.
+//! with its search and selected row kept, and a `tui` client change takes
+//! effect live. A refusal shows on the open page, which may cover the
+//! transcript.
 
 use rho_protocol::{
     Applies, ConfigLayer, ConfigSetParams, DaemonId, SettingChange, SettingKey, SettingKind,
@@ -24,10 +25,10 @@ use super::{
     config_row::ConfigRow,
     daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
-    sync_config::ConfigScope,
+    sync_config::{shares_unseen, ConfigScope},
     sync_state::{SyncRead, SyncReading},
     text_input::TextInput,
-    App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
+    App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
 };
 use crate::config::SearchBackend;
 
@@ -36,6 +37,7 @@ use crate::config::SearchBackend;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfigPage {
     Root,
+    ChildSessions(Option<super::child_sessions::Field>),
     SessionModel,
     SessionPermissionMode,
     Category {
@@ -78,6 +80,7 @@ impl ConfigPage {
             | Self::Linking
             | Self::SyncSetup => true,
             Self::Root
+            | Self::ChildSessions(_)
             | Self::SessionModel
             | Self::SessionPermissionMode
             | Self::Category { .. }
@@ -117,11 +120,13 @@ impl App {
     pub(super) fn config_page_picker(&mut self, page: &ConfigPage) -> Option<UiPicker> {
         let mut picker = match page {
             ConfigPage::Root => self.daemon_root_picker()?,
+            ConfigPage::ChildSessions(field) => self.child_sessions_picker(*field)?,
             ConfigPage::SessionModel => self.daemon_model_picker()?,
             ConfigPage::SessionPermissionMode => self.daemon_permission_picker()?,
             ConfigPage::Category { namespace, id } => {
                 let settings = self.daemon_settings.as_ref()?;
                 let mut rows = settings.setting_rows(*namespace, id);
+                self.show_hooks_trust_row(&mut rows);
                 self.sync_setting_rows(&mut rows);
                 UiPicker::config(settings.category_label(*namespace, id), rows)
             }
@@ -149,8 +154,10 @@ impl App {
             // `/permissions` open them too.
             ConfigPage::Setting { .. }
             | ConfigPage::AdvisorOn
-            | ConfigPage::MachineAccess { .. } => picker.select_badged(),
+            | ConfigPage::MachineAccess { .. }
+            | ConfigPage::ChildSessions(Some(_)) => picker.select_badged(),
             ConfigPage::Root
+            | ConfigPage::ChildSessions(None)
             | ConfigPage::Category { .. }
             | ConfigPage::SyncSetup
             | ConfigPage::SessionModel
@@ -211,8 +218,12 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// Filter, selected row, and parent carry over. Pickers without a
-    /// [`ConfigPage`], or whose page is gone, return unchanged.
+    /// Filter, selected row, and parent carry over. Nothing is selected where
+    /// that row is gone, nothing matched, or it would share what the page
+    /// didn't show, so that no key or click does what the person didn't choose;
+    /// except that a page whose first row changes nothing selects that one
+    /// where the row is gone. Pickers without a [`ConfigPage`], or whose page
+    /// is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
@@ -220,11 +231,28 @@ impl App {
         else {
             return stale;
         };
-        let selected = stale
-            .selected_item()
-            .map(|item| item.value.clone())
-            .unwrap_or_default();
-        Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+        // One that had no rows, as while syncing starts, opens like a new page.
+        if !stale.items.is_empty() {
+            let without_row = match stale.config_page() {
+                // The first row only goes back or opens a question, whoever
+                // took the selected one away. Not the first match, which may
+                // share or link: a search that hides the first row leaves none
+                // selected.
+                Some(ConfigPage::SyncSetup | ConfigPage::Linking) => fresh.selected,
+                _ => fresh.items.len(),
+            };
+            fresh.selected = match stale.selected_item() {
+                Some(row) => (fresh.items.iter())
+                    .position(|item| item.value == row.value)
+                    .unwrap_or(without_row),
+                // One refresh left none selected, and so does the next.
+                None => fresh.items.len(),
+            };
+        }
+        if shares_unseen(&stale, &fresh) {
+            fresh.selected = fresh.items.len();
+        }
+        fresh.filter = std::mem::take(&mut stale.filter);
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
@@ -270,6 +298,7 @@ impl App {
                     self.close_value_page();
                     self.refresh_open_config_page();
                 }
+                ConfigPage::ChildSessions(_) => self.close_value_page(),
                 _ => self.reopen_config_root(""),
             }
             return;
@@ -290,6 +319,10 @@ impl App {
             page.clear_error();
         }
         match row {
+            ConfigRow::ChildPage { field } => {
+                self.open_config_page(ConfigPage::ChildSessions(Some(field)));
+            }
+            ConfigRow::ChildEdit { edit } => self.save_child_choice(edit),
             // Child pages stack on the page they open from, so Esc returns
             // to it.
             ConfigRow::SessionModel => self.open_config_page(ConfigPage::SessionModel),
@@ -311,7 +344,9 @@ impl App {
             ConfigRow::Theme => return self.open_theme_picker_from_config(),
             ConfigRow::ClearPromptHistory => return self.prompt_clear_prompt_history(),
             ConfigRow::Setting { namespace, key } => {
-                if !self.open_sync_page(namespace, &key)? {
+                if key.as_str() == super::hooks_trust::KEY {
+                    self.change_hooks_trust()?;
+                } else if !self.open_sync_page(namespace, &key)? {
                     self.change_setting(namespace, key);
                 }
             }
@@ -401,6 +436,10 @@ impl App {
                 } else {
                     String::new()
                 };
+                let or_empty = match self.automatic_text(namespace, &key) {
+                    Some(text) => format!(", empty for {text}"),
+                    None => String::new(),
+                };
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
                     Some(SettingValue::Text(text)) => text,
@@ -408,7 +447,7 @@ impl App {
                 };
                 let (scope, label) = self.scoped_label(namespace, &key, status_label(&spec.label));
                 // The range last, as a narrow terminal cuts it off.
-                let label = format!("{label} ({range}{unit}{or_unlimited})");
+                let label = format!("{label} ({range}{unit}{or_unlimited}{or_empty})");
                 self.open_input_over_page(TextInput::setting(namespace, key, scope, label, value));
             }
             SettingKind::Text => {
@@ -556,7 +595,9 @@ impl App {
         let label = status_label(&spec.label);
         let shown = match &change {
             SettingChange::Set { value, .. } => settings.display_value(spec, Some(value)),
-            SettingChange::Reset { .. } => "default".into(),
+            SettingChange::Reset { key } => self
+                .automatic_text(namespace, key)
+                .unwrap_or_else(|| "default".into()),
         };
         let saved = match applies_status(spec.applies) {
             Some(when) => format!("{label}: {shown}; {when}"),
@@ -622,19 +663,20 @@ impl App {
             writer: None,
             changes,
         };
-        let failure = format!("could not save {}", words.label);
+        let failure = words.failure();
         if let Err(error) = self.info.session.daemon.set_config(params, words) {
             self.show_settings_error(format!("{failure}: {error}"));
         }
     }
 
-    /// Says what could not be saved: on the open `/config` page, else in
-    /// the transcript.
+    /// Says what could not be saved: on the open `/config` page or `/hooks`,
+    /// else in the transcript.
     pub(super) fn show_settings_error(&mut self, message: String) {
         match self.input_ui.composer_mut() {
             ComposerMode::Picker(picker) if picker.config_page().is_some() => {
                 picker.show_error(message);
             }
+            ComposerMode::Panel(PanelOverlay::Hooks(hooks)) => hooks.show_error(message),
             _ => self.insert_entry(&Entry::Error(message)),
         }
     }
@@ -672,6 +714,7 @@ impl App {
                     "could not read the rho settings: {error}"
                 )));
                 self.refresh_open_config_page();
+                self.refresh_hooks_overlay();
                 return;
             }
             SettingsUpdate::ModelsChanged(models) => {
@@ -723,6 +766,7 @@ impl App {
             self.apply_tui_settings(next);
         }
         self.refresh_open_config_page();
+        self.refresh_hooks_overlay();
     }
 
     /// Makes `next` the TUI's settings, with each change's live effect.
@@ -733,7 +777,6 @@ impl App {
             output_streaming,
             show_header_hints,
             notifications,
-            cache_miss_notices,
             max_tool_output_lines,
             prompt_history_limit,
             check_for_updates,
@@ -758,7 +801,6 @@ impl App {
         runtime.max_tool_output_lines = max_tool_output_lines.max(1);
         runtime.show_header_hints = show_header_hints;
         runtime.notifications = notifications;
-        runtime.cache_miss_notices = cache_miss_notices;
         runtime.icons = icons;
         let vim_changed = runtime.keybindings.editing_mode != keybindings.editing_mode;
         runtime.keybindings.editing_mode = keybindings.editing_mode;

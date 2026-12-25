@@ -1,6 +1,7 @@
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -8,6 +9,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -32,8 +34,8 @@ use super::id_match::{matching_session_files, session_id, single_match, single_w
 pub(super) use super::layout::{
     ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
     session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, unix_timestamp_secs, workspace_key, SessionUnit,
-    SESSION_TRANSCRIPT_FILE_NAME,
+    set_private_file_permissions, timestamp, transcripts_on_disk, unix_timestamp_secs,
+    workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
 /// Oldest session version this binary opens: the first whose files hold only
@@ -125,7 +127,8 @@ impl SessionStore {
     /// The workspace of the session saved under exactly `id`, in whichever
     /// workspace it is, or `None` when nothing is. The index is reconciled
     /// once on a miss, so a session another process saved before indexing it
-    /// is still found.
+    /// is still found. One that is saved but cannot be read is a failure, not
+    /// `None`: callers forget what they keep for a session that is gone.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
         Ok(find_indexed(root, id)?.map(|found| found.cwd))
     }
@@ -162,13 +165,45 @@ impl SessionStore {
                 )),
             };
         }
+        let gone: HashSet<_> = ids
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| missing(found))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if gone.is_empty() {
+            return found;
+        }
+        let left = left_on_disk(root, &gone).map_err(|error| format!("{error:#}"));
+        for (id, found) in ids.iter().zip(&mut found) {
+            if !missing(found) {
+                continue;
+            }
+            match &left {
+                Ok(left) => {
+                    if let Some(transcript) = left.get(id) {
+                        *found = Err(unread(id, transcript));
+                    }
+                }
+                Err(why) => *found = Err(anyhow::anyhow!("{why}")),
+            }
+        }
         found
     }
 
     /// The session saved under exactly `id` in this workspace, if any. Unlike
-    /// [`Self::resolve_local`], `id` is never read as a prefix.
+    /// [`Self::resolve_local`], `id` is never read as a prefix, and a session
+    /// that is saved but cannot be read is a failure.
     pub(super) fn resolve_exact_local(&self, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
-        self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))
+        let found =
+            self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))?;
+        if found.is_none() {
+            let dir = session_dir_in_root(&self.root, &self.cwd);
+            if let Some((_, transcript)) = transcripts_on_disk(&dir, |saved| saved == id)?.first() {
+                return Err(unread(id, transcript));
+            }
+        }
+        Ok(found)
     }
 
     /// The one session in this workspace whose id `id_prefix` prefixes and
@@ -354,13 +389,14 @@ pub(super) enum SessionEntry {
 }
 
 impl SessionEntry {
-    /// Event timestamp used for summary `updated_at` / `created_at` accumulation.
-    pub(crate) fn event_timestamp(&self) -> &str {
+    /// When the session was active, as this entry says, which its summary's
+    /// `updated_at` is the latest of.
+    pub(super) fn active_at(&self) -> Option<&str> {
         match self {
             SessionEntry::Session { timestamp, .. } | SessionEntry::SetLeaf { timestamp, .. } => {
-                timestamp
+                Some(timestamp)
             }
-            SessionEntry::Node { node } => node.timestamp.as_str(),
+            SessionEntry::Node { node } => node.active_at(),
         }
     }
 }
@@ -598,7 +634,49 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
         return Ok(Some(found));
     }
     index::reconcile_all_workspaces(root)?;
-    indexed(root, id)
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    match left_on_disk(root, &HashSet::from([id]))?.get(id) {
+        Some(transcript) => Err(unread(id, transcript)),
+        None => Ok(None),
+    }
+}
+
+/// The transcripts under `root` of the sessions `ids`, by id. The index names
+/// only sessions it could read, so one it misses may still be there. Fails
+/// when that cannot be told, as when `root` no longer holds the index that
+/// was just read: its folder went away, and at most an empty one is there.
+fn left_on_disk(root: &Path, ids: &HashSet<&str>) -> anyhow::Result<HashMap<String, PathBuf>> {
+    let looked = || format!("could not look for saved sessions in {}", root.display());
+    let index = root.join(index::INDEX_FILE_NAME);
+    fs::metadata(index).with_context(looked)?;
+    let mut found = HashMap::new();
+    for entry in fs::read_dir(root).with_context(looked)? {
+        let dir = entry.with_context(looked)?.path();
+        match fs::metadata(&dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            // Deleted meanwhile, or a link to nothing.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(looked),
+        }
+        let there = transcripts_on_disk(&dir, |id| ids.contains(id));
+        found.extend(there.with_context(looked)?);
+    }
+    Ok(found)
+}
+
+/// Why session `id`, whose transcript is on disk, is not found.
+fn unread(id: &str, transcript: &Path) -> anyhow::Error {
+    let path = transcript.display();
+    match read_session_cwd(transcript) {
+        Ok(cwd) => anyhow::anyhow!(
+            "session {id} is saved in {path}, which is not the place for its workspace {}",
+            cwd.display()
+        ),
+        Err(error) => error.context(format!("could not read session {id} from {path}")),
+    }
 }
 
 /// The session indexed under exactly `id`, in whichever workspace it is.

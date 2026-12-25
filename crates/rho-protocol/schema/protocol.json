@@ -1402,6 +1402,438 @@
       ],
       "type": "object"
     },
+    "Bot": {
+      "description": "The machine's bot.",
+      "properties": {
+        "discord": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotDiscord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bot on Discord; absent for one that isn't there."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BotAccount": {
+      "description": "A Discord account, in one channel.",
+      "properties": {
+        "bot": {
+          "description": "It is a bot's.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/BotLevel"
+        },
+        "name": {
+          "description": "Its name, which another account may share.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "It owns the bot, so its level is always [`BotLevel::Work`].",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "level"
+      ],
+      "type": "object"
+    },
+    "BotChangeResponse": {
+      "description": "Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "type": "object"
+    },
+    "BotChannel": {
+      "description": "A channel the bot answers in.",
+      "properties": {
+        "accounts": {
+          "description": "Who has a level here, the owner first.",
+          "items": {
+            "$ref": "#/$defs/BotAccount"
+          },
+          "type": "array"
+        },
+        "can_read": {
+          "description": "The other folders the bot may read for this channel.",
+          "items": {
+            "$ref": "#/$defs/BotFolder"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "description": "The channel's own folder on the daemon's machine.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "missing": {
+          "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/$defs/BotServer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "server",
+        "folder",
+        "accounts",
+        "can_read"
+      ],
+      "type": "object"
+    },
+    "BotChannelCanReadParams": {
+      "description": "Params of [`BOT_CHANNEL_CAN_READ`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may read it from now on.",
+          "type": "boolean"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "path",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "BotChannelLevelParams": {
+      "description": "Params of [`BOT_CHANNEL_LEVEL`].",
+      "properties": {
+        "account": {
+          "description": "The account's id.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/BotLevel",
+          "description": "Its level from now on; [`BotLevel::None`] takes it off the list. The\nowner's can't be changed."
+        }
+      },
+      "required": [
+        "channel",
+        "account",
+        "level"
+      ],
+      "type": "object"
+    },
+    "BotChannelParams": {
+      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and\n[`BOT_CHANNEL_WRITERS`].",
+      "properties": {
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelWritersResponse": {
+      "description": "Result of [`BOT_CHANNEL_WRITERS`].",
+      "properties": {
+        "accounts": {
+          "description": "Those with a level first, then the others by name.",
+          "items": {
+            "$ref": "#/$defs/BotAccount"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "type": "object"
+    },
+    "BotChannelsParams": {
+      "description": "Params of [`BOT_CHANNELS`].",
+      "type": "object"
+    },
+    "BotChannelsResponse": {
+      "description": "Result of [`BOT_CHANNELS`].",
+      "properties": {
+        "channels": {
+          "description": "By server and name, those already added too.",
+          "items": {
+            "$ref": "#/$defs/BotVisibleChannel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "channels"
+      ],
+      "type": "object"
+    },
+    "BotConnection": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "connecting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was lost, and is tried again.",
+          "properties": {
+            "kind": {
+              "const": "offline",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Discord refused the bot or its app went to a team, which lasts until\nthe bot is added again.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How the bot's connection to Discord stands. Protocol minors may add\nkinds."
+    },
+    "BotDiscord": {
+      "description": "The machine's bot on Discord, and where it stands there.",
+      "properties": {
+        "application": {
+          "description": "The id of its Discord app.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "The channels added, by server and name.",
+          "items": {
+            "$ref": "#/$defs/BotChannel"
+          },
+          "type": "array"
+        },
+        "connection": {
+          "$ref": "#/$defs/BotConnection"
+        },
+        "invite": {
+          "description": "The link that adds it to a server.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "The name of the app's owner, who may ask in every channel.",
+          "type": "string"
+        },
+        "servers": {
+          "description": "The servers it is on, by name, as far as Discord told.",
+          "items": {
+            "$ref": "#/$defs/BotServer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "application",
+        "owner",
+        "invite",
+        "connection",
+        "servers",
+        "channels"
+      ],
+      "type": "object"
+    },
+    "BotDiscordAddParams": {
+      "description": "Params of [`BOT_DISCORD_ADD`].",
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/SecretValue",
+          "description": "The bot's token, which the daemon keeps in its credential store and\nnever returns."
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "BotFolder": {
+      "description": "A folder the bot may read.",
+      "properties": {
+        "lead": {
+          "description": "The name of the lead whose folder it is, if it is one's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "BotGetParams": {
+      "description": "Params of [`BOT_GET`].",
+      "type": "object"
+    },
+    "BotLevel": {
+      "anyOf": [
+        {
+          "const": "none",
+          "description": "The bot ignores it.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "It gets answers.",
+          "type": "string"
+        },
+        {
+          "const": "work",
+          "description": "It gets answers, and may ask for work, which a person approves.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What an account may do in a channel. Protocol minors may add levels."
+    },
+    "BotRemoveParams": {
+      "description": "Params of [`BOT_REMOVE`].",
+      "type": "object"
+    },
+    "BotServer": {
+      "description": "A Discord server.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "BotState": {
+      "description": "The machine's bot, if it has one: the result of [`BOT_GET`] and\n[`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "properties": {
+        "bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BotVisibleChannel": {
+      "description": "A channel the bot can see.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/$defs/BotServer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "server"
+      ],
+      "type": "object"
+    },
     "BranchLookup": {
       "anyOf": [
         {
@@ -3535,7 +3967,7 @@
         },
         {
           "const": "automatic",
-          "description": "The session, within a model turn: the context reached its threshold,\nor a request overflowed the model's window.",
+          "description": "The session itself. Within a model turn: the context reached its\nthreshold, or a request overflowed the model's window. Or between\nturns, with none under way: the session was quiet, and its provider's\nprompt cache was about to run out. A prompt sent meanwhile waits.",
           "type": "string"
         },
         {
@@ -3827,8 +4259,15 @@
       "type": "string"
     },
     "ConfigSchemaAnswer": {
-      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
+      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
       "properties": {
+        "automatic": {
+          "description": "The settings rho chooses a value for while they are unset, which a\nclient shows as automatic. While that value is not one number, such as\none that follows the model's context window, the setting has no\n[`SettingEntry::value`]. A daemon that predates it names none.",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "type": "array"
+        },
         "categories": {
           "description": "The pages settings sit on, in display order.",
           "items": {
@@ -4947,6 +5386,11 @@
           "type": "string"
         },
         {
+          "const": "bot",
+          "description": "It keeps the bot people can @ in Discord and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5000,7 +5444,7 @@
       "type": "object"
     },
     "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -5024,7 +5468,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins and runtime installs\n([`super::RUNTIME_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
@@ -5037,6 +5481,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "pid": {
           "format": "uint32",
@@ -5412,7 +5867,7 @@
           "description": "The session of another machine that started this one through\nsession control, as its job keeps it\n([`super::JobSummary::parent_address`]); `parent` is then absent.\nAbsent for a session no job of the daemon runs.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address."
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -5451,7 +5906,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -10181,6 +10636,13 @@
     "JobSummary": {
       "description": "One job, as [`JOB_LIST`] reports it.",
       "properties": {
+        "agent": {
+          "description": "The agent the session of a [`JobKind::Session`] job runs as, by id,\nwhoever started it: as it last opened or an `/agent:` rebind moved\nit. A started session's is its [`ChildInfo::agent`] too. Absent for\nother jobs, for a job an earlier daemon recorded until its session\nreopens, and from a daemon of an earlier minor: a client reads a\nsession's from [`super::SESSION_LIST_DETAILED`] then.\n\nNEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -10197,6 +10659,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the session's turns, known whenever [`Self::agent`] is."
         },
         "error": {
           "description": "Why the job failed, when its state is [`JobState::Failed`].",
@@ -10300,7 +10773,7 @@
           ]
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10333,6 +10806,13 @@
         "state": {
           "$ref": "#/$defs/JobState"
         },
+        "title": {
+          "description": "What the session of a [`JobKind::Session`] job shows as, whoever\nstarted it, by the rules of a started session's\n[`ChildInfo::title`]: it stays once the session unloads or the\ndaemon restarts, unlike [`JobLive::title`]. Absent until the\nsession's first prompt, for a session whose prompt has no text, and\nwhere [`Self::agent`] says a daemon does not know or send it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "turn_ended_at_ms": {
           "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",
           "format": "uint64",
@@ -10347,6 +10827,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobWaiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What waits for a person on the surfaces of a [`JobKind::Session`]\njob's session, whatever the job's state: a session whose turn ended\nmay still show questions. Absent while nothing does, for other jobs,\nand from a daemon of an earlier minor. Not a request that holds a\nturn ([`Self::waits_on_person`]): a client may prompt, snooze or\ndelete the session all the same."
         },
         "workflow_run": {
           "description": "The workflow run a [`JobKind::Workflow`] job drives.",
@@ -10413,6 +10904,28 @@
       },
       "required": [
         "used_tokens"
+      ],
+      "type": "object"
+    },
+    "JobWaiting": {
+      "description": "What waits for a person on a session's surfaces, as\n[`JobSummary::waiting`] says: the parts its agent marked as waiting, and\neach `ui` call that waits for an action on a surface with none.",
+      "properties": {
+        "count": {
+          "description": "How many wait; never 0. One a person acted on does not count from\nthen on, and counts again if the turn that took the action ends with\nit still there.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "newest_at_ms": {
+          "description": "Unix time, in milliseconds, when one last began to wait that had not\nbefore. For one session it only goes up, also when the daemon's\nclock is set back, and it stays when a surface is written again, one\ncounts again, or the daemon restarts: a client that alerts a person\ndoes so once for each value.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "newest_at_ms"
       ],
       "type": "object"
     },
@@ -14779,6 +15292,82 @@
       ],
       "description": "Counts refer to advertised plugin coverage, not successful quota reads."
     },
+    "NetworkAddress": {
+      "description": "One address a daemon was set to listen on.",
+      "properties": {
+        "address": {
+          "description": "The IP address and port, such as `100.101.102.103:8766`.",
+          "type": "string"
+        },
+        "listening": {
+          "description": "Whether it takes connections there now.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses every connection, as while the\ncredential store is locked, or what it does not serve.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serves": {
+          "description": "What it was set to serve there.",
+          "items": {
+            "$ref": "#/$defs/NetworkService"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "serves",
+        "listening"
+      ],
+      "type": "object"
+    },
+    "NetworkService": {
+      "anyOf": [
+        {
+          "const": "bridge",
+          "description": "The bridge: this protocol over WebSockets, for paired devices and\nlinked machines.",
+          "type": "string"
+        },
+        {
+          "const": "mcp",
+          "description": "rho's MCP server.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a daemon serves on an address it listens on. Protocol minors\nmay add values."
+    },
+    "NetworkStatus": {
+      "description": "The addresses a daemon was set to listen on itself, and how that goes.",
+      "properties": {
+        "addresses": {
+          "description": "Each address, in the order they were set. Empty when `problem` is\nthat they could not be read.",
+          "items": {
+            "$ref": "#/$defs/NetworkAddress"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "What keeps every address from listening, as a person reads it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "addresses"
+      ],
+      "type": "object"
+    },
     "NewSessionMark": {
       "description": "The mark [`SESSION_MARK`] sets, each kind as [`SessionMark`]'s of the\nsame name. The daemon stamps the time a mark is `at`; only a snooze's\nend is the client's.",
       "oneOf": [
@@ -18736,7 +19325,7 @@
       ]
     },
     "ReplayWindow": {
-      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large. It does not count what a surface shown whole\nadds ([`super::ToolContent::Surface`]).\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
       "properties": {
         "max_bytes": {
           "format": "uint64",
@@ -20562,11 +21151,22 @@
       ],
       "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
     },
-    "SessionCancelParams": {
-      "description": "Params of [`SESSION_CANCEL`].",
+    "SessionCancelQuery": {
+      "description": "What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,\nand what that struct cannot take in a protocol minor.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.\n\n`SessionCancelParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_CANCEL`]'s params as this type.",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way.\n\nA daemon without [`super::DaemonFeature::PromptQueue`] ignores it."
         }
       },
       "required": [
@@ -22162,6 +22762,25 @@
           "required": [
             "type",
             "browser"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What the person is likely to type next, `text`, a guess to show in an\nempty message box and never to send or act on by itself: one line of\nplain text, checked by the daemon. Absent `text` withdraws the last\none, as when a turn starts. Replaces the last one this stream gave,\nand only a daemon with the `behavior.suggest_next_message` setting on\nsends any. No saved conversation holds it. An attach or observe of a\nloaded session that has one replays it just before the trailing\n[`Self::Activity`], counted in\n[`super::SessionAttachResponse::replay_events`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.\n\n`SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a\nmajor change; until then the replay carries the suggestion as this\nevent.",
+          "properties": {
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "suggestion",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
@@ -24008,7 +24627,7 @@
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
         },
         "queue": {
-          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way its turn starts at once. A daemon\nthat does not name [`super::DaemonFeature::PromptQueue`] ignores it.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
           "type": "boolean"
         },
         "session": {
@@ -24282,14 +24901,14 @@
           "type": "array"
         },
         "repos": {
-          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are\nshown, never linked by the daemon. Each folder is as\n[`super::GitFolder::repos`] names it. Absent otherwise, and from a\ndaemon before it.",
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then\n[`BranchLookup::NotGit`]. Their pull requests are shown, never\nlinked by the daemon. Each folder is as [`super::GitFolder::repos`]\nnames it. Absent otherwise, and from a daemon before it.",
           "items": {
             "$ref": "#/$defs/RepoPullRequest"
           },
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering. What it did not reach is then as the daemon last knew it:\n`repos` holds those it found, then the others known from before, and\n`branch` is the last known one of a workspace in a repository. There\nmay be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {
@@ -24816,7 +25435,7 @@
       "description": "Result of [`SESSION_SEEN`]: the session's [`SessionSeen`] after the\ncall, which clients following finished jobs receive with its job in\n[`super::JOB_CHANGED`] if it changed. A session nothing is saved under,\nand no job of the daemon runs the turns of, is\n[`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -24837,7 +25456,7 @@
       "type": "object"
     },
     "SessionSetup": {
-      "description": "Choices a client makes for a session the daemon opens for it.\n\nThe session owns its directories and the parts it leaves out but\nquestions: it saves them, and a reopen adds the opening request's to the\nsaved ones, so a later client can narrow a session, never widen it. The\nopening client owns its MCP servers, whether it shows questions and\ndraws surfaces, and whether its host runs the session's children: a\nreopened session has those its opening request names, and none when a\nprompt reopens it.\n\nThat holds across the daemon's reopens. A host that opens the session\nfile in its own process does not keep it yet: `rho acp`'s\n`session/load` and `session/resume` save the session with that\nprocess's own flags and directories, and the terminal UI keeps what a\nsession saved but does not save its own `--no-*` flags.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.\n\nIts fields are public and it is exhaustive, so each field a minor adds\n(`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal\nthat does not end in `..SessionSetup::default()`; build it that way\nuntil then.",
+      "description": "Choices a client makes for a session the daemon opens for it.\n\nThe session owns its directories and the parts it leaves out but\nquestions: it saves them, and a reopen adds the opening request's to the\nsaved ones, so a later client can narrow a session, never widen it. The\nopening client owns its MCP servers, whether it shows questions and\ndraws surfaces, and whether its host runs the session's children: a\nreopened session has those its opening request names, and none when a\nclient's prompt reopens it; a prompt from another session reopens it\nwith those it last opened with, but for the MCP servers, which are not\nsaved, and for children a host ran.\n\nThat holds across the daemon's reopens. A host that opens the session\nfile in its own process does not keep it yet: `rho acp`'s\n`session/load` and `session/resume` save the session with that\nprocess's own flags and directories, and the terminal UI keeps what a\nsession saved but does not save its own `--no-*` flags.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.\n\nIts fields are public and it is exhaustive, so each field a minor adds\n(`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal\nthat does not end in `..SessionSetup::default()`; build it that way\nuntil then.",
       "properties": {
         "additional_directories": {
           "description": "Directories outside the workspace the session's tools may use, as\n`--add-dir` adds them: absolute paths to existing directories. An\nentry that is not one is [`crate::ErrorCode::InvalidParams`], naming\nit, and the session does not open. One the workspace or another\nentry already holds is folded in. The session saves them; a reopen\nkeeps the saved ones that still exist and adds these.",
@@ -25045,7 +25664,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -30614,6 +31233,36 @@
           "type": "object"
         },
         {
+          "description": "A folder that is no git worktree itself and holds some, of one\nrepository or several.",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "stale": {
+              "description": "As [`Self::Worktree`] has it.",
+              "type": "boolean"
+            },
+            "verdict": {
+              "$ref": "#/$defs/WorktreeVerdict",
+              "description": "What a [`WORKTREE_PRUNE`] dry run says of the folder."
+            },
+            "worktrees": {
+              "description": "Each of them, by its path.",
+              "items": {
+                "$ref": "#/$defs/WorktreeInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Files left where a worktree was: no longer a git worktree.",
           "properties": {
             "kind": {
@@ -30949,6 +31598,268 @@
       ],
       "description": "What a worktree has checked out."
     },
+    "WorktreeInFolder": {
+      "description": "A git worktree in a folder that holds several\n([`WorktreeContents::Worktrees`]).",
+      "properties": {
+        "head": {
+          "$ref": "#/$defs/WorktreeHead"
+        },
+        "origin": {
+          "description": "Its repository's main checkout.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is, relative to the folder.",
+          "type": "string"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it would be to a [`WORKTREE_PRUNE`] on its own. Absent when\nsomething keeps the folder before each worktree in it is checked,\nwhich the folder's own verdict says."
+        }
+      },
+      "required": [
+        "path",
+        "origin",
+        "head"
+      ],
+      "type": "object"
+    },
+    "WorktreeInFolderLoss": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeLoss::Worktree`].",
+          "properties": {
+            "changed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "untracked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "changed",
+            "untracked",
+            "commits"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file where a worktree was.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What is lost of one worktree, as [`WorktreeLoss`] counts it for a folder\nthat is that worktree."
+    },
+    "WorktreeInFolderRefusal": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeRefusal::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::HoldsRepository`].",
+          "properties": {
+            "kind": {
+              "const": "holds_repository",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where, relative to the worktree.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::Unreadable`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why one worktree of a folder that holds several can't be deleted: what of\na [`WorktreeRefusal`] is of that one alone."
+    },
+    "WorktreeInFolderVerdict": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeVerdict::Merged`]. It goes only once all of them are.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Dirty`].",
+          "properties": {
+            "kind": {
+              "const": "dirty",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Unmerged`].",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unmerged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Failed`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`WORKTREE_PRUNE`] finds one worktree of a folder that holds\nseveral to be: what of a [`WorktreeVerdict`] is of that one alone."
+    },
     "WorktreeListParams": {
       "description": "Params of [`WORKTREE_LIST`].",
       "properties": {
@@ -31030,6 +31941,34 @@
           "type": "object"
         },
         {
+          "description": "Of a [`WorktreeContents::Worktrees`].",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "loose_files": {
+              "description": "Files outside them, ignored by no repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "worktrees": {
+              "description": "What each of them loses, in the order of the contents, then a\n[`WorktreeInFolderLoss::Leftover`] for each place where one was\nwhose repository is gone or away: that one never comes back.",
+              "items": {
+                "$ref": "#/$defs/WorktreeLossInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "loose_files"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -31044,6 +31983,23 @@
         }
       ],
       "description": "What deleting a [`WorktreeFolder`] loses, besides the files git ignores."
+    },
+    "WorktreeLossInFolder": {
+      "description": "What deleting a folder loses of one worktree in it.",
+      "properties": {
+        "loss": {
+          "$ref": "#/$defs/WorktreeInFolderLoss"
+        },
+        "path": {
+          "description": "Its [`WorktreeInFolder::path`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "loss"
+      ],
+      "type": "object"
     },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
@@ -31165,6 +32121,27 @@
           "type": "object"
         },
         {
+          "description": "It is a folder of worktrees, and the one at `path` in it can't be\ndeleted, for `why`, whose own paths are relative to that worktree.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeInFolderRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -31193,7 +32170,7 @@
           ]
         },
         "detached": {
-          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.",
+          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.\nFor a folder of worktrees, whether each of them does.",
           "type": "boolean"
         },
         "job": {
@@ -31205,7 +32182,7 @@
               "type": "null"
             }
           ],
-          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout."
+          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout; for a folder of worktrees,\nevery branch or commit checked out in it, and the folder all their\nmain checkouts are in."
         },
         "stale": {
           "description": "Whether the worktree is stale, as\n[`super::JobSummary::worktree_stale`] says.",
@@ -31245,7 +32222,7 @@
     "WorktreeVerdict": {
       "anyOf": [
         {
-          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits.",
+          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits. A folder\nof worktrees is when each of them is, and `base` then names each\nbase once, with commas between.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.\n\nAn older client takes only `Merged` for removed, so a kind of its own\nwould have it say that the folder stayed.",
           "properties": {
             "base": {
               "type": "string"
@@ -31357,6 +32334,46 @@
           "required": [
             "kind",
             "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees, and the one at `path` in it keeps it,\nfor `why`. Others in it may too.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees that holds this many files outside them,\nwhich no commit has.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "loose_files",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
           ],
           "type": "object"
         },
@@ -31714,6 +32731,78 @@
       },
       "result": {
         "$ref": "#/$defs/AuthLogoutResponse"
+      }
+    },
+    "rho/bot/channel/add": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/can_read": {
+      "params": {
+        "$ref": "#/$defs/BotChannelCanReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/level": {
+      "params": {
+        "$ref": "#/$defs/BotChannelLevelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/remove": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/writers": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelWritersResponse"
+      }
+    },
+    "rho/bot/channels": {
+      "params": {
+        "$ref": "#/$defs/BotChannelsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelsResponse"
+      }
+    },
+    "rho/bot/discord/add": {
+      "params": {
+        "$ref": "#/$defs/BotDiscordAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/get": {
+      "params": {
+        "$ref": "#/$defs/BotGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/remove": {
+      "params": {
+        "$ref": "#/$defs/BotRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
       }
     },
     "rho/browser/close": {
@@ -32790,7 +33879,7 @@
     },
     "rho/session/cancel": {
       "params": {
-        "$ref": "#/$defs/SessionCancelParams"
+        "$ref": "#/$defs/SessionCancelQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
@@ -33374,6 +34463,11 @@
     "rho/auth/login_prompt": {
       "params": {
         "$ref": "#/$defs/AuthLoginPromptParams"
+      }
+    },
+    "rho/bot/changed": {
+      "params": {
+        "$ref": "#/$defs/BotState"
       }
     },
     "rho/browser/cursor": {

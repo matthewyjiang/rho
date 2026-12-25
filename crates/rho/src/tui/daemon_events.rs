@@ -29,7 +29,7 @@ use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
     MessageOrigin, Replay, SessionEvent, SessionId, SessionQueue, SteerId, ToolCallUpdate,
-    ToolContent, TurnId, TurnOutcome,
+    ToolContent, ToolKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -39,7 +39,6 @@ use open_cards::OpenCards;
 
 use super::{
     activity::ProviderRetryHint,
-    compaction_display::CompactionUiOutcome,
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_content::{card_text, todo_list, user_text},
@@ -51,6 +50,7 @@ use super::{
     turn_end::{PastTurn, TurnEnd, TurnEnds},
     StreamKind,
 };
+use crate::presentation::compaction::CompactionUiOutcome;
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
@@ -105,6 +105,7 @@ pub(super) enum DaemonView {
     /// A tool call's running card, opened or replaced.
     ToolRunning {
         call: ToolCallId,
+        kind: ToolKind,
         card: ToolCard,
     },
     /// A tool call closed with this presentation.
@@ -121,6 +122,9 @@ pub(super) enum DaemonView {
         messages: Vec<serde_json::Value>,
         replayed: bool,
     },
+    /// The replay of an attach is over: what follows is live, but for the
+    /// turn and the requests it ended with.
+    ReplayEnded,
     /// The session's pull requests changed: all of them.
     PullRequests(Box<rho_protocol::SessionPullRequests>),
     /// A compaction started: its card opens. `command` when a `/compact`
@@ -172,7 +176,10 @@ pub(super) enum DaemonView {
         cost_usd_micros: u64,
     },
     Title(String),
+    /// The suggested next message, or `None` once it is withdrawn.
+    Suggestion(Option<String>),
     Options(Box<rho_protocol::SessionOptions>),
+    ChildSessions(super::child_sessions::Update),
     PersistentReasoning(Option<bool>),
     /// What runs the session's turns, and what it cannot do.
     Engine(SessionEngine),
@@ -361,6 +368,8 @@ pub(super) struct DaemonEvents {
     reset: bool,
     /// Whether the job's state, as last shown, has a turn under way.
     turn_under_way: bool,
+    /// That turn, when the daemon named it.
+    turn: Option<TurnId>,
     /// The live title a turn under way holds back. The daemon names a
     /// session seconds into its first turn; saying so then would put the
     /// notice amid the turn's rows, so it follows the turn's rest.
@@ -429,11 +438,17 @@ impl DaemonEvents {
         self.turn_since = turn_since;
     }
 
+    /// The turn under way, as last shown, when the daemon named it.
+    pub(super) fn turn_shown(&self) -> Option<&TurnId> {
+        self.turn.as_ref()
+    }
+
     /// The replay is over, ending where the attach said: whether a turn
     /// runs, then each request still open.
     pub(super) fn finish_attachment(&mut self) -> Vec<DaemonView> {
         let unavailable = std::mem::take(&mut self.awaiting_persistent);
-        let mut views = self.end_replay();
+        let mut views = vec![DaemonView::ReplayEnded];
+        views.extend(self.end_replay());
         if unavailable {
             views.push(DaemonView::PersistentReasoning(None));
         }
@@ -731,9 +746,12 @@ impl DaemonEvents {
             SessionEvent::Activity { .. } => Vec::new(),
             // The transcript shows no agent change.
             SessionEvent::Agent { .. } => Vec::new(),
-            // The TUI offers no control for what the sessions this one
-            // starts open with.
-            SessionEvent::StartedSessionDefaults(_) => Vec::new(),
+            SessionEvent::StartedSessionDefaults(defaults) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Defaults(defaults),
+            )],
+            SessionEvent::StartedSessionsSource(source) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Source(source),
+            )],
             SessionEvent::Engine {
                 engine: runtime,
                 capabilities,
@@ -749,6 +767,7 @@ impl DaemonEvents {
             // The TUI shows no browser; the agent's tools report what it
             // did.
             SessionEvent::Browser { .. } => Vec::new(),
+            SessionEvent::Suggestion { text } => vec![DaemonView::Suggestion(text)],
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
         }
@@ -778,7 +797,7 @@ impl DaemonEvents {
             let end = self.ends.rested(&rest, turn);
             TurnState::Resting(rest, end)
         };
-        let turn = match state {
+        let shown = match state {
             JobState::Queued => TurnState::Queued,
             JobState::Running => TurnState::Running,
             JobState::WaitingForInput => TurnState::WaitingForInput,
@@ -795,11 +814,12 @@ impl DaemonEvents {
             // rather than as a turn that never ends.
             _ => resting(Rest::Ready),
         };
-        self.turn_under_way = match turn {
+        self.turn_under_way = match shown {
             TurnState::Queued | TurnState::Running | TurnState::WaitingForInput => true,
             TurnState::Resting(..) => false,
         };
-        DaemonView::Turn(turn)
+        self.turn = turn.filter(|_| self.turn_under_way).cloned();
+        DaemonView::Turn(shown)
     }
 
     fn text(&mut self, kind: StreamKind, message: MessageId, text: String) -> DaemonView {
@@ -826,6 +846,7 @@ impl DaemonEvents {
         self.open_message = None;
         let ToolCallUpdate {
             id,
+            kind,
             status,
             content,
             display,
@@ -851,7 +872,7 @@ impl DaemonEvents {
                 _ => None,
             });
         self.cards
-            .update(id, call, status, display)
+            .update(id, call, kind, status, display)
             .into_iter()
             .chain(surface)
             .collect()

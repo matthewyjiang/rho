@@ -106,7 +106,7 @@ fn view(items: Vec<SharedItem>) -> View {
     );
     View::new(
         SharedSetup::new(Some(writer(HERE)), items),
-        crate::config::agent_schema().schema.settings,
+        crate::config::agent_schema(),
         DaemonIdentity::new(DaemonId::new(HERE).unwrap(), "workstation"),
         Ok(vec![mac]),
     )
@@ -192,6 +192,54 @@ fn each_setting_stands_as_its_records_and_values_say() {
                 shared: "80%, target 40%".to_owned(),
                 allows: Allows::Nothing,
             },
+        ),
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(40, 6)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), reset(THRESHOLD)],
+                )],
+                Is::Override,
+            ),
+            Standing::Override {
+                here: "40%, target 6%".to_owned(),
+                shared: "Automatic, target Automatic".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        // One left unset beside the other reads as the number in use.
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(40, 6)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), set(THRESHOLD, 40)],
+                )],
+                Is::Override,
+            ),
+            Standing::Override {
+                here: "40%, target 6%".to_owned(),
+                shared: "40%, target 20%".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        (
+            unanswered(item(
+                THRESHOLD,
+                Some(compaction(80, 50)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), set(THRESHOLD, 80)],
+                )],
+                Is::Override,
+            )),
+            Standing::Same,
         ),
         (
             item(
@@ -715,6 +763,29 @@ fn a_change_for_all_machines_leaves_out_values_kept_here() {
     assert_eq!(agreed.follow_up(&seen, &now, &writer(HERE)), None);
 }
 
+// Covers: what is said to go along with a changed number is what the machines
+// then use: an unset one follows the change, not the number it replaces.
+// Owner: what a person reads before and after they share a group.
+#[test]
+fn an_unset_number_is_named_as_the_change_leaves_it() {
+    let unset = || vec![reset(TARGET), reset(THRESHOLD)];
+    let threshold_only = || vec![reset(TARGET), set(THRESHOLD, 40)];
+    let cases = [
+        (unset(), set(THRESHOLD, 40), "20%"),
+        (threshold_only(), set(THRESHOLD, 70), "50%"),
+        (threshold_only(), reset(THRESHOLD), "Automatic"),
+        (compaction(40, 6), reset(THRESHOLD), "6%"),
+    ];
+    for (here, change, target) in cases {
+        let group = item(THRESHOLD, Some(here), vec![], SharedStatus::Separate);
+        assert_eq!(
+            view(vec![]).beside(&setting(group), &change),
+            [("Compact target".to_owned(), target.to_owned())],
+            "{change:?}"
+        );
+    }
+}
+
 // Covers: a person who sets a looser mode on all machines isn't asked about
 // it once more here.
 // Owner: a person's decisions.
@@ -753,9 +824,15 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
         rtt_ms: None,
     };
     let next = |view: &View| view.could_join().count();
-    assert_eq!((may_yet_tell(&view, false), next(&view)), (true, 1));
+    assert_eq!(
+        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
+        (true, 1)
+    );
     view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
-    assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
+    assert_eq!(
+        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
+        (false, 0)
+    );
 }
 
 // Covers: a restore is said to bring Bypass back only where it can: not on a

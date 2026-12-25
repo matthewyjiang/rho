@@ -46,6 +46,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .iter()
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(origin(row)),
@@ -815,6 +816,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .into_iter()
     .enumerate()
     .map(|(row, (saved_at, message))| ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: Some(origin(row)),
@@ -964,7 +966,7 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
         vec![
             ToolKind::Read,
             ToolKind::Search,
-            ToolKind::Read,
+            ToolKind::Other,
             ToolKind::Other
         ]
     );
@@ -1386,6 +1388,7 @@ fn replayed_user_rows_carry_who_wrote_them() {
     ];
     for (message, saved, expected) in cases {
         let rows = vec![ProjectedMessage {
+            in_turn: true,
             message_origin: saved,
             ..saved_rows(std::slice::from_ref(&message)).remove(0)
         }];

@@ -15,6 +15,7 @@ use crate::{
 pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
     Arc::new(Message {
         turn: TurnId::new(uuid::Uuid::new_v4().to_string()),
+        earlier: Vec::new(),
         key: KeyDigest::random(),
         content: vec![ContentBlock::Text { text: text.into() }],
         author: PromptAuthor::Person,
@@ -49,14 +50,14 @@ fn there(machine: char) -> Owner {
     )))
 }
 
-fn queues(home: &TempDir) -> Queues {
+pub(super) fn queues(home: &TempDir) -> Queues {
     let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
     Queues::open(home.path(), &jobs, Weak::new())
 }
 
 const SESSION: &str = "123e4567-e89b-12d3-a456-426614174000";
 
-fn queue(queues: &Queues) -> Arc<Queue> {
+pub(super) fn queue(queues: &Queues) -> Arc<Queue> {
     let id = SessionId::from_string(SESSION).unwrap();
     queues.of(&id, SessionPersistence::Saved)
 }
@@ -231,4 +232,31 @@ fn a_refused_message_leaves_only_for_good() {
             refused.owner
         );
     }
+}
+
+// Covers: a message put back under another turn is still read and removed
+// by the turn a client knew it by, also in a later daemon, by one caller
+// only.
+// Kills: "not found" for a message that waits, which its client then sends
+// a second time.
+// Owner: the queue's rules.
+#[test]
+fn an_earlier_turn_still_names_its_message() {
+    let home = TempDir::new().unwrap();
+    let known = {
+        let queue = queue(&queues(&home));
+        let message = message("again", Owner::Person);
+        queue.add_starting(&message).unwrap();
+        queue.put_back(&message.turn).unwrap();
+        message.turn.clone()
+    };
+    let queue = queue(&queues(&home));
+    assert_ne!(queue.listed().messages[0].turn, known);
+
+    let read = queue.read(&known, &Asker::Person).is_some();
+    let remove = || queue.remove(&known, &Asker::Person).unwrap().unwrap();
+    assert_eq!(
+        (read, remove(), remove()),
+        (true, QueueRemoval::Removed, QueueRemoval::NotFound)
+    );
 }

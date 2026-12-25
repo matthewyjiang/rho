@@ -53,7 +53,7 @@
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_QUEUE_READ`] | [`SessionQueueMessageParams`] | [`SessionQueueReadResponse`] |
 //! | [`SESSION_QUEUE_REMOVE`] | [`SessionQueueMessageParams`] | [`SessionQueueRemoveResponse`] |
-//! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
+//! | [`SESSION_CANCEL`] | [`SessionCancelQuery`]: [`SessionCancelParams`], with the turn it is for beside it | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerQuery`]: [`SessionAnswerParams`], with a push's fingerprint beside it | [`SessionAnswerResponse`] |
@@ -109,6 +109,15 @@
 //! | [`TRIGGERS_REMOVE`] | [`TriggersRemoveParams`] | [`TriggersRemoveResponse`] |
 //! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
 //! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
+//! | [`BOT_GET`] | [`BotGetParams`] | [`BotState`] |
+//! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
+//! | [`BOT_CHANNEL_ADD`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -128,7 +137,7 @@
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
 //! | [`AUTH_LOGIN_CANCEL`] | [`AuthLoginCancelParams`] | [`AuthLoginCancelResponse`] |
 //! | [`AUTH_CHOOSE_STORE`] | [`AuthChooseStoreParams`] | [`AuthChooseStoreResponse`] |
-//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchemaAnswer`]: [`ConfigSchema`], with the settings that take no cap beside it |
+//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchemaAnswer`]: [`ConfigSchema`], with the settings that take no cap, and the automatic ones, beside it |
 //! | [`CONFIG_REGISTER`] | [`ConfigRegisterParams`] | [`ConfigRegisterResponse`] |
 //! | [`CONFIG_GET`] | [`ConfigGetParams`] | [`ConfigGetResponse`] |
 //! | [`CONFIG_SET`] | [`ConfigSetParams`] | [`ConfigSetResponse`] |
@@ -216,6 +225,7 @@
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
+//! | [`BOT_CHANGED`] | [`BotState`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
 //! | [`BROWSER_CURSOR`] | [`BrowserCursorParams`] |
@@ -233,6 +243,7 @@ use serde::{de::DeserializeOwned, Serialize};
 mod agents;
 mod auth;
 mod background;
+mod bot;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -282,6 +293,7 @@ mod mesh_notices;
 mod model_prompts;
 mod models;
 mod monitor;
+mod network_status;
 mod options;
 mod origin;
 mod outcome;
@@ -298,6 +310,7 @@ mod runtime_login;
 mod seen;
 mod session;
 mod session_address;
+mod session_cancel;
 mod session_commands;
 mod session_control;
 mod session_hooks;
@@ -320,6 +333,7 @@ mod worktree;
 pub use agents::*;
 pub use auth::*;
 pub use background::*;
+pub use bot::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -369,6 +383,7 @@ pub use mesh_notices::*;
 pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
+pub use network_status::*;
 pub use options::*;
 pub use origin::*;
 pub use outcome::*;
@@ -385,6 +400,7 @@ pub use runtime_login::*;
 pub use seen::*;
 pub use session::*;
 pub use session_address::*;
+pub use session_cancel::*;
 pub use session_commands::*;
 pub use session_control::*;
 pub use session_hooks::*;
@@ -480,26 +496,6 @@ pub struct SessionPromptAnswered;
 impl Method for SessionPromptAnswered {
     const NAME: &'static str = SESSION_PROMPT;
     type Params = SessionPromptParams;
-    type Result = SessionPromptAnswer;
-}
-
-/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
-/// and [`SessionPromptAnswer`], where [`SessionPromptAnswered`] sends its
-/// [`SessionPromptParams`] alone. The schema publishes the method once,
-/// under [`SessionPrompt`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
-///
-/// [`SessionPromptParams`] cannot gain fields in a minor, so the query that
-/// carries the sender travels under this marker until the major.
-pub struct SessionPromptQueried;
-
-impl Method for SessionPromptQueried {
-    const NAME: &'static str = SESSION_PROMPT;
-    type Params = SessionPromptQuery;
     type Result = SessionPromptAnswer;
 }
 
@@ -726,7 +722,7 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
         // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
@@ -776,7 +772,8 @@ protocol! {
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
         SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
-        SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
+        // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
+        SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
@@ -840,6 +837,15 @@ protocol! {
         TriggersRemove = TRIGGERS_REMOVE: TriggersRemoveParams => TriggersRemoveResponse,
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
+        BotGet = BOT_GET: BotGetParams => BotState,
+        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
+        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
+        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
+        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
+        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
+        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
+        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -859,7 +865,7 @@ protocol! {
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,
         AuthLoginCancel = AUTH_LOGIN_CANCEL: AuthLoginCancelParams => AuthLoginCancelResponse,
         AuthChooseStore = AUTH_CHOOSE_STORE: AuthChooseStoreParams => AuthChooseStoreResponse,
-        // NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+        // NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
         ConfigSchemaMethod = CONFIG_SCHEMA: ConfigSchemaParams => ConfigSchema as ConfigSchemaAnswer,
         ConfigRegister = CONFIG_REGISTER: ConfigRegisterParams => ConfigRegisterResponse,
         ConfigGet = CONFIG_GET: ConfigGetParams => ConfigGetResponse,
@@ -968,6 +974,7 @@ protocol! {
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
+        BotChangedNotification = BOT_CHANGED: BotState,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
         BrowserCursorNotification = BROWSER_CURSOR: BrowserCursorParams,

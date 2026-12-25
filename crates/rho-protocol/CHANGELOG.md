@@ -1,5 +1,50 @@
 # Changelog
 
+## [1.34.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.33.0...rho-protocol-v1.34.0) (2026-12-25)
+
+
+### Features
+
+* **agents:** compact quiet leads before their prompt cache runs out ([#2908](https://github.com/matthewyjiang/rho/issues/2908)) ([54f648b](https://github.com/matthewyjiang/rho/commit/54f648b9f4cf176241ad2f0e5d545b63b6cdd174))
+* **compaction:** choose when to compact from the model's context window ([#2918](https://github.com/matthewyjiang/rho/issues/2918)) ([14b7324](https://github.com/matthewyjiang/rho/commit/14b7324188d837290f8c01d2259b9b254230e04f))
+* **daemon:** listen on the network itself, from a private record ([#2893](https://github.com/matthewyjiang/rho/issues/2893)) ([2005fa5](https://github.com/matthewyjiang/rho/commit/2005fa5592a0aa86e2e6f266f283650ca38ddab0))
+* **daemon:** name every session job's agent, engine and title ([#2816](https://github.com/matthewyjiang/rho/issues/2816)) ([b37b710](https://github.com/matthewyjiang/rho/commit/b37b7105fb9237f5b2f737ccd5754a2b37050e0c))
+* **daemon:** suggest the next message ([#2916](https://github.com/matthewyjiang/rho/issues/2916)) ([a667257](https://github.com/matthewyjiang/rho/commit/a667257728d37906dd15780085548c2f9d6d855c))
+* **worktree:** clean up, delete and bring back a folder of worktrees as one ([#2861](https://github.com/matthewyjiang/rho/issues/2861)) ([f47f106](https://github.com/matthewyjiang/rho/commit/f47f106d0c647a6792abbf34b15655d8a7150b90))
+
+
+### Bug Fixes
+
+* **daemon:** reopen a session another session prompts with the setup it had ([#2914](https://github.com/matthewyjiang/rho/issues/2914)) ([ffa77fd](https://github.com/matthewyjiang/rho/commit/ffa77fd38e6aaca3736d0a48311f6f6de214fbc0))
+* **daemon:** stop waiting minutes for a slow read at a restart ([#2806](https://github.com/matthewyjiang/rho/issues/2806)) ([54f97d0](https://github.com/matthewyjiang/rho/commit/54f97d0478fe15fa13b825658986cfb9ed5f8774))
+* **pull-requests:** name the repositories the daemon knows when a folder's search is cut short ([#2933](https://github.com/matthewyjiang/rho/issues/2933)) ([75142e4](https://github.com/matthewyjiang/rho/commit/75142e435c87dccca43cf9bef3e99d2db5f4e477))
+
+## [1.33.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.32.0...rho-protocol-v1.33.0) (2026-12-24)
+
+
+### Features
+
+* **daemon:** tell how each saved turn ended after a reopen ([#2867](https://github.com/matthewyjiang/rho/issues/2867)) ([7d2767b](https://github.com/matthewyjiang/rho/commit/7d2767b6a459020847fa63afacd20f8747dbd3ee))
+* **forge:** let adapters find a checkout's pull request by its commit ([#2788](https://github.com/matthewyjiang/rho/issues/2788)) ([c857ec2](https://github.com/matthewyjiang/rho/commit/c857ec207972cf19ac44b59e186957dcc125c910))
+* **forge:** let one pull request span several repositories ([#2785](https://github.com/matthewyjiang/rho/issues/2785)) ([1b52edb](https://github.com/matthewyjiang/rho/commit/1b52edb08877c2d3560589a8703a49f64c3f6d00))
+* **hooks:** let a Rho setting decide whether projects' hooks run ([#2872](https://github.com/matthewyjiang/rho/issues/2872)) ([1454e3f](https://github.com/matthewyjiang/rho/commit/1454e3f1b85238bf23ba491773f0ae095b0f69c4))
+* **mesh:** pass shared settings on between linked machines ([#2744](https://github.com/matthewyjiang/rho/issues/2744)) ([4ff277c](https://github.com/matthewyjiang/rho/commit/4ff277cea2309a8810ba2a3146b25575ac9b2f10))
+* **pull-requests:** follow the repositories a session folder holds ([#2783](https://github.com/matthewyjiang/rho/issues/2783)) ([4661e76](https://github.com/matthewyjiang/rho/commit/4661e767b1769565fb687aca4b3ca1e322d28cb4))
+* **sessions:** apply child settings to the next start across the session tree ([#2727](https://github.com/matthewyjiang/rho/issues/2727)) ([8e7d924](https://github.com/matthewyjiang/rho/commit/8e7d924c961b1ae174fa64b854efc0fa655d5dd8))
+* **settings:** preserve local edits when sharing settings across machines ([#2743](https://github.com/matthewyjiang/rho/issues/2743)) ([6ebe532](https://github.com/matthewyjiang/rho/commit/6ebe532aab11b805a74fff91beb37aa4e5f8d36a))
+* **triggers:** run a prompt on a schedule or when a check prints something new ([#2846](https://github.com/matthewyjiang/rho/issues/2846)) ([be8ccce](https://github.com/matthewyjiang/rho/commit/be8cccefa90979c2512a6851cab5665743d2e496))
+
+
+### Bug Fixes
+
+* **config:** use a one-minute prompt cache lifetime for the ChatGPT sign-in ([#2839](https://github.com/matthewyjiang/rho/issues/2839)) ([55427e2](https://github.com/matthewyjiang/rho/commit/55427e243333f8771c03324e195a5c160f3d79fe))
+* **daemon:** find the user's systemd manager when its variables are empty or unset ([#2829](https://github.com/matthewyjiang/rho/issues/2829)) ([2c20ddc](https://github.com/matthewyjiang/rho/commit/2c20ddc5f1b1d589dd1c2a22cb2bcea97b538f6e))
+* **daemon:** tell clients how long a retry really waits ([#2838](https://github.com/matthewyjiang/rho/issues/2838)) ([853f1de](https://github.com/matthewyjiang/rho/commit/853f1de22f3b531584a50bdd7f744694ecc33f1d))
+* **forge:** keep a hanging adapter from holding up the pull request list ([#2858](https://github.com/matthewyjiang/rho/issues/2858)) ([c4be72a](https://github.com/matthewyjiang/rho/commit/c4be72a6acdc71bf02d0593b51822562555f98c7))
+* **machines:** name machines whose rho can't sync, and don't wait for them ([#2886](https://github.com/matthewyjiang/rho/issues/2886)) ([46748bd](https://github.com/matthewyjiang/rho/commit/46748bd6bf99124463c51087635581e87805dcf3))
+* **sdk:** keep a steer the model took when its response fails ([#2837](https://github.com/matthewyjiang/rho/issues/2837)) ([50da5c5](https://github.com/matthewyjiang/rho/commit/50da5c50d6a5d260d06daeec3eca399d4abcf53b))
+* **tui:** keep unsent text when the drafts file fails for a moment ([#2863](https://github.com/matthewyjiang/rho/issues/2863)) ([464241e](https://github.com/matthewyjiang/rho/commit/464241e23445a95c8d3fae88eb14cc43935263a7))
+
 ## [1.32.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.31.0...rho-protocol-v1.32.0) (2026-12-24)
 
 

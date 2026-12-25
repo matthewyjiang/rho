@@ -10,10 +10,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::LoadedSession;
+use super::{acp_turns::AcpTurns, LoadedSession};
 use crate::{
-    app::session_runtime::SessionRuntime,
+    app::session_runtime::{SessionRuntime, SettingChangeError},
     config::Config,
+    permission::PermissionMode,
     tools::advisor::{advisor_available, advisor_model},
 };
 
@@ -116,6 +117,35 @@ impl LoadedSession {
             applied: if failed { applied } else { global },
         };
         next
+    }
+
+    /// Puts the session, whose loop is `runtime`, in `mode`, and tells its
+    /// clients nothing yet.
+    pub(super) async fn set_mode(
+        &self,
+        runtime: &mut SessionRuntime,
+        mode: PermissionMode,
+    ) -> Result<(), SettingChangeError> {
+        let config = self.config_for_permission_change().await;
+        runtime.reapply_permission_mode(mode, &config).await?;
+        // Only a mode the session took keeps the models it read.
+        self.keep_config(config);
+        Ok(())
+    }
+
+    /// [`Self::set_mode`] for a session `turns`, another runtime's agent,
+    /// runs. The tools the session serves its agent take the mode now,
+    /// reading the classifier models as they are now, as a Rho session's
+    /// mode change does.
+    pub(super) async fn set_agent_mode(
+        &self,
+        turns: &mut AcpTurns,
+        mode: PermissionMode,
+    ) -> anyhow::Result<()> {
+        turns.set_permission_mode(mode)?;
+        let config = self.config_for_permission_change().await;
+        turns.reapply_served_mode((*config).clone()).await;
+        Ok(())
     }
 
     /// The config a permission-mode change reads: the session's, with the

@@ -47,6 +47,10 @@ pub enum CdpError {
     /// The browser's answer did not have the shape this crate expects.
     #[error("could not decode the {method} result: {detail}")]
     Decode { method: String, detail: String },
+    /// The frame that was asked no longer shows the document it was asked
+    /// about.
+    #[error("the frame shows another document")]
+    AnotherDocument,
 }
 
 /// A browser that could not be started.

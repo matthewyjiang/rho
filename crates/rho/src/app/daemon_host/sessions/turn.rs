@@ -30,6 +30,7 @@ use super::{
     options::available_auths,
     queue::Message,
     start::StartedTurn,
+    suggestion::PersonTurn,
     LoadedSession,
 };
 use crate::{
@@ -93,7 +94,7 @@ pub(super) enum Ran {
 
 use rho_sdk::provider::PersistentReasoningTurn;
 
-enum TurnInput {
+pub(super) enum TurnInput {
     Prompt {
         message: Arc<Message>,
         /// The message's content, read.
@@ -184,6 +185,7 @@ impl TurnTask {
             pull_requests,
         } = self;
         let prompted_at = unix_ms();
+        let suggests = PersonTurn::started(&session, &id, &input);
         // Locked for the whole turn and released only after the turn's end
         // is recorded, so the daemon's stop, which waits for the lock, finds
         // every turn it waited for recorded. Free once the session's last
@@ -232,6 +234,13 @@ impl TurnTask {
                             })
                         }
                     };
+                    if matches!(slot, budget::Slot::Budgeted { .. }) {
+                        let taken = session.take_agents_stricter_mode(turns).await;
+                        taken.map_err(|error| wire::TurnError {
+                            kind: wire::TurnErrorKind::Other,
+                            message: format!("{error:#}"),
+                        })?;
+                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -313,6 +322,9 @@ impl TurnTask {
                             Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
                             Err(NotAccepted::Unsaved(error)) => return Err(error),
                         };
+                        if matches!(slot, budget::Slot::Budgeted { .. }) {
+                            session.take_stricter_mode(runtime).await?;
+                        }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.
@@ -410,7 +422,11 @@ impl TurnTask {
             }
             _ => None,
         };
+        let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end);
+        if let Some(suggestion) = suggestion {
+            suggestion.begin(&session);
+        }
         // Its forge lookup delays no client's news of the end; still under
         // the runtime's lock, so the next prompt's turn starts after it.
         if let (Some(settle), Some(engine)) = (settle, &*runtime) {
@@ -492,8 +508,12 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         if let Some(surfaces) = runtime.tools().surfaces() {
             surfaces.reset();
         }
+        let saved = saved_replay(&mut live, runtime, &session.job);
+        if let Some(surfaces) = runtime.tools().surfaces() {
+            surfaces.tell_waiting(crate::tools::ui::Found::Again);
+        }
         (
-            saved_replay(&mut live, runtime, &session.job),
+            saved,
             live.context_usage(
                 runtime.configured_context_window(),
                 runtime.context_estimate(),

@@ -56,8 +56,8 @@ impl AgentDefinition {
     ///
     /// Switching to Antigravity forces `prompt: extend`
     /// because ACP cannot replace the system prompt. Switching off Rho
-    /// resets `starter_hears` and `session_model`, which only a Rho agent
-    /// sets.
+    /// resets `starter_hears`, `session_model` and `compact_when_quiet`,
+    /// which only a Rho agent sets.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
             return false;
@@ -68,19 +68,17 @@ impl AgentDefinition {
         let reasoning = self.reasoning();
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
-        // Only a Rho agent reports to its starter or opens on its starter's
-        // model (see the parser).
         match next {
             AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 let _ = self.set_prompt_policy_kind("extend");
-                self.starter_hears = StarterHears::TurnEnds;
-                self.session_model = SessionModel::StartedSessions;
             }
-            AgentRuntime::ClaudeCli => {
-                self.starter_hears = StarterHears::TurnEnds;
-                self.session_model = SessionModel::StartedSessions;
-            }
-            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Rho => {}
+        }
+        // See the parser.
+        if next != AgentRuntime::Rho {
+            self.starter_hears = StarterHears::TurnEnds;
+            self.session_model = SessionModel::StartedSessions;
+            self.compact_when_quiet = false;
         }
         true
     }

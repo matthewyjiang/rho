@@ -115,6 +115,7 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 - **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
 - **Asked by the agent.** An agent that configures a server can ask you for its secret itself, with [`request_secret`](/tools-workspace#secrets): you type it into a masked prompt, the session's commands get it as an environment variable the agent never sees, and the agent stores it under the server's secret name by piping that variable to `rho mcp secret set`, as in `printf %s "$EXA_KEY" | rho mcp secret set exa EXA_API_KEY`. The prompt names the variable, not the server, and the server receives the secret wherever its config points: the agent may have written that config, so check the server's `command` or `url` in `[mcp.servers.<id>]` before it reloads. In Auto or Bypass mode no person approves the store in between. In an ACP or `rho run` session, which has no `request_secret`, store the secret with `rho mcp secret set` yourself.
 - **Scope.** A server reads only the secrets stored for its own identity. Plugin servers cannot declare either field. Deleting a server from config leaves its secrets stored; remove them with `rho mcp secret delete`.
+- **Moving a server.** Secrets belong to a server's name, so if you point it somewhere else by hand, through its `url`, `command`, `args` or environment, the server at the new place receives the old secret. If it should not, first delete that secret with `rho mcp secret delete`, then edit `config.toml`, then store the new secret.
 
 ## OAuth
 
@@ -215,7 +216,7 @@ MCP tool calls use Rho's native tool registry, cancellation, and shutdown path. 
 Rho reads more than the name, description, and input schema:
 
 - **`title`** appears in the exported description, so the model sees the readable name next to the server identity.
-- **Annotations** (`readOnlyHint`, `destructiveHint`, `openWorldHint`) appear as `Server hint:` lines in the description and as notices on the tool card. They are hints from a server Rho does not control, so they never relax a permission or skip an approval. A read-only hint changes the card's icon and nothing else.
+- **Annotations** (`readOnlyHint`, `destructiveHint`, `openWorldHint`) appear as `Server hint:` lines in the description and as notices on the tool card. They are hints from a server Rho does not control, so they never relax a permission or skip an approval.
 - **`outputSchema`** sets a contract. A server that declares one must return `structuredContent` that validates against that schema; a missing or invalid result fails the call rather than passing a half-answer to the model.
 
 Rho validates and compiles output schemas during tool discovery, after applying the configured tool allow/deny filters. An invalid or over-budget schema on a selected tool fails initial discovery with the server and tool named in the error. If a later refresh contains such a schema, Rho logs the rejection and keeps the previous tool definitions unchanged. Excluded tools do not block discovery or refresh.

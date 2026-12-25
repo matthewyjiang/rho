@@ -76,8 +76,7 @@ pub trait TriggerService: Send + Sync {
     }
 }
 
-/// A `rho/triggers/*` request whose params decoded, but for
-/// [`TRIGGERS_LIST`], which goes on as a stream.
+/// A `rho/triggers/*` request, other than `rho/triggers/list`, whose params decoded.
 pub(crate) enum TriggerCall {
     Save(TriggersSaveParams),
     Remove(TriggersRemoveParams),
@@ -86,7 +85,7 @@ pub(crate) enum TriggerCall {
 }
 
 impl TriggerCall {
-    /// What every trigger method's name starts with.
+    /// What the name of each of its methods starts with.
     pub(crate) const PREFIX: &str = "rho/triggers/";
 
     /// Decodes a request for a method named under [`Self::PREFIX`], or
@@ -105,12 +104,12 @@ impl TriggerCall {
     }
 
     /// The [`Answer`] to the call.
-    pub(crate) fn run(self, triggers: &impl TriggerService) -> Answer<'_> {
+    pub(crate) fn run(self, service: &impl TriggerService) -> Answer<'_> {
         match self {
-            Self::Save(params) => answer::<TriggersSave, _>(|| triggers.save(params)),
-            Self::Remove(params) => answer::<TriggersRemove, _>(|| triggers.remove(params)),
-            Self::Pause(params) => answer::<TriggersPause, _>(|| triggers.pause(params)),
-            Self::Run(params) => answer::<TriggersRun, _>(|| triggers.run(params)),
+            Self::Save(params) => answer::<TriggersSave, _>(|| service.save(params)),
+            Self::Remove(params) => answer::<TriggersRemove, _>(|| service.remove(params)),
+            Self::Pause(params) => answer::<TriggersPause, _>(|| service.pause(params)),
+            Self::Run(params) => answer::<TriggersRun, _>(|| service.run(params)),
         }
     }
 }

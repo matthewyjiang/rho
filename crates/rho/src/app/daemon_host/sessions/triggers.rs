@@ -32,12 +32,10 @@ use super::{
     ConfigStore, Sessions,
 };
 use crate::{
-    app::{
-        triggers::{
-            Destination, Opened, Refused, TriggerHost, Triggers, Undelivered, CLOCK_LOOK, START_GAP,
-        },
-        user_login::UserLogin,
+    app::triggers::{
+        Destination, Opened, Refused, TriggerHost, Triggers, Undelivered, CLOCK_LOOK, START_GAP,
     },
+    daemon::user_login::UserLogin,
     session_environment::{Ambient, SessionEnvironment},
 };
 

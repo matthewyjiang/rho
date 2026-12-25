@@ -20,14 +20,23 @@ fn location(path: &str, line: Option<u32>) -> Location {
 
 // Covers: kinds beyond the operation map: a patch that only deletes or only
 // moves files, the checklist as planning, and plan exit as a mode switch.
-// A patch that does anything else, or cannot parse, stays an edit.
+// A patch that does anything else, or cannot parse, stays an edit. A read
+// that names no path claims no file.
 // Owner: session event tool presentation
 #[test]
 fn started_calls_name_their_kind() {
+    let read = || ToolMetadata::new().operation(OperationKind::Read);
     let write = || ToolMetadata::new().operation(OperationKind::Write);
     let patch = |body: &str| json!({"input": format!("*** Begin Patch\n{body}*** End Patch")});
     let cases = [
         ("write", None, write(), ToolKind::Edit),
+        (
+            "read_file",
+            None,
+            read().affected_path("src/lib.rs"),
+            ToolKind::Read,
+        ),
+        ("sessions", None, read(), ToolKind::Other),
         (
             "apply_patch",
             Some(patch("*** Delete File: a.txt\n*** Delete File: b.txt\n")),

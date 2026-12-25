@@ -25,9 +25,9 @@ use crate::{
 ///
 /// Calls overlap within and across connections, save those
 /// [`Self::session_order`] lines up, so implementors synchronize their own
-/// state. A call should resolve once its answer is known: a connection waits
-/// for its calls before it closes, even at shutdown, so work that outlives a
-/// request belongs in a task the implementor owns.
+/// state. A call should resolve once its answer is known: a closing connection
+/// waits for it, though at shutdown only [`crate::serve_connection`]'s second
+/// if it only reads, so work that outlives a request belongs in its own task.
 ///
 /// A fallible method's error is sent to the client as is; use the
 /// [`crate::ErrorCode`] that names the failure.
@@ -130,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)

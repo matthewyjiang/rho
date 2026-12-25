@@ -37,6 +37,8 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         starting: None,
         problem: None,
         cut_off,
+        settings_left: saved.settings.len(),
+        settings: saved.settings,
     }
 }
 

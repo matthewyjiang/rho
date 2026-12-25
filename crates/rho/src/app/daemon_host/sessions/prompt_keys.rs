@@ -204,6 +204,7 @@ impl PromptKeys {
             id,
             key_digest: Some(digest),
             began: true,
+            waited_as: _,
             message,
             continues_after_restart: _,
             starter: _,

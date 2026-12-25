@@ -749,6 +749,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor keeps no queue, so a client tells one
     /// that does by this name until then.
     PromptQueue,
+    /// It keeps the bot people can @ in Discord and serves `rho/bot/*`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Bot,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -796,7 +805,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -817,7 +826,7 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so the identity
     /// travels here, optional, until then. [`crate::serve_connection`]
@@ -825,6 +834,18 @@ pub struct DaemonStatusAnswer {
     /// [`crate::Service::answer_status`] left it empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
+    /// Where the daemon itself listens for other machines. Absent from a
+    /// daemon that was not set to, whose bridge and MCP server, if any, are
+    /// processes of their own, and from one that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    ///
+    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
+    /// until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<super::NetworkStatus>,
 }
 
 impl DaemonStatusAnswer {
@@ -835,6 +856,7 @@ impl DaemonStatusAnswer {
             status,
             clients,
             identity: None,
+            network: None,
         }
     }
 }

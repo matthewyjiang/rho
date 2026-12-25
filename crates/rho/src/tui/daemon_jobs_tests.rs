@@ -36,6 +36,10 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         child: None,
         seen: Default::default(),
         prompted_by: None,
+        waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

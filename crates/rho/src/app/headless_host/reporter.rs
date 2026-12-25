@@ -11,6 +11,10 @@ use std::{
 
 use rho_sdk::{tool::ToolProgress, HostInputId, ToolCallId};
 
+use super::{
+    event_adapter::SdkEventAdapter,
+    sdk_writer::{translate_run_event, translate_running_call, CallWaits},
+};
 use crate::{
     app::{agent_concurrency::SlotWait, retry_wait, subagent_messaging::SteeringSlot},
     run_artifacts::RunArtifactIdentity,
@@ -20,7 +24,7 @@ use crate::{
 /// Keeps one run's status file and event log as its events arrive.
 pub(crate) struct RunReporter {
     sink: crate::run_artifacts::RunArtifactSink,
-    adapter: crate::tui::event_adapter::SdkEventAdapter,
+    adapter: SdkEventAdapter,
     stream_output: bool,
     /// A delegated child's parent messages, which the status file records
     /// as each is applied.
@@ -55,7 +59,7 @@ impl RunReporter {
         Ok(Self {
             sink,
             // MCP tools connect with the session, after this reporter exists.
-            adapter: crate::tui::event_adapter::SdkEventAdapter::new(
+            adapter: SdkEventAdapter::new(
                 cwd,
                 crate::tools::mcp::exported_name::McpToolNames::default(),
             ),
@@ -77,7 +81,7 @@ impl RunReporter {
     ) -> Self {
         Self {
             sink,
-            adapter: crate::tui::event_adapter::SdkEventAdapter::new(
+            adapter: SdkEventAdapter::new(
                 cwd,
                 crate::tools::mcp::exported_name::McpToolNames::default(),
             ),
@@ -162,14 +166,14 @@ impl RunReporter {
     fn record_running_call(&mut self, call_id: &ToolCallId) {
         let asks = self.questions.iter().any(|open| open.call_id == *call_id);
         let progress = self.progress.get(call_id).cloned();
-        let attachments = crate::tui::translate_running_call(
+        let attachments = translate_running_call(
             &mut self.adapter,
             call_id.clone(),
             progress.unwrap_or_else(|| ToolProgress::new("")),
             if asks {
-                crate::tui::CallWaits::ForAnswer
+                CallWaits::ForAnswer
             } else {
-                crate::tui::CallWaits::No
+                CallWaits::No
             },
         );
         for attachment in attachments {
@@ -178,7 +182,7 @@ impl RunReporter {
     }
 
     fn record_translated(&mut self, event: &rho_sdk::RunEvent) {
-        for attachment in crate::tui::translate_run_event(&mut self.adapter, event) {
+        for attachment in translate_run_event(&mut self.adapter, event) {
             // Reasoning is deliberately kept out of `last_text`: the status file
             // carries the answer, not the thinking.
             if let crate::run_artifacts::AttachmentEvent::AssistantTextDelta(text) = &attachment {

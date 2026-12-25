@@ -93,6 +93,7 @@ fn a_new_daemon_goes_on_with_what_the_last_one_left() {
             Saved {
                 run_on: case.run_on,
                 messages,
+                settings: Vec::new(),
             },
             last.as_ref(),
         );

@@ -13,7 +13,9 @@
 //! A record is deleted with a session the daemon discards having saved
 //! nothing (see `sessions/unload.rs`), since no request could reopen it,
 //! and once an ended subagent or workflow run falls beyond the newest
-//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay.
+//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay, but for one a
+//! reopen registered that nothing used before its session unloaded
+//! ([`Keeping::OnceUsed`]), which never had a record file.
 
 use std::path::PathBuf;
 
@@ -37,6 +39,7 @@ pub(super) use registry::{
     RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
     TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
+pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
@@ -243,6 +246,13 @@ pub(super) struct JobRecord {
     /// is on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_branch: Option<String>,
+    /// The worktrees `worktree` held when the daemon removed it, for one that
+    /// is a folder of several; empty while it is on disk. Such a removal is
+    /// only here, and that of a single worktree only in the three fields
+    /// above, where an older daemon finds it. To an older daemon a folder
+    /// recorded here is one a person removed, which it leaves alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) worktrees_removed: Vec<RemovedInFolder>,
     /// Whether the daemon's restart in place interrupted this session job's
     /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
@@ -315,6 +325,11 @@ pub(super) struct JobRecord {
     /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.
     #[serde(default, skip_serializing_if = "PersonWaits::is_no")]
     pub(super) person_waits: PersonWaits,
+    /// What waits for the person on the surfaces of a session job's session,
+    /// and which of it they were pushed; empty for other jobs. See
+    /// `registry_waiting.rs`.
+    #[serde(default, skip_serializing_if = "WaitingOnSurfaces::is_empty")]
+    pub(super) waiting: WaitingOnSurfaces,
     /// How many hops a session job's session sent each peer it converses
     /// with since a person last prompted either of them (see
     /// `sessions/peer_hops.rs`), kept so a restart does not start the
@@ -332,6 +347,11 @@ pub(super) struct JobRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) opening: Option<SavedOpening>,
+    /// Every turn that named a message of the session's queue which began
+    /// (see [`TurnRecord::waited_as`]). A client that asks to remove one
+    /// hears that it ran, however long ago, and does not send it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) queue_ran: Vec<rho_protocol::TurnId>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -356,12 +376,21 @@ pub(super) enum Keeping {
     /// without saving is, and the jobs it starts: a turn's outcome holds
     /// its answer, which must not reach disk.
     MemoryOnly,
+    /// In memory until something is recorded on it or it starts a job, then
+    /// [`Self::Stored`]; forgotten if its session unloads first. The job a
+    /// reopen registers for a saved session no job ran: until then it holds
+    /// nothing a later open needs.
+    OnceUsed,
 }
 
 /// One turn of a session job, as its record keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TurnRecord {
     pub(super) id: rho_protocol::TurnId,
+    /// The turns its message waited in the queue as, this one included,
+    /// until this one begins; none for a message that did not wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) waited_as: Vec<rho_protocol::TurnId>,
     /// The digest of the key the prompt that started the turn named, if it
     /// named one; never the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -447,6 +476,7 @@ impl TurnRecord {
     pub(super) fn starting(key_digest: Option<KeyDigest>) -> Self {
         Self {
             id: rho_protocol::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+            waited_as: Vec::new(),
             key_digest,
             began: false,
             message: None,
@@ -458,6 +488,15 @@ impl TurnRecord {
             prompted_by: None,
         }
     }
+}
+
+/// What the daemon removed of a session's `worktree`, for adding it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Removed {
+    /// It was a git worktree.
+    Worktree(RemovedWorktree),
+    /// It was a folder that held these, at least one, by their place.
+    Folder(Vec<RemovedInFolder>),
 }
 
 /// A session's worktree as the daemon removed it, for adding it back.
@@ -473,20 +512,43 @@ pub(super) struct RemovedWorktree {
     pub(super) git_dir: Option<PathBuf>,
 }
 
+/// A git worktree the daemon removed with the folder that held it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RemovedInFolder {
+    /// Where it was, relative to the folder.
+    pub(super) place: PathBuf,
+    /// The Git directory its repository's worktrees share.
+    pub(super) git_dir: PathBuf,
+    /// The commit it had checked out.
+    pub(super) commit: String,
+    /// The branch it had checked out, `None` when it was on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) branch: Option<String>,
+}
+
 impl JobRecord {
     /// Its worktree as the daemon removed it, `None` while it is on disk.
-    pub(super) fn removed_worktree(&self) -> Option<RemovedWorktree> {
+    pub(super) fn removed_worktree(&self) -> Option<Removed> {
+        if !self.worktrees_removed.is_empty() {
+            return Some(Removed::Folder(self.worktrees_removed.clone()));
+        }
         let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
-        Some(RemovedWorktree {
+        Some(Removed::Worktree(RemovedWorktree {
             commit: self.worktree_removed_at.clone()?,
             branch: self.worktree_branch.as_ref().or(own).cloned(),
             git_dir: self.worktree_git_dir.clone(),
-        })
+        }))
     }
 
     /// Records that the daemon removed its worktree, or, with `None`, that
     /// it is on disk again.
-    pub(super) fn set_removed_worktree(&mut self, removed: Option<RemovedWorktree>) {
+    pub(super) fn set_removed_worktree(&mut self, removed: Option<Removed>) {
+        let (removed, folder) = match removed {
+            Some(Removed::Worktree(removed)) => (Some(removed), Vec::new()),
+            Some(Removed::Folder(worktrees)) => (None, worktrees),
+            None => (None, Vec::new()),
+        };
+        self.worktrees_removed = folder;
         let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
         (
             self.worktree_removed_at,
@@ -621,6 +683,7 @@ impl JobRecord {
             worktree_removed_at: None,
             worktree_git_dir: None,
             worktree_branch: None,
+            worktrees_removed: Vec::new(),
             resume_after_restart: false,
             agent: None,
             title: None,
@@ -631,8 +694,10 @@ impl JobRecord {
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
             person_waits: PersonWaits::No,
+            waiting: WaitingOnSurfaces::default(),
             peer_hops: Vec::new(),
             opening: None,
+            queue_ran: Vec::new(),
             keeping: Keeping::Stored,
         }
     }

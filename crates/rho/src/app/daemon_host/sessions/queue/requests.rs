@@ -4,15 +4,15 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, QueueRemoval, RpcError, SessionCapability, SessionQueueReadResponse,
-    SessionQueueRemoveResponse, TurnId,
+    CommandKind, ContentBlock, ErrorCode, QueueRemoval, RpcError, SessionCapability,
+    SessionQueueReadResponse, SessionQueueRemoveResponse, TurnId,
 };
 use rho_sdk::SessionId;
 
 use super::{Asker, Brought, CutOff, Message, Queue};
 use crate::app::{
     daemon_host::{
-        jobs::{JobId, SessionJob},
+        jobs::SessionJob,
         sessions::{
             errors::being_deleted, mode_cap, reopen::parse_session, start::trust_mismatch, Entered,
             Hold, LoadedSession, SessionLimit, Sessions, TurnSlot,
@@ -33,7 +33,8 @@ pub(in crate::app::daemon_host::sessions) fn busy() -> RpcError {
 impl Sessions {
     /// Starts `message`'s turn on `session`, whose turn lock `turn` is, or,
     /// when the session is busy and its client asked for that, keeps it for
-    /// later. Refused when `limit`, its linked machine's, or its own grant
+    /// later, but for a command, which its sender decides on again once it
+    /// can run. Refused when `limit`, its linked machine's, or its own grant
     /// does not reach the session.
     pub(in crate::app::daemon_host::sessions) fn take_prompt(
         &self,
@@ -51,6 +52,7 @@ impl Sessions {
             return Ok(Entered::SentAgain(sent));
         }
         if let Some(turn) = session.queue.waits_with(&message.key) {
+            session.queue_sent_again(&turn, &message.owner);
             return Ok(Entered::Queued {
                 turn,
                 sent_again: true,
@@ -59,13 +61,17 @@ impl Sessions {
         if turn.hold == Some(Hold::Deleting) {
             return Err(being_deleted());
         }
-        let started = admitted.and_then(|()| match self.queue_due(session) {
-            // Those that wait go first.
+        let may_wait = message.kept && !session.lists_command(message);
+        // One that may wait does so for a setting too, which holds it when it
+        // does not apply.
+        let waits = self.queue_due(session) || may_wait && session.queue.settings_wait();
+        let started = admitted.and_then(|()| match waits {
+            // What waits goes first.
             true => Err(busy()),
             false => self.start_prompt(session, turn, message, limit),
         });
         match started {
-            Err(refused) if message.kept && is_busy(&refused) => {
+            Err(refused) if may_wait && is_busy(&refused) => {
                 session.queue_message(message).map_err(|error| {
                     RpcError::new(
                         ErrorCode::InternalError,
@@ -145,13 +151,9 @@ impl Sessions {
     ) -> Result<SessionQueueRemoveResponse, RpcError> {
         let id = parse_session(session)?;
         let Some(queue) = self.queues.existing(&id) else {
-            return Ok(SessionQueueRemoveResponse::new(QueueRemoval::NotFound));
+            return Ok(SessionQueueRemoveResponse::new(self.left_queue(&id, turn)));
         };
         let message = queue.read(turn, asker);
-        let ran = |job: &JobId| {
-            let last = self.jobs.get(job).and_then(|record| record.turn);
-            last.is_some_and(|last| last.began && last.id == *turn)
-        };
         let removed = self
             .change_queue_of(&id, &queue, |queue| queue.remove(turn, asker))
             .map_err(|error| {
@@ -166,15 +168,9 @@ impl Sessions {
         {
             self.tell_sender(&id, &message, PeerTurnEnd::Cancelled);
         }
-        let removed = match (removed, self.jobs.session_job(&id)) {
-            // It left the queue for its turn.
-            (Some(QueueRemoval::NotFound), SessionJob::Busy(job)) if ran(&job) => {
-                Some(QueueRemoval::Started)
-            }
-            (Some(QueueRemoval::NotFound), SessionJob::Last(job)) if ran(&job.id) => {
-                Some(QueueRemoval::Started)
-            }
-            (removed, _) => removed,
+        let removed = match removed {
+            Some(QueueRemoval::NotFound) => Some(self.left_queue(&id, turn)),
+            removed => removed,
         };
         removed.map(SessionQueueRemoveResponse::new).ok_or_else(|| {
             RpcError::new(
@@ -182,6 +178,20 @@ impl Sessions {
                 "the message is not yours to remove",
             )
         })
+    }
+
+    /// What became of a message `turn` named that session `id`'s queue does
+    /// not hold: whether it left for its turn.
+    fn left_queue(&self, id: &SessionId, turn: &TurnId) -> QueueRemoval {
+        let record = match self.jobs.session_job(id) {
+            SessionJob::Busy(job) => self.jobs.get(&job),
+            SessionJob::Last(job) => Some(*job),
+            SessionJob::New => None,
+        };
+        match record.is_some_and(|record| record.queue_ran.contains(turn)) {
+            true => QueueRemoval::Started,
+            false => QueueRemoval::NotFound,
+        }
     }
 
     /// Whether the daemon starts a turn for a message that waits in
@@ -240,5 +250,29 @@ impl Sessions {
                 return session.change_queue(change);
             }
         }
+    }
+}
+
+impl LoadedSession {
+    /// Whether `message` starts with a `/command` the session lists now, as
+    /// [`session_commands::resolve`](crate::app::session_commands::resolve)
+    /// finds it: after any context, and in either case. A `$skill` it
+    /// mentions is part of a message like any other.
+    fn lists_command(&self, message: &Message) -> bool {
+        let mut said = message
+            .content
+            .iter()
+            .filter(|block| !matches!(block, ContentBlock::Context { .. }));
+        let Some(ContentBlock::Text { text }) = said.next() else {
+            return false;
+        };
+        let Some(rest) = text.strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split(char::is_whitespace).next().unwrap_or(rest);
+        let commands = self.feed.options().commands;
+        commands.iter().any(|command| {
+            command.kind == CommandKind::Slash && command.name.eq_ignore_ascii_case(name)
+        })
     }
 }

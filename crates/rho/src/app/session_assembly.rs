@@ -29,14 +29,13 @@ use super::{
     runtime_builder::{
         build_runtime_with_max_steps, configured_context_window, RuntimeBuildOptions,
     },
-    sdk_config::SdkBootstrapOptions,
     tools_prompt::{
         assemble_tools_and_prompt, ModelSettles, ToolsAndPrompt, ToolsAndPromptOptions,
     },
 };
 use crate::{
     config::Config, diagnostics::RuntimeDiagnostics, permission::SessionWriteLog,
-    tools::sdk_registry::AppToolSet,
+    sdk_config::SdkBootstrapOptions, tools::sdk_registry::AppToolSet,
 };
 
 /// Everything a caller must supply to assemble a session, including the three

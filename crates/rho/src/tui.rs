@@ -36,7 +36,6 @@ mod command_actions;
 mod command_block;
 mod command_palette;
 mod command_refresh;
-mod compaction_display;
 mod composer;
 mod composer_attachments;
 mod composer_buffer;
@@ -84,7 +83,6 @@ mod doctor_overlay;
 mod drafts;
 mod drag_selection;
 mod elapsed;
-pub(crate) mod event_adapter;
 mod external_editor;
 mod external_login;
 mod fast_command;
@@ -121,8 +119,10 @@ pub(crate) use first_run::SetupEntry;
 pub(crate) use synced_backend::TerminalScreen;
 pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
+mod bedrock_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -140,24 +140,16 @@ mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
+mod hooks_trust;
 mod info_command;
 mod info_overlay;
 mod inline_choice;
-mod inline_prompt_input;
-mod kiro_login;
-mod machines;
-mod machines_failures;
-mod machines_linking;
-mod machines_pages;
-mod proxy_monitor;
-mod request_band;
-mod request_focus;
-pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
 mod key_hints;
 mod keybindings;
 mod keyboard_modes;
+mod kiro_login;
 mod limits_command;
 mod local_commands;
 mod local_diff;
@@ -167,6 +159,10 @@ mod login_pending;
 mod login_presentation;
 mod login_secret_input;
 mod login_target;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod markdown;
 mod markdown_image;
 mod masked_input;
@@ -191,13 +187,13 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod older_rows;
 mod overlay_panel;
 mod palette;
 mod palette_pointer;
 mod panel_pointer;
 mod panel_text;
 mod paste_burst;
-mod paste_mode;
 mod path_links;
 mod pending_input;
 mod permission_mode;
@@ -213,6 +209,8 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod proxy_monitor;
+mod pull_request_set;
 mod pull_request_view;
 mod pull_requests;
 mod questionnaire;
@@ -221,6 +219,8 @@ mod reasoning_metadata;
 mod remember_command;
 mod render;
 mod rendered_entry;
+mod request_band;
+mod request_focus;
 mod run_lifecycle;
 mod screen_layout;
 mod screen_model;
@@ -268,15 +268,16 @@ mod smoke_injection;
 mod status_overlay;
 mod statusline;
 pub(in crate::tui) use statusline::reasoning_is_configurable;
+mod running_calls;
 mod stream;
 mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
+mod suggestion;
 mod surface;
 mod synced_backend;
 mod take_back;
-mod terminal_events;
 mod terminal_icons;
 mod terminal_probe;
 mod terminal_session;
@@ -405,10 +406,6 @@ pub struct RuntimeModelView {
     pub zen_mode: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub cache_miss_notices: bool,
-    /// Resolved cache lifetime for the active provider, shared by scheduling and notices.
-    pub prompt_cache_ttl: Duration,
     /// Show the keyboard hint block in the session header.
     pub show_header_hints: bool,
     /// Notify through the terminal when a turn finishes or needs the user
@@ -545,7 +542,6 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_report, ExitReport};
@@ -654,6 +650,8 @@ struct App {
     drafts: drafts::Drafts,
     /// The asides of the sessions this TUI left, by session id.
     left_side_chats: HashMap<String, side_chat::SideChat>,
+    /// What the daemon suggests as the next message; see `suggestion`.
+    suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Explicit all/pinned choice from the scope-toggle key. `None` means
@@ -671,6 +669,7 @@ struct App {
     /// What the `/machines` pages show.
     machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
     /// `session_engine`.

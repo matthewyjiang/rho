@@ -17,6 +17,7 @@
 //! as a password's. A `--no-save` TUI keeps drafts in memory alone.
 
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{mpsc::Receiver, Arc},
 };
@@ -28,7 +29,10 @@ use super::{
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
     PasteSegment, QueuedPrompt,
 };
-use crate::drafts::{Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell};
+use crate::drafts::{
+    Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell, InputChanges,
+    InputPlace, SurfaceInput,
+};
 use crate::presentation::label::plural;
 
 mod writer;
@@ -72,6 +76,16 @@ impl Drafts {
             saves,
             errors,
         }
+    }
+
+    /// Saves what changed of what is entered on `owner`'s surfaces.
+    pub(super) fn enter(&self, owner: DraftOwner, changes: InputChanges) {
+        self.writer.enter(owner, changes);
+    }
+
+    /// What was entered on `owner`'s surfaces and not sent.
+    pub(super) fn entered(&self, owner: DraftOwner) -> BTreeMap<InputPlace, SurfaceInput> {
+        self.writer.entered(owner)
     }
 }
 
@@ -288,7 +302,8 @@ impl App {
         let owner = self.draft_owner();
         if let Some(deleted) = self.drafts.owner.take_if(|current| *current != owner) {
             // A frame may have saved it again after the daemon deleted it.
-            self.drafts.writer.save(deleted, Draft::default());
+            self.drafts.writer.save(deleted.clone(), Draft::default());
+            self.forget_surface_input(deleted);
             // Their queue went with the session.
             self.drafts.taken.clear();
             self.restore_draft();
@@ -301,6 +316,7 @@ impl App {
         if let Ok(error) = self.drafts.errors.try_recv() {
             self.insert_entry(&Entry::Error(error));
         }
+        self.keep_surface_input();
         let Some(current) = &self.drafts.owner else {
             return;
         };

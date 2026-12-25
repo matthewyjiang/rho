@@ -3,9 +3,14 @@ use std::time::Instant;
 
 use rho_sdk::ToolCallId;
 
-use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact};
+use rho_protocol::display::{ToolCard, ToolCardStatus};
 
-use super::{live_started_at, ToolEntry};
+use super::{
+    live_started_at,
+    running_calls::{RunningCalls, StepKind},
+    ToolEntry,
+};
+use crate::presentation::close_running_card;
 
 #[derive(Clone)]
 pub(super) enum LiveToolKey {
@@ -23,6 +28,8 @@ pub(super) struct ToolCallBatch {
     unindexed_running_order: Vec<ToolCallId>,
     detached: BTreeMap<ToolCallId, ToolEntry>,
     detached_order: Vec<ToolCallId>,
+    /// What the calls under way do, where the daemon said.
+    kinds: BTreeMap<ToolCallId, StepKind>,
 }
 
 impl ToolCallBatch {
@@ -32,10 +39,26 @@ impl ToolCallBatch {
         self.running.clear();
         self.model_order.clear();
         self.unindexed_running_order.clear();
+        let detached = &self.detached;
+        self.kinds
+            .retain(|call_id, _| detached.contains_key(call_id));
     }
 
     pub(super) fn is_running(&self) -> bool {
         !self.running.is_empty() || !self.detached.is_empty()
+    }
+
+    pub(super) fn set_kind(&mut self, call_id: ToolCallId, kind: StepKind) {
+        self.kinds.insert(call_id, kind);
+    }
+
+    /// The calls under way, for the activity line.
+    pub(super) fn running_calls(&self) -> RunningCalls {
+        self.running
+            .keys()
+            .chain(self.detached.keys())
+            .map(|call_id| self.kinds.get(call_id).copied().unwrap_or(StepKind::Other))
+            .collect()
     }
 
     /// Live cards in paint order: `model_order` (previews and running interleaved),
@@ -95,10 +118,7 @@ impl ToolCallBatch {
                 | rho_protocol::display::Presentation::SummaryCard(card) =
                     &mut entry.presentation
                 {
-                    card.status = ToolCardStatus::Interrupted;
-                    // It was there for the clock.
-                    card.facts
-                        .retain(|fact| !matches!(fact, ToolFact::Timeout { seconds: None }));
+                    close_running_card(card, ToolCardStatus::Interrupted);
                 }
                 // The clock stops with the call; interrupted rows are retained
                 // in the feed and must not keep counting on every repaint.
@@ -232,6 +252,7 @@ impl ToolCallBatch {
     }
 
     pub(super) fn finished(&mut self, call_id: &ToolCallId) -> bool {
+        self.kinds.remove(call_id);
         let expanded = self
             .running
             .remove(call_id)

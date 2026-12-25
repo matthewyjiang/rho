@@ -10,7 +10,7 @@
 //! work in in [`worktrees`]; the tool processes the daemon's stop ends
 //! are in [`tools`], signing it in and out over its socket in [`auth`],
 //! and the interactive logins it relays to clients, `rho login` among
-//! them, in [`login`], signing in where no OS credential store answers in
+//! them, in [`login`], Bedrock's sign-ins in [`bedrock`], signing in where no OS credential store answers in
 //! [`headless`]; `rho mcp serve` driving its sessions is in [`mcp`],
 //! and the sessions a session starts, as its children, in [`started`];
 //! reading and changing settings over its socket is in [`config`], and
@@ -30,8 +30,10 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`]; the messages a session keeps while a
-//! turn runs are in [`queue`].
+//! open files is in [`open_files`], and one that listens on the network
+//! itself in [`network`]; the job of a session only looked at is in
+//! [`unused_jobs`]; the messages a session keeps while a turn runs are in
+//! [`queue`].
 
 use std::{
     fs::File,
@@ -132,6 +134,9 @@ mod input_ids;
 #[path = "support/daemon_seen.rs"]
 mod seen;
 
+#[path = "support/daemon_unused_jobs.rs"]
+mod unused_jobs;
+
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]
 #[path = "support/daemon_message_origins.rs"]
@@ -189,6 +194,15 @@ mod auth;
 
 #[path = "support/daemon_login.rs"]
 mod login;
+
+// Unix: its `aws` is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_bedrock.rs"]
+mod bedrock;
+// Unix: the programs are shell scripts, found by pid.
+#[cfg(unix)]
+#[path = "support/daemon_restart_programs.rs"]
+mod restart_programs;
 
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
@@ -322,6 +336,9 @@ mod serve_again;
 #[path = "support/serve_http.rs"]
 mod serve_http;
 
+#[path = "support/daemon_network.rs"]
+mod network;
+
 // Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_start_config.rs"]
@@ -341,6 +358,9 @@ mod hooks;
 #[cfg(unix)]
 #[path = "support/daemon_hooks_trust.rs"]
 mod hooks_trust;
+
+#[path = "support/daemon_bot.rs"]
+mod bot;
 
 // Unix: its hooks are shell scripts, and it reads `/proc`.
 #[cfg(unix)]
@@ -384,6 +404,9 @@ mod key_checking_provider;
 
 #[path = "support/scripted_host.rs"]
 mod scripted_host;
+
+#[path = "support/daemon_suggestion.rs"]
+mod suggestion;
 
 use sessions::Sandbox;
 

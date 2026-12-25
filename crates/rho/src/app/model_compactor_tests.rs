@@ -17,7 +17,10 @@ use super::{
     session_tests::read_spec,
     ModelCompactor,
 };
-use crate::{compaction::CompactionConfig, compaction_metrics::CompactionTier};
+use crate::{
+    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
+    compaction_metrics::CompactionTier,
+};
 
 #[derive(Clone, Default)]
 pub(super) struct RecordingUsage {
@@ -65,8 +68,10 @@ pub(super) fn compactor(
         reasoning: rho_sdk::ReasoningLevel::Off,
         compaction: CompactionConfig {
             auto_compact: false,
-            threshold_percent: 85,
-            target_percent: 20,
+            levels: CompactionLevels::Own(CompactionPercents {
+                threshold: 85,
+                target: 20,
+            }),
             summarizer: None,
         },
         context_window,
@@ -667,6 +672,7 @@ async fn escalation_elides_only_the_transcript_summary() {
                     provider: "opencode-go".into(),
                     model: "muse-mini".into(),
                     auth: "api-key".into(),
+                    auth_origin: crate::config::AuthOrigin::Configured,
                     reasoning: rho_sdk::ReasoningLevel::Low,
                 },
                 Arc::new(summarizer.clone()),

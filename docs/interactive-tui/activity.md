@@ -10,7 +10,9 @@ A turn that waits for a slot of the [agent budget](/daemon#subagents) shows `que
 
 While a turn waits to ask a failing provider again, it counts down, as in `rate limited · retrying in 12s`.
 
-The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 process · 1m 12s · Alt+J`. When the parent turn is idle but background work remains, it stays up as `1 process running`, `2 agents working`, or `2 agents · 1 process`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops the key hint first, then elapsed time, then compresses; how many need input goes last.
+While tools run, the line says what they do, such as `reading 3 files`, `editing files`, or `running a command`; calls of several kinds are only counted, as in `running 2 tools`.
+
+The spinner aggregates parent work and background counts, for example `running a command · 2 agents · 1 process · 1m 12s · Alt+J`. When the parent turn is idle but background work remains, it stays up as `1 process running`, `2 agents working`, or `2 agents · 1 process`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops the key hint first, then elapsed time, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 
@@ -53,7 +55,7 @@ For external runtime runs, attach also shows `runtime_session_id` when present; 
 The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `Ctrl+T` [lists them](/interactive-tui#all-sessions).
 
 - A session needs you while an approval or a question of its waits for a person.
-- It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Watching it in `rho attach` or an ACP editor does not count as seen. A turn you stop is neither.
+- It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Following the turn to its end in `rho attach` on a terminal or in an ACP editor counts too, but an ACP v1 editor hears only the ends of turns it prompted. A turn you stop is neither.
 - A session another session started counts only while it needs you: its starter reads how its turns end.
 - While the open session asks you something, the rule carries that request's keys instead.
 

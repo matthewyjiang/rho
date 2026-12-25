@@ -153,9 +153,10 @@ pub(crate) fn upgrade_2x(
                 // in the same order.
                 let secret_keys = migrated.report.iter().filter_map(|change| match change {
                     Change::Secret { key } => Some(key),
-                    Change::Moved { .. } | Change::Rewritten { .. } | Change::Dropped { .. } => {
-                        None
-                    }
+                    Change::Moved { .. }
+                    | Change::Rewritten { .. }
+                    | Change::Dropped { .. }
+                    | Change::Retired { .. } => None,
                 });
                 already_set.extend(
                     migrated
@@ -218,9 +219,9 @@ pub(crate) enum Severity {
 
 impl Upgraded {
     /// The lines startup prints: where the original is, what moved where,
-    /// and one warning for everything that was not carried over. An upgrade
-    /// that was not saved runs at every start, which then names only what
-    /// needs the user to act.
+    /// which settings rho no longer has, and warnings for what else was not
+    /// carried over. An upgrade that was not saved runs at every start, which
+    /// then names only what needs the user to act.
     pub(crate) fn notice(&self, config_path: &Path) -> Vec<String> {
         let (header, changes) = match &self.unsaved {
             None => (
@@ -270,6 +271,7 @@ impl Upgraded {
                     Change::Moved { .. }
                     | Change::Rewritten { .. }
                     | Change::Dropped { .. }
+                    | Change::Retired { .. }
                     | Change::Secret { .. } => None,
                 })
                 .collect::<Vec<_>>();
@@ -289,6 +291,12 @@ impl Upgraded {
                     lines.push((Severity::Note, format!("`{key}`: {from} is now {to}")));
                 }
                 Change::Dropped { key } => ignored.push(key.as_str()),
+                Change::Retired { key } => {
+                    lines.push((
+                        Severity::Note,
+                        format!("removed `{key}`, a setting rho no longer has"),
+                    ));
+                }
                 Change::Secret { key } if self.already_set.contains(key) => {}
                 Change::Secret { key } => stored.push(key.as_str()),
             }
@@ -346,6 +354,7 @@ fn name_in_2x(report: &[Change], file: MigratedFile, key: &str) -> String {
             Change::Moved { .. }
             | Change::Rewritten { .. }
             | Change::Dropped { .. }
+            | Change::Retired { .. }
             | Change::Secret { .. } => None,
         })
         .unwrap_or_else(|| key.to_owned())

@@ -38,6 +38,10 @@ fn job(state: JobState) -> JobSummary {
         child: Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho)),
         seen: Default::default(),
         prompted_by: None,
+        waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

@@ -6,7 +6,8 @@
 //! it as a typed [`tree::SurfaceTree`]: what to draw, and the controls the
 //! keyboard reaches, in order. [`render`] turns a tree into transcript
 //! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
-//! of the reader's choices still belong to the same control after an update.
+//! of the reader's choices still belong to the same control after an update,
+//! and [`unsent`] keeps what the user entered until it is sent.
 //! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
 //! transcript stays a function of its entries; `app` takes a new snapshot
 //! after every change.
@@ -19,6 +20,7 @@ mod reconcile;
 mod render;
 mod store;
 mod tree;
+mod unsent;
 
 pub(super) use focus::SurfaceFocus;
 pub(super) use render::surface_lines;

@@ -19,6 +19,9 @@ use super::{
     CommentDrafts, PullRequestView, Scope,
 };
 
+/// Why nothing more is read once the followed session is gone.
+const ENDED: &str = "the session ended";
+
 /// A finished show.
 #[derive(Debug)]
 pub(in crate::tui) struct Shown {
@@ -48,7 +51,7 @@ impl App {
             view.show_detail(Box::new(detail.clone()));
         }
         if matches!(self.pull_request_subject(), Some(Subject::Session(_))) {
-            view.scope = Scope::Deciding { unread: None };
+            view.scope = Scope::Deciding(/*tree*/ None);
             // One for a list closed since is not all of this one's.
             self.tasks.abort(|id| *id == TaskId::PullRequestList);
             self.owe_daemon_jobs();
@@ -106,6 +109,10 @@ impl App {
     pub(in crate::tui) fn refresh_pull_request_view(&mut self) -> bool {
         let now = Instant::now();
         let looked_at = self.pull_requests.is_looked_at(now);
+        // Before the list is read, which may be there only now.
+        let decided = self
+            .pull_request_view_mut()
+            .is_some_and(PullRequestView::decide);
         self.refresh_pull_request_list(now);
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow);
         let followed = self.pull_request_subject();
@@ -116,14 +123,17 @@ impl App {
         let Some(view) = self.pull_request_view_mut() else {
             return false;
         };
-        let mut changed = view.tick(now);
-        if followed.is_none() && matches!(view.scope, Scope::Deciding { .. }) {
+        let mut changed = view.tick(now) || decided;
+        if followed.is_none() && matches!(view.scope, Scope::Deciding(_)) {
             view.scope = Scope::Own;
             changed = true;
         }
         if subject.is_none() && view.unread.is_none() {
-            view.unread = Some("the session ended".to_owned());
+            view.unread = Some(ENDED.to_owned());
             changed = true;
+        }
+        if let (None, Some(list)) = (&followed, view.list_mut()) {
+            changed |= list.stopped(ENDED);
         }
         let wanted = view.wanted.take();
         let due = view
@@ -192,7 +202,7 @@ impl App {
         };
         if let Some(view) = self.pull_request_view_mut() {
             match (&view.scope, followed) {
-                (Scope::Deciding { .. } | Scope::Own, _) => view.show_set(set),
+                (Scope::Deciding(_) | Scope::Own, _) => view.show_set(set),
                 (Scope::Family(_), Some(session)) => view.show_set_of(&session, set),
                 (Scope::Family(_), None) => {}
             }

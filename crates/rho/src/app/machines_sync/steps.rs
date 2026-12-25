@@ -108,7 +108,7 @@ impl View {
             client.request::<MeshList>(&mesh),
         );
         let setup = setup?;
-        let settings = schema?.schema.settings;
+        let settings = schema?;
         let (this_machine, machines) = match mesh {
             Ok(mesh) => (mesh.this_machine, Ok(mesh.machines)),
             // Who syncs is known all the same, by id, and can stop.
@@ -416,11 +416,13 @@ pub(crate) async fn stop(
     let writer = view.setup.writer.clone().ok_or(SyncError::NotSyncing)?;
     // A stricter mode from another machine takes effect unasked, so Bypass
     // may be what a restore brings back only since the person was asked.
-    if how.restore
-        && view.restore_allows().is_none()
-        && View::read(client).await?.restore_allows().is_some()
-    {
-        return Err(SyncError::Changed);
+    if how.restore && view.restore_allows().is_none() {
+        let now = View::read(client).await?;
+        // Settings that can't be read don't tell whether it may: say why.
+        now.settings()?;
+        if now.restore_allows().is_some() {
+            return Err(SyncError::Changed);
+        }
     }
     let mut params = SharedStopParams::new(writer);
     params.undo = how.restore;

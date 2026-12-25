@@ -281,6 +281,7 @@ impl App {
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
         self.observe_focus(&event);
+        self.give_up_wanted(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
@@ -345,7 +346,7 @@ impl App {
 
     pub(super) fn event_poll_timeout(&self, idle_timeout: Duration) -> Duration {
         // Each frame measures one slice of older rows; input still wins the race.
-        if self.transcript_search_indexing() {
+        if self.measuring_transcript() {
             return Duration::ZERO;
         }
         let now = Instant::now();
@@ -382,7 +383,7 @@ impl App {
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
             || self.input_ui.request_awaits_keys()
-            || self.transcript_search_indexing()
+            || self.measuring_transcript()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
             || self.process_panel.is_active()
@@ -634,7 +635,8 @@ impl App {
             _ => self.turn.provider_retry_at(Instant::now()),
         };
         ActivityStatus::from_parent_and_background(
-            self.loading_active().then_some((phase, retry)),
+            self.loading_active()
+                .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
                 process_count: self.process_panel.live_count(),

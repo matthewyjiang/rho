@@ -13,6 +13,8 @@ mod antigravity_runtime;
 mod attach_previews;
 #[path = "support/tui_pty_attach_view.rs"]
 mod attach_view;
+#[path = "support/tui_pty_bedrock_login.rs"]
+mod bedrock_login;
 #[path = "support/claude_e2e.rs"]
 mod claude_e2e;
 #[path = "support/tui_pty_claude_runtime.rs"]
@@ -27,6 +29,8 @@ mod key_checking_provider;
 mod login;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
+#[path = "support/seen_state.rs"]
+mod seen_state;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
 #[path = "support/tui_pty_session_engine.rs"]
@@ -858,6 +862,17 @@ fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
 }
 
+// Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
+// runs their commands outside the sandbox, only with the answer that says
+// so: no paste and no number of Enters gives it. A session opened after that
+// loads the project's hooks, and stopping asks nothing.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn projects_hooks_are_trusted_only_by_the_answer_that_says_so() {
+    assert_pass("hooks_trust");
+}
+
 // Covers: an agent file that cannot load is listed in /agents with its reason
 // and never reported in the transcript, however often /agents opens.
 // Owner: interactive TUI
@@ -1353,6 +1368,15 @@ fn surface_board_keeps_the_users_place_when_an_item_goes() {
     assert_pass("surface_board");
 }
 
+// Covers: what the user entered on a surface and has not sent is there again
+// after another session, a daemon restart and a quit; a password never
+// reaches the disk, and what was sent does not come back.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn surface_keeps_what_was_entered_and_not_sent() {
+    assert_pass("surface_unsent");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
@@ -1501,6 +1525,14 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: scrolling a resumed session reaches its first rows and the header,
+// and find reaches the header and returns to the same rows.
+// Owner: interactive TUI
+#[test]
+fn resume_scrollback() {
+    assert_pass("resume_scrollback");
 }
 
 // Covers: find steps through matches, and Esc and Enter leave it as they say.
@@ -1661,6 +1693,21 @@ fn pull_request_list() {
     assert_pass("pull_request_list");
 }
 
+// Covers: `/pr` shows and merges the pull requests of the repositories a
+// folder holds, with nothing linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder() {
+    assert_pass("pull_request_folder");
+}
+
+// Covers: `/pr` opens on a list for a session alone whose folder's
+// repositories have many pull requests. Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder_list() {
+    assert_pass("pull_request_folder_list");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]
@@ -1680,6 +1727,13 @@ fn sessions_tool_cards_show_real_evidence() {
 #[test]
 fn sessions_control_cards_name_the_session() {
     assert_pass("sessions_control_cards");
+}
+
+// Covers: a mid-turn change reaches an open follower and its next worker
+// after removing a local override. Owner: interactive TUI as a daemon client.
+#[test]
+fn child_sessions_follow_live() {
+    assert_pass("child_sessions_follow_live");
 }
 
 // Covers: reasoning levels survive compatible pinned-model cycles and normalize
@@ -2180,4 +2234,12 @@ fn daemon_mcp_inventory_uses_the_session_without_waiting_for_the_turn() {
 #[test]
 fn daemon_mcp_servers_start_only_in_the_daemon() {
     assert_pass("daemon_mcp_owner");
+}
+
+// Covers: the suggested next message shows in the empty message box, Tab
+// types it, and only Enter after that sends it.
+// Owner: interactive TUI (PTY).
+#[test]
+fn suggested_next_message() {
+    assert_pass("suggested_next_message");
 }

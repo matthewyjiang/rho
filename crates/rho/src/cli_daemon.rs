@@ -4,7 +4,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use clap::Subcommand;
 
-use crate::app::automation_protocol::parse_duration;
+use super::parse_duration;
 
 /// The shortest `rho daemon run --unload-idle-after`. Shorter, a session
 /// could unload between one client's consecutive requests, as a reopen

@@ -16,8 +16,11 @@
 //! from its next turn on, and its runtime options until its first turn
 //! starts.
 
+use std::sync::atomic::Ordering;
+
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
+use super::{super::runtimes, LoadedSession};
 use crate::{
     acp_runtime::{adapters::AdapterFacts, policy::AcpProtocol},
     agent::AgentRuntime,
@@ -39,6 +42,35 @@ impl From<AgentRuntime> for SessionEngine {
             adapter: None,
             turn_started: false,
         }
+    }
+}
+
+impl LoadedSession {
+    /// `Ok` when what runs the session can do `capability`, else the typed
+    /// refusal, decided without waiting for the turn under way.
+    pub(super) fn require(&self, capability: SessionCapability) -> Result<(), RpcError> {
+        require(self.engine(), capability)
+    }
+
+    /// What runs the session, with what its adapter said as far as this
+    /// daemon knows now, which the session's clients are told of.
+    pub(super) fn engine(&self) -> SessionEngine {
+        let ambient = self.environment.current();
+        let adapter = runtimes::adapter(self.runtime, &ambient);
+        let engine = SessionEngine {
+            runtime: self.runtime,
+            adapter,
+            turn_started: self.turn_started.load(Ordering::Acquire),
+        };
+        self.feed.update_engine(engine);
+        engine
+    }
+
+    /// Notes that a turn of the session an agent runs started its agent's
+    /// work, so its runtime options no longer change. Its clients hear of
+    /// it as the turn's run reports its adapter ([`Self::engine`]).
+    pub(super) fn mark_turn_started(&self) {
+        self.turn_started.store(true, Ordering::Release);
     }
 }
 

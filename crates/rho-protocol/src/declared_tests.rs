@@ -17,7 +17,7 @@ fn the_methods_that_need_answer_are_in_name_order() {
 }
 
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
-// manage guest links or change plugins or triggers, while an agent may still list those.
+// manage guest links or change plugins, triggers or the bot, while an agent may still read those.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
 fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
@@ -84,6 +84,14 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             TRIGGERS_REMOVE,
             TRIGGERS_RUN,
             TRIGGERS_SAVE,
+            BOT_CHANNEL_ADD,
+            BOT_CHANNEL_CAN_READ,
+            BOT_CHANNEL_LEVEL,
+            BOT_CHANNEL_REMOVE,
+            BOT_CHANNEL_WRITERS,
+            BOT_CHANNELS,
+            BOT_DISCORD_ADD,
+            BOT_REMOVE,
         ] {
             assert_eq!(
                 client
@@ -97,7 +105,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             Opener::LinkedMachine => Err(ErrorCode::NotForLinkedMachines),
             Opener::Device | Opener::Client => Ok(()),
         };
-        for method in [PLUGINS_LIST, TRIGGERS_LIST] {
+        for method in [PLUGINS_LIST, TRIGGERS_LIST, BOT_GET] {
             assert_eq!(
                 client
                     .permit(method)

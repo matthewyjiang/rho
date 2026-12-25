@@ -1,5 +1,6 @@
-//! What wakes sessions with no client attached: news of their pull requests,
-//! the machine's triggers, and messages a restart left waiting. Each runs in a task of its own.
+//! What reaches the machine with no client attached: news of its sessions'
+//! pull requests, its triggers, @s of its bot, and messages a restart left
+//! waiting. Each runs in a task of its own.
 
 use std::time::Duration;
 
@@ -23,5 +24,10 @@ impl super::DaemonHost {
     /// that gets a new session does not wait.
     pub(in crate::app) async fn run_triggers(&self, reconnect: Duration) {
         self.sessions.run_triggers(reconnect).await;
+    }
+
+    /// Keeps the machine's bot connected until the daemon starts stopping.
+    pub(in crate::app) async fn run_bot(&self) {
+        self.sessions.run_bot().await;
     }
 }

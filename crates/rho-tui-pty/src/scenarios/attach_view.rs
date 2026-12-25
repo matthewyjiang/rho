@@ -277,10 +277,7 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
     },
     Step::Phase("quit_after_turn_ends"),
     Step::Custom(release_parent_approval),
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Key(Key::Ctrl('c')),
     Step::WaitExit { timeout: SETTLE },
     Step::Phase("assert_restore"),

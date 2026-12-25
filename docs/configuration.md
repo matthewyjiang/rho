@@ -18,7 +18,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 
 | 2.x key | Rho 3 location |
 | --- | --- |
-| Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
+| Every `[display]` key except `theme` and `cache_miss_notices` | Top level of `clients/tui.toml` |
 | Top-level `zen_mode`, `show_reasoning_output`, `max_tool_output_lines`, `check_for_updates` | Top level of `clients/tui.toml` |
 | `behavior.check_for_updates`, `keybindings.editing_mode` | Top level of `clients/tui.toml` |
 | `display.theme`, `[keybindings]` chords | `tui.toml` |
@@ -30,7 +30,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `web_search_*_api_key`, `web_search.*_api_key` | The [credential store](/authentication-and-models#where-credentials-live) |
 | `web_search.hosted`, `web_search.provider`, `web_search_provider` | `web_search.mode` and `web_search.backend` |
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
-| `behavior.experimental_workspace_rewind` | Removed |
+| `behavior.experimental_workspace_rewind`, `display.cache_miss_notices` | Removed |
 
 - Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
@@ -73,7 +73,6 @@ output_streaming = "live"
 show_header_hints = true
 notifications = true
 window_title = true
-cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
 editing_mode = "default"
@@ -144,7 +143,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Notifications | How long a request waits before its push notification goes |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, collapsed tool-output lines, prompt history, editing mode, update check |
 
 A change the daemon refuses shows why under the list, and nothing is saved.
 
@@ -160,8 +159,6 @@ When a change applies:
 - Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
-
-When `cache_miss_notices` is on, a completed turn that re-billed a large uncached prompt, over 20K tokens or $0.10, inserts a transcript notice. `/info` always shows session and latest-request cache hit rates, plus re-billed totals once misses were counted.
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
@@ -343,7 +340,7 @@ image_input = false
 
 ## Internal agent models
 
-Rho uses reserved internal agents for session titles, the [`advisor`](/configuration/advisor-mode) tool, Auto permission classification, and [compaction summaries](/configuration/compaction#summarizer-model). Most roles follow the active conversation provider, model, and auth. Run `/agents`, select the role, and press Enter to choose a model. **Use conversation model** removes that role's override. Changes apply to the next invocation and save at once.
+Rho uses reserved internal agents for session titles, the [`advisor`](/configuration/advisor-mode) tool, Auto permission classification, [compaction summaries](/configuration/compaction#summarizer-model), and [suggested next messages](#suggested-next-message). Most roles follow the active conversation provider, model, and auth. Run `/agents`, select the role, and press Enter to choose a model. **Use conversation model** removes that role's override. Changes apply to the next invocation and save at once.
 
 `advisor` and `permission-classifier` have no default and no conversation-model fallback. Advisor mode stays inactive until a model is chosen. Interactive startup opens the classifier picker for Auto when no model is set; cancelling it falls back to Supervised. The classifier defaults to low reasoning when a model is first selected.
 
@@ -358,11 +355,39 @@ model = "gpt-5.6-luna"
 auth = "api-key"
 ```
 
-Model aliases work here.
+Without `auth`, an entry on the conversation's provider uses the auth chosen for the conversation. Otherwise it uses one of its provider's sign-ins that has credentials, and Rho does not write that pick to the file. Model aliases work here.
 
 The `session-title` agent names a session from its first message, images included, as that prompt starts, and names each delegated run from its task. It is given the read-only file tools (`read_file`, `grep`, `glob`, `list_dir`) so that a message such as `implement docs/plan.md` is named after the plan rather than the file name; a message that says what the work is gets its title in one request. The title model therefore sees the first message's images and may see workspace files, and each title costs a small agent request rather than a bare completion, so pick a fast, cheap model that accepts images. Its reads follow the workspace's read policy and your [`before_tool_use` hooks](/hooks#events), with nobody to approve a read the policy would ask about, which is denied. When the title model cannot be signed in to or reached, the session keeps its first message as its name and the failure is logged as a warning (`could not title session`).
 
+`prompt-suggestion` is a reserved agent name too: an agent file of your own with that name no longer loads. See [Suggested next message](#suggested-next-message) for what its model reads.
+
 The same table sets the model of a read-only [plugin agent](/integrations/plugins#plugin-agent-models); `/agents` writes it when you pick one. An entry applies by ID to any Rho agent Rho does not reserve, so it also reaches an agent file of your own with that ID.
+
+## Suggested next message
+
+After a reply, Rho can ask a model what you are likely to type next, and show it in gray in the empty message box, where [`Tab`](/interactive-tui#keyboard-shortcuts) takes it. Nothing is ever sent for you. It is off by default. Turning it on adds one small extra request after each of your turns, on the session's model unless you choose another. Turn it on with `/config` → **Agent** → **Suggest next message**, or:
+
+```toml
+[behavior]
+suggest_next_message = true
+```
+
+A change applies at once, and turning it off takes back a suggestion that shows. Rho 3.33.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
+
+The request uses low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output, the output of a `!` command, or the rest of the conversation. A file an editor attaches to your message as text counts as part of the message. Messages other sessions and Rho itself wrote are left out, but a saved message that an agent outside Rho sent through [`rho mcp serve`](/mcp-server) reads as yours. The [usage ledger](/usage-ledger) records the request as `suggestion`, and it counts in the session's cost.
+
+To use another model, choose one for the `prompt-suggestion` agent in `/agents`, or in config:
+
+```toml
+[internal_agents.prompt-suggestion]
+provider = "openai"
+model = "gpt-5.6-sol"
+auth = "api-key"
+```
+
+**While suggestions are on, the provider of the model you choose sees the end of every conversation**, whatever model the conversation itself runs on. Claude Code, Antigravity, Devin, and Kiro sessions have no Rho model of their own, so they get suggestions only once you choose one. They use your messages since the daemon loaded the session.
+
+You get one only after a turn you started has finished, with nothing running, queued, or waiting for an answer. A guest's message to a shared session counts as yours. Sessions that aren't saved, `/side` included, get none. Turns another session, a trigger, or finished background work started bring none. A new turn, a compaction, or a rewind takes the suggestion back. It is never saved. Rho shows none when the model finds no clear next message, when the request fails, or when the answer has more than one line, over 200 characters, invisible characters, a link, or a `/`, `!`, `$`, or `@` at the start.
 
 ## Edit tool
 
@@ -429,7 +454,7 @@ Checkpoints capture original file contents for `write` and the selected native e
 
 Checkpoint journals live at `<session>/workspace-checkpoints/checkpoints.jsonl`. The per-file capture budget is **2 MiB**: larger files are marked unsupported, and a transcript notice names the budget, limit, and file size. The serialized per-session journal budget is **64 MiB**: a turn that would exceed it is not appended, and a visible notice names the budget, limit, requested total, and turn size. Further capture pauses for that running session; earlier turns remain rewindable. See [workspace checkpoints](/sessions#workspace-checkpoints) for storage and privacy details.
 
-`trust_project_hooks` lets sessions run the hooks in a project's `.rho/hooks.toml`, for every project on this machine. It is off until you set it, and until it is on, a project's hooks that block commands don't run either. A change applies to sessions opened afterwards, and `RHO_TRUST_PROJECT_HOOKS` overrides it for the sessions you open with it. See [Trust](/hooks/protocol#trust). Rho 3.32.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
+`trust_project_hooks` lets sessions run the hooks in a project's `.rho/hooks.toml`, for every project on this machine. It is off until you set it, in `/hooks`, `/config`, or here, and until it is on, a project's hooks that block commands don't run either. A change applies to sessions opened afterwards, and `RHO_TRUST_PROJECT_HOOKS` overrides it for the sessions you open with it. See [Trust](/hooks/protocol#trust). Rho 3.32.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
 
 `advisor_mode` controls whether the advisor tool is available. It defaults to `false`. See [Advisor mode](/configuration/advisor-mode).
 
@@ -500,7 +525,7 @@ mode = "on" # or "only"
 
 `/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools, OpenAPI tools and rarely used built-ins (`workflow`, `rho`, the browser) are script-only in both modes. Top-level `tool_search` returns its matches' full argument schemas for the model to call through `codemode`; it never changes the declared tools. See [Codemode](/tools-workspace/codemode).
 
-Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass exact tool names and argument dictionaries. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
+Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass argument dictionaries and the tool names `list_tools()` returns, even if a proxy declares a tool to the model under a longer name. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
 
 ## Browser
 
@@ -548,13 +573,13 @@ The error names the cause rho found and how to fix it:
 
 ## Tool output limit
 
-`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`.
+`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`. A longer command output keeps its start, more of its end, and its exit code, with a line where the middle was that says how many bytes are left out. A limit of only a few hundred bytes can cut these too.
 
 `max_tool_output_lines` in `~/.rho/clients/tui.toml` is how many wrapped screen rows of a tool card show inline before the TUI collapses the rest. A shell card keeps the start and more of the end of its output, where errors are; other cards keep the start. It defaults to `10` and must be at least `1`. Delegated agent prompts use the same limit: they stream from the beginning, then keep a stable collapsed preview. Click the card or press `Ctrl+O` to expand the full prompt while it streams or after launch. Once the agent starts or finishes, run receipts and results appear before the prompt so they remain visible when collapsed.
 
 `prompt_history_limit` in `~/.rho/clients/tui.toml` is how many sent composer prompts Rho keeps in `~/.rho/prompt-history.sqlite3` for up-arrow recall across sessions. `$RHO_HOME` moves that file. It defaults to `1000`, at most `10000`, and `0` disables persistence. Edit it in `/config` → **Display** → **Prompt history limit**. Lowering it deletes the oldest extras. **Clear prompt history** on the root page of `/config` clears the history after asking. This is separate from `/new` and `/clear`, which reset the conversation, not composer recall.
 
-The TUI keeps unsent composer text and attachments in `~/.rho/tui-drafts.sqlite3`, readable by you alone. See [Leave a session](/sessions#leave-a-session).
+The TUI keeps unsent composer text and attachments, and what you entered on a surface and have not sent, in `~/.rho/tui-drafts.sqlite3`, readable by you alone. See [Leave a session](/sessions#leave-a-session).
 
 ## Update checks
 

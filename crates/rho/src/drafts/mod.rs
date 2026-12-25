@@ -1,10 +1,12 @@
 //! Unsent composer text of the interactive TUI, kept per session, and per
-//! folder for a new session, until it is sent or cleared.
+//! folder for a new session, until it is sent or cleared; and what was
+//! entered on a session's surfaces and not sent (`inputs`).
 //!
 //! It is client state, in a file of its own under the rho home: a session's
 //! file holds only what was sent. The TUI writes it (`tui/drafts.rs`);
-//! deleting a session drops its draft (`session/delete.rs`).
+//! deleting a session drops what it has here (`session/delete.rs`).
 
+mod inputs;
 mod migrations;
 mod store;
 
@@ -14,6 +16,7 @@ use rho_protocol::TurnId;
 use rho_providers::model::ImageContent;
 use serde::{Deserialize, Serialize};
 
+pub(crate) use inputs::{Fingerprint, InputChanges, InputPlace, SurfaceInput};
 pub(crate) use store::DraftStore;
 
 /// Whose draft it is.

@@ -391,7 +391,12 @@ impl TurnView for DaemonView {
             PlanReport::Switched => {
                 // Before the implementation turn starts, so a change queued
                 // during it still applies afterwards.
-                session.turn().plan_switches += 1;
+                // Both under the turn's lock, so a mode chosen after the
+                // approval is not dropped with those before it.
+                let mut turn = session.turn();
+                turn.plan_switches += 1;
+                session.queue.mode_overtaken();
+                drop(turn);
                 None
             }
         };

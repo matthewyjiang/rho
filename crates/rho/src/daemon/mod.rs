@@ -6,7 +6,9 @@
 //! permissions ([`DaemonPaths`]), the single-instance lock, the listener and
 //! accept loop, client connection and auto-spawn, and restarting in place
 //! (#1713): noticing that its executable was replaced ([`Executable`]) and
-//! running the replacement in its place. It never learns what a session is:
+//! running the replacement in its place. It also reads the environment of
+//! the user's login shell ([`user_login`]), which programs run for the user
+//! get. It never learns what a session is:
 //! what the daemon answers comes from the `rho_protocol::Service` its caller
 //! passes in, which `app::daemon_host` implements. Protocol framing and the
 //! handshake live in `rho-protocol`; `app::daemon_cli` wires the host to this
@@ -16,7 +18,8 @@
 //! `platform` module: the endpoint, private files, detaching and stopping
 //! the process, how a restart hands over, and what an installer may do to
 //! a running daemon's executable. Nothing else here, in the host, or in a
-//! client branches on the platform.
+//! client branches on the platform, but for [`user_login`]: Windows has no
+//! login shell to ask.
 //!
 //! Configuration is read per session when a session is created, so config
 //! edits apply to new sessions without a restart. Daemon-level settings (the
@@ -29,17 +32,21 @@ mod executable_copy;
 mod lock;
 mod login_session;
 mod paths;
+mod pipe;
 mod platform;
 pub(crate) mod reverse;
+mod served_here;
 mod server;
 mod service;
 mod shutdown;
 mod spawn;
 mod spawn_env;
+mod stop;
 #[cfg(debug_assertions)]
 pub(crate) mod test_owner;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod user_login;
 
 pub(crate) use client::{
     connect, connect_raw, connect_restarting, is_incompatible_handshake, ConnectAs, ConnectError,
@@ -53,6 +60,7 @@ pub(crate) use lock::{
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
+pub(crate) use pipe::{pipes, Opener, Pipes};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
 pub(crate) use platform::uploads::Dir as UploadDir;
@@ -76,7 +84,7 @@ pub(crate) use platform::{
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
-pub(crate) use server::{bind, rebind, take_handoff, Served};
+pub(crate) use server::{bind, rebind, take_handoff, Handed, Served};
 #[cfg(any(target_os = "macos", test))]
 pub(crate) use service::xml_unescape;
 pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
@@ -90,3 +98,4 @@ pub(crate) use spawn::{
     connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnError, SpawnFuture,
 };
 pub(crate) use spawn_env::{differing_variables, VariableKind};
+pub(crate) use stop::{stop, AfterStop};

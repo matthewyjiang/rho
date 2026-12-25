@@ -29,6 +29,7 @@ use super::{
     secret_ask::secret_ask_frame,
     setup_screen::SETUP_ESCAPE_VERB,
     styled_line,
+    suggestion::suggestion_spans,
     text_input::text_input_frame,
     transcript_search::transcript_search_frame,
     truncate_one_line, App, ComposerMode, InputFrame, LineFill, Theme, MAX_COMMAND_SUGGESTIONS,
@@ -262,7 +263,7 @@ impl App {
                 /*room*/
                 self.viewport_under_rails(viewport_height)
                     .saturating_sub(PICKER_RESERVED_FEED_ROWS),
-                /*return_to_parent*/ modal.parent_picker.is_some(),
+                /*return_to_parent*/ modal.returns(),
             ),
             request @ (ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
@@ -307,14 +308,14 @@ impl App {
             );
         }
         if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
-            let placeholder = if self.composer_shows_abort_hint() {
-                "esc abort"
+            let row = &mut text_lines[0].spans;
+            if self.composer_shows_abort_hint() {
+                row.push(Span::styled("esc abort", Theme::dim()));
+            } else if let Some(suggestion) = self.offered_suggestion() {
+                row.extend(suggestion_spans(suggestion, content_width(width)));
             } else {
-                "Type a message"
-            };
-            text_lines[0]
-                .spans
-                .push(Span::styled(placeholder, Theme::dim()));
+                row.push(Span::styled("Type a message", Theme::dim()));
+            }
         }
         lines.extend(text_lines);
         ComposerFrame::new(

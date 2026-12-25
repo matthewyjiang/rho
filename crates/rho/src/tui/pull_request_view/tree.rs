@@ -3,7 +3,10 @@
 //!
 //! Pure, over the daemon's jobs. Rho UI's panel goes by the same rules.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 
@@ -15,6 +18,8 @@ use crate::agent::LEAD_AGENT_ID;
 pub(super) struct Member {
     pub(super) session: SessionId,
     pub(super) title: String,
+    /// Where it works; empty when the daemon does not say.
+    pub(super) folder: PathBuf,
     /// How far under the list's session it is, 0 for that one.
     pub(super) depth: usize,
     /// The child of the list's session it is or is under, as an index into
@@ -59,6 +64,7 @@ impl Tree {
             tree.members.push(Member {
                 session: session.clone(),
                 title,
+                folder: job.map(|job| job.workspace.clone()).unwrap_or_default(),
                 depth,
                 stream,
             });

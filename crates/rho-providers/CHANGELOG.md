@@ -1,5 +1,49 @@
 # Changelog
 
+## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.20.0...rho-providers-v3.21.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** listen on the network itself, from a private record ([#2893](https://github.com/matthewyjiang/rho/issues/2893)) ([2005fa5](https://github.com/matthewyjiang/rho/commit/2005fa5592a0aa86e2e6f266f283650ca38ddab0))
+* **tui:** make A2UI forms easier to read and navigate ([#2866](https://github.com/matthewyjiang/rho/issues/2866)) ([32e8503](https://github.com/matthewyjiang/rho/commit/32e8503f58ffc7b8c29ee2684c802a5122e682ed))
+* **tui:** show how a turn ended only when it was cut short ([#2936](https://github.com/matthewyjiang/rho/issues/2936)) ([01bade4](https://github.com/matthewyjiang/rho/commit/01bade477de0a3c3103001f1fc9161bb558cebfa))
+* **tui:** show the suggested next message in the empty message box ([#2928](https://github.com/matthewyjiang/rho/issues/2928)) ([99e06f6](https://github.com/matthewyjiang/rho/commit/99e06f6535c3ca3fda3d27cbfb4cac35476951a8))
+
+
+### Bug Fixes
+
+* **auth:** name the place of a damaged sign-in instead of the parser's message ([#2926](https://github.com/matthewyjiang/rho/issues/2926)) ([011c2b3](https://github.com/matthewyjiang/rho/commit/011c2b3388c10f2c03c391b511d5c4f304ef6da0))
+
+## [3.20.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.19.0...rho-providers-v3.20.0) (2026-12-24)
+
+
+### Features
+
+* **providers:** let a custom host take its credential from a command ([#2792](https://github.com/matthewyjiang/rho/issues/2792)) ([f080f2b](https://github.com/matthewyjiang/rho/commit/f080f2b4c77db5da6d2b009f9dbbf30ca13e67f3))
+* **ui:** expand details in place and keep answers on the right item ([#2808](https://github.com/matthewyjiang/rho/issues/2808)) ([52428f0](https://github.com/matthewyjiang/rho/commit/52428f0d0f25e39c1579b60cdd7f051014996b9a))
+
+
+### Bug Fixes
+
+* **daemon:** tell clients how long a retry really waits ([#2838](https://github.com/matthewyjiang/rho/issues/2838)) ([853f1de](https://github.com/matthewyjiang/rho/commit/853f1de22f3b531584a50bdd7f744694ecc33f1d))
+* **forge:** keep a hanging adapter from holding up the pull request list ([#2858](https://github.com/matthewyjiang/rho/issues/2858)) ([c4be72a](https://github.com/matthewyjiang/rho/commit/c4be72a6acdc71bf02d0593b51822562555f98c7))
+* **providers:** say when a content filter stopped the answer ([#2841](https://github.com/matthewyjiang/rho/issues/2841)) ([d5be836](https://github.com/matthewyjiang/rho/commit/d5be8367d246e6c7ccd56a5e31e8b98dfc21e1cc))
+* **sdk:** keep a steer the model took when its response fails ([#2837](https://github.com/matthewyjiang/rho/issues/2837)) ([50da5c5](https://github.com/matthewyjiang/rho/commit/50da5c50d6a5d260d06daeec3eca399d4abcf53b))
+* **tui:** send the next message after an answer and an abort ([#2855](https://github.com/matthewyjiang/rho/issues/2855)) ([fc6c564](https://github.com/matthewyjiang/rho/commit/fc6c564ee4018626938401566886498346cd0620))
+
+
+### Performance Improvements
+
+* **providers:** build model requests without copying the conversation ([#2819](https://github.com/matthewyjiang/rho/issues/2819)) ([cc74a15](https://github.com/matthewyjiang/rho/commit/cc74a1561abfa7f94faf4a4c2356a14e6ffefc09))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.10.0 to 6.10.1
+
 ## [3.19.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.2...rho-providers-v3.19.0) (2026-12-24)
 
 

@@ -115,6 +115,7 @@ mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
+mod server_bot;
 mod server_browser;
 mod server_calls;
 mod server_codec;
@@ -122,6 +123,7 @@ mod server_compression;
 mod server_connection;
 mod server_control;
 mod server_device;
+mod server_effect;
 mod server_export;
 mod server_global_files;
 mod server_host;
@@ -129,6 +131,7 @@ mod server_host_forge;
 mod server_host_fs;
 mod server_host_git;
 mod server_host_shell;
+mod server_in_flight;
 mod server_linked;
 mod server_mcp_status;
 mod server_mesh;
@@ -186,13 +189,17 @@ pub use pairing::{
 pub use pairing_redeem::{PairRequest, PairResponse};
 pub use push_payload::{
     check_push_key, check_push_token, AskFingerprint, PushContent, PushKeyError, PushTokenError,
-    SealedPush, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
+    SealedPush, SurfacePushContent, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
+    SURFACE_PUSH_CONTENT_VERSION,
 };
 #[cfg(feature = "push-seal")]
-pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
+pub use push_payload::{
+    open_push, open_surface_push, seal_push, seal_surface_push, PushOpenError, PushSealError,
+};
 pub use root_method_names::*;
 pub use root_methods::*;
 pub use server::Service;
+pub use server_bot::{BotService, BotWatch};
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
@@ -204,6 +211,7 @@ pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
 pub use server_host_shell::ShellService;
+pub use server_in_flight::SlowClose;
 pub use server_linked::LinkedService;
 pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;

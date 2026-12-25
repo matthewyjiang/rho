@@ -7,10 +7,9 @@ use crate::tui::DefaultTerminal;
 use crossterm::event::Event;
 
 use crate::clipboard::SystemClipboard;
+use crate::terminal_input::terminal_events::TerminalEvents;
 
-use super::super::{
-    mouse_capture, terminal_events::TerminalEvents, text_selection::CopyNotice, theme::Theme,
-};
+use super::super::{mouse_capture, text_selection::CopyNotice, theme::Theme};
 use super::{
     event_adapter::WorkflowEventAdapter,
     input::{handle_key, InputResult},

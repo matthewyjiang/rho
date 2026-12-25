@@ -213,9 +213,10 @@ pub(super) const ENDED_SERVICE_RAIL_SCENARIO: Scenario = Scenario::new(
             r#"fixture tools call [{"tool":"process","arguments":{"action":"start","kind":"service","command":"until [ -e .rho-fixture-end-service ]; do sleep 0.05; done"}}]"#,
         ),
         Step::WaitText {
-            text: "Worked for",
+            text: "tools calls complete: 1",
             timeout: STREAM,
         },
+        super::TURN_IDLE,
         // Ended within the turn, its result would reach the model there.
         Step::Phase("service_ends_between_turns"),
         Step::Custom(end_service),

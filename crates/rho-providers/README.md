@@ -28,6 +28,8 @@ The runtime registry includes:
 - `openai`
 - `openai-codex`
 - `anthropic`
+- `aws-bedrock`, off until `[providers.aws-bedrock]` is configured: Anthropic
+  models over SigV4-signed Bedrock requests
 - `github-copilot`
 - `xai` and `xai-oauth`
 - `moonshot`

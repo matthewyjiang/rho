@@ -36,10 +36,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
-    },
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -52,9 +49,13 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle, triggers::Triggers,
+    mesh::addressed::Addressed,
+    pull_requests::ForgeRegistry,
+    session_events::LiveEvents,
+    session_runtime::{SessionHandle, SessionRuntime},
+    triggers::Triggers,
 };
+use crate::quiet_compaction::AGENT_LIFETIME;
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
@@ -80,6 +81,7 @@ mod attach;
 mod awaited;
 mod background;
 mod background_history;
+mod bot;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -164,6 +166,7 @@ mod steer;
 mod steer_keys;
 mod stop;
 mod store;
+mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
@@ -182,9 +185,11 @@ mod unattended;
 mod unload;
 mod unloaded;
 pub(super) mod uploads;
+mod waiting;
 mod workflows;
 mod worktree;
 mod worktree_delete;
+mod worktree_folder;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -275,13 +280,15 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The environment of the user's login shell, which a session no client
     /// opens runs in (see [`unattended`]).
-    login: Arc<crate::app::user_login::UserLogin>,
+    login: Arc<crate::daemon::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
     /// The messages that wait in each session (see [`queue`]).
     queues: queue::Queues,
+    /// The machine's bot (see [`bot`]).
+    bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -397,6 +404,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// Whether a prompt reopened it, rather than a client or the daemon: a
+    /// client whose setup it has may be gone (see [`restart_resume`]).
+    reopened_by_prompt: bool,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -568,6 +578,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            reopened_by_prompt: false,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -612,33 +623,6 @@ impl LoadedSession {
         }
     }
 
-    /// `Ok` when what runs the session can do `capability`, else the typed
-    /// refusal, decided without waiting for the turn under way.
-    fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.engine(), capability)
-    }
-
-    /// What runs the session, with what its adapter said as far as this
-    /// daemon knows now, which the session's clients are told of.
-    fn engine(&self) -> capabilities::SessionEngine {
-        let ambient = self.environment.current();
-        let adapter = super::runtimes::adapter(self.runtime, &ambient);
-        let engine = capabilities::SessionEngine {
-            runtime: self.runtime,
-            adapter,
-            turn_started: self.turn_started.load(Ordering::Acquire),
-        };
-        self.feed.update_engine(engine);
-        engine
-    }
-
-    /// Notes that a turn of the session an agent runs started its agent's
-    /// work, so its runtime options no longer change. Its clients hear of
-    /// it as the turn's run reports its adapter ([`Self::engine`]).
-    fn mark_turn_started(&self) {
-        self.turn_started.store(true, Ordering::Release);
-    }
-
     /// Records that the turn, queued for capacity, has its slot: `running`
     /// from then on. Under the turn lock, as the turn's start and end are
     /// told (see `Sessions::start_turn`).
@@ -672,6 +656,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // First, so a client that hears of the end has the count that stays.
+        self.recount_waiting();
         // Where the questions this session holds go up, should it report
         // to its starter (see `held_questions`).
         let up = self.peer_wake.report_target();
@@ -770,6 +756,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
+            bot: bot::open(rho_home, &jobs),
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -858,6 +845,10 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
+        let compacts_quiet = opened
+            .engine
+            .as_rho()
+            .is_some_and(SessionRuntime::agent_compacts_when_quiet);
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
@@ -884,7 +875,10 @@ impl Sessions {
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
-            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+            FirstTurn::Prompt => {
+                entry.hold_wake_for_prompt();
+                entry.reopened_by_prompt = true;
+            }
         }
         let opening = JobOpening {
             agent,
@@ -900,6 +894,7 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    self.apply_settings_left(&entry);
                     let _ = entry.push.set(push::SessionPush::new(
                         Arc::clone(&self.push),
                         self.push_context(),
@@ -908,12 +903,16 @@ impl Sessions {
                     // Before its first activity: questions it waits on keep
                     // it from reading as settled.
                     let reopening = self.reopen_self_questions(&entry);
+                    self.follow_waiting(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);
                     self.watch_background(&entry);
                     watch_browser(&entry);
                     self.watch_cache_warm(&entry);
+                    if compacts_quiet {
+                        entry.compact_when_quiet(AGENT_LIFETIME);
+                    }
                     self.watch_child_questions(&entry);
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);

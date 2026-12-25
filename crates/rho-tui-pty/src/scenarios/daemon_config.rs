@@ -62,28 +62,30 @@ fn zen_condenses_the_tool_card(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text(ZEN_SUMMARY, SETTLE)
 }
 
+/// The threshold's editor, while no target is set.
+const EDIT_THRESHOLD: &str = "edit compact threshold (1–100 %, empty for Automatic)";
+
+fn compact_threshold_shows(harness: &mut PtyHarness, value: &str) -> Result<()> {
+    harness.wait_for_screen("the threshold row shows its value", SETTLE, |screen| {
+        (screen.rows_text().iter())
+            .any(|row| row.contains("Compact threshold") && row.contains(value))
+    })
+}
+
 fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
     open_category(harness, "context", "Compact threshold")?;
+    compact_threshold_shows(harness, "Automatic")?;
     harness.type_into_field("threshold")?;
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text("edit compact threshold (1–100 %)", SETTLE)?;
-    harness.inject_key(&Key::End)?;
-    for _ in 0..3 {
-        harness.inject_key(&Key::Backspace)?;
-    }
+    harness.wait_for_text(EDIT_THRESHOLD, SETTLE)?;
     harness.type_into_field("61")?;
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("compact threshold: 61%; applies next turn", SETTLE)?;
     // The row's own badge changes with the daemon's notification.
-    harness.wait_for_screen("the threshold row shows 61%", SETTLE, |screen| {
-        screen
-            .rows_text()
-            .iter()
-            .any(|row| row.contains("Compact threshold") && row.contains("61%"))
-    })?;
+    compact_threshold_shows(harness, "61%")?;
     // A value past the range reaches the daemon, which refuses it.
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text("edit compact threshold (1–100 %)", SETTLE)?;
+    harness.wait_for_text(EDIT_THRESHOLD, SETTLE)?;
     harness.inject_key(&Key::End)?;
     for _ in 0..2 {
         harness.inject_key(&Key::Backspace)?;
@@ -94,6 +96,15 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
         "could not save compact threshold: must be at most 100",
         SETTLE,
     )?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text(EDIT_THRESHOLD, SETTLE)?;
+    harness.inject_key(&Key::End)?;
+    for _ in 0..2 {
+        harness.inject_key(&Key::Backspace)?;
+    }
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("compact threshold: Automatic; applies next turn", SETTLE)?;
+    compact_threshold_shows(harness, "Automatic")?;
     close_config(harness)
 }
 
@@ -220,7 +231,8 @@ fn lowering_prompt_history_asks_first(harness: &mut PtyHarness) -> Result<()> {
 // Covers: a `tui` client setting changed in `/config` saves through the daemon
 // and takes effect live (zen re-renders the transcript; vim mode turns on, and
 // off again from the page's default row); an agent setting shows its saved
-// value once the daemon confirms it, and one the daemon refuses says why;
+// value once the daemon confirms it, reads as automatic without one, before
+// and after, and one the daemon refuses says why;
 // the agent cap takes "unlimited" where the daemon says it does;
 // lowering the prompt history limit asks before deleting prompts, a reset
 // to a lower default included. Fails if
@@ -359,7 +371,7 @@ pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
 
 const RESET_NOTICE: &str = "advisor: off, model reset; applies next turn";
 
-/// Ends the gated turn the reset ran during. The turn's footer and its
+/// Ends the gated turn the reset ran during. The idle composer and
 /// `ready` arrive in one frame, so this fails if resting drops the notice.
 fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
     super::release_fixture(harness, ".rho-fixture-release-reply")?;
@@ -367,13 +379,8 @@ fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
         "the turn rests with the reset notice still up",
         SETTLE,
         |screen| {
-            let rows = screen.rows_text();
-            let reply = rows
-                .iter()
-                .position(|row| row.contains("reply completed after release"));
-            let rested = reply
-                .is_some_and(|reply| rows[reply..].iter().any(|row| row.contains("Worked for")));
-            rested && screen.contains_text(RESET_NOTICE)
+            screen.turn_ended_after("reply completed after release")
+                && screen.contains_text(RESET_NOTICE)
         },
     )
 }

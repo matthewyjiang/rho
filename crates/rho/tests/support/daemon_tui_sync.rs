@@ -5,8 +5,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        MeshRename, SharedGet, SharedGetParams, SharedItem, SharedOnlyHere, SharedOnlyHereParams,
-        SharedSettings, SharedStart, SharedStartParams, SharedStatus, SharedUnavailable,
+        MeshRename, SharedFollow, SharedFollowParams, SharedGet, SharedGetParams, SharedItem,
+        SharedOnlyHere, SharedOnlyHereParams, SharedSettings, SharedStart, SharedStartParams,
+        SharedStatus, SharedUnavailable,
     },
     MeshRenameParams, SettingChange, SettingKey, SettingValue,
 };
@@ -69,7 +70,9 @@ async fn held(machine: &Machine, key: &str) -> (Option<SettingValue>, SharedStat
     (value, item.status)
 }
 
-/// Waits until `machine` holds `value` of `key`, standing as `status`.
+/// Waits until `machine` holds `value` of `key`, standing as `status`. A
+/// terminal may learn of it later: before going on there, wait for it to show
+/// the change too.
 async fn wait_held(machine: &Machine, key: &str, value: SettingValue, status: SharedStatus) {
     let expected = (Some(value), status);
     machine
@@ -165,12 +168,20 @@ impl Terminal {
         self.sees(page);
     }
 
-    /// Filters the open list by `text`, which leaves its row selected, and
-    /// opens that; `page` is on what it opens.
+    /// Filters the open list by `text` alone, which leaves its row selected,
+    /// and opens that; `page` is on what it opens.
     fn enter(&mut self, text: &str, page: &str) {
+        self.clear_search();
         self.0.type_into_field(text).unwrap();
         self.key(Key::Enter);
         self.sees(page);
+    }
+
+    fn clear_search(&mut self) {
+        // More than any search here is long.
+        for _ in 0..40 {
+            self.key(Key::Backspace);
+        }
     }
 
     /// Esc, to the page the open one was opened from. The terminal reads two
@@ -254,9 +265,7 @@ async fn a_value_kept_here_is_shared_with_its_group_only_after_a_yes() {
     .await;
     terminal.key(Key::Tab);
     terminal.sees("● All machines");
-    for _ in "Compact threshold".chars() {
-        terminal.key(Key::Backspace);
-    }
+    terminal.sees("Override on workstation");
     let kept = item(&machine, THRESHOLD).await;
 
     terminal.enter("Compact target", "on all machines");
@@ -301,6 +310,39 @@ async fn the_current_value_can_be_the_first_one_shared() {
     .await;
 }
 
+// Covers: "Sync the other … settings" shares no permission mode that the
+// person didn't see: once the mode changed to Bypass, Enter does nothing until
+// they select the row again, which says so.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_that_became_bypass_is_not_shared_unseen() {
+    let mode = |mode: &str| SettingValue::Text(mode.into());
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.close("Config ·");
+    terminal.command("/machines", "Finish sync setup");
+    terminal.enter("Finish sync setup", "Sync the other");
+    terminal.0.type_into_field("Sync the other").unwrap();
+    terminal.sees("→ Sync the other");
+    terminal.sees("Supervised.");
+
+    let config = &machine.sandbox.isolated.config_path;
+    let own = std::fs::read_to_string(config).unwrap();
+    let bypass = own.replace("\"supervised\"", "\"bypass\"");
+    std::fs::write(config, bypass).unwrap();
+    // The daemon notices the edit when it is asked.
+    wait_held(&machine, MODE, mode("bypass"), SharedStatus::Separate).await;
+    terminal.gone("→ Sync the other");
+    terminal.key(Key::Enter);
+    // Selects it on the page, which that Enter left open.
+    terminal.key(Key::Down);
+    terminal.sees("→ Sync the other");
+    terminal.sees("Bypass.");
+    let separate = (Some(mode("bypass")), SharedStatus::Separate);
+    assert_eq!(held(&machine, MODE).await, separate);
+    terminal.key(Key::Enter);
+    wait_held(&machine, MODE, mode("bypass"), SharedStatus::Following).await;
+}
+
 // Covers: a setting that is kept for this machine alone is asked about
 // before its own value is shared, and stays kept after the yes.
 // Owner: the TUI over a real daemon.
@@ -316,6 +358,7 @@ async fn a_kept_value_is_named_and_stays_kept_when_it_is_shared() {
     wait_held(&machine, TIMEOUT, kept.clone(), SharedStatus::Override).await;
     terminal.key(Key::Tab);
     terminal.sees("● All machines");
+    terminal.sees("Override on workstation");
     terminal.enter("Questionnaire timeout", "on all machines");
     terminal.key(Key::Enter);
     terminal.sees("200s with all machines?");
@@ -364,6 +407,76 @@ async fn a_yes_shares_nothing_once_a_kept_value_changed() {
     terminal.key(Key::Char('s'));
     terminal.sees("changed meanwhile");
     assert_eq!(item(&machine, THRESHOLD).await.records, vec![]);
+}
+
+// Covers: a change from elsewhere never puts Enter on Bypass, first of the
+// permission modes, for all machines: not while a search matches nothing,
+// which stays as it is, nor when it takes away the row the person was on.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_from_elsewhere_never_puts_enter_on_bypass() {
+    let mode = |mode: &str| SettingValue::Text(mode.into());
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.enter("Provider retries", "Agent ·");
+    terminal.enter("^Permission mode", "Permission mode ·");
+    terminal.0.type_into_field("zz").unwrap();
+    terminal.sees("no matches");
+    (machine.client)
+        .request::<MeshRename>(&MeshRenameParams::new("laptop"))
+        .await
+        .unwrap();
+    keep_threshold(&machine, 60).await;
+    // The open page took the change in.
+    terminal.sees("laptop only");
+    terminal.key(Key::Char(' '));
+    terminal.key(Key::Enter);
+    // The page is still open, and nothing was set.
+    terminal.enter("Allow edits", "Agent ·");
+    wait_held(&machine, MODE, mode("allow_edits"), SharedStatus::Following).await;
+    terminal.gone("Not synced yet");
+
+    terminal.key(Key::Tab);
+    terminal.sees("● laptop only");
+    terminal.enter("^Permission mode", "Permission mode ·");
+    terminal.enter("Plan", "Agent ·");
+    wait_held(&machine, MODE, mode("plan"), SharedStatus::Override).await;
+    terminal.key(Key::Tab);
+    terminal.sees("● All machines");
+    terminal.sees("Override on laptop");
+    terminal.key(Key::Enter);
+    terminal.sees("Permission mode ·");
+    // The first row, once nothing is typed.
+    terminal.0.type_into_field("R").unwrap();
+    terminal.key(Key::Backspace);
+    terminal.gone("> R");
+    terminal.sees("→ Remove override");
+    follow_mode(&machine).await;
+    terminal.gone("Remove override");
+    terminal.key(Key::Char(' '));
+    terminal.key(Key::Enter);
+    terminal.enter("Supervised", "Agent ·");
+    wait_held(&machine, MODE, mode("supervised"), SharedStatus::Following).await;
+}
+
+/// Takes the shared permission mode in place of `machine`'s own, as another
+/// of its windows does.
+async fn follow_mode(machine: &Machine) {
+    let setup = (machine.client)
+        .request::<SharedGet>(&SharedGetParams::default())
+        .await
+        .unwrap();
+    let mode = item(machine, MODE).await;
+    let follow = SharedFollowParams::new(
+        setup.writer.unwrap(),
+        mode.item,
+        mode.records,
+        mode.local.unwrap(),
+        mode.choices[0].allows.clone().unwrap(),
+    );
+    (machine.client)
+        .request::<SharedFollow>(&follow)
+        .await
+        .unwrap();
 }
 
 /// Keeps `percent` as `machine`'s own threshold, as another of its windows
@@ -502,13 +615,18 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     let mut joining = Terminal::open(&node, 60);
     joining.command("/machines", "Finish sync setup");
     joining.enter("Finish sync setup", "2 to choose");
-    joining.enter("Provider retries", "Use 7 on node0");
+    joining.key(Key::Enter);
+    joining.sees("Use 7 on node0");
     joining.key(Key::Char('u'));
     wait_held(&node, RETRIES, Integer(7), Following).await;
     joining.sees("1 to choose");
-    // The first choice keeps the value here, and it was the last one.
-    joining.enter("Questionnaire timeout", "Keep 120s on node0");
+    // `Enter` alone goes on to the next question.
     joining.key(Key::Enter);
+    joining.sees("Keep 120s on node0");
+    // The first choice keeps the value here, and it was the last one.
+    joining.key(Key::Enter);
+    joining.sees("Machines ·");
+    joining.clear_search();
     joining.sees("Stop syncing…");
     joining.gone("to choose");
     wait_held(&node, TIMEOUT, Integer(120), Override).await;
@@ -546,9 +664,6 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     // Tab again, and the mode changes on all machines, once each allows it.
     first.key(Key::Tab);
     first.sees("● All machines");
-    for _ in "Provider retries".chars() {
-        first.key(Key::Backspace);
-    }
     first.enter("^Permission mode", "Permission mode ·");
     first.enter("Bypass", "Agent ·");
     wait_held(&workstation, MODE, Text("bypass".into()), Following).await;
@@ -565,9 +680,6 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     joining.sees("Stop syncing…");
     joining.close("Machines ·");
     workstation.sleep().await;
-    for _ in "^Permission mode".chars() {
-        first.key(Key::Backspace);
-    }
     first.change_timeout("240");
     joining.command("/config", "Config ·");
     joining.enter("Questionnaire timeout", "● All machines");
@@ -601,6 +713,7 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     joining.enter("Stop syncing", "Stop on node0 and workstation");
     joining.key(Key::Char('w'));
     wait_not_syncing(&node).await;
+    joining.clear_search();
     joining.sees("Experimental");
     assert!(syncs(&workstation).await);
 }

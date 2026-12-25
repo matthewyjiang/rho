@@ -9,7 +9,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{SessionId, SessionPromptParams};
+use super::{Method, SessionId, SessionPromptAnswer, SessionPromptParams, SESSION_PROMPT};
 
 /// Who wrote a user message, when the person did not. A message without
 /// one is the person's, or comes from a daemon that does not name
@@ -149,12 +149,38 @@ pub struct SessionPromptQuery {
     /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
     /// it in the session's queue ([`super::SessionQueue`]) before it
     /// answers, with [`super::SessionPromptAnswer::queued`] set. In a
-    /// session with no turn under way its turn starts at once. A daemon
-    /// that does not name [`super::DaemonFeature::PromptQueue`] ignores it.
+    /// session with no turn under way, nor a setting still to apply, its
+    /// turn starts at once. A daemon that does not name
+    /// [`super::DaemonFeature::PromptQueue`] ignores it.
+    ///
+    /// A prompt that starts with a [`super::CommandKind::Slash`] command the
+    /// session lists ([`super::SessionOptions::commands`]) is never kept:
+    /// while a turn is under way it is refused with `SessionBusy` all the
+    /// same. Keep its text, and say that it can run once the turn ends.
     ///
     /// NEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+}
+
+/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
+/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
+/// and [`SessionPromptAnswer`], where [`super::SessionPromptAnswered`] sends its
+/// [`SessionPromptParams`] alone. The schema publishes the method once,
+/// under [`super::SessionPrompt`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+///
+/// [`SessionPromptParams`] cannot gain fields in a minor, so the query that
+/// carries the sender travels under this marker until the major.
+pub struct SessionPromptQueried;
+
+impl Method for SessionPromptQueried {
+    const NAME: &'static str = SESSION_PROMPT;
+    type Params = SessionPromptQuery;
+    type Result = SessionPromptAnswer;
 }
 
 impl SessionPromptQuery {

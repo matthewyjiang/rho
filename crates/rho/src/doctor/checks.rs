@@ -55,11 +55,15 @@ pub(super) const RTK_LABEL: &str = "rtk";
 /// a mismatched pair or legacy alias warns on the mode actually used.
 /// `env_override` reports whether a mode's credentials come from the
 /// environment; inject it so tests never read process env.
+/// `not_set_up` names a mode that stores nothing and counts only once its
+/// provider's config table records the login (an AWS login before
+/// `/login aws-bedrock`); such a mode shows only when it is the active one.
 pub(super) fn authentication_checks(
     store: &dyn CredentialStore,
     provider: &str,
     auth: &str,
     env_override: &dyn Fn(&str) -> bool,
+    not_set_up: &dyn Fn(&str) -> bool,
 ) -> Vec<DoctorCheck> {
     let active_auth =
         provider::resolve_profile(provider, auth).map_or(auth, |profile| profile.auth_id());
@@ -67,12 +71,15 @@ pub(super) fn authentication_checks(
         .iter()
         .flat_map(|descriptor| descriptor.auth_modes())
         .filter(|mode| mode.auth_kind != ProviderAuthKind::None)
+        .filter(|mode| !not_set_up(mode.id) || mode.id == active_auth)
         .filter_map(|mode| {
             let id = DoctorCheckId::ProviderAuth {
                 auth_mode: mode.id.into(),
             };
             let label = mode.login_label;
-            match ProviderAuthentication::has_credentials(store, mode.id) {
+            let has = ProviderAuthentication::has_credentials(store, mode.id)
+                .map(|has| has && !not_set_up(mode.id));
+            match has {
                 Ok(true) if env_override(mode.id) => Some(DoctorCheck::new(
                     id,
                     label,

@@ -1,4 +1,5 @@
-//! How a turn ended, and the row that says so under it.
+//! How a turn ended short of its answer, and the row that says so under it.
+//! A turn that answered shows none: its reply is there.
 
 use std::time::Duration;
 
@@ -12,11 +13,10 @@ use super::{
 };
 use crate::subagent::{format_elapsed_secs, RunState, RunStatus};
 
-/// How a turn ended, for the person to tell a whole reply from a cut one.
+/// How a turn ended short of its answer, for the person to tell a cut reply
+/// from a whole one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TurnEnd {
-    /// It answered.
-    Worked,
     /// Someone stopped it, or the daemon stopped under it.
     Stopped,
     /// It failed, or ran out of time; an error row above says why.
@@ -32,15 +32,16 @@ pub(super) enum TurnEnd {
 }
 
 impl TurnEnd {
-    /// The end `outcome` tells; `None` for one this rho does not know.
+    /// The end `outcome` tells; `None` for an answer, and for one this rho
+    /// does not know.
     pub(super) fn of(outcome: &TurnOutcome) -> Option<Self> {
         match outcome {
-            TurnOutcome::Answered { stop, .. } => Some(match stop {
-                AnswerStop::MaxTokens => Self::TokenLimit,
-                AnswerStop::Refusal => Self::Refused,
+            TurnOutcome::Answered { stop, .. } => match stop {
+                AnswerStop::MaxTokens => Some(Self::TokenLimit),
+                AnswerStop::Refusal => Some(Self::Refused),
                 // `Unknown`, or a stop a newer daemon sends, still answered.
-                _ => Self::Worked,
-            }),
+                _ => None,
+            },
             TurnOutcome::MaxSteps { .. } => Some(Self::StepLimit),
             TurnOutcome::Cancelled => Some(Self::Stopped),
             TurnOutcome::TimedOut { .. } | TurnOutcome::Failed { .. } => Some(Self::Failed),
@@ -65,10 +66,9 @@ impl TurnEnd {
     /// The end a turn at rest `rest` had, when the daemon told no more.
     pub(super) fn of_rest(rest: &Rest) -> Option<Self> {
         match rest {
-            Rest::Ready => Some(Self::Worked),
             Rest::Interrupted => Some(Self::Stopped),
             Rest::Failed { .. } => Some(Self::Failed),
-            Rest::Unfollowed => None,
+            Rest::Ready | Rest::Unfollowed => None,
         }
     }
 }
@@ -121,8 +121,8 @@ impl TurnEnds {
     }
 
     /// Notes that `turn` ended with `outcome`. Returns the row to show at
-    /// once when `past`, as it is history a reset replays: the replay does
-    /// not say how long the turn ran, so one that answered shows nothing.
+    /// once when `past`, as it is history a reset replays, which does not
+    /// say how long the turn ran.
     pub(super) fn ended(
         &mut self,
         turn: &TurnId,
@@ -130,12 +130,11 @@ impl TurnEnds {
         past: bool,
     ) -> Option<PastTurn> {
         let end = TurnEnd::of(outcome)?;
-        let told = past && self.saved_told;
-        let shows = past && !told && end != TurnEnd::Worked;
+        let shows = past && !self.saved_told;
         self.last = Some(ToldEnd {
             turn: turn.clone(),
             end,
-            shown: shows || told,
+            shown: past,
         });
         shows.then_some(PastTurn { end, took: None })
     }
@@ -166,7 +165,7 @@ impl TurnEnds {
     }
 }
 
-/// The dim line that closes a turn (`Worked for 15.2s`).
+/// The dim line that closes a turn cut short (`Stopped after 15.2s`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TurnReceipt {
     pub(super) end: TurnEnd,
@@ -179,21 +178,23 @@ pub(super) struct TurnReceipt {
 
 impl TurnReceipt {
     #[cfg(test)]
-    pub(super) fn worked(took: Duration) -> Self {
+    pub(super) fn token_limit(took: Duration) -> Self {
         Self {
-            end: TurnEnd::Worked,
+            end: TurnEnd::TokenLimit,
             took: Some(took),
             up_recalls_prompt: false,
         }
     }
 
-    /// The receipt of a finished subagent run; `None` while it is under way.
+    /// The receipt of a subagent run; `None` while it is under way, and for
+    /// one that did its task.
     pub(super) fn of_run(status: &RunStatus) -> Option<Self> {
         let end = match status.state {
-            RunState::Ok => TurnEnd::Worked,
             RunState::Stopped => TurnEnd::Stopped,
             RunState::Error => TurnEnd::Failed,
-            RunState::Queued | RunState::Starting | RunState::Running => return None,
+            RunState::Queued | RunState::Starting | RunState::Running | RunState::Ok => {
+                return None
+            }
         };
         // Without the time it finished, no one knows how long it ran.
         let took = status
@@ -208,7 +209,6 @@ impl TurnReceipt {
 
     pub(super) fn text(self) -> String {
         let (verb, reason) = match self.end {
-            TurnEnd::Worked => ("Worked", None),
             TurnEnd::Stopped => ("Stopped", None),
             TurnEnd::Failed => ("Failed", self.up_recalls_prompt.then_some("↑ to try again")),
             TurnEnd::TimeLimit => ("Failed", Some("time limit")),
@@ -218,15 +218,7 @@ impl TurnReceipt {
         };
         let mut text = verb.to_owned();
         if let Some(took) = self.took {
-            text += match self.end {
-                TurnEnd::Worked => " for ",
-                TurnEnd::Stopped
-                | TurnEnd::Failed
-                | TurnEnd::TimeLimit
-                | TurnEnd::Refused
-                | TurnEnd::TokenLimit
-                | TurnEnd::StepLimit => " after ",
-            };
+            text += " after ";
             // Whole seconds come from a clock that counts no finer.
             text += &if took.subsec_nanos() == 0 {
                 format_elapsed_secs(took.as_secs())
@@ -243,7 +235,7 @@ impl TurnReceipt {
 }
 
 impl App {
-    /// Closes the turn that just ended as `end` with its receipt: on its
+    /// Closes the turn that just ended as `end` with its receipt: on its cut
     /// answer, or for a turn cut off before one, in a row of its own under
     /// whatever it showed last.
     pub(super) fn show_turn_end(&mut self, end: TurnEnd, took: Option<Duration>) {
@@ -253,7 +245,7 @@ impl App {
             up_recalls_prompt: end == TurnEnd::Failed && self.up_recalls_turn_prompt(),
         };
         match end {
-            TurnEnd::Worked | TurnEnd::Refused | TurnEnd::TokenLimit => {
+            TurnEnd::Refused | TurnEnd::TokenLimit => {
                 self.attach_turn_receipt(receipt);
             }
             TurnEnd::Stopped | TurnEnd::Failed | TurnEnd::TimeLimit | TurnEnd::StepLimit => {

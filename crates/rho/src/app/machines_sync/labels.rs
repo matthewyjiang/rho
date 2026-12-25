@@ -2,12 +2,12 @@
 //! `/config` shows them.
 
 use rho_protocol::{
-    methods::{same_shared_effect, SharedClassifier, SharedEffect, SharedValue},
-    ModelSelection, SettingChange, SettingKey, SettingSpec, SettingValue,
+    methods::{SharedClassifier, SharedEffect, SharedValue},
+    ConfigSchemaAnswer, ModelSelection, SettingChange, SettingKey, SettingSpec, SettingValue,
 };
 
 use crate::{
-    config::setting_value_text,
+    config::{setting_value_text, unset_value},
     control_chars::{escape_controls, LineBreaks},
     permission::PermissionMode,
     permission_classifier::DECISION_SCREEN_ID,
@@ -33,23 +33,30 @@ pub(super) fn plain(text: &str) -> String {
 }
 
 /// This machine's settings, in the order `/config` lists them.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Labels(Vec<SettingSpec>);
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Labels {
+    settings: Vec<SettingSpec>,
+    /// [`ConfigSchemaAnswer::automatic`].
+    automatic: Vec<SettingKey>,
+}
 
 impl Labels {
-    pub(super) fn new(settings: Vec<SettingSpec>) -> Self {
-        Self(settings)
+    pub(super) fn new(answer: ConfigSchemaAnswer) -> Self {
+        Self {
+            settings: answer.schema.settings,
+            automatic: answer.automatic,
+        }
     }
 
     fn spec(&self, key: &SettingKey) -> Option<&SettingSpec> {
-        self.0.iter().find(|spec| spec.key == *key)
+        self.settings.iter().find(|spec| spec.key == *key)
     }
 
     /// Where `/config` lists `key`; one this rho doesn't know comes last.
     pub(super) fn place(&self, key: &SettingKey) -> usize {
-        (self.0.iter())
+        (self.settings.iter())
             .position(|spec| spec.key == *key)
-            .unwrap_or(self.0.len())
+            .unwrap_or(self.settings.len())
     }
 
     /// The setting's label, or its key when this rho doesn't know it.
@@ -65,18 +72,24 @@ impl Labels {
         }
     }
 
-    /// What `change` leaves the setting at here: a reset leaves the default.
-    pub(super) fn effect<'a>(&'a self, change: &'a SettingChange) -> Option<&'a SettingValue> {
+    /// What `change`, a member of `value`, leaves its setting at here: a
+    /// reset leaves the default, or what goes with the rest of `value`.
+    pub(super) fn effect(
+        &self,
+        value: &[SettingChange],
+        change: &SettingChange,
+    ) -> Option<SettingValue> {
         match change {
-            SettingChange::Set { value, .. } => Some(value),
-            SettingChange::Reset { key } => self.spec(key)?.default.as_ref(),
+            SettingChange::Set { value, .. } => Some(value.clone()),
+            SettingChange::Reset { key } if self.automatic.contains(key) => unset_value(key, value),
+            SettingChange::Reset { key } => self.spec(key)?.default.clone(),
         }
     }
 
     /// The permission mode `value` sets, if it holds one this rho knows.
     pub(super) fn mode(&self, value: &SharedValue) -> Option<PermissionMode> {
         let mode = value.iter().find(|change| change.key().as_str() == MODE)?;
-        match self.effect(mode)? {
+        match self.effect(value, mode)? {
             SettingValue::Text(mode) => mode.parse().ok(),
             _ => None,
         }
@@ -103,7 +116,10 @@ impl Labels {
     /// Whether `a` and `b`, two values of one item, leave its settings the
     /// same here, as one that names a default and one that resets to it do.
     pub(super) fn same(&self, a: &SharedValue, b: &SharedValue) -> bool {
-        same_shared_effect(a, b, &self.0)
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(ours, theirs)| {
+                ours.key() == theirs.key() && self.effect(a, ours) == self.effect(b, theirs)
+            })
     }
 
     /// What `effect` means here, to follow the value that brings it: what a
@@ -146,16 +162,23 @@ impl Labels {
             others.iter().any(|other| {
                 (other.iter())
                     .find(|theirs| theirs.key() == change.key())
-                    .is_none_or(|theirs| self.effect(theirs) != self.effect(change))
+                    .is_none_or(|theirs| self.effect(other, theirs) != self.effect(value, change))
             })
         };
-        let leading = value.iter().find(leads).map(|change| self.text(change));
+        let leading = value
+            .iter()
+            .find(leads)
+            .map(|change| self.text(value, change));
         let group = self.label(item);
         let rest = (value.iter())
             .filter(|change| !leads(change) && differs(change))
             .map(|change| {
                 let label = self.label(change.key());
-                format!("{} {}", member_label(&group, &label), self.text(change))
+                format!(
+                    "{} {}",
+                    member_label(&group, &label),
+                    self.text(value, change)
+                )
             });
         leading
             .into_iter()
@@ -164,11 +187,13 @@ impl Labels {
             .join(", ")
     }
 
-    pub(super) fn text(&self, change: &SettingChange) -> String {
+    /// `change`, a member of `value`, as a person reads it.
+    pub(super) fn text(&self, value: &[SettingChange], change: &SettingChange) -> String {
         match (self.spec(change.key()), change) {
             (Some(spec), _) => plain(&setting_value_text(
                 spec,
-                self.effect(change),
+                self.effect(value, change).as_ref(),
+                &self.automatic,
                 /*models*/ &[],
             )),
             (None, SettingChange::Reset { .. }) => "not set".to_owned(),

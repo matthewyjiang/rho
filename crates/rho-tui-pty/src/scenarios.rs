@@ -14,6 +14,7 @@ mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
 mod changelog;
+mod child_sessions;
 mod code_wrap;
 mod codemode_stream;
 mod command_palette;
@@ -90,6 +91,8 @@ mod first_run;
 #[cfg(unix)]
 mod header_hints;
 mod hooks;
+#[cfg(unix)]
+mod hooks_trust;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
@@ -150,8 +153,11 @@ mod statusline;
 mod steering;
 mod streaming_controls;
 mod subagent_rail;
+mod suggestion;
 mod supervised_approval;
 mod surface;
+#[cfg(unix)]
+mod surface_unsent;
 #[cfg(unix)]
 mod terminal_ownership;
 mod text_selection;
@@ -278,6 +284,7 @@ use crate::{
     keys::Key,
     pty::PtySize,
     scenario::{Scenario, Step},
+    screen::IDLE_COMPOSER,
 };
 
 const DEFAULT_SIZE: PtySize = PtySize {
@@ -288,10 +295,10 @@ const DEFAULT_SIZE: PtySize = PtySize {
 pub(super) const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 pub(super) const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 pub(super) const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
-/// Waits until the running turn ends: the composer placeholder shows only
-/// while no turn runs (`esc abort` replaces it during one).
+/// Waits until the running turn ends, for a step after one that waited for
+/// its reply. Code waits with [`crate::PtyHarness::wait_for_turn_end`].
 pub(super) const TURN_IDLE: Step = Step::WaitText {
-    text: "Type a message",
+    text: IDLE_COMPOSER,
     timeout: STREAM,
 };
 use basic_steps::{
@@ -406,6 +413,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
+    suggestion::SCENARIO,
     questionnaire_timeout::TIMEOUT,
     questionnaire_timeout::PAUSE,
     DOCUMENT_ATTACHMENT_SCENARIO,
@@ -417,6 +425,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::RESET,
     surface::ZEN,
     surface::BOARD,
+    #[cfg(unix)]
+    surface_unsent::SCENARIO,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
@@ -443,6 +453,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     pull_request_view::SCENARIO,
     #[cfg(unix)]
     pull_request_view::LIST,
+    #[cfg(unix)]
+    pull_request_view::FOLDER,
+    #[cfg(unix)]
+    pull_request_view::FOLDER_LIST,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -607,6 +621,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_reports::SCENARIO,
     #[cfg(unix)]
+    hooks_trust::SCENARIO,
+    #[cfg(unix)]
     daemon_tree::SCENARIO,
     #[cfg(unix)]
     daemon_rewind::SCENARIO,
@@ -679,6 +695,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     session_commands::SCENARIO,
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    child_sessions::SCENARIO,
     tool_card_output::TOOL_CARD_OUTPUT_SCENARIO,
     Scenario::new(
         "open_model_picker",

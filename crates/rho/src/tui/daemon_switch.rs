@@ -109,7 +109,7 @@ impl App {
             "wait for the workflow to start first"
         );
         anyhow::ensure!(
-            !self.info.session.daemon.leaving_drops_a_change(),
+            !self.info.session.daemon.leaving_drops_a_change() && !self.child_sessions.saving,
             "wait for the queued changes to apply first"
         );
         Ok(())
@@ -196,6 +196,7 @@ impl App {
         }
         self.reset_pull_requests();
         self.daemon_option_requests = Default::default();
+        self.child_sessions = Default::default();
         self.persistent_reasoning = None;
         self.launch_switch = None;
         self.daemon_title = None;

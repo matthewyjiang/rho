@@ -44,6 +44,7 @@ fn text_prompt(text: &str) -> Prompt {
 fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
     Arc::new(Message {
         turn: rho_protocol::TurnId::new("turn"),
+        earlier: Vec::new(),
         key: KeyDigest::random(),
         content: vec![rho_protocol::ContentBlock::Text { text: text.into() }],
         author,

@@ -4,11 +4,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use ratatui::style::Style;
 use rho_protocol::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestActionKind, PullRequestCheck,
-    PullRequestCheckStatus, PullRequestDetail, PullRequestId, PullRequestLinkOrigin,
-    PullRequestMergeMethod, PullRequestMergeable, PullRequestPost, PullRequestRepoHead,
-    PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestVerdict,
-    SessionId, SessionPullRequests,
+    BranchLookup, BranchPullRequest, HostPath, LinkedPullRequest, PullRequestActionKind,
+    PullRequestCheck, PullRequestCheckStatus, PullRequestDetail, PullRequestId,
+    PullRequestLinkOrigin, PullRequestMergeMethod, PullRequestMergeable, PullRequestPost,
+    PullRequestRepoHead, PullRequestReview, PullRequestRollup, PullRequestState,
+    PullRequestSummary, PullRequestTarget, PullRequestVerdict, RepoPullRequest, SessionId,
+    SessionPullRequests,
 };
 
 use super::{
@@ -17,7 +18,7 @@ use super::{
     listed::listed,
     prompt::{Asked, Confirm, Enter, Linker, Mode},
     tree::{Member, Tree},
-    CommentDrafts, PullRequestView, Scope,
+    CommentDrafts, PullRequestView, Scope, AT_A_GLANCE,
 };
 use crate::tui::{
     overlay_panel::PanelBody,
@@ -121,7 +122,7 @@ fn a_new_commit_closes_the_merge_question() {
             set(saw.clone(), Vec::new()),
             Some(id(12)),
             CommentDrafts::default(),
-            None,
+            /*under_way*/ None,
         );
         view.show_detail(Box::new(detail));
         view.ask_to_merge(Instant::now());
@@ -187,6 +188,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
     let member = |session: &str, depth| Member {
         session: SessionId::new(session),
         title: session.into(),
+        folder: "/w".into(),
         depth,
         stream: None,
     };
@@ -194,9 +196,9 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         set(summary(12, "aaaa"), Vec::new()),
         Some(id(12)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
-    view.scope = Scope::Deciding { unread: None };
+    view.scope = Scope::Deciding(/*tree*/ None);
     view.show_tree(Err("the daemon is not connected".into()));
     assert!(view.follows_jobs());
     assert_eq!(view.footer(/*width*/ 80), "Esc close", "no other key works");
@@ -205,6 +207,82 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         leads: Vec::new(),
     }));
     assert!(view.list().is_some());
+}
+
+// Covers: a session alone with more pull requests than the row of numbers
+// shows makes one go through them, or one with a few gets a list; or it is
+// decided before the folder's repositories were looked up.
+// Owner: pure logic; the PTY scenarios have one case of each.
+#[test]
+fn lists_more_than_a_few_once_they_are_known() {
+    let found = |number| BranchLookup::Found {
+        pull_request: Box::new(summary(number, "aaaa")),
+    };
+    let few = u32::try_from(AT_A_GLANCE).unwrap();
+    let all = |count| (0..count).map(found).collect::<Vec<_>>();
+    let and_looking = |count| [all(count), vec![BranchLookup::Looking]].concat();
+    // The lookups, the repositories left out, and whether it lists them, none
+    // while it does not know.
+    for (lookups, left_out, lists) in [
+        (all(few), 0, Some(false)),
+        (all(few + 1), 0, Some(true)),
+        (and_looking(few), 0, None),
+        // Whatever it finds, they are few.
+        (and_looking(1), 0, Some(false)),
+        (and_looking(few + 1), 0, Some(true)),
+        (vec![BranchLookup::None], 0, Some(false)),
+        (vec![BranchLookup::None], 12, Some(true)),
+    ] {
+        let repos = (0..)
+            .zip(&lookups)
+            .map(|(at, lookup)| {
+                let branch = BranchPullRequest::new(Some("fix".into()), lookup.clone(), None);
+                RepoPullRequest::new(HostPath::new(format!("/w/{at}")), branch)
+            })
+            .collect();
+        let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+        let set = SessionPullRequests::new(Some(not_git), Vec::new())
+            .with_repos(repos, left_out, /*repos_cut_short*/ false);
+        let drafts = CommentDrafts::default();
+        let mut view =
+            PullRequestView::new(set, /*shown*/ None, drafts, /*under_way*/ None);
+        view.scope = Scope::Deciding(/*tree*/ None);
+        view.show_tree(Ok(Tree {
+            members: vec![Member {
+                session: SessionId::new("top"),
+                title: "top".into(),
+                folder: "/w".into(),
+                depth: 0,
+                stream: None,
+            }],
+            leads: Vec::new(),
+        }));
+        let decided = match view.scope {
+            Scope::Deciding(_) => None,
+            Scope::Own => Some(false),
+            Scope::Family(_) => Some(true),
+        };
+        assert_eq!(decided, lists, "{lookups:?}, {left_out} left out");
+    }
+}
+
+// Covers: the row of numbers has no room at 80 columns for as many as are not
+// listed.
+// Owner: pure logic.
+#[test]
+fn the_row_of_numbers_shows_as_many_as_are_not_listed() {
+    let ids: Vec<_> = (10_000..)
+        .take(AT_A_GLANCE)
+        .map(|number| PullRequestId::new("x.y", "a-long-organisation", "a-long-repository", number))
+        .collect();
+    let numbers: Vec<_> = ids.iter().map(|id| (id, Style::default())).collect();
+    for shown in 0..ids.len() {
+        let line = strip_line(&numbers, shown, /*width*/ 69);
+        let text: String = line.spans.iter().map(|span| &*span.content).collect();
+        for id in &ids {
+            assert!(text.contains(&format!("#{}", id.number)), "{text:?}");
+        }
+    }
 }
 
 // Covers: a terminal nobody looks at asks the forge about the pull request
@@ -217,7 +295,7 @@ fn reads_the_next_one_only_while_looked_at() {
         set(summary(12, "aaaa"), vec![link(15)]),
         Some(id(15)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
     let shown = view.shown.clone();
     view.show_set(set(summary(12, "aaaa"), Vec::new()));
@@ -245,7 +323,7 @@ fn typing_does_not_act_on_the_pull_request_that_takes_its_place() {
         set(summary(12, "aaaa"), vec![link(15)]),
         Some(id(15)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
     view.show_detail(Box::new(detail));
     view.show_detail(Box::new(linked));
@@ -337,6 +415,50 @@ fn lists_each_pull_request_once_the_branch_first() {
     assert_eq!(found, [(12, true), (15, true), (9, true)]);
 }
 
+// Covers: the pull request of a repository the folder holds is asked for as
+// the folder's own, shows twice once it is linked, or comes before what the
+// session links itself.
+// Owner: pure logic.
+#[test]
+fn asks_for_each_pull_request_where_it_is_checked_out() {
+    let repo = |folder: &str, number| {
+        let lookup = BranchLookup::Found {
+            pull_request: Box::new(summary(number, "aaaa")),
+        };
+        let branch = BranchPullRequest::new(Some("fix".into()), lookup, None);
+        RepoPullRequest::new(HostPath::new(folder), branch)
+    };
+    let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+    let set = SessionPullRequests::new(Some(not_git), vec![link(15), link(9)]).with_repos(
+        vec![repo("/w/a", 12), repo("/w/b", 9), repo("/w/c", 12)],
+        /*repos_left_out*/ 0,
+        /*repos_cut_short*/ false,
+    );
+    let mut view = PullRequestView::new(
+        set,
+        Some(id(15)),
+        CommentDrafts::default(),
+        /*under_way*/ None,
+    );
+    let mut targets = Vec::new();
+    for _ in 0..3 {
+        targets.push((view.shown.clone().unwrap().number, view.target()));
+        view.key(
+            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            Instant::now(),
+        );
+    }
+    let linked = |number| PullRequestTarget::Linked {
+        pull_request: link(number).url,
+    };
+    let of_repo = PullRequestTarget::Repo {
+        folder: HostPath::new("/w/a"),
+    };
+    assert_eq!(targets, [(15, linked(15)), (9, linked(9)), (12, of_repo)]);
+    // Around, after the last.
+    assert_eq!(view.shown, Some(id(15)));
+}
+
 // Covers: a reviewer who changed their mind is named for the verdict they
 // took back, or a later plain comment takes back an approval.
 // Owner: pure logic.
@@ -384,7 +506,8 @@ fn leaves_out_html_comments_but_not_in_code() {
     }
 }
 
-// Covers: the shown number is cut off when many are linked.
+// Covers: the shown number is cut off when many are linked, or they leave no
+// room to say which repository it is of.
 // Owner: pure logic.
 #[test]
 fn the_shown_number_always_fits() {
@@ -400,6 +523,8 @@ fn the_shown_number_always_fits() {
                 text.contains(&format!("→ #{}", id.number)),
                 "{width}: {text:?}"
             );
+            // Its start at least, where not all of it fits.
+            assert!(text.contains(" team"), "{width}: {text:?}");
         }
     }
 }

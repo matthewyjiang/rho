@@ -234,6 +234,18 @@ const NEEDS_ANSWER: &[&str] = &[
     // Preview reveals whether a destination has a key; save chooses where turns go.
     AUTH_CLIPROXYAPI_GET,
     AUTH_CLIPROXYAPI_SET,
+    // The bot acts under a name of the person's, and a level lets other
+    // people's text start turns and ask for work, so a model must not change
+    // either. Asking Discord about its servers' channels and people is the
+    // person's too; `BOT_GET` tells an agent what he chose there.
+    BOT_CHANNEL_ADD,
+    BOT_CHANNEL_CAN_READ,
+    BOT_CHANNEL_LEVEL,
+    BOT_CHANNEL_REMOVE,
+    BOT_CHANNEL_WRITERS,
+    BOT_CHANNELS,
+    BOT_DISCORD_ADD,
+    BOT_REMOVE,
     // Driving a session's browser acts for the person watching it; watching
     // stays open.
     BROWSER_CLOSE,

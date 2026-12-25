@@ -26,7 +26,7 @@ use crate::app::{
 /// What came of trying to start the next message.
 enum Tried {
     Entered(Entered),
-    /// Another turn, a delete or a change goes first; the queue is looked at
+    /// Another turn, a delete or a setting goes first; the queue is looked at
     /// again once it is over.
     Waits,
     /// The queue changed meanwhile.
@@ -50,7 +50,7 @@ impl LoadedSession {
 }
 
 impl Sessions {
-    async fn run_queue(&self, session: &Arc<LoadedSession>) {
+    pub(super) async fn run_queue(&self, session: &Arc<LoadedSession>) {
         while let Some(message) = session.queue.next() {
             let limit = match limit_of(&message).await {
                 Ok(limit) => limit,
@@ -103,7 +103,10 @@ impl Sessions {
         message: &Arc<Message>,
         limit: Option<&SessionLimit>,
     ) -> Tried {
-        if self.stopping.is_cancelled() || self.restart_resumes.waits(&session.id) {
+        if self.stopping.is_cancelled()
+            || self.restart_resumes.waits(&session.id)
+            || session.queue.settings_wait()
+        {
             return Tried::Waits;
         }
         let still_next = |next: Arc<Message>| Arc::ptr_eq(&next, message);
@@ -194,4 +197,4 @@ async fn limit_of(message: &Message) -> Result<Option<SessionLimit>, RpcError> {
 
 #[cfg(test)]
 #[path = "next_tests.rs"]
-mod tests;
+pub(super) mod tests;

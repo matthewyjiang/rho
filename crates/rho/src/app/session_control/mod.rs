@@ -364,7 +364,7 @@ impl SessionControl {
                     live: Some(live), ..
                 }) => live.title,
                 Some(job) => catalog::titles(&reached, [(session, job.workspace.as_path())])
-                    .await?
+                    .await
                     .remove(session),
                 None => catalog::scan(&reached, /*cwd*/ None, |saved| {
                     (&saved.session == session).then_some(saved.title)

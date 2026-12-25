@@ -329,13 +329,14 @@ async fn consult_advisor(
     match &model.target {
         InternalAgentTarget::Rho(selection) => {
             let reference = model.display_reference();
+            let credentials = environment.credentials();
             let provider = build_provider(
                 &providers,
                 &selection.provider,
                 &selection.model,
                 reasoning,
-                &selection.auth,
-                environment.credentials(),
+                &selection.auth_for(credentials.as_ref()),
+                credentials,
             )
             .await
             .map_err(|error| {

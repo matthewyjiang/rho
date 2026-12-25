@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.5.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.4.0...rho-browser-v0.5.0) (2026-12-25)
+
+
+### Features
+
+* **browser:** read and act by ref in a page's frames ([#2899](https://github.com/matthewyjiang/rho/issues/2899)) ([ea0a238](https://github.com/matthewyjiang/rho/commit/ea0a2381bd29fa52e11b11a2411b55a4fca0dbfc))
+
+
+### Bug Fixes
+
+* **browser:** wait for a tab's next page before watching it ([#2932](https://github.com/matthewyjiang/rho/issues/2932)) ([cbfee30](https://github.com/matthewyjiang/rho/commit/cbfee301d54b0515c4770fa10ea28e386b54a0fc))
+
+
+### Performance Improvements
+
+* **browser:** load pages sooner by sending the end of each response at once ([#2909](https://github.com/matthewyjiang/rho/issues/2909)) ([162357d](https://github.com/matthewyjiang/rho/commit/162357d915d59b90a3cac7603406f71691b1f3bd))
+
+## [0.4.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.3.0...rho-browser-v0.4.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** always show the live view where a page came to rest ([#2817](https://github.com/matthewyjiang/rho/issues/2817)) ([b0c482f](https://github.com/matthewyjiang/rho/commit/b0c482f8c110806c9ccdc24cd7ba3b47fc0a888a))
+* **browser:** ask the policy about the frame that gets a click or a key ([#2869](https://github.com/matthewyjiang/rho/issues/2869)) ([a6601d2](https://github.com/matthewyjiang/rho/commit/a6601d275c6d2cadd91cf0b3110127daa815d2a8))
+* **browser:** keep free space while downloads run ([#2824](https://github.com/matthewyjiang/rho/issues/2824)) ([8abd9b4](https://github.com/matthewyjiang/rho/commit/8abd9b43349b8ed2cbf8b859e8bb39d23eacc9d9))
+
+
+### Performance Improvements
+
+* **browser:** close the browser once its last context is released ([#2834](https://github.com/matthewyjiang/rho/issues/2834)) ([cade0cf](https://github.com/matthewyjiang/rho/commit/cade0cfdc2e469c95ccddcfc1ff054a4d877dcd4))
+* **browser:** decode each answer from Chrome once ([#2818](https://github.com/matthewyjiang/rho/issues/2818)) ([b84c751](https://github.com/matthewyjiang/rho/commit/b84c75113bd47aa8f91ff20e514e8c07b89a2571))
+
 ## [0.3.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.1...rho-browser-v0.3.0) (2026-12-24)
 
 

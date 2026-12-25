@@ -8,6 +8,7 @@ use crate::{
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
+    cli::Cli,
     config::{AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
@@ -100,6 +101,19 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         tools.insert(ToolCapability::Extension(
             crate::tools::tui_fixture::NAME.into(),
         ));
+    }
+    tools
+}
+
+/// The host tools a session of `role` gets under the launch flags in `cli`.
+pub(super) fn host_capabilities(cli: &Cli, config: &Config, role: AgentRole) -> AgentCapabilities {
+    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
+    if launch == LaunchTools::None {
+        return AgentCapabilities::default();
+    }
+    let mut tools = root_host_tools(config, launch);
+    if role != AgentRole::InteractiveRoot {
+        tools.remove(&ToolCapability::Questionnaire);
     }
     tools
 }
@@ -374,7 +388,11 @@ impl AgentBinder {
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.
-        let configured = crate::agent::configured_model(&definition, &host_config.internal_agents)?;
+        let configured = crate::agent::configured_model_to_run(
+            &definition,
+            &host_config.internal_agents,
+            store,
+        )?;
         let runtime = match &definition.runtime {
             AgentRuntimeSpec::Rho {
                 tools,
@@ -431,7 +449,7 @@ impl AgentBinder {
             definition,
             fingerprint,
             runtime,
-            step_limit: super::sdk_config::run_step_limit().get() as u64,
+            step_limit: crate::sdk_config::run_step_limit().get() as u64,
         })
     }
 
@@ -472,7 +490,7 @@ impl AgentBinder {
                     host_config,
                 )?,
                 definition,
-                step_limit: super::sdk_config::run_step_limit().get() as u64,
+                step_limit: crate::sdk_config::run_step_limit().get() as u64,
             }),
         }
     }
@@ -589,7 +607,9 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
     else {
         return host_config.clone();
     };
-    let Ok(configured) = crate::agent::configured_model(definition, &host_config.internal_agents)
+    let store = &crate::credential_store::AppCredentialStore;
+    let Ok(configured) =
+        crate::agent::configured_model_to_run(definition, &host_config.internal_agents, store)
     else {
         return host_config.clone();
     };
@@ -601,7 +621,7 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         reasoning,
         host_config,
         /*model_override*/ None,
-        &crate::credential_store::AppCredentialStore,
+        store,
     )
     .unwrap_or_else(|_| host_config.clone())
 }

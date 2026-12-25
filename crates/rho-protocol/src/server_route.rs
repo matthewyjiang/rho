@@ -196,6 +196,8 @@ impl Connection {
                     }),
                     TRIGGERS_LIST => decode_params::<TriggersList>(params)
                         .map(|params| Route::Stream(StreamRequest::Triggers(params))),
+                    BOT_GET => decode_params::<BotGet>(params)
+                        .map(|params| Route::Stream(StreamRequest::Bot(params))),
                     USAGE_HISTORY_READ => {
                         declared.permit(SESSION_NEW)?;
                         declared.permit(SESSION_PROMPT)?;
@@ -455,6 +457,8 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::Triggers(_)
+            | Self::Bot(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(_, _)
             | Self::ReadUsageHistory(_)
@@ -507,7 +511,6 @@ impl ServiceCall {
             | Self::SharedFollow(_)
             | Self::Sync(_)
             | Self::Queue(_)
-            | Self::Triggers(_)
             | Self::Browser(_)
             | Self::Mesh(_)
             | Self::Host(_) => return,

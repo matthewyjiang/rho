@@ -6,12 +6,26 @@ use url::Url;
 
 use super::{setting::ConfigError, Config};
 
+#[path = "provider_config_bedrock.rs"]
+mod bedrock;
+#[path = "provider_config_login.rs"]
+mod login;
+pub(crate) use bedrock::PartialBedrockConfig;
+use bedrock::{BedrockConfig, PersistedBedrockConfig};
+pub(crate) use login::LoginRecord;
+
+#[path = "provider_config/cache_ttl.rs"]
+mod cache_ttl;
+use cache_ttl::{parse_prompt_cache_ttl, persisted_ttl};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {
     /// Set only after `/login ollama` or an explicit `[providers.ollama]` table.
     /// First-run config does not invent a default endpoint.
     pub(crate) ollama: Option<ProviderEndpointConfig>,
     cliproxyapi: Option<ProviderEndpointConfig>,
+    /// `[providers.aws-bedrock]`, which turns Bedrock on. Absent means off.
+    aws_bedrock: Option<BedrockConfig>,
     pub(crate) custom: BTreeMap<String, ProviderEndpointConfig>,
 }
 
@@ -27,9 +41,9 @@ pub(crate) struct ProviderEndpointConfig {
     /// Edit format selected when the global preference is `auto`.
     pub(crate) edit_tool: Option<rho_tools::EditFormat>,
     /// Prompt cache lifetime this host applies to cache writes. `None` means
-    /// unknown; keep-warm and cache-miss attribution fall back to the provider
-    /// default. Usage on Responses-shaped hosts does not report the TTL, so
-    /// it cannot be learned from responses.
+    /// the config names none (see [`ProviderConfigs::prompt_cache_ttl`]).
+    /// Usage on Responses-shaped hosts does not report the TTL, so it cannot
+    /// be learned from responses.
     pub(crate) prompt_cache_ttl: Option<std::time::Duration>,
     /// Encoding the user asserts this host decodes on large request bodies.
     /// `None` sends plain JSON; Rho cannot probe this without a billed turn.
@@ -130,35 +144,10 @@ impl ProviderEndpointConfig {
 }
 
 impl ProviderConfigs {
-    /// Prompt-cache TTL assumed when neither the provider config nor the
-    /// built-in provider names one.
-    ///
-    /// Receipt: Anthropic's default prompt-cache TTL is 5 minutes. Hosts that
-    /// keep prefixes longer (cliproxy writes 1h entries) set `prompt_cache_ttl`
-    /// on their custom provider.
-    pub(crate) const DEFAULT_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(300);
-
-    /// Prompt-cache TTL on OpenAI's own API (`openai`).
-    ///
-    /// Receipt: OpenAI's prompt-caching guide keeps GPT-5.6+ prefixes at least
-    /// 30 minutes after the latest write or reuse (`prompt_cache_options.ttl`
-    /// defaults to `30m`), and earlier models default to `24h` retention
-    /// outside Zero Data Retention orgs, typically about 30 minutes. A ZDR org's
-    /// `in_memory` entries (5-10 minutes) make the first ping miss, which halts
-    /// warming.
-    pub(crate) const OPENAI_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(30 * 60);
-
-    /// Prompt-cache TTL on the ChatGPT sign-in (`openai-codex`).
-    ///
-    /// An observation, not a promise by the provider: OpenAI documents cache
-    /// lifetimes for its API only, and the open-source Codex CLI names none for
-    /// the requests it sends by default.
-    pub(crate) const OPENAI_CODEX_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(60);
-
     fn endpoint(&self, provider: &str) -> Option<&Url> {
+        if provider == BedrockConfig::NAME {
+            return self.aws_bedrock.as_ref().and_then(BedrockConfig::endpoint);
+        }
         self.host(provider).map(|endpoint| &endpoint.base_url)
     }
 
@@ -184,68 +173,6 @@ impl ProviderConfigs {
                 self.custom.remove(name);
             }
         }
-    }
-
-    /// A built-in host whose `/login` collects an endpoint (Ollama) and that
-    /// is not logged in.
-    ///
-    /// For such a host `[providers.<name>]` is the login record, with or
-    /// without a key: every login path writes it ([`Self::record_login`]) and
-    /// `/logout` removes it ([`Self::forget_login`]). Until then the host is
-    /// neither refreshed nor listed; its keyless profile needs no credentials,
-    /// so credential availability alone would probe any local server.
-    pub(crate) fn awaits_endpoint_login(
-        &self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> bool {
-        descriptor.collects_login_endpoint() && self.endpoint(descriptor.name).is_none()
-    }
-
-    /// Refuses a session on `provider` while it awaits its endpoint login, as
-    /// a missing credential, so startup offers `/login` and ACP answers
-    /// `auth_required` instead of probing a server the user never set up.
-    pub(crate) fn require_endpoint_login(
-        &self,
-        provider: &str,
-    ) -> Result<(), rho_providers::model::ModelError> {
-        match rho_providers::provider::provider_descriptor(provider) {
-            Some(descriptor) if self.awaits_endpoint_login(*descriptor) => {
-                Err(rho_providers::model::ModelError::missing_credentials(
-                    "not logged in to Ollama; run /login ollama in the TUI",
-                ))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Records a login to `descriptor` when it is a host logged in through its
-    /// endpoint and none is recorded yet, at its default API base. Logins that
-    /// collect no URL (`rho login`, ACP sign-in) call this. Returns whether
-    /// anything changed.
-    pub(crate) fn record_login(
-        &mut self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> anyhow::Result<bool> {
-        if !self.awaits_endpoint_login(descriptor) {
-            return Ok(false);
-        }
-        let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
-            default_api_base, ..
-        } = descriptor.runtime
-        else {
-            anyhow::bail!("{} has no default API base to log in to", descriptor.name);
-        };
-        self.set_endpoint(descriptor.name, default_api_base)?;
-        Ok(true)
-    }
-
-    /// Removes the login record of a host logged in through its endpoint.
-    /// Returns whether one was recorded.
-    pub(crate) fn forget_login(
-        &mut self,
-        descriptor: rho_providers::provider::ProviderDescriptor,
-    ) -> bool {
-        descriptor.collects_login_endpoint() && self.ollama.take().is_some()
     }
 
     /// Validates and stores a provider base URL. Updating a custom provider
@@ -329,6 +256,9 @@ impl ProviderConfigs {
         }
         if let Some(profile) = partial.cliproxyapi {
             self.cliproxyapi = Some(profile.resolve()?);
+        }
+        if let Some(bedrock) = partial.aws_bedrock {
+            self.aws_bedrock = Some(BedrockConfig::resolve(bedrock)?);
         }
         if let Some(custom) = partial.custom {
             let mut hosts = BTreeMap::new();
@@ -416,9 +346,15 @@ impl ProviderConfigs {
         })
     }
 
+    /// Hands the providers the programs this process runs for them.
+    fn register_commands(&self) {
+        crate::credential_command::register_all(&self.custom);
+        crate::aws_cli::register();
+    }
+
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.intern_with(self.specs()),
             None => {
@@ -429,7 +365,7 @@ impl ProviderConfigs {
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.install_with(self.specs()),
             None => {
@@ -462,23 +398,6 @@ impl ProviderConfigs {
             .get(provider)
             .and_then(|endpoint| endpoint.request_compression)
     }
-
-    /// Configured prompt cache TTL for a custom host, if any.
-    pub(crate) fn prompt_cache_ttl(&self, provider: &str) -> Option<std::time::Duration> {
-        self.custom
-            .get(provider)
-            .and_then(|endpoint| endpoint.prompt_cache_ttl)
-    }
-
-    /// Prompt-cache TTL for `provider`: a custom host's configured value, else
-    /// the built-in provider's documented or observed lifetime.
-    pub(crate) fn resolved_prompt_cache_ttl(&self, provider: &str) -> std::time::Duration {
-        self.prompt_cache_ttl(provider).unwrap_or(match provider {
-            "openai" => Self::OPENAI_PROMPT_CACHE_TTL,
-            "openai-codex" => Self::OPENAI_CODEX_PROMPT_CACHE_TTL,
-            _ => Self::DEFAULT_PROMPT_CACHE_TTL,
-        })
-    }
 }
 
 fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError> {
@@ -492,20 +411,6 @@ fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError
         request_compression: None,
         auth: None,
     })
-}
-
-/// Parses a humantime duration such as `"5m"` or `"1h"`. Zero is rejected:
-/// a host that does not cache should leave the key unset.
-fn parse_prompt_cache_ttl(field: &str, ttl: &str) -> Result<std::time::Duration, ConfigError> {
-    match humantime::parse_duration(ttl) {
-        Ok(parsed) if parsed.is_zero() => Err(ConfigError::at(field, "must be greater than zero")),
-        Ok(parsed) => Ok(parsed),
-        // Not the parser's own words: they quote the value.
-        Err(_) => Err(ConfigError::at(
-            field,
-            "must be a duration like \"5m\" or \"1h\"",
-        )),
-    }
 }
 
 fn parse_provider_catalog(field: &str, catalog: &str) -> Result<String, ConfigError> {
@@ -619,6 +524,9 @@ impl Config {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 crate::config::InternalAgentTarget::Rho(rho) => {
+                    if rho_providers::provider::legacy_provider_alias(&rho.provider).is_some() {
+                        rho.auth_source = crate::config::AuthSource::Entry;
+                    }
                     normalize_selection(
                         &self.providers,
                         &mut rho.provider,
@@ -740,6 +648,8 @@ fn normalize_selection(
 pub(super) struct PersistedProviderConfigs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cliproxyapi: Option<PersistedEndpointConfig<'a>>,
+    #[serde(rename = "aws-bedrock", skip_serializing_if = "Option::is_none")]
+    aws_bedrock: Option<PersistedBedrockConfig<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ollama: Option<PersistedEndpointConfig<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -748,7 +658,10 @@ pub(super) struct PersistedProviderConfigs<'a> {
 
 impl PersistedProviderConfigs<'_> {
     pub(super) fn is_empty(&self) -> bool {
-        self.ollama.is_none() && self.cliproxyapi.is_none() && self.custom.is_empty()
+        self.ollama.is_none()
+            && self.cliproxyapi.is_none()
+            && self.aws_bedrock.is_none()
+            && self.custom.is_empty()
     }
 }
 
@@ -774,16 +687,20 @@ struct PersistedEndpointConfig<'a> {
 impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
     fn from(config: &'a ProviderConfigs) -> Self {
         Self {
-            cliproxyapi: config.proxy().map(|proxy| PersistedEndpointConfig {
-                base_url: proxy.base_url.as_str(),
-                catalog: None,
-                catalog_mode: None,
-                api: Some(proxy.api.as_str()),
-                edit_tool: None,
-                prompt_cache_ttl: None,
-                request_compression: None,
-                auth: None,
-            }),
+            cliproxyapi: config
+                .cliproxyapi
+                .as_ref()
+                .map(|proxy| PersistedEndpointConfig {
+                    base_url: proxy.base_url.as_str(),
+                    catalog: None,
+                    catalog_mode: None,
+                    api: Some(proxy.api.as_str()),
+                    edit_tool: None,
+                    prompt_cache_ttl: proxy.prompt_cache_ttl.map(persisted_ttl),
+                    request_compression: None,
+                    auth: None,
+                }),
+            aws_bedrock: config.aws_bedrock.as_ref().map(BedrockConfig::persisted),
             ollama: config
                 .ollama
                 .as_ref()
@@ -809,9 +726,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                             catalog_mode: persisted_catalog_mode(endpoint.catalog_lookup),
                             api: endpoint.api.persisted_custom_host_value(),
                             edit_tool: endpoint.edit_tool,
-                            prompt_cache_ttl: endpoint
-                                .prompt_cache_ttl
-                                .map(|ttl| humantime::format_duration(ttl).to_string()),
+                            prompt_cache_ttl: endpoint.prompt_cache_ttl.map(persisted_ttl),
                             request_compression: endpoint
                                 .request_compression
                                 .map(rho_providers::providers::RequestCompression::as_str),
@@ -828,6 +743,8 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct PartialProviderConfigs {
     cliproxyapi: Option<ProxyConfig>,
+    #[serde(rename = "aws-bedrock")]
+    aws_bedrock: Option<PartialBedrockConfig>,
     pub(super) ollama: Option<PartialEndpointConfig>,
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
 }
@@ -930,6 +847,7 @@ const CONFLICT: &str =
 struct ProxyConfig {
     base_url: Option<String>,
     api: Option<String>,
+    prompt_cache_ttl: Option<String>,
 }
 
 fn proxy_api(value: &str) -> Result<OpenAiCompatibleApi, ConfigError> {
@@ -952,13 +870,17 @@ impl ProxyConfig {
                 .unwrap_or("http://127.0.0.1:8317/v1"),
         )?;
         let api = proxy_api(self.api.as_deref().unwrap_or("responses"))?;
+        let prompt_cache_ttl = self
+            .prompt_cache_ttl
+            .map(|ttl| parse_prompt_cache_ttl("providers.cliproxyapi.prompt_cache_ttl", &ttl))
+            .transpose()?;
         Ok(ProviderEndpointConfig {
             base_url,
             api,
             catalog: None,
             catalog_lookup: Default::default(),
             edit_tool: None,
-            prompt_cache_ttl: None,
+            prompt_cache_ttl,
             request_compression: None,
             auth: None,
         })

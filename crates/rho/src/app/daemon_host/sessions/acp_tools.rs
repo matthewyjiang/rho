@@ -81,7 +81,6 @@ use crate::{
         background_delivery::HeldNotices,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
-        sdk_config::WorkspaceOptions,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -96,6 +95,7 @@ use crate::{
     permission::PermissionMode,
     prompt::agent_session::{QuestionWait, ServedToolGuide},
     run_artifacts::AttachmentEvent,
+    sdk_config::WorkspaceOptions,
     session::{tree::ShownSurface, Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{

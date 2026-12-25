@@ -42,6 +42,10 @@ pub(in crate::app::daemon_host) enum Owner {
 pub(in crate::app::daemon_host) struct Message {
     /// The turn it starts, which names it.
     pub(in crate::app::daemon_host::sessions) turn: TurnId,
+    /// The turns that started for it and ended before they began it, which
+    /// named it before, as a client that has not heard of `turn` still does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::app::daemon_host::sessions) earlier: Vec<TurnId>,
     /// The digest of its key, a random one when its client named none, so
     /// the row its turn saves always says which message it was.
     pub(in crate::app::daemon_host::sessions) key: KeyDigest,
@@ -120,6 +124,11 @@ impl Message {
             },
             None => of_open,
         }
+    }
+
+    /// Whether `turn` names it, now or before.
+    pub(super) fn is_named(&self, turn: &TurnId) -> bool {
+        self.turn == *turn || self.earlier.contains(turn)
     }
 
     /// The message as a list of the queue shows it.

@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{ErrorCode, QueueRemoval, RpcError, SessionQueue, TurnId};
+use rho_protocol::{ErrorCode, QueueRemoval, RpcError, SessionChange, SessionQueue, TurnId};
 use rho_sdk::SessionId;
 
 use super::{prompt_keys::KeyDigest, Sessions};
@@ -33,11 +33,13 @@ mod message;
 mod next;
 mod requests;
 mod restart;
+mod settings;
 mod store;
 
 pub(in crate::app::daemon_host) use message::Asker;
 pub(super) use message::{Brought, Message, Owner};
 pub(super) use requests::busy;
+pub(super) use settings::{setting, SettingWaits};
 use store::{QueueFile, Saved};
 
 /// Every session's queue, loaded or not.
@@ -176,6 +178,11 @@ struct State {
     /// before it began, that turn being the session's last until the
     /// message runs as another.
     cut_off: Option<KeyDigest>,
+    /// The session's settings that wait to apply, in the order chosen.
+    settings: Vec<Arc<SessionChange>>,
+    /// How many of them, the first, the last daemon left, until the session
+    /// loads.
+    settings_left: usize,
 }
 
 /// What becomes of the message whose turn the last daemon's end cut off.
@@ -275,6 +282,17 @@ impl Queue {
         self.lock().messages.is_empty()
     }
 
+    /// Every turn that names the message `turn` names, if it waits here.
+    pub(super) fn names_of(&self, turn: &TurnId) -> Vec<TurnId> {
+        let state = self.lock();
+        let Some(at) = state.position(turn) else {
+            return Vec::new();
+        };
+        let mut names = state.messages[at].earlier.clone();
+        names.push(turn.clone());
+        names
+    }
+
     /// Whether messages wait that the daemon runs by itself.
     pub(super) fn runs_on(&self) -> bool {
         let state = self.lock();
@@ -316,6 +334,16 @@ impl Queue {
                 state.release();
             }
         })
+    }
+
+    /// Puts message `turn` before the others and sets them going.
+    fn release_first(&self, turn: &TurnId) {
+        self.edit(|state| {
+            if let Some(at) = state.position(turn) {
+                state.messages[..=at].rotate_right(1);
+                state.release();
+            }
+        });
     }
 
     /// Adds `message`, whose turn started and will not begin it yet.
@@ -397,25 +425,28 @@ impl Queue {
     /// Message `turn`, if it waits and `asker` reaches it.
     fn read(&self, turn: &TurnId, asker: &Asker) -> Option<Arc<Message>> {
         let state = self.lock();
-        let found = state.waiting().find(|message| message.turn == *turn);
+        let found = state.waiting().find(|message| message.is_named(turn));
         found
             .filter(|message| asker.reaches(&message.owner))
             .cloned()
     }
 
-    /// Takes message `turn` out for `asker`; `None` when it may not.
+    /// Takes message `turn` out for `asker`; `None` when it may not. An
+    /// earlier name of one that waits again finds it too: "not found" tells
+    /// a client that nothing else has the message.
     fn remove(&self, turn: &TurnId, asker: &Asker) -> io::Result<Option<QueueRemoval>> {
         self.try_edit(|state| {
-            let Some(at) = state.position(turn) else {
+            let named = state.messages.iter().find(|message| message.is_named(turn));
+            let Some(message) = named.cloned() else {
                 return Some(QueueRemoval::NotFound);
             };
-            if !asker.reaches(&state.messages[at].owner) {
+            if !asker.reaches(&message.owner) {
                 return None;
             }
-            if state.starting.as_ref() == Some(turn) {
+            if state.starting.as_ref() == Some(&message.turn) {
                 return Some(QueueRemoval::Started);
             }
-            state.take(turn);
+            state.take(&message.turn);
             Some(QueueRemoval::Removed)
         })
     }
@@ -437,7 +468,7 @@ impl Queue {
         let mut next = state.clone();
         let edited = edit(&mut next);
         next.settle();
-        if !next.same_messages(&state) {
+        if !next.same_saved(&state) {
             self.save(&next, /*run_on*/ false)?;
         }
         *state = next;
@@ -451,7 +482,7 @@ impl Queue {
         let before = state.clone();
         let edited = edit(&mut state);
         state.settle();
-        if !before.same_messages(&state) {
+        if !before.same_saved(&state) {
             if let Err(error) = self.save(&state, /*run_on*/ false) {
                 tracing::error!(%error, "could not save a session's queue");
             }
@@ -464,6 +495,7 @@ impl Queue {
             Some(file) => file.write(&Saved {
                 run_on,
                 messages: state.messages.clone(),
+                settings: state.settings.clone(),
             }),
             None => Ok(()),
         }
@@ -478,15 +510,20 @@ impl Queue {
 
 impl State {
     /// Whether a file of `other` holds what one of this would.
-    fn same_messages(&self, other: &Self) -> bool {
-        self.messages.len() == other.messages.len()
-            && std::iter::zip(&self.messages, &other.messages).all(|(a, b)| Arc::ptr_eq(a, b))
+    fn same_saved(&self, other: &Self) -> bool {
+        fn same<T>(these: &[Arc<T>], those: &[Arc<T>]) -> bool {
+            these.len() == those.len()
+                && std::iter::zip(these, those).all(|(a, b)| Arc::ptr_eq(a, b))
+        }
+        same(&self.messages, &other.messages) && same(&self.settings, &other.settings)
     }
 
     /// Nothing is held where nothing waits.
     fn settle(&mut self) {
         if self.messages.is_empty() {
-            *self = Self::default();
+            self.starting = None;
+            self.release();
+            self.cut_off = None;
         }
     }
 }
@@ -495,7 +532,10 @@ impl State {
 /// began, which clients saw end. Whoever sent it heard that end, and is owed
 /// the new turn's as after a restart.
 fn new_turn(message: &Message) -> Message {
+    let mut earlier = message.earlier.clone();
+    earlier.push(message.turn.clone());
     Message {
+        earlier,
         turn: TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
         claim: None,
         ..message.clone()

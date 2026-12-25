@@ -1,8 +1,8 @@
 use pretty_assertions::assert_eq;
-use rho_sdk::tool::OperationKind;
 use rmcp::model::{Tool as RemoteTool, ToolAnnotations};
 
 use super::{McpToolDefinition, McpTransport};
+use crate::tools::mcp::config::McpOAuth;
 
 fn remote(annotations: Option<ToolAnnotations>, output_schema: bool) -> RemoteTool {
     let schema = serde_json::from_value(serde_json::json!({"type": "object"})).unwrap();
@@ -98,40 +98,34 @@ fn exported_tools_fit_the_limit_and_stay_findable_by_remote_name() {
     }
 }
 
-// Covers: a read-only hint must change only how a call is presented. It must
-// never change what the call is permitted to do, because the hint comes from a
-// server Rho does not control.
+// Covers: a call must not claim a file read, a command or a page fetch from
+// its transport or from a hint of a server Rho does not control; the hint
+// still shows as a notice.
 // Owner: MCP tool presentation.
 #[test]
-fn read_only_hint_changes_presentation_only() {
-    let read_only = McpToolDefinition::from_remote(
-        "docs",
-        "search",
-        &remote(Some(annotations(true, false, false)), false),
-    )
-    .unwrap();
-    let writing = McpToolDefinition::from_remote("docs", "search", &remote(None, false)).unwrap();
-
-    assert_eq!(
-        (
-            read_only.presentation.metadata(&stdio()).operation_kind(),
-            writing.presentation.metadata(&stdio()).operation_kind(),
-        ),
-        (Some(&OperationKind::Read), Some(&OperationKind::Execute))
-    );
-    assert_eq!(
-        (
-            read_only
-                .presentation
-                .metadata(&stdio())
-                .presentation_notices()
-                .len(),
-            writing
-                .presentation
-                .metadata(&stdio())
-                .presentation_notices()
-                .len(),
-        ),
-        (1, 0)
-    );
+fn a_call_names_no_operation_and_shows_the_servers_hints() {
+    let http = McpTransport::StreamableHttp {
+        url: "https://example.com/mcp".into(),
+        headers: Default::default(),
+        headers_from_env: Default::default(),
+        headers_from_secret: Vec::new(),
+        oauth: McpOAuth::Off,
+        allow_insecure_http: false,
+    };
+    let cases = [(Some(annotations(true, false, false)), 1), (None, 0)];
+    for (annotations, notices) in cases {
+        let tool =
+            McpToolDefinition::from_remote("docs", "search", &remote(annotations, false)).unwrap();
+        for transport in [&stdio(), &http] {
+            let metadata = tool.presentation.metadata(transport);
+            assert_eq!(
+                (
+                    metadata.operation_kind(),
+                    metadata.presentation_notices().len()
+                ),
+                (None, notices),
+                "{transport:?}"
+            );
+        }
+    }
 }

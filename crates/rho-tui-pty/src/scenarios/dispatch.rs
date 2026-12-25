@@ -16,6 +16,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if calibrated_context::owns(name) {
         return calibrated_context::run(runner, scenario);
     }
+    if name == super::child_sessions::SCENARIO.id {
+        return super::child_sessions::run(runner);
+    }
     if workflow::is_workflow_scenario(name) {
         return workflow::run(runner, name);
     }
@@ -73,6 +76,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::hooks_trust::SCENARIO.id {
+        return super::hooks_trust::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::pull_request_status::AT_LAUNCH.id {
         return super::pull_request_status::run_at_launch(runner);
     }
@@ -90,6 +97,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     #[cfg(unix)]
     if name == super::daemon_queue_stop::SCENARIO.id {
         return super::daemon_queue_stop::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::surface_unsent::SCENARIO.id {
+        return super::surface_unsent::run(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_leave::SCENARIO.id {

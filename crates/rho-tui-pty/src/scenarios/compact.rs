@@ -150,7 +150,7 @@ const COMPACT_COMPLETES_STEPS: &[Step] = &[
     Step::CtrlCExit,
 ];
 
-/// Between the seed turn's footer and the next prompt, `/compact` left its
+/// Between the seed turn's reply and the next prompt, `/compact` left its
 /// card with the token reduction and nothing else: no row for the command,
 /// no reply repeating the card, and no footer of its own. Run once the next
 /// turn answered, so anything `/compact` would still show is on screen.
@@ -161,11 +161,11 @@ fn compact_showed_its_card_alone(harness: &mut PtyHarness) -> Result<()> {
         .iter()
         .position(|row| row.trim() == AFTER_COMPACT)
         .with_context(|| format!("the next prompt's row is missing:\n{screen}"))?;
-    let seed_footer = rows[..next_prompt]
+    let seed_reply = rows[..next_prompt]
         .iter()
-        .rposition(|row| row.contains("Worked for"))
-        .with_context(|| format!("the seed turn's footer is missing:\n{screen}"))?;
-    let shown: Vec<_> = rows[seed_footer + 1..next_prompt]
+        .rposition(|row| row.contains("Calibration history ready: resumed."))
+        .with_context(|| format!("the seed turn's reply is missing:\n{screen}"))?;
+    let shown: Vec<_> = rows[seed_reply + 1..next_prompt]
         .iter()
         .map(|row| row.trim())
         .filter(|row| !row.is_empty() && !row.starts_with("session titled:"))

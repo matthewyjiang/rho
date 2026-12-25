@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     server::Service,
+    server_bot::BotCall,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
     server_control::ControlService as _,
@@ -17,7 +18,7 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
-    server_queue::QueueCall,
+    server_queue::{QueueCall, QueueService as _},
     server_read::Schedule,
     server_skills::SkillsCall,
     server_sync::SyncCall,
@@ -72,7 +73,7 @@ pub(crate) enum ServiceCall {
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptQuery),
     PromptSent(SessionPromptSentParams),
-    CancelSession(SessionCancelParams),
+    CancelSession(SessionCancelQuery),
     SteerSession(SessionSteerQuery),
     UnsteerSession(SessionUnsteerParams),
     AnswerSession(SessionAnswerQuery),
@@ -171,6 +172,7 @@ pub(crate) enum ServiceCall {
     Sync(SyncCall),
     Queue(QueueCall),
     Triggers(TriggerCall),
+    Bot(BotCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
     Host(HostCall),
@@ -195,11 +197,14 @@ impl ServiceCall {
             method if method.starts_with(QueueCall::PREFIX) => {
                 QueueCall::decode(method, params).map(Self::Queue)
             }
+            method if method.starts_with(SyncCall::PREFIX) => {
+                SyncCall::decode(method, params).map(Self::Sync)
+            }
             method if method.starts_with(TriggerCall::PREFIX) => {
                 TriggerCall::decode(method, params).map(Self::Triggers)
             }
-            method if method.starts_with(SyncCall::PREFIX) => {
-                SyncCall::decode(method, params).map(Self::Sync)
+            method if method.starts_with(BotCall::PREFIX) => {
+                BotCall::decode(method, params).map(Self::Bot)
             }
             method if method.starts_with(BrowserCall::PREFIX) => {
                 BrowserCall::decode(method, params).map(Self::Browser)
@@ -221,7 +226,9 @@ impl ServiceCall {
                 decode_params::<SessionPromptQueried>(params).map(Self::PromptSession)
             }
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
-            SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
+            SESSION_CANCEL => {
+                decode_params::<SessionCancelQueried>(params).map(Self::CancelSession)
+            }
             SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
             SESSION_ANSWER => {
@@ -390,7 +397,10 @@ impl ServiceCall {
                 ..
             })
             | Self::PromptSent(SessionPromptSentParams { session, .. })
-            | Self::CancelSession(SessionCancelParams { session, .. })
+            | Self::CancelSession(SessionCancelQuery {
+                params: SessionCancelParams { session },
+                ..
+            })
             | Self::SteerSession(SessionSteerQuery {
                 params: SessionSteerParams { session, .. },
                 ..
@@ -507,7 +517,8 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::Sync(_)
-            | Self::Triggers(_) => None,
+            | Self::Triggers(_)
+            | Self::Bot(_) => None,
         }
     }
 
@@ -640,6 +651,7 @@ impl ServiceCall {
             | Self::Sync(_)
             | Self::Queue(_)
             | Self::Triggers(_)
+            | Self::Bot(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
             Self::Host(_) => Schedule::OwnTask,
@@ -689,9 +701,12 @@ impl ServiceCall {
             Self::PromptSent(params) => {
                 answer::<SessionPromptSent, _>(|| service.prompt_sent(params))
             }
-            Self::CancelSession(params) => {
-                answer::<SessionCancel, _>(|| service.cancel_session(params))
-            }
+            Self::CancelSession(SessionCancelQuery { params, turn }) => match turn {
+                Some(turn) => {
+                    answer::<SessionCancel, _>(|| service.host().queue().stop_turn(params, turn))
+                }
+                None => answer::<SessionCancel, _>(|| service.cancel_session(params)),
+            },
             Self::SteerSession(mut query) => {
                 query.role = caller.role;
                 answer::<SessionSteer, _>(|| service.steer_session_query(query))
@@ -962,6 +977,7 @@ impl ServiceCall {
             Self::Sync(call) => call.run(service),
             Self::Triggers(call) => call.run(service.host().triggers()),
             Self::Queue(call) => call.run(service.host().queue(), caller),
+            Self::Bot(call) => call.run(service.host().bot()),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),
             Self::Host(call) => boxed(|| call.run(service.host(), caller.clone())),

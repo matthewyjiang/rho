@@ -34,13 +34,14 @@ fn a_failed_turn_offers_up_only_for_its_own_prompt() {
     }
 }
 
-// Covers: a subagent's view says how its run ended once it did, and names no
-// time that its status lacks.
+// Covers: a subagent's view says how its run ended once it was cut short, and
+// names no time that its status lacks.
 // Owner: turn receipts (pure read of a run's status)
 #[test]
-fn a_finished_run_says_how_it_ended() {
+fn a_run_cut_short_says_how_it_ended() {
     let cases = [
         (RunState::Running, None, None),
+        (RunState::Ok, Some(107), None),
         (
             RunState::Stopped,
             Some(107),

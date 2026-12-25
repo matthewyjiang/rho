@@ -81,7 +81,7 @@ fn native_pty_daemon_leaves_the_tuis_terminal() -> Result<()> {
 }
 
 // Covers: on Windows, quitting the TUI mid-turn leaves the turn running in
-// the daemon, and reopening the session shows it still responding, on the
+// the daemon, and reopening the session shows it still writing, on the
 // clock it started on, then its reply (#1665).
 // Owner: interactive daemon session lifecycle. The Unix product PTY suite
 // runs the same scenario; nothing else drives a reattach on Windows.

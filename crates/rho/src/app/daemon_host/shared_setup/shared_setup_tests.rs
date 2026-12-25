@@ -405,6 +405,50 @@ async fn partial_agents_and_classifier_options_stay_local() {
     assert_eq!(fs::read_to_string(file).unwrap(), text);
 }
 
+// Covers: compaction numbers cleared on one machine, one by one in either
+// order, clear on a machine that follows at every step, and one with an
+// override keeps its own.
+// Owner: shared setup.
+#[tokio::test]
+async fn clearing_the_compaction_numbers_reaches_machines_that_follow() {
+    const THRESHOLD: &str = "compaction.compact_threshold_percent";
+    const TARGET: &str = "compaction.compact_target_percent";
+    let pair = |threshold, target| vec![change(TARGET, target), change(THRESHOLD, threshold)];
+    let cleared = vec![reset(TARGET), reset(THRESHOLD)];
+    for halfway in [
+        vec![reset(TARGET), change(THRESHOLD, 40)],
+        vec![change(TARGET, 6), reset(THRESHOLD)],
+    ] {
+        let homes = [40, 40, 70].map(|threshold| {
+            let home = TempDir::new().unwrap();
+            let text = format!(
+                "[compaction]\ncompact_threshold_percent = {threshold}\ncompact_target_percent = 6\n"
+            );
+            fs::write(home.path().join("config.toml"), text).unwrap();
+            home
+        });
+        let [here, follows, apart] = [0, 1, 2].map(|at: usize| store(homes[at].path()));
+        let writer = here.start().await.unwrap().writer.unwrap();
+        follows.start().await.unwrap();
+        apart.start().await.unwrap();
+        for value in [pair(40, 6), halfway, cleared.clone()] {
+            let item = get(&here, THRESHOLD).await;
+            let records = (here.set(edit(&writer, &item, value.clone())).await.unwrap()).records;
+            assert_eq!(bring(&follows, &here.machine, records.clone()).await, 0);
+            assert_eq!(bring(&apart, &here.machine, records).await, 0);
+            let there = get(&follows, THRESHOLD).await;
+            assert_eq!(
+                (there.local.unwrap().value, there.status),
+                (value, SharedStatus::Following)
+            );
+            assert_eq!(
+                get(&apart, THRESHOLD).await.local.unwrap().value,
+                pair(70, 6)
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn impossible_edits_never_leave_the_machine() {
     let dir = TempDir::new().unwrap();
