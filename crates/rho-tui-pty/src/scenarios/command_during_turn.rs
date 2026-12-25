@@ -87,14 +87,21 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
         harness.wait_for_text_gone("saves automatically", SETTLE)?;
     }
 
-    harness.set_phase("a_pasted_command");
-    harness.paste("/compact 1\n2\n3\n4\n5\n6")?;
-    harness.wait_for_text("pasted: 6 lines", SETTLE)?;
-    harness.settle_plain_text_input();
-    harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text("then send /compact.", SETTLE)?;
-    harness.inject_key(&Key::Ctrl('c'))?;
-    harness.wait_for_text("esc abort", SETTLE)?;
+    for (typed, pasted) in [
+        ("", "/compact 1\n2\n3\n4\n5\n6"),
+        ("/compact", "\n2\n3\n4\n5\n6"),
+    ] {
+        harness.set_phase(format!("pasted after {typed:?}"));
+        harness.type_text(typed)?;
+        wait_for_composer(harness, typed)?;
+        harness.paste(pasted)?;
+        harness.wait_for_text("pasted: 6 lines", SETTLE)?;
+        harness.settle_plain_text_input();
+        harness.inject_key(&Key::Enter)?;
+        harness.wait_for_text("then send /compact.", SETTLE)?;
+        harness.inject_key(&Key::Ctrl('c'))?;
+        harness.wait_for_text("esc abort", SETTLE)?;
+    }
 
     harness.set_phase("a_template_written_since_startup");
     harness.type_text("/prompt:rev")?;

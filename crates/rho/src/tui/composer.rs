@@ -465,8 +465,10 @@ impl App {
                         self.push_input_history(&command);
                         result
                     }
-                    Err(_) => result,
-                    Ok(None) => {
+                    Err(_) if self.input_ui.paste_segments().is_empty() => result,
+                    // The marker of a paste right after the name reads as
+                    // part of it.
+                    Ok(None) | Err(_) => {
                         let text = self.expanded_input();
                         let first_line = text.trim_start().lines().next().unwrap_or_default();
                         let command = commands::parse_command(first_line)?;
