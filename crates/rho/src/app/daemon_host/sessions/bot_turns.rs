@@ -290,7 +290,10 @@ impl Sessions {
                 session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
             );
             match entered {
-                Ok(Entered::Started(turn)) => turn,
+                Ok(Entered::Started(turn)) => {
+                    self.background_history.prompted(&session.id);
+                    turn
+                }
                 // With no key and no wake wait it starts, or is refused.
                 Ok(Entered::SentAgain(_) | Entered::BehindWakeWait) => {
                     bot.turn_was(channel, TurnWas::Unread);
@@ -308,7 +311,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
-            pull_requests: self.pull_requests.service().clone(),
+            pull_requests: self.pull_requests.at_turn_end(),
         }
         .spawn(
             Prompt {

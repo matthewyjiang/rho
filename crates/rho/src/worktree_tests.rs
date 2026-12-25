@@ -75,6 +75,34 @@ async fn a_workspace_outside_git_is_refused() {
     );
 }
 
+// Covers: a worktree whose `post-checkout` hook fails, which git leaves, is
+// gone again with its branch once adding it failed. Otherwise each try leaves
+// a checkout that nothing names.
+// Owner: session worktrees.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_that_could_not_be_added_is_not_left() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = TempDir::new().unwrap();
+    let origin = crate::paths::canonicalize(&repository(home.path())).unwrap();
+    let root = home.path().join("worktrees");
+    let hook = origin.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = add(&root, &origin, Start::Head).await;
+
+    assert!(matches!(refused, Err(WorktreeError::Git { .. })));
+    assert_eq!(
+        (
+            std::fs::read_dir(&root).unwrap().count(),
+            git(&origin, &["branch", "--format=%(refname:short)"]),
+        ),
+        (0, "main".to_owned())
+    );
+}
+
 /// A repository in `home` whose one commit on `main` has `shared.txt`.
 fn repository(home: &Path) -> std::path::PathBuf {
     let repository = home.join("repo");

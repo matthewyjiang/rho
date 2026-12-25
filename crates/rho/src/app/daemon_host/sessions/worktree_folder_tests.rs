@@ -32,7 +32,7 @@ use crate::{
     },
     caller_context::{CallerContext, Scope},
     git::test_git::git,
-    worktree::Aside,
+    worktree::{Aside, Kind, Made},
 };
 
 const NAME: &str = "shop-1a2b3c4d";
@@ -40,6 +40,20 @@ const BRANCH: &str = "rho/shop-1a2b3c4d";
 /// Where each repository is in the shop, and its worktree in the folder. One
 /// is deeper than the others.
 const PLACES: [&str; 3] = ["api", "libs/auth", "web"];
+
+/// What a client sends to open a session in `cwd`.
+fn new_session_in(cwd: &Path) -> rho_protocol::SessionNewQuery {
+    let params = rho_protocol::SessionNewParams {
+        cwd: cwd.to_path_buf(),
+        environment: Default::default(),
+        agent: None,
+        setup: Default::default(),
+        parent: None,
+        grant: None,
+        worktree: false,
+    };
+    rho_protocol::SessionNewQuery::new(params, /*runtime*/ None)
+}
 
 /// Three repositories in a folder that is none, and a folder of the worktree
 /// directory with a worktree of each on one new branch.
@@ -852,7 +866,7 @@ async fn what_a_finished_delete_left_never_comes_back() {
 }
 
 // Covers: a session whose worktrees can't all come back doesn't open, and
-// neither does a fork of it there; what is back stays, work done in it
+// neither does a fork of it or a new session there; what is back stays, work done in it
 // since included, and once the cause is gone the next try brings the rest.
 // The cause may be a repository that moved, a branch checked out elsewhere,
 // files in the way, or a daemon that died, also in the middle of a checkout.
@@ -955,6 +969,8 @@ async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
         block(&shop);
         let forked = sessions.refuse_half_back(&shop.at("api"));
         assert!(forked.is_err(), "{case}");
+        let opened = sessions.open_new(new_session_in(&shop.at("api"))).await;
+        assert_eq!(opened.map(drop), forked, "{case}");
 
         if fails {
             let refused = reopen(&sessions).await.unwrap_err();
@@ -1015,6 +1031,69 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
     );
     assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
     assert!(PLACES.iter().all(|place| shop.at(place).exists()));
+}
+
+// Covers: worktrees just added for a session that is refused once it opened
+// may go only while they hold nothing but their start: a commit, on their
+// branch or on none, an edit, or a file beside them keeps all of them, since
+// the undo deletes the branches too. Otherwise what someone did there while
+// the session was listed is lost unasked.
+// Owner: daemon session open (its worktrees), refused after the open.
+#[tokio::test]
+async fn work_in_a_refused_sessions_new_worktrees_keeps_them() {
+    let shop = Shop::unowned();
+    let made = Made {
+        worktree: SessionWorktree {
+            branch: BRANCH.to_owned(),
+            path: shop.folder.clone(),
+            origin: shop.shop.clone(),
+        },
+        kind: Kind::Folder(PLACES.map(PathBuf::from).to_vec()),
+    };
+    let kept = || async { shop.sessions.keeps_opened(&made).await.map(wordless) };
+    // Commits it started from are not its own, though only what its
+    // repository has checked out names them.
+    let api = shop.repository("api");
+    git(&api, &["checkout", "--quiet", "--detach"]);
+    let start = commit(&api, "start.txt");
+    git(&shop.at("api"), &["reset", "--quiet", "--hard", &start]);
+    let untouched = kept().await;
+    let web = shop.at("web");
+    std::fs::write(web.join("one.txt"), "edit").unwrap();
+    let edited = kept().await;
+    git(&web, &["checkout", "--quiet", "one.txt"]);
+    std::fs::write(shop.folder.join("notes.txt"), "note").unwrap();
+    let beside = kept().await;
+    std::fs::remove_file(shop.folder.join("notes.txt")).unwrap();
+    commit(&web, "new.txt");
+    let committed = kept().await;
+    git(&web, &["checkout", "--quiet", "--detach", "HEAD~1"]);
+    let left_behind = kept().await;
+    git(&web, &["checkout", "--quiet", "--detach", BRANCH]);
+    git(&web, &["branch", "--quiet", "-D", BRANCH]);
+    let on_no_branch = kept().await;
+
+    let on_branch = Some(WorktreeVerdict::Failed {
+        error: String::new(),
+    });
+    assert_eq!(
+        [
+            untouched,
+            edited,
+            beside,
+            committed,
+            left_behind,
+            on_no_branch,
+        ],
+        [
+            None,
+            Some(within("web", WorktreeInFolderVerdict::Dirty)),
+            Some(WorktreeVerdict::LooseFiles { files: 1 }),
+            on_branch.clone(),
+            on_branch,
+            Some(within("web", failed_within())),
+        ]
+    );
 }
 
 /// Deletes the session the folder was added for, as the daemon does.

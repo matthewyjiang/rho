@@ -224,7 +224,7 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
     // (keeps it loaded, keeps an upgrade waiting)
     let holds = |session: &LoadedSession| {
         (
-            session.runtime_keeps_loaded(),
+            session.runtime_keeps().is_some(),
             session.keeps_upgrade_waiting(),
         )
     };

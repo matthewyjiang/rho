@@ -83,9 +83,10 @@ pub(crate) enum Checkout {
     /// In no repository, but holding some: each on a branch other than its
     /// `origin`'s default, or looked up by its commit, of a repository on a
     /// host the registry trusts, most recently used first, at most
-    /// [`MAX_REPOS`]; `left_out` counts those past it. Each is a checkout
-    /// others share, as [`Worktree::Shared`]: its pull request is shown,
-    /// never linked.
+    /// [`MAX_REPOS`]; `left_out` counts those past it. In a folder others
+    /// share each is [`Worktree::Shared`]: its pull request is shown, never
+    /// linked. In a folder of worktrees the daemon added for the session
+    /// alone each is its own.
     Repos {
         repos: Vec<HeldRepo>,
         left_out: usize,

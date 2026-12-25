@@ -124,6 +124,9 @@ impl Sessions {
             by_person,
         };
         let response = stage(&session, input, written_by, staging).await?;
+        if by_person {
+            self.background_history.prompted(&session.id);
+        }
         if let Some(by) = speaker {
             self.triggers.spoke(by, &query.params.session);
         }
