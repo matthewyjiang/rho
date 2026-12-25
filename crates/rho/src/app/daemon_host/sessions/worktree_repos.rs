@@ -22,9 +22,12 @@ use crate::{
             jobs::JobId,
             machine_git::{Found, SEARCH_LIMIT},
         },
+        machines_cli::shown_folder,
         pull_requests::checkout::CutShort,
     },
-    worktree::{Kind, Made, Opening, Start, Started, WorktreeError},
+    control_chars::{escape_controls, LineBreaks},
+    paths::home_dir,
+    worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError},
 };
 
 /// A worktree added for a session, and the workspace in it the session
@@ -34,6 +37,74 @@ pub(super) struct ForSession {
     pub(super) made: Made,
     /// Keeps it from being deleted until the session's job names it.
     pub(super) opening: Opening,
+}
+
+/// Why no new session opened.
+#[derive(Debug)]
+pub(super) enum NotOpened {
+    /// Its worktree needs programs that nobody allowed.
+    NeedsPrograms(Box<NeedsPrograms>),
+    Refused(RpcError),
+}
+
+impl From<RpcError> for NotOpened {
+    fn from(error: RpcError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<NotOpened> for RpcError {
+    fn from(why: NotOpened) -> Self {
+        match why {
+            NotOpened::NeedsPrograms(needs) => not_added_for(&WorktreeError::NeedsPrograms(needs)),
+            NotOpened::Refused(error) => error,
+        }
+    }
+}
+
+/// Where whoever reads why no session opened is.
+pub(super) enum ReadOn {
+    /// On this machine.
+    Here,
+    /// On one linked with it, which calls this one so.
+    Linked { this: String },
+}
+
+/// Why a session that `needs` programs doesn't open, for a person, or for the
+/// session on a linked machine that asked for it. What git said stays in the
+/// log, as does a command that would not read as it is.
+pub(super) fn needs_programs(needs: &NeedsPrograms, read_on: &ReadOn) -> String {
+    let escaped = |text: &str| escape_controls(text, LineBreaks::Escape);
+    let folder = escaped(&shown_folder(&needs.repository, home_dir().as_deref()));
+    let (on, never) = match read_on {
+        ReadOn::Here => (
+            String::new(),
+            ", and Rho doesn't start that by itself".to_owned(),
+        ),
+        ReadOn::Linked { this } => (
+            format!(" on {this}"),
+            format!(
+                ". {this} doesn't start that by itself for work from another machine, in Bypass \
+                 either"
+            ),
+        ),
+    };
+    let hooks = match needs.has_hook {
+        true => ", which also runs its hooks",
+        false => "",
+    };
+    let instead = match needs.by_hand() {
+        Some(command) => format!(
+            "To have it done there, run `{command}`{on} yourself{hooks}, and open a session in \
+             the new folder."
+        ),
+        None => format!("The log{on} has the command to run instead."),
+    };
+    format!(
+        "This can't start: checking out {folder}{on} runs {}, which only its own git settings \
+         name{never}. {instead}",
+        needs.programs
+    )
 }
 
 /// Adds a worktree under `root` for a session asked to open in
@@ -47,8 +118,9 @@ pub(super) async fn add_for_session(
     found: &Found,
     named: &[String],
     start: Start,
+    allowed: Allowed,
     stopping: &CancellationToken,
-) -> Result<ForSession, RpcError> {
+) -> Result<ForSession, NotOpened> {
     let asked = workspace.path();
     let held = held(asked, found);
     let repos = match (&held, named) {
@@ -66,15 +138,16 @@ pub(super) async fn add_for_session(
                      worktree of; ask for a worktree without naming any",
                     asked.display()
                 ),
-            ));
+            )
+            .into());
         }
     };
     let (worktree, kind, cwd, started, opening) = if repos.is_empty() {
-        let added = match crate::worktree::add(root, asked, start).await {
+        let added = match crate::worktree::add(root, asked, start, allowed).await {
             // A search cut short that found none can't say whether the
             // folder is in a repository or holds some. Git said it is in none.
             Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
-                return Err(cut_short_unnamed(asked));
+                return Err(cut_short_unnamed(asked).into());
             }
             added => added.map_err(not_added)?,
         };
@@ -87,7 +160,7 @@ pub(super) async fn add_for_session(
             added.opening,
         )
     } else {
-        let added = crate::worktree::add_repos(root, asked, &repos, start, stopping);
+        let added = crate::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
         let added = added.await.map_err(not_added)?;
         let folder = added.worktree.path.clone();
         let started = added.repos.into_iter();
@@ -110,21 +183,26 @@ pub(super) async fn add_for_session(
             made,
             opening,
         }),
-        Err(error) => Err(undo(error, Some(&made)).await),
+        Err(error) => Err(undo(error, Some(&made)).await.into()),
     }
 }
 
 /// The refusal of a session whose worktree could not be added.
-fn not_added(error: WorktreeError) -> RpcError {
+fn not_added(error: WorktreeError) -> NotOpened {
     match error {
+        WorktreeError::NeedsPrograms(needs) => NotOpened::NeedsPrograms(needs),
         WorktreeError::SameRepository { .. } => {
-            RpcError::new(ErrorCode::InvalidParams, error.to_string())
+            RpcError::new(ErrorCode::InvalidParams, error.to_string()).into()
         }
-        error => RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("could not open session in a worktree: {error}"),
-        ),
+        error => not_added_for(&error).into(),
     }
+}
+
+fn not_added_for(error: &WorktreeError) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("could not open session in a worktree: {error}"),
+    )
 }
 
 fn log_started(branch: &str, path: &str, started: &Started) {

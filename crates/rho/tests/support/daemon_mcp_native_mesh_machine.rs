@@ -725,6 +725,13 @@ impl HeldWorktree {
                 workspace.display()
             ),
         );
+        // The person's own setting: rho fetches with no program that only a
+        // repository's settings allow.
+        std::fs::write(
+            sandbox.isolated.home.join(".gitconfig"),
+            "[protocol \"ext\"]\n\tallow = always\n",
+        )
+        .unwrap();
         for args in [
             vec!["init", "--quiet", "--initial-branch=main"],
             vec![
@@ -737,7 +744,6 @@ impl HeldWorktree {
                 "--allow-empty",
                 "--message=first",
             ],
-            vec!["config", "protocol.ext.allow", "always"],
             vec![
                 "remote",
                 "add",

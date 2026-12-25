@@ -156,16 +156,17 @@ impl AgentTool {
             true => {
                 // Nothing is registered yet; a cancelled add discards what
                 // git makes once it finishes.
+                let adding = self.manager.add_worktree(self.project_trust.hooks);
                 let added = tokio::select! {
                     biased;
-                    added = self.manager.add_worktree().added() => added.map_err(start_error)?,
+                    added = adding.added() => added.map_err(start_error)?,
                     () = context.cancellation().cancelled() => return Err(ToolError::cancelled()),
                 };
                 let workspace = LaunchWorkspace::Worktree {
                     worktree: added.worktree.clone(),
                     cwd: added.cwd,
                 };
-                let worktree = (added.worktree, added.started, added.opening);
+                let worktree = (added.worktree, added.started, added.hook, added.opening);
                 (workspace, Some(worktree))
             }
         };
@@ -194,9 +195,10 @@ impl AgentTool {
         // A subagent's worktree is one no daemon session owns.
         let worktree = worktree
             .as_ref()
-            .map(|(worktree, from, _opening)| StartedWorktree {
+            .map(|(worktree, from, hook, _opening)| StartedWorktree {
                 worktree,
                 from,
+                hook: *hook,
                 removal: crate::worktree::Removal::Unowned,
             });
         rho_tools::Rendered::new(

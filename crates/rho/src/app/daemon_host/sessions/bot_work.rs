@@ -29,6 +29,7 @@ use super::{
     reopen::{parse_session, saved_file},
     triggers::untrusting,
     unattended::cannot_open,
+    worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
     LoadedSession, Sessions,
 };
 use crate::{
@@ -162,10 +163,15 @@ impl Sessions {
         // As the question said, whatever is set by now.
         query.permission_mode = Some(work.mode.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.
-        let opened = Box::pin(self.open_new_for(query, Opener::ApprovedWork)).await;
+        let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
             Ok(opened) => Ok(opened.session),
-            Err(error) => {
+            Err(NoSession::NeedsPrograms(needs)) => {
+                tracing::warn!(error = %needs, "could not open a session for the bot's work");
+                let why = needs_programs(&needs, &ReadOn::Here);
+                Err(NotOpened::failed(why))
+            }
+            Err(NoSession::Refused(error)) => {
                 tracing::warn!(%error, "could not open a session for the bot's work");
                 let why = "The session for this work could not be opened. The log says why.";
                 Err(NotOpened::failed(why))
