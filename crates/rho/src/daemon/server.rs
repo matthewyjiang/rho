@@ -237,7 +237,9 @@ impl BoundDaemon {
     /// Shutdown is graceful: stop accepting, await `before_closing` with how
     /// the daemon ends, which may still use the open connections, as linked
     /// machines' goodbyes do, let every connection answer the requests it
-    /// has already read, then remove the socket and info file.
+    /// has already read, giving up after a second on those that only read
+    /// ([`rho_protocol::serve_connection`]), then remove the socket and info
+    /// file.
     /// A restart keeps both, and the listener, in the returned [`Served`],
     /// which holds the lock until the caller releases it or re-executes.
     pub(crate) async fn serve<Svc: Service + 'static, Before: std::future::Future<Output = ()>>(
@@ -350,7 +352,8 @@ impl BoundDaemon {
         };
         before_closing(ending).await;
         // Connections stop reading now, so this waits only for the requests
-        // they have already read.
+        // they have already read: without limit for one that may change
+        // something, which the service logs.
         closing.cancel();
         while connections.join_next().await.is_some() {}
         tracing::info!("rho daemon stopped serving");

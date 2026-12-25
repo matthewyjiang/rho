@@ -21,7 +21,10 @@ Example:
 for r in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"pattern\": \"todo\"})]):
     print(r[\"content\"])
 - `call_tools([(name, args), ...])` runs calls concurrently and returns results in order; \
-`call_tool(name, args)` runs one. Use exact tool names; there is no `tools` namespace.
+`call_tool(name, args)` runs one. Use the names `list_tools()` returns, such as `bash` and \
+`read_file`, even if a tool is declared to you under a longer name like `mcp__x__y_bash`. \
+MCP tools, which are never declared to you, keep their full `mcp__<server>__<tool>` name. There \
+is no `tools` namespace.
 - A result is a dictionary with `\"is_error\"`, `\"content\"` (the text you would see) and \
 `\"data\"` (the structured value, or None). Use bracket indexing, and check `\"is_error\"` \
 before using a result: a call whose tool fails returns True there and the script goes on.

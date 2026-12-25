@@ -214,9 +214,9 @@ impl JobRegistry {
     }
 
     /// Adds `record` and writes its file, unless it or the job that started
-    /// it is kept in memory alone. Fails when the file cannot be written,
-    /// and then the job is not added: a job the daemon could not record
-    /// would vanish at its next restart.
+    /// it is kept in memory alone, or it is kept [`Keeping::OnceUsed`].
+    /// Fails when the file cannot be written, and then the job is not added:
+    /// a job the daemon could not record would vanish at its next restart.
     pub(in crate::app::daemon_host) fn register(
         &self,
         mut record: JobRecord,
@@ -225,13 +225,18 @@ impl JobRegistry {
         if self.closed.load(Ordering::Relaxed) {
             return Err(RegisterError::Closed);
         }
-        let parent = record.parent.as_ref().and_then(|parent| jobs.get(parent));
-        if parent.is_some_and(|parent| parent.keeping == Keeping::MemoryOnly) {
-            record.keeping = Keeping::MemoryOnly;
+        let parent = record.parent.as_ref().and_then(|id| jobs.get_mut(id));
+        if let Some(parent) = parent {
+            match parent.keeping {
+                Keeping::MemoryOnly => record.keeping = Keeping::MemoryOnly,
+                // The record names it from here on.
+                Keeping::OnceUsed => persist(&self.store, parent),
+                Keeping::Stored => {}
+            }
         }
         match record.keeping {
             Keeping::Stored => self.store.write(&record)?,
-            Keeping::MemoryOnly => {}
+            Keeping::MemoryOnly | Keeping::OnceUsed => {}
         }
         if record.state.in_progress() {
             self.started.fetch_add(1, Ordering::Relaxed);
@@ -480,10 +485,7 @@ impl JobRegistry {
             return Ok(());
         };
         record.set_removed_worktree(removed);
-        match record.keeping {
-            Keeping::Stored => self.store.write(record),
-            Keeping::MemoryOnly => Ok(()),
-        }
+        save(&self.store, record)
     }
 
     /// The session job whose turn job `id` runs under: itself, for a
@@ -705,7 +707,7 @@ impl JobRegistry {
 
     /// Writes `record`, just moved from a state that `was_in_progress` or
     /// not, under the `jobs` lock, and returns where it is now.
-    fn wrote(&self, record: &JobRecord, was_in_progress: bool) -> Moved {
+    fn wrote(&self, record: &mut JobRecord, was_in_progress: bool) -> Moved {
         if record.state.in_progress() && !was_in_progress {
             self.started.fetch_add(1, Ordering::Relaxed);
         }
@@ -771,8 +773,9 @@ impl JobRegistry {
             return;
         };
         self.changed.notify_waiters();
-        if removed.keeping == Keeping::MemoryOnly {
-            return;
+        match removed.keeping {
+            Keeping::Stored => {}
+            Keeping::MemoryOnly | Keeping::OnceUsed => return,
         }
         if let Err(error) = self.store.remove(id) {
             tracing::error!(job = %id, %error, "could not delete job record");
@@ -908,18 +911,6 @@ fn apply(record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefuse
     Ok(())
 }
 
-/// Writes `record`'s file, if it has one. A transition that cannot be written still
-/// applies in memory: the job goes on, and its next transition rewrites the
-/// file; until then a restarted daemon sees the job one step behind.
-fn persist(store: &JobStore, record: &JobRecord) {
-    if record.keeping == Keeping::MemoryOnly {
-        return;
-    }
-    if let Err(error) = store.write(record) {
-        tracing::error!(job = %record.id, state = %record.state, %error, "could not write job record");
-    }
-}
-
 /// Refuses unless the grant job `job` runs under, in `jobs`, may act on
 /// sessions. Only the grant's access counts, not the workspaces it reaches.
 fn acts_on_sessions(jobs: &BTreeMap<JobId, JobRecord>, job: &JobId) -> Result<(), AnswerRefused> {
@@ -952,6 +943,10 @@ fn runs_under<'a>(
         }
     }
 }
+
+#[path = "registry_keeping.rs"]
+mod keeping;
+use keeping::{persist, save};
 
 #[path = "registry_questions.rs"]
 mod questions;

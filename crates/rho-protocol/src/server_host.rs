@@ -22,6 +22,7 @@ use crate::{
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
+    server_in_flight::SlowClose,
     server_linked::LinkedService,
     server_mcp_status::McpStatusService,
     server_mesh::MeshService,
@@ -304,6 +305,15 @@ pub trait HostService: Send + Sync {
     /// version ([`crate::RefusedConnection`]).
     fn restart_asked(&self, caller: &Caller) {
         let _ = caller;
+    }
+
+    /// Hears that a connection the daemon's shutdown closes had requests
+    /// unanswered a second later: those it gave up on, as they only read,
+    /// and those it still waits for. Called at most once per connection, so
+    /// the daemon can log what holds its stop. It must return without
+    /// waiting.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let _ = slow;
     }
 
     /// Answers `rho/host/info`: what the machine is. A hello that asks for
