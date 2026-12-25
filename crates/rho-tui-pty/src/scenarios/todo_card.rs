@@ -24,10 +24,7 @@ pub(super) const TODO_CARD_SCENARIO: Scenario = Scenario::new(
             text: "todo checklist complete",
             timeout: STREAM,
         },
-        Step::WaitText {
-            text: "Worked for",
-            timeout: STREAM,
-        },
+        super::TURN_IDLE,
         // The generic row budget hides the tail, but expansion must reveal
         // actual checklist items rather than an adapter-level overflow count.
         Step::Custom(assert_tail_hidden),

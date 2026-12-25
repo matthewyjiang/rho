@@ -4,10 +4,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use rho_providers::{credentials::CredentialStoreBackend, reasoning::ReasoningLevel};
 
-use crate::{
-    app::automation_protocol::parse_duration,
-    permission::{PermissionMode, PermissionModeParseError},
-};
+use crate::permission::{PermissionMode, PermissionModeParseError};
 
 #[path = "cli_daemon.rs"]
 mod daemon;
@@ -31,6 +28,11 @@ pub use mcp::{
     McpWebhookCommand,
 };
 pub use triggers::TriggersCommand;
+
+/// Parses a human-readable CLI duration such as `30s` or `20m`.
+fn parse_duration(value: &str) -> Result<Duration, String> {
+    humantime::parse_duration(value).map_err(|error| format!("invalid duration '{value}': {error}"))
+}
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()

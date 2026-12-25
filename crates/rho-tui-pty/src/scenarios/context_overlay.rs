@@ -34,9 +34,10 @@ const CONTEXT_OVERLAY_STEPS: &[Step] = &[
     Step::Phase("tool_turn"),
     Step::SubmitText("fixture tool"),
     Step::WaitText {
-        text: "Worked for",
+        text: "tool lifecycle complete with one result",
         timeout: STREAM,
     },
+    super::TURN_IDLE,
     Step::Phase("open_context"),
     Step::SubmitText("/context"),
     Step::WaitText {

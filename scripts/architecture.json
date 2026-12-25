@@ -144,6 +144,25 @@
       ],
       "production_only": true,
       "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
+    },
+    {
+      "roots": [
+        "crates/rho/src/cli.rs",
+        "crates/rho/src/cli_*",
+        "crates/rho/src/config*",
+        "crates/rho/src/credential_*",
+        "crates/rho/src/daemon_install.rs",
+        "crates/rho/src/provider_config*",
+        "crates/rho/src/sdk_config*",
+        "crates/rho/src/update*"
+      ],
+      "sequences": [
+        ["app", "::"],
+        ["::", "app"],
+        ["app", "as"]
+      ],
+      "allow": ["crates/rho/src/credential_command.rs"],
+      "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app. credential_command.rs is the one exception: it finds programs with app::user_login"
     }
   ]
 }

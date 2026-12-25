@@ -86,7 +86,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `@` | Open workspace file path autocomplete |
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
-| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode. When the empty message box suggests your next message in gray, put it in the box to edit or send; the suggestion is never sent by itself |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
@@ -278,7 +278,7 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 ## Pull requests
 
-`/pr` shows the pull request of the branch and those linked to the session, one at a time. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
+`/pr` shows the pull request of the branch and those linked to the session, one at a time, or a list of them when there are more than three, or when the folder holds more repositories than the daemon follows. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
 
 | Key | Action |
 | --- | --- |
@@ -294,7 +294,7 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 A merge asks first. The question names the method, the commit, the checks that aren't green, and a review or a conflict that stands against it, and `Tab` changes the method where the repository allows several. `Enter` works once the question has been on screen for a moment, so one typed too early merges nothing. Only the commit in the question is merged: after a new push, Rho refuses and shows the new commit. For a pull request that changes [several repositories](/integrations/forge-adapters#pull-requests-across-repositories), the question names the commit in each, and a push to any of them counts.
 
-In a session that started others, `/pr` opens on a list of the pull requests of all of them, at any depth: failing ones first, then those with conflicts, those ready to merge, and those that passed, are open or still running. A pull request is `ready` when its checks passed, nothing conflicts and no review is missing; `passed` speaks of its checks alone. Other drafts are folded into one row, and merged and closed ones by the session that led to them. A pull request several sessions link shows once. The work of another lead the session started isn't listed; the last line names it, along with sessions the daemon can't find.
+A session that started others always opens on the list, with the pull requests of all of them, at any depth. Failing ones come first, then those with conflicts, those ready to merge, and those that passed, are open or still running. A pull request is `ready` when its checks passed, nothing conflicts and no review is missing; `passed` speaks of its checks alone. Other drafts are folded into one row, and merged and closed ones by the session that led to them. A pull request several sessions link shows once. The work of another lead the session started isn't listed; the last line names it, along with sessions the daemon can't find and how many more repositories the folder holds than the 100 it follows.
 
 | Key | Action |
 | --- | --- |

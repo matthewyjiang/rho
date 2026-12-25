@@ -15,8 +15,8 @@
 
 use std::{
     ffi::OsString,
-    fs::File,
     io,
+    net::TcpListener,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -27,8 +27,8 @@ use windows_sys::Win32::{
     System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
 };
 
-use super::{endpoint::Listener, files::open_lock_file, process::spawn_detached};
-use crate::daemon::{paths::DaemonPaths, server::Restarting};
+use super::{files::open_lock_file, process::spawn_detached};
+use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting};
 
 /// How long a process that took over from another, a restarted daemon or
 /// an upgraded HTTP server, waits for that one to exit.
@@ -50,8 +50,11 @@ const PREDECESSOR_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(in crate::daemon) fn relaunch(
     restarting: Restarting,
     executable: &Path,
+    network: Vec<TcpListener>,
     args: impl FnOnce(Option<String>) -> Vec<OsString>,
 ) -> io::Result<()> {
+    // Windows passes no socket on: the new process binds each address again.
+    drop(network);
     let paths = restarting.paths.clone();
     restarting.release();
     tracing::info!(executable = %executable.display(), "starting the rho daemon again");
@@ -74,10 +77,7 @@ pub(in crate::daemon) fn relaunch(
 /// file it released. The lock is the caller's to take, and only then the
 /// pipe to create: a client that found no daemon meanwhile may have started
 /// one, which then holds both.
-pub(in crate::daemon) fn take_handoff(
-    paths: &DaemonPaths,
-    token: &str,
-) -> io::Result<(File, Option<Listener>)> {
+pub(in crate::daemon) fn take_handoff(paths: &DaemonPaths, token: &str) -> io::Result<TakenOver> {
     let predecessor = token.parse::<u32>().map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -85,7 +85,11 @@ pub(in crate::daemon) fn take_handoff(
         )
     })?;
     wait_for_exit(predecessor)?;
-    Ok((open_lock_file(&paths.lock)?, None))
+    Ok(TakenOver {
+        lock: open_lock_file(&paths.lock)?,
+        socket: None,
+        network: Vec::new(),
+    })
 }
 
 /// Blocks until process `pid` has exited, which closes every handle it had,
