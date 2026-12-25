@@ -117,7 +117,7 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 
 ## Work
 
-An account that can start work can ask the bot for work in a project. The project is the top folder of a Git repository, in a folder the bot can read for that channel.
+An account that can start work can ask the bot for work in a project. The project is the top folder of a Git repository, in a folder the bot can read for that channel. A submodule or a linked worktree is none.
 
 The bot asks you first, in your private chat. The question says who asks and in which channel, the folder and its machine, the permission mode, and the whole task. Choose Start or Refuse. A yes holds for this one piece of work. The question waits as long as it takes, also after a restart, and doesn't hold up your chat. It closes by itself when the account loses its level, or when you remove the channel, Discord or the bot. In the terminal, press `Tab` in `rho bot chat` to get to it.
 

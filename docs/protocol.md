@@ -1678,12 +1678,12 @@ The three methods answer once all is deleted. Sessions the bot started stay. Wha
 
 The bot can read a folder on a linked machine, and start work there, when that machine names `linked_bot`. Its own machine then calls, over the link:
 
-- `rho/bot/linked/folder` with a `folder`, absolute or from `~`: may the bot use it? The answer's `kind` is `allowed`, `sessions_off` (the link lets the caller start no sessions), `outside_link` (in none of the folders the link is limited to) or `not_readable`. An allowed one has its resolved `path`, `shown`, the same as a person reads it, the name of the `lead` whose folder it is, and `work`: `possible` with the `mode` a session opens in, `no_repository` when it is not the top folder of a Git repository, or `no_worktrees` when the link is limited to certain folders.
+- `rho/bot/linked/folder` with a `folder`, absolute or from `~`: may the bot use it? The answer's `kind` is `allowed`, `sessions_off` (the link lets the caller start no sessions), `outside_link` (in none of the folders the link is limited to) or `not_readable`. An allowed one has its resolved `path`, `shown`, the same as a person reads it, the name of the `lead` whose folder it is, and `work`: `possible` with the `mode` a session opens in, `no_repository` when it is not all of one Git repository, as a submodule or a linked worktree is not, or `no_worktrees` when the link is limited to certain folders.
 - `rho/bot/linked/read` with that `folder`, a `path` relative to it, a `tool` (`read_file`, `grep` or `glob`), the tool's other `arguments` and `max_bytes`. The answer's `kind` is `read` with its `content`, `nothing`, `not_allowed`, `bad_arguments` or `too_slow`. `nothing` doesn't say whether something is there that a channel may not see.
 
 The machine asked holds each call to its grant as it is then. It can't tell which channel a call is for, or that a person allowed the folder: the bot's machine checks that. Any other client gets `InvalidRequest`.
 
-Work there starts with `rho/session/new` as any session a linked machine starts, and its first `rho/session/prompt` has `for_bot`, with the `asker` and the `task`, for the message's `origin`. It gives no right, and is ignored from anyone but the linked machine that started the session.
+Work there starts with `rho/session/new` as any session a linked machine starts, and its first `rho/session/prompt` has `for_bot`, with the `asker` and the `task`. The Rho there writes the message from them, with its `origin`, and doesn't read the prompt's `content`. It takes `for_bot` only as a session's first prompt. It gives no right, and is ignored from anyone but the linked machine that started the session.
 
 ### Configured MCP servers and hooks
 
