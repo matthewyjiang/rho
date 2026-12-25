@@ -263,7 +263,7 @@ async fn an_approval_says_what_the_trigger_does() {
         let mut asked = Vec::new();
         for every in ["1h", "5m"] {
             let mut trigger = Trigger::new("q", "say hello", target.clone());
-            trigger.when = time_of(Some(every), None).unwrap();
+            trigger.when = time_of(Some(every), /*at*/ None).unwrap();
             trigger.check = check.map(str::to_owned);
             triggers
                 .save(trigger.clone(), By::Agent(&own))
