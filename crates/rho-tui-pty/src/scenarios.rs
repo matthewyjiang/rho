@@ -150,6 +150,7 @@ mod statusline;
 mod steering;
 mod streaming_controls;
 mod subagent_rail;
+mod suggestion;
 mod supervised_approval;
 mod surface;
 #[cfg(unix)]
@@ -406,6 +407,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
+    suggestion::SCENARIO,
     questionnaire_timeout::TIMEOUT,
     questionnaire_timeout::PAUSE,
     DOCUMENT_ATTACHMENT_SCENARIO,

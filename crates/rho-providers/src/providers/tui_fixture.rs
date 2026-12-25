@@ -22,6 +22,7 @@ mod response_scenarios;
 mod sessions;
 mod stream_scenarios;
 mod streaming_controls;
+mod suggestion;
 mod surface;
 mod todo;
 mod tools;
@@ -181,6 +182,9 @@ async fn fixture_stream(
         return response;
     }
     if let Some(response) = title_response(&request) {
+        return response;
+    }
+    if let Some(response) = suggestion::intercept(&request) {
         return response;
     }
     if let Some(phase) = prompt.strip_prefix("fixture system prompt probe ") {
