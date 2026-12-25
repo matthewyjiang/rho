@@ -519,6 +519,11 @@ impl SessionRuntime {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
     }
 
+    /// The processes an earlier daemon's end took from the session.
+    pub(crate) fn lost_processes(&self) -> Option<&crate::app::lost_processes::LostInbox> {
+        self.build.host.lost_processes.as_ref()
+    }
+
     /// Where notices of the sessions this one started through session
     /// control arrive, when its host delivers them.
     pub(crate) fn peer_sessions(&self) -> Option<&crate::app::peer_sessions::PeerInbox> {

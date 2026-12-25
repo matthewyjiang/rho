@@ -11,6 +11,8 @@ use std::{
 use rho_protocol as wire;
 use serde::{Deserialize, Serialize};
 
+use crate::app::lost_processes::{LostEnd, LostKind, LostProcess};
+
 /// How many ended pieces of background work the daemon keeps per session.
 ///
 /// Measured on a heavy user's rho home (2026-12-06): of 2136 saved sessions,
@@ -67,12 +69,48 @@ struct Run {
 pub(crate) struct Sighting {
     work: wire::BackgroundWork,
     started: Instant,
+    /// What a process whose end the agent does not have is to its session.
+    untold: Option<LostKind>,
 }
 
 impl Sighting {
     pub(crate) fn new(work: wire::BackgroundWork, started: Instant) -> Self {
-        Self { work, started }
+        Self {
+            work,
+            started,
+            untold: None,
+        }
     }
+
+    /// The agent does not have the end of this process, a `kind` of its
+    /// session's.
+    pub(crate) fn untold(self, kind: LostKind) -> Self {
+        Self {
+            untold: Some(kind),
+            ..self
+        }
+    }
+}
+
+/// A process whose agent has yet to be told how it ended, kept so that a
+/// later daemon tells it (see `app::lost_processes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Untold {
+    kind: LostKind,
+    /// The daemon ended it, as it stopped or restarted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_daemon: bool,
+    /// A client had asked that the session's results wait for its next turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
+}
+
+/// Whether the daemon runs on, or is ending: what it takes from a session
+/// then, a later daemon tells the session's agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DaemonPhase {
+    Running,
+    Ending,
 }
 
 /// One piece of work as recorded.
@@ -84,8 +122,10 @@ struct Entry {
     /// Unix seconds when the daemon saw it end; `None` while it runs, and
     /// for work lost from sight ([`wire::BackgroundStatus::Lost`]).
     ended_at: Option<u64>,
-    /// The run a live load saw running; `None` once ended, and for a run
-    /// read from the file, which no live load has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    untold: Option<Untold>,
+    /// The run a live load saw running, until it ended and the agent was
+    /// told; `None` for a run read from the file, which no live load has.
     #[serde(skip)]
     run: Option<Run>,
 }
@@ -102,6 +142,36 @@ impl Entry {
         self.ended_at = None;
         self.run = None;
         self
+    }
+
+    /// What its agent has yet to be told of it, for work no live load has.
+    fn untold_process(&self) -> Option<LostProcess> {
+        use wire::BackgroundStatus as Status;
+        let wire::BackgroundItem::Process { id } = &self.work.item else {
+            return None;
+        };
+        let untold = self.untold.filter(|_| self.run.is_none())?;
+        let end = match self.work.status {
+            _ if untold.by_daemon => LostEnd::ByDaemon { at: self.ended_at },
+            Status::Completed => LostEnd::Exited(self.work.exit_code),
+            Status::Failed => LostEnd::Failed,
+            Status::Cancelled => LostEnd::Stopped,
+            // Still running as its daemon died.
+            _ => LostEnd::OutOfSight,
+        };
+        Some(LostProcess {
+            id: id.clone(),
+            command: self.work.title.clone(),
+            kind: untold.kind,
+            held: untold.held,
+            end,
+        })
+    }
+
+    /// Its agent has its end, or no later daemon is to tell it.
+    fn settle(&mut self) {
+        self.untold = None;
+        self.run = None;
     }
 }
 
@@ -133,6 +203,10 @@ pub(super) struct Record {
     /// saved: a new load's tools keep none of an earlier load's runs.
     #[serde(skip)]
     recorded: HashSet<Run>,
+    /// Whether a client asked that the session's results wait for its next
+    /// turn, which each untold entry keeps for a later daemon.
+    #[serde(skip)]
+    held: bool,
 }
 
 impl Record {
@@ -154,10 +228,31 @@ impl Record {
     /// as one a resume replaced before the look, or one in a tool set a
     /// reconfigure replaced, ended out of sight. Whether that changed the
     /// record.
-    pub(super) fn observe(&mut self, load: LoadId, sightings: &[Sighting], now: u64) -> bool {
+    ///
+    /// A process it saw end stays untold while its sightings say so, for a
+    /// later daemon to tell. One the tools keep no more is dropped with its
+    /// result, as ever.
+    pub(super) fn observe(
+        &mut self,
+        load: LoadId,
+        sightings: &[Sighting],
+        now: u64,
+        phase: DaemonPhase,
+    ) -> bool {
         let mut changed = false;
         let mut sighted = HashSet::new();
-        for Sighting { work, started } in sightings {
+        for Sighting {
+            work,
+            started,
+            untold,
+        } in sightings
+        {
+            let untold_end = untold.map(|kind| Untold {
+                kind,
+                by_daemon: phase == DaemonPhase::Ending
+                    && work.status == wire::BackgroundStatus::Cancelled,
+                held: self.held,
+            });
             let Some(key) = WorkKey::of(&work.item) else {
                 continue;
             };
@@ -182,19 +277,27 @@ impl Record {
                     let mut entry = self.running.remove(at);
                     entry.work = work.clone();
                     entry.ended_at = Some(now);
-                    entry.run = None;
+                    entry.untold = untold_end;
+                    if entry.untold.is_none() {
+                        entry.run = None;
+                    }
                     self.push_ended(entry);
                     changed = true;
                 }
                 (None, running) => {
                     if !self.recorded.insert(run.clone()) {
+                        if untold.is_none() {
+                            changed |= self.settle_ended(|ended| *ended == run);
+                        }
+                        sighted.insert(run);
                         continue;
                     }
                     let entry = Entry {
                         work: work.clone(),
                         started_at: now,
                         ended_at: (!running).then_some(now),
-                        run: running.then(|| run.clone()),
+                        untold: untold_end,
+                        run: (running || untold.is_some()).then(|| run.clone()),
                     };
                     if running {
                         self.running.push(entry);
@@ -212,14 +315,70 @@ impl Record {
                 .as_ref()
                 .is_some_and(|run| run.load == load && !sighted.contains(run))
         };
-        self.lose(gone) || changed
+        let kept_no_more = |run: &Run| run.load == load && !sighted.contains(run);
+        let settled = self.settle_ended(kept_no_more);
+        self.lose(gone, DaemonPhase::Running) || settled || changed
     }
 
     /// `load` is gone: the runs it saw running and never saw end ended out
-    /// of sight. Whether that changed the record.
-    pub(super) fn unload(&mut self, load: LoadId) -> bool {
+    /// of sight. Only a daemon that is ending leaves what the agent was not
+    /// told to a later one. Whether that changed the record.
+    pub(super) fn unload(&mut self, load: LoadId, phase: DaemonPhase) -> bool {
         self.recorded.retain(|run| run.load != load);
-        self.lose(|entry| entry.run.as_ref().is_some_and(|run| run.load == load))
+        let settled = match phase {
+            DaemonPhase::Running => self.settle_ended(|run| run.load == load),
+            DaemonPhase::Ending => false,
+        };
+        let of_load = |entry: &Entry| entry.run.as_ref().is_some_and(|run| run.load == load);
+        self.lose(of_load, phase) || settled
+    }
+
+    /// Whether a client asked that the session's results wait for its next
+    /// turn, which a later daemon keeps to for what this one leaves untold,
+    /// an earlier one's included. Whether that changed the record.
+    pub(super) fn set_held(&mut self, held: bool) -> bool {
+        self.held = held;
+        let mut changed = false;
+        for entry in self.running.iter_mut().chain(&mut self.ended) {
+            if let Some(untold) = &mut entry.untold {
+                changed |= std::mem::replace(&mut untold.held, held) != held;
+            }
+        }
+        changed
+    }
+
+    /// The processes the agent has yet to be told of that no live load has.
+    pub(super) fn untold(&self) -> Vec<LostProcess> {
+        let entries = self.ended.iter().chain(&self.running);
+        entries.filter_map(Entry::untold_process).collect()
+    }
+
+    /// The agent was told of `processes`. Whether that changed the record.
+    pub(super) fn tell(&mut self, processes: &[LostProcess]) -> bool {
+        let mut changed = false;
+        for entry in self.running.iter_mut().chain(&mut self.ended) {
+            let is_told = entry
+                .untold_process()
+                .is_some_and(|untold| processes.iter().any(|told| told.id == untold.id));
+            if is_told {
+                entry.untold = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Settles the ended work of a live load whose run `settles`. Whether
+    /// there was any.
+    fn settle_ended(&mut self, settles: impl Fn(&Run) -> bool) -> bool {
+        let mut changed = false;
+        for entry in &mut self.ended {
+            if entry.run.as_ref().is_some_and(&settles) {
+                entry.settle();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// What [`wire::SESSION_BACKGROUND_ENDED`] answers: the newest ended
@@ -238,15 +397,18 @@ impl Record {
         wire::SessionBackgroundEndedResponse::new(work, dropped, ENDED_PER_SESSION)
     }
 
-    /// Moves the runs `gone` picks to the ended work, lost. Whether any
-    /// were.
-    fn lose(&mut self, gone: impl Fn(&Entry) -> bool) -> bool {
+    /// Moves the runs `gone` picks to the ended work, lost: untold only by
+    /// a daemon that is ending. Whether any were.
+    fn lose(&mut self, gone: impl Fn(&Entry) -> bool, phase: DaemonPhase) -> bool {
         let (lost, running) = std::mem::take(&mut self.running)
             .into_iter()
             .partition::<Vec<_>, _>(|entry| gone(entry));
         self.running = running;
         let changed = !lost.is_empty();
-        for entry in lost {
+        for mut entry in lost {
+            if phase == DaemonPhase::Running {
+                entry.untold = None;
+            }
             self.push_ended(entry.lost());
         }
         changed

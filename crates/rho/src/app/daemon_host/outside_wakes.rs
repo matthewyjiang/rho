@@ -1,5 +1,6 @@
 //! What reaches the machine with no client attached: news of its sessions'
-//! pull requests, its triggers, and @s of its bot. Each runs in a task of its own.
+//! pull requests, its triggers, background tasks an earlier daemon lost, and
+//! @s of its bot. Each runs in a task of its own.
 
 use std::time::Duration;
 
@@ -17,6 +18,13 @@ impl super::DaemonHost {
     /// that gets a new session does not wait.
     pub(in crate::app) async fn run_triggers(&self, reconnect: Duration) {
         self.sessions.run_triggers(reconnect).await;
+    }
+
+    /// Wakes the closed sessions an earlier daemon's end took a background
+    /// task from, until the daemon starts stopping. As news, it opens none
+    /// until clients had `reconnect` to come back.
+    pub(in crate::app) async fn wake_for_lost_tasks(&self, reconnect: Duration) {
+        self.sessions.wake_for_lost_tasks(reconnect).await;
     }
 
     /// Keeps the machine's bot connected, and has its channels' sessions

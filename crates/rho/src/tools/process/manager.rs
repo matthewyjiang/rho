@@ -42,6 +42,9 @@ pub(super) struct Record {
     pub(super) notify: Arc<Notify>,
     pub(super) observed: bool,
     pub(super) explicitly_observed: bool,
+    /// The saved conversation has the exit: a daemon that ends now owes the
+    /// agent nothing of it.
+    pub(super) told: bool,
     /// Agent stops waiting to answer with the exit, which holds it back from
     /// every other delivery.
     pub(super) exit_claims: usize,
@@ -61,8 +64,9 @@ impl Record {
         terminal(self.state) && !self.observed && self.exit_claims == 0
     }
 
-    /// The agent itself was answered with the exit, so nothing else tells it.
-    pub(super) fn mark_told(&mut self) {
+    /// The agent itself was answered with the exit, or its model took the
+    /// notification, so nothing else tells it while the daemon runs.
+    pub(super) fn mark_answered(&mut self) {
         self.observed = true;
         self.explicitly_observed = true;
     }
@@ -108,6 +112,8 @@ pub struct ProcessManager {
     pub(super) exited: Arc<Notify>,
     /// Fires as a process is registered, before it starts.
     started: Arc<Notify>,
+    /// Fires once the saved conversation has the end of a process.
+    told: Arc<Notify>,
     /// Masks text the host wants kept from the agent and the transcript,
     /// such as a session's secrets, in output that leaves other than as a
     /// tool result, which the runtime masks itself: finished processes'
@@ -151,6 +157,7 @@ impl ProcessManager {
             environment: environment.into(),
             exited,
             started: Arc::new(Notify::new()),
+            told: Arc::default(),
             text_filter,
         }
     }
@@ -273,6 +280,7 @@ impl ProcessManager {
             notify,
             observed: false,
             explicitly_observed: false,
+            told: false,
             exit_claims: 0,
             read_to: 0,
             role,
@@ -391,6 +399,45 @@ impl ProcessManager {
     /// reading the processes so one registered in between is not missed.
     pub(crate) fn started_owned(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         self.started.clone().notified_owned()
+    }
+
+    /// Fires once the saved conversation has a process's end, however the
+    /// agent got it. Subscribe before reading the processes.
+    pub(crate) fn told_owned(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        self.told.clone().notified_owned()
+    }
+
+    /// The conversation was saved with every answer the agent got so far:
+    /// it is told of the ends among them, whatever becomes of the daemon.
+    pub(crate) fn conversation_saved(&self) {
+        let records: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .records
+            .values()
+            .cloned()
+            .collect();
+        let mut any = false;
+        for record in records {
+            let mut record = record.lock().unwrap();
+            if record.explicitly_observed && !record.told {
+                record.told = true;
+                any = true;
+            }
+        }
+        if any {
+            self.told.notify_waiters();
+        }
+    }
+
+    /// The model took `notifications`: the agent has these ends.
+    pub(crate) fn delivered(&self, notifications: &[super::ProcessNotification]) {
+        for notification in notifications {
+            if let Ok(record) = self.get(&notification.process_id) {
+                record.lock().unwrap().mark_answered();
+            }
+        }
     }
 
     /// True when a finished process is waiting to be delivered to the model.
@@ -548,25 +595,22 @@ impl ProcessManager {
         self.summaries(|record| record.role.is_task() && record.on_rail())
     }
 
-    /// Every process the manager still keeps, oldest first, each with when
-    /// it started: those of [`Self::live_summaries`] and those whose result
-    /// was delivered, until pruned. The daemon reads it to record each
-    /// process's end, which a poll may deliver before the rail is read.
-    pub(crate) fn kept_summaries(&self) -> Vec<(Instant, super::LiveProcessSummary)> {
+    /// Every process the manager still keeps, oldest first: those of
+    /// [`Self::live_summaries`] and those whose result was delivered, until
+    /// pruned. The daemon reads it to record each process's end, which a
+    /// poll may deliver before the rail is read.
+    pub(crate) fn kept_summaries(&self) -> Vec<super::KeptProcess> {
         self.started_summaries(|_| true)
     }
 
     /// The summaries of the records `wanted` keeps, oldest first.
     fn summaries(&self, wanted: impl Fn(&Record) -> bool) -> Vec<super::LiveProcessSummary> {
         let started = self.started_summaries(wanted).into_iter();
-        started.map(|(_, summary)| summary).collect()
+        started.map(|process| process.summary).collect()
     }
 
-    /// [`Self::summaries`], each with when its process started.
-    fn started_summaries(
-        &self,
-        wanted: impl Fn(&Record) -> bool,
-    ) -> Vec<(Instant, super::LiveProcessSummary)> {
+    /// [`Self::summaries`], each with what else the daemon records of it.
+    fn started_summaries(&self, wanted: impl Fn(&Record) -> bool) -> Vec<super::KeptProcess> {
         let records = {
             let inner = self.inner.lock().unwrap();
             inner.records.values().cloned().collect::<Vec<_>>()
@@ -581,10 +625,11 @@ impl ProcessManager {
                 let is_terminal = terminal(record.state);
                 let (elapsed_seconds, quiet_seconds) = record.host_timing();
                 let exit_code = is_terminal.then_some(record.exit_code).flatten();
-                Some((
-                    record.started,
-                    record.id.clone(),
-                    super::LiveProcessSummary {
+                Some(super::KeptProcess {
+                    started: record.started,
+                    role: record.role,
+                    told: record.told,
+                    summary: super::LiveProcessSummary {
                         process_id: record.id.clone(),
                         command: record.command.clone(),
                         state: record.state,
@@ -592,13 +637,16 @@ impl ProcessManager {
                         quiet_seconds,
                         exit_code,
                     },
-                ))
+                })
             })
             .collect::<Vec<_>>();
-        live.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-        live.into_iter()
-            .map(|(started, _, summary)| (started, summary))
-            .collect()
+        live.sort_by(|left, right| {
+            let ids = (&left.summary.process_id, &right.summary.process_id);
+            left.started
+                .cmp(&right.started)
+                .then_with(|| ids.0.cmp(ids.1))
+        });
+        live
     }
 
     /// Records that tool call `call` started process `process`, which
@@ -833,7 +881,7 @@ fn acknowledge(rec: &SharedRecord, snapshot: &Snapshot) {
         record.read_to = record.read_to.max(snapshot.next_cursor);
     }
     if terminal(snapshot.state) {
-        record.mark_told();
+        record.mark_answered();
     }
 }
 

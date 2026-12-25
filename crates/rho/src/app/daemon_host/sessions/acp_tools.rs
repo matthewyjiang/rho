@@ -79,6 +79,7 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
+        lost_processes::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
         session_assembly::{ApprovalInputs, SessionApproval},
@@ -353,6 +354,7 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            lost_processes: services.lost_inbox(id),
             report,
             client,
             claude_names: rho_tools.claude_names(),
@@ -495,6 +497,8 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// The processes an earlier daemon's end took from the session.
+    lost_processes: LostInbox,
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
     report: Option<StarterReport>,
@@ -704,6 +708,11 @@ impl ServedTools {
     /// Whether the daemon wakes the idle session for the tools' results.
     pub(super) fn idle(&self) -> IdleDelivery {
         self.idle
+    }
+
+    /// The processes an earlier daemon's end took from the session.
+    pub(super) fn lost_processes(&self) -> &LostInbox {
+        &self.lost_processes
     }
 
     /// Where the session hears of the turns its `sessions` calls start in

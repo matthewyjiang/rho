@@ -34,6 +34,16 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
+### Background processes a stop ends {#lost-processes}
+
+The next daemon tells each session's agent which background processes the last one took from it, once. The agent reads that a stop or restart ended them, or, after a crash, that they may still be running and Rho can no longer read or stop them. A process that had ended by itself just before, without the agent having heard, is told with its exit code.
+
+- A lost task starts a turn in its session, as its exit would have. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
+- A lost service, such as a dev server, starts no turn: the agent hears of it with the session's next turn. So does an agent whose last turn you cancelled, or whose session you marked done. A turn the stop itself cut off is not a cancelled one.
+- A session whose client takes no turns from the daemon hears of it with its next prompt, as does one whose client [held its results](/protocol#session-background-work).
+- A session that started another may hear that the other one stopped, and then hear from it again once its lost task woke it.
+- Subagents and workflow runs are not told this way.
+
 ## The TUI {#daemon-backed-tui}
 
 `rho` opens the TUI as a client of the daemon. Things that work differently from Rho 2:

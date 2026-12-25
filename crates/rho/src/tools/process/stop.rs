@@ -68,9 +68,10 @@ impl ProcessManager {
         // The answer is read from the record, also when the end and the
         // limit come together.
         let _ = tokio::time::timeout(wait, ended(&claim.record)).await;
-        Ok(claim
-            .answer(self.text_filter.as_ref(), max_output_bytes)
-            .map_or(Stopped::StillRunning(wait), Stopped::Ended))
+        let Some(end) = claim.answer(self.text_filter.as_ref(), max_output_bytes) else {
+            return Ok(Stopped::StillRunning(wait));
+        };
+        Ok(Stopped::Ended(end))
     }
 }
 
@@ -105,7 +106,7 @@ impl ExitClaim {
             if !terminal(record.state) {
                 return None;
             }
-            record.mark_told();
+            record.mark_answered();
             (record.signal, record.read_to)
         };
         // The record of an ended process no longer changes.

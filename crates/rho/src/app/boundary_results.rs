@@ -95,6 +95,13 @@ impl BoundaryResults<'_> {
                         DisplayRow::Notification(Box::new(notification.row()))
                     }));
                 }
+                Reserved::LostProcesses(_, lost) => {
+                    model.push(lost.prompt());
+                    rows.extend(
+                        lost.rows()
+                            .map(|row| DisplayRow::Notification(Box::new(row))),
+                    );
+                }
                 Reserved::Surfaces(_, actions) => {
                     for crate::tools::ui::SurfaceAction { surface, action } in actions {
                         model.push(format!(

@@ -179,6 +179,16 @@ pub(crate) struct HostProcessView {
     pub(crate) quiet_seconds: Option<u64>,
 }
 
+/// A process the manager still keeps, as the daemon records it.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptProcess {
+    pub(crate) started: std::time::Instant,
+    pub(crate) role: ProcessRole,
+    /// The saved conversation has its end.
+    pub(crate) told: bool,
+    pub(crate) summary: LiveProcessSummary,
+}
+
 /// Host-side view of one live process for UI rails. Not a tool action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveProcessSummary {

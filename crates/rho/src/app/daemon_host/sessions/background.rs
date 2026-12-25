@@ -14,7 +14,7 @@
 //! reports the session's activity with it (see `settle`), since work that
 //! starts or ends may change what the session waits on.
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
@@ -28,6 +28,7 @@ use super::{
 };
 use crate::{
     app::{
+        lost_processes::{LostInbox, LostKind},
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
@@ -37,7 +38,7 @@ use crate::{
     },
     subagent::RunState,
     tools::{
-        process::{LiveProcessSummary, ProcessManager, State, STOP_GRACE},
+        process::{LiveProcessSummary, ProcessManager, ProcessRole, State, STOP_GRACE},
         ui::SurfaceHost,
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
@@ -56,6 +57,11 @@ pub(super) struct SessionBackground {
     /// Counts replacements of the sources, so the watchers that read them
     /// wait on the new ones.
     replaced: watch::Sender<u64>,
+    /// Where what started and ended is recorded, once the session is added.
+    history: OnceLock<LoadHistory>,
+    /// Held over each look at the work and its recording, so no older look
+    /// is recorded after a newer one, which would lose what started between.
+    recording: Mutex<()>,
     /// Cancelled when the session is dropped, which ends the watcher.
     dropped: CancellationToken,
 }
@@ -65,6 +71,8 @@ pub(super) struct SessionBackground {
 #[derive(Clone, Default)]
 pub(super) struct Sources {
     pub(super) processes: Option<ProcessManager>,
+    /// Those an earlier daemon's end took from the session.
+    pub(super) lost_processes: Option<LostInbox>,
     pub(super) subagents: Option<SubagentManager>,
     pub(super) surfaces: Option<SurfaceHost>,
     pub(super) pull_requests: Option<PullRequestInbox>,
@@ -80,6 +88,7 @@ impl Sources {
     fn of(runtime: &SessionRuntime) -> Self {
         Self {
             processes: runtime.tools().processes().cloned(),
+            lost_processes: runtime.lost_processes().cloned(),
             subagents: runtime.tools().subagents().cloned(),
             surfaces: runtime.tools().surfaces().cloned(),
             pull_requests: runtime.tools().pull_requests().cloned(),
@@ -120,6 +129,8 @@ impl SessionBackground {
             sources: Mutex::new(sources),
             workflows,
             replaced: watch::Sender::new(0),
+            history: OnceLock::new(),
+            recording: Mutex::default(),
             dropped: CancellationToken::new(),
         }
     }
@@ -173,6 +184,11 @@ impl SessionBackground {
         self.sources().processes
     }
 
+    /// The processes an earlier daemon's end took from the session.
+    pub(super) fn lost_processes(&self) -> Option<LostInbox> {
+        self.sources().lost_processes
+    }
+
     /// The workflow runs the session started.
     pub(super) fn workflows(&self) -> &WorkflowRunTracker {
         &self.workflows
@@ -224,19 +240,50 @@ impl SessionBackground {
         processes.chain(workflows).chain(subagents).collect()
     }
 
-    /// Gives `history` all the session's tools keep of their work, so it
-    /// records what started and ended: delivered work too, so an end a poll
+    /// Records what starts and ends from now on in `history`. Call once.
+    pub(super) fn follow_in(&self, history: LoadHistory) {
+        // A second one would be dropped, and mark nothing: it saw no run.
+        let _ = self.history.set(history);
+    }
+
+    /// Whether a client asked that the session's results wait for its next
+    /// turn, which a later daemon keeps to as well.
+    pub(super) fn set_held(&self, held: bool) {
+        if let Some(history) = self.history.get() {
+            history.set_held(held);
+        }
+        if let Some(lost) = self.lost_processes() {
+            lost.set_held(held);
+        }
+    }
+
+    /// Gives the session's record all its tools keep of their work, so it
+    /// notes what started and ended: delivered work too, so an end a poll
     /// took before this look is still recorded. Each piece comes with when
     /// its latest run started, which tells a resumed workflow or a
     /// followed-up subagent from its earlier run under the same id.
-    pub(super) fn record(&self, history: &LoadHistory) {
+    pub(super) fn record(&self) {
+        let Some(history) = self.history.get() else {
+            return;
+        };
+        let _recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let sources = self.sources();
         let session = self.session_id.as_str();
         let processes = sources
             .processes
             .iter()
             .flat_map(ProcessManager::kept_summaries)
-            .map(|(started, process)| Sighting::new(process_work(process), started));
+            .map(|kept| {
+                let sighting = Sighting::new(process_work(kept.summary), kept.started);
+                match (kept.told, kept.role) {
+                    (true, _) => sighting,
+                    (false, ProcessRole::Task { .. }) => sighting.untold(LostKind::Task),
+                    (false, ProcessRole::Service) => sighting.untold(LostKind::Service),
+                }
+            });
         let workflows = self.workflows.kept_summaries(session).into_iter();
         let workflows = workflows.map(|(started, run)| Sighting::new(workflow_work(run), started));
         let subagents = sources
@@ -253,7 +300,7 @@ impl SessionBackground {
     }
 
     /// Resolves once a process, subagent or workflow run may have started
-    /// or ended from now on.
+    /// or ended, or the agent been told of an end, from now on.
     fn changes(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         // Before reading the sources, so a replacement after the read still
         // resolves it.
@@ -268,6 +315,7 @@ impl SessionBackground {
             .processes
             .as_ref()
             .map(ProcessManager::started_owned);
+        let told = sources.processes.as_ref().map(ProcessManager::told_owned);
         let subagents = sources.subagents.as_ref().map(SubagentManager::changed);
         // A turn it started may stop owing it, which settles it.
         let peers = sources.peers.as_ref().map(PeerInbox::arrived_owned);
@@ -281,6 +329,7 @@ impl SessionBackground {
             tokio::select! {
                 () = or_pending(exited) => {}
                 () = or_pending(started) => {}
+                () = or_pending(told) => {}
                 () = or_pending(subagents) => {}
                 () = or_pending(peers) => {}
                 () = finished => {}
@@ -359,7 +408,8 @@ impl Sessions {
     /// added.
     pub(super) fn watch_background(&self, session: &Arc<LoadedSession>) {
         let history = self.background_history.load(&session.id);
-        let watcher = watch(Arc::downgrade(session), history);
+        session.background.follow_in(history);
+        let watcher = watch(Arc::downgrade(session));
         let dropped = session.background.dropped.clone();
         tokio::spawn(async move {
             tokio::select! {
@@ -451,9 +501,9 @@ impl Sessions {
 }
 
 /// Reports `session`'s background work each time it may have changed, and
-/// records what started and ended in `history`, until the session is gone.
+/// records what started and ended, until the session is gone.
 /// Holds the session weakly, so it never keeps one loaded.
-async fn watch(session: Weak<LoadedSession>, history: LoadHistory) {
+async fn watch(session: Weak<LoadedSession>) {
     loop {
         // Subscribed before the report, so a change in between still wakes
         // the next look.
@@ -463,7 +513,7 @@ async fn watch(session: Weak<LoadedSession>, history: LoadHistory) {
             };
             let changes = session.background.changes();
             session.report_background();
-            session.background.record(&history);
+            session.background.record();
             session.report_activity();
             changes
         };

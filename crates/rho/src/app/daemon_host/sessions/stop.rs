@@ -45,6 +45,7 @@ impl Sessions {
         // added after this with its feed open.
         let loaded = self.loaded();
         let told = *self.stop_told.get_or_init(|| told);
+        self.background_history.begin_stop();
         self.stopping.cancel();
         for session in loaded.values() {
             // A client that follows an unsaved session may open another in
@@ -109,7 +110,11 @@ impl Sessions {
                     ),
                     Err(_) => false,
                 };
+                // As they are now, so that those the teardown ends count as
+                // the daemon's doing, which a later one tells the agent.
+                session.background.record();
                 engine.shutdown().await;
+                session.background.record();
                 return (retired, (!saved).then_some(session));
             }
             (true, None)
