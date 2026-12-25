@@ -15210,7 +15210,7 @@
               "type": "string"
             },
             "messages": {
-              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "description": "What others than the bot wrote there since the session last read\nit, the oldest first and the account's own message last. For\ndisplay alone.",
               "items": {
                 "$ref": "#/$defs/DiscordMessage"
               },
