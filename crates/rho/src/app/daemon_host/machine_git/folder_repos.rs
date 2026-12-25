@@ -60,7 +60,7 @@ use crate::{
 // Reading a folder of 30 clones from their files takes a few milliseconds;
 // this is for a disk that stopped answering, or a git that hangs, so one
 // such folder adds no more than this to the list of every session.
-const SEARCH_LIMIT: Duration = Duration::from_secs(2);
+pub(in crate::app::daemon_host) const SEARCH_LIMIT: Duration = Duration::from_secs(2);
 
 /// The folders being searched, each by its one search under way; shared by
 /// every session and `rho/git/repos`.
@@ -100,7 +100,7 @@ pub(in crate::app::daemon_host) enum Found {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) struct Repo {
     /// Its folder, absolute.
-    pub(super) folder: PathBuf,
+    pub(in crate::app::daemon_host) folder: PathBuf,
     /// What it has checked out, when that is followed: a branch other than
     /// its `origin`'s default, or a commit its host's adapter is asked by,
     /// on a host the registry trusts. `None` too when the search was cut

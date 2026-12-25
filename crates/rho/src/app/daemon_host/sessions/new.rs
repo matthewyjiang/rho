@@ -301,8 +301,15 @@ impl Sessions {
             runtime,
             runtime_options,
             permission_mode,
+            worktree_repos,
             ..
         } = query;
+        if !worktree && !worktree_repos.is_empty() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "`worktree_repos` names repositories to add worktrees of, but `worktree` is not set",
+            ));
+        }
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
@@ -440,9 +447,16 @@ impl Sessions {
                     )?;
                 }
                 let start = crate::worktree::Start::of(&global);
-                let (workspace, added, opening) =
-                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
-                (workspace, Some(added), Some(opening))
+                let found = self
+                    .folder_repos()
+                    .look(self.forges(), workspace.path())
+                    .await;
+                let (root, named) = (&self.worktrees.root, &worktree_repos);
+                let stopping = &self.stopping;
+                let added =
+                    worktree::add_for_session(root, &workspace, &found, named, start, stopping)
+                        .await?;
+                (added.workspace, Some(added.worktree), Some(added.opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
