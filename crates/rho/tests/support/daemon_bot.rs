@@ -5,7 +5,8 @@ use std::process::Stdio;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::BotGet, Bot, BotGetParams, BotState, ClientError, DaemonFeature, ErrorCode,
+    methods::{AgentsList, BotGet},
+    AgentsListParams, Bot, BotGetParams, BotState, ClientError, DaemonFeature, ErrorCode,
 };
 
 use super::sessions::Sandbox;
@@ -14,8 +15,9 @@ use super::sessions::Sandbox;
 const SAVED: &str = r#"{"bot":{"name":"probe"}}"#;
 
 // Covers: without the switch a bot that is there already would be offered,
-// or its file read or changed; with it, a daemon that a command starts
-// would have no bot, since it keeps only some of that command's variables.
+// its file read or changed, or its agent listed; with it, a daemon that a
+// command starts would have no bot, since it keeps only some of that
+// command's variables.
 // Owner: daemon host
 #[tokio::test]
 async fn the_bot_is_there_only_with_its_switch() {
@@ -57,5 +59,10 @@ async fn the_bot_is_there_only_with_its_switch() {
             answer => panic!("{switch:?}: {answer:?}"),
         }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), SAVED);
+
+        let here = AgentsListParams::default();
+        let listed = client.request::<AgentsList>(&here).await.unwrap();
+        let bots = listed.agents.iter().any(|agent| agent.id == "bot");
+        assert_eq!(bots, has_bot, "{switch:?}");
     }
 }

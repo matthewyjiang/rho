@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN},
+    bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
         sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
@@ -174,6 +174,9 @@ async fn only_the_owner_prompts_a_channels_session_in_rho() {
 // Owner: daemon session opening
 #[tokio::test]
 async fn a_channels_session_never_has_an_mcp_tool() {
+    if !has_bot() {
+        return;
+    }
     let Some(home) = isolated_delete_home() else {
         return;
     };
@@ -263,7 +266,7 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with
-// all its tools, in a daemon whose bot is off
+// all its tools, in a daemon whose bot is off, or marked as done there
 // Owner: daemon session opening
 #[tokio::test]
 async fn with_the_bot_off_nothing_opens_a_channels_folder() {
@@ -288,5 +291,8 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
     let opened = sessions.session(&saved, &with, FirstTurn::Daemon).await;
     let refused = opened.err().unwrap().message;
     assert!(refused.contains("has no bot"), "{refused}");
+    let listed = StoredSession::list_all_in_root(&home.join("sessions")).unwrap();
+    let marks: Vec<_> = listed.into_iter().map(|session| session.mark).collect();
+    assert_eq!(marks, [None]);
     assert!(sessions.loaded().is_empty());
 }

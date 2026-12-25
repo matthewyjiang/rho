@@ -175,8 +175,10 @@ impl SessionSummary {
     }
 
     /// The channel it answers in as the bot of `rho_home`, or did, by id.
+    /// While the bot is off, it is a session like any other.
     pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
-        crate::paths::bot_channel(&self.cwd, rho_home)
+        let channel = crate::paths::bot_channel(&self.cwd, rho_home);
+        channel.filter(|_| crate::app::bot::is_on())
     }
 }
 

@@ -51,6 +51,7 @@ impl BotService for Machine {
         params: BotChannelParams,
     ) -> Result<BotChannelOpenResponse, RpcError> {
         let sessions = self.sessions()?;
+        sessions.bot()?;
         let session = sessions.open_bot_channel(id(&params.channel)?).await?;
         Ok(BotChannelOpenResponse::new(session))
     }
