@@ -6,7 +6,7 @@
 use rho_protocol::{self as wire, RpcError};
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::paths::BotPlace;
+use crate::{hooks::Presence, paths::BotPlace};
 
 impl Sessions {
     /// The session of the bot's private chat, loaded: the one it has, or a
@@ -14,7 +14,10 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn open_bot_chat(
         &self,
     ) -> Result<wire::SessionId, RpcError> {
-        let session = self.bot_session(self.bot()?, BotPlace::Chat).await?;
+        let bot = self.bot()?;
+        let session = self
+            .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
+            .await?;
         self.name_bot_chat().await;
         Ok(session_to_wire(session.id.clone()))
     }

@@ -67,8 +67,8 @@ fn due(event: &wire::SessionEvent) -> Due {
 
 // Covers: the push a spell's request makes names it, its kind, a one-line
 // question from its first line, the lock-screen choices for its kind (an
-// approval's alone: a plan approval needs a mode the push can't name), and
-// a fingerprint of its ask that differs for another ask.
+// approval's alone: a plan approval needs a mode the push can't name, and what
+// the bot asks is more than a push shows), and a fingerprint of its ask that differs for another ask.
 // Owner: push trigger (pure).
 #[test]
 fn a_spells_request_becomes_its_push() {
@@ -90,12 +90,49 @@ fn a_spells_request_becomes_its_push() {
         plan: "Ship it\nmore".to_owned(),
         modes: vec![wire::PermissionMode::Auto],
     });
+    let work = wire::BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
+    let approval = wire::BotApproval::new(wire::BotAction::StartWork(work), None);
+    let of_bot = wire::Ask::Approval(wire::ApprovalAsk {
+        source: wire::ApprovalSource::Rho,
+        operation: wire::Operation::Bot(approval),
+        reason: "Fix it".to_owned(),
+    });
+    let of_bot = due(&requested(4, of_bot, /*held_by*/ None));
+    assert_eq!(
+        (of_bot.category, &*of_bot.question, of_bot.choices),
+        (Category::Question, "Needs you", None)
+    );
     assert_eq!(
         [question(2, None), requested(3, plan, /*held_by*/ None)].map(|event| {
             let due = due(&event);
             (due.category, due.choices)
         }),
         [(Category::Question, None), (Category::Plan, None)]
+    );
+}
+
+// Covers: a command allowed from the lock screen by a person who isn't told
+// that it will run again and again
+// Owner: push trigger (pure).
+#[test]
+fn an_approval_says_its_reason() {
+    let check = requested(
+        1,
+        wire::Ask::Approval(wire::ApprovalAsk {
+            source: wire::ApprovalSource::Rho,
+            operation: wire::Operation::RunProcess {
+                program: "bash".into(),
+                args: vec!["-lc".to_owned()],
+                shell_command: Some("ci".to_owned()),
+                cwd: "/work".into(),
+            },
+            reason: "Every hour, as trigger q: say hello".to_owned(),
+        }),
+        /*held_by*/ None,
+    );
+    assert_eq!(
+        due(&check).question,
+        "Run ci (Every hour, as trigger q: say hello)"
     );
 }
 

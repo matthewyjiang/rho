@@ -585,7 +585,8 @@ pub(super) fn tool_error(error: ControlError) -> ToolError {
         | ControlError::NotSteerable(_)
         | ControlError::PeerConversationLimit { .. }
         | ControlError::Machine(_)
-        | ControlError::Daemon(_) => ToolErrorKind::Execution,
+        | ControlError::Daemon(_)
+        | ControlError::Stopping => ToolErrorKind::Execution,
     };
     ToolError::new(kind, error.to_string())
 }

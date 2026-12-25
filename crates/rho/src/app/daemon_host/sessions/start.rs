@@ -168,6 +168,7 @@ impl Sessions {
         let kept = query.queue;
         let from_person = query.from_person();
         let from = query.from;
+        let unattended = query.unattended;
         let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
@@ -228,6 +229,13 @@ impl Sessions {
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
+            let prompting = match &owner {
+                Owner::Session(prompter) => self.loaded_above(prompter),
+                Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
+            };
+            with = with.watched_like(prompting.as_deref());
+        } else if unattended {
+            with = with.watched_like(None);
         }
         let mut message = Message {
             turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),

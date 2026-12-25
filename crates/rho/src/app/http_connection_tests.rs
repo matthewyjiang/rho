@@ -17,7 +17,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{serve, Body};
+use super::{serve, Body, HalfSent};
 use crate::app::{http_newcomers::Newcomers, http_upgrade::Drain, server_log::ServerLog};
 
 const CALL: &str = "POST /call HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n";
@@ -98,9 +98,13 @@ async fn connect(drain: &Drain, sent: &str) -> Connected {
     let stream = TcpStream::from_std(stream).unwrap();
     let (dropped, bodies_dropped) = mpsc::unbounded_channel();
     let newcomer = Newcomers::new(ServerLog::Stderr("test")).admit(peer).await;
-    let serving = tokio::spawn(serve(stream, newcomer, drain, move |request| {
-        ready(answer(&request, DropSignal(dropped.clone())))
-    }));
+    let serving = tokio::spawn(serve(
+        stream,
+        newcomer,
+        drain,
+        HalfSent::Awaited,
+        move |request, _progress| ready(answer(&request, DropSignal(dropped.clone()))),
+    ));
     let mut connected = Connected {
         client,
         server: Server { serving, socket },
@@ -154,7 +158,7 @@ async fn reads_whole_response(client: &mut TcpStream) -> bool {
 
 // Covers: an upgrade that begins once hyper dropped a finished call's body,
 // but before it wrote the response's end, still delivers all of it.
-// Owner: rho mcp serve connection drain.
+// Owner: http_connection's drain.
 #[tokio::test]
 async fn an_upgrade_waits_for_a_finished_calls_response_to_flush() {
     let drain = Drain::new();
@@ -172,7 +176,7 @@ async fn an_upgrade_waits_for_a_finished_calls_response_to_flush() {
 // Covers: an upgrade answers a call that reached an accepted connection
 // before draining began, though the server had read none of it yet, on a new
 // connection and on one whose last request was a GET.
-// Owner: rho mcp serve connection drain.
+// Owner: http_connection's drain.
 #[tokio::test]
 async fn an_upgrade_answers_a_call_it_had_yet_to_read() {
     for served in [None, Some(LOOKUP)] {
@@ -197,7 +201,7 @@ async fn an_upgrade_answers_a_call_it_had_yet_to_read() {
 
 // Covers: a connection, which no upgrade waits for once it carried an event
 // stream, closes as the stream ends, so no call follows on it to be lost.
-// Owner: rho mcp serve connection drain.
+// Owner: http_connection's drain.
 #[tokio::test]
 async fn a_connection_closes_with_its_event_stream() {
     let drain = Drain::new();
@@ -211,7 +215,7 @@ async fn a_connection_closes_with_its_event_stream() {
 
 // Covers: an upgrade waits neither for a host's event stream, which stays
 // open as long as the host keeps it, nor for a connection with no request.
-// Owner: rho mcp serve connection drain.
+// Owner: http_connection's drain.
 #[tokio::test]
 async fn an_upgrade_does_not_wait_for_an_event_stream_or_an_idle_connection() {
     for sent in [EVENTS, ""] {

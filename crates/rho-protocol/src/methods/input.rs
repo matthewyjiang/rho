@@ -150,8 +150,10 @@ pub enum InputAsker {
     Subagent,
     /// The session itself, asking without waiting: a session that reports
     /// to the session that started it asks, ends its turn, and takes the
-    /// answer in a later turn. No turn waits on the request: only an
-    /// answer, or the timeout of a question with fallback answers, ends it.
+    /// answer in a later turn, and Rho does what an [`Operation::Bot`]
+    /// allowed. No turn waits on the request: only an answer, the timeout of
+    /// a question with fallback answers, or the bot withdrawing what it asks
+    /// ends it.
     /// The daemon keeps it across restarts.
     Session,
     /// A value a newer daemon sends that this crate does not know.
@@ -292,7 +294,8 @@ pub struct ApprovalAsk {
     pub source: ApprovalSource,
     /// What it would do.
     pub operation: Operation,
-    /// Why the policy asks, in its words.
+    /// Why it asks: what the tool says it is for, or the policy's own reason.
+    /// Empty when neither says.
     pub reason: String,
 }
 
@@ -372,6 +375,13 @@ pub enum Operation {
     AgentTool {
         title: String,
     },
+    /// What the machine's bot asks for, of its person alone
+    /// ([`InputAsker::Session`]). Rho keeps it and does just that itself
+    /// once it is allowed, so no turn waits, and the request outlives a
+    /// restart. The ask's `reason` says all of it in plain lines, for a
+    /// client that doesn't know the kind. Answer [`InputAnswer::AllowOnce`]
+    /// or [`InputAnswer::Deny`]; [`InputAnswer::AllowForSession`] is refused.
+    Bot(super::BotApproval),
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

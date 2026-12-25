@@ -22,7 +22,7 @@ use crate::{
         daemon_host::{
             jobs::{unix_now, JobId, JobRegistry, JobStore, RemovedWorktree},
             sessions::{
-                open::OpenWith,
+                grant::OpenWith,
                 reopen::FirstTurn,
                 test_sessions::{files, isolated_delete_home},
                 Pass, Prune,
@@ -739,6 +739,38 @@ async fn a_checkout_still_being_made_is_left_alone() {
     assert!(shop.root.join("worktrees/hooked").exists());
 }
 
+// Covers: commits made on no branch in a checkout rho had not finished adding
+// back are kept, though its files are as the commit has them, and also once
+// its folder was moved away. On a branch, they are in nobody's way.
+// Owner: adding back a folder of worktrees.
+#[tokio::test]
+async fn commits_in_a_checkout_half_added_are_not_lost() {
+    let shop = Shop::new();
+    let at = shop.at("web");
+    git(&at, &["checkout", "--quiet", "--detach"]);
+    let (_, seen) = allowed(&shop.sessions).await;
+    delete(&shop.sessions, seen).await;
+    let repository = shop.repository("web");
+    let path = at.to_str().unwrap();
+    git(
+        &repository,
+        &["worktree", "add", "--quiet", "--detach", path],
+    );
+    let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
+    git(&repository, &lock);
+    git(&at, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+    let commit = git(&at, &["rev-parse", "HEAD"]);
+
+    let there = reopen(&shop.sessions).await.is_err();
+    std::fs::rename(&at, shop.root.join("moved")).unwrap();
+    let moved = reopen(&shop.sessions).await.is_err();
+    let listed = git(&repository, &["worktree", "list", "--porcelain"]);
+    assert_eq!((there, moved, listed.contains(&commit)), (true, true, true));
+
+    git(&repository, &["branch", "kept", &commit]);
+    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+}
+
 // Covers: a worktree whose repository is away is named in what a delete
 // loses, since it doesn't come back; when it went away only while a delete
 // that had not begun was cut short, the folder goes back whole.
@@ -1188,13 +1220,27 @@ fn an_older_daemon_finds_only_the_removal_of_a_single_worktree() {
     );
 }
 
-// Covers: a folder of worktrees stays whole while another session worked in
-// one of them within a day, though its own session is long unused.
+// Covers: a folder of worktrees whose own session is long unused stays whole
+// while another session worked in one of them within a day, or one of them has
+// commits that no branch has, though main has their changes.
 // Owner: daemon worktree cleanup (folders of worktrees).
 #[tokio::test]
 async fn another_sessions_work_in_one_keeps_the_whole_folder() {
-    for (ago, stays) in [(60 * 60, true), (48 * 60 * 60, false)] {
+    for (ago, squashed, stays) in [
+        (60 * 60, false, true),
+        (48 * 60 * 60, false, false),
+        (48 * 60 * 60, true, true),
+    ] {
         let shop = Shop::unowned();
+        if squashed {
+            let at = shop.at(PLACES[1]);
+            git(&at, &["checkout", "--quiet", "--detach"]);
+            commit(&at, "work.txt");
+            let repository = shop.repository(PLACES[1]);
+            std::fs::write(repository.join("else.txt"), "else\n").unwrap();
+            git(&repository, &["add", "else.txt"]);
+            commit(&repository, "work.txt");
+        }
         let jobs = &shop.sessions.jobs;
         let job = |workspace: PathBuf, updated_at| JobRecord {
             updated_at,
@@ -1221,6 +1267,6 @@ async fn another_sessions_work_in_one_keeps_the_whole_folder() {
         shop.sessions.prune_worktrees(pass).await.unwrap();
 
         let after = shop.folder.exists().then(|| files(&shop.folder));
-        assert_eq!(after, stays.then_some(before), "{ago}");
+        assert_eq!(after, stays.then_some(before), "{ago}, {squashed}");
     }
 }

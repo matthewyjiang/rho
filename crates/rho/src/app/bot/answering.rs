@@ -215,7 +215,7 @@ impl Bots {
             }
             message => message?,
         };
-        let asked = Asked::read(&api, &message, ask.thread.is_some()).await;
+        let asked = Asked::read(&api, &message, me, ask.thread.is_some()).await;
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),

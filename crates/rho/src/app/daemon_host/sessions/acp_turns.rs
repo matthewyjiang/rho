@@ -155,7 +155,15 @@ pub(super) fn open(
         false => None,
     };
     tools.environment.name_session(turns.id.as_str());
-    turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
+    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent) {
+        Ok(tools) => tools,
+        Err(error) => {
+            if fresh {
+                turns.discard();
+            }
+            return Err(error.into());
+        }
+    };
     Ok(turns)
 }
 

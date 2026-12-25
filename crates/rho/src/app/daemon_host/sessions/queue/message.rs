@@ -9,7 +9,7 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use super::super::{marks::Sender, open::OpenWith, prompt_keys::KeyDigest, LoadedSession};
+use super::super::{grant::OpenWith, marks::Sender, prompt_keys::KeyDigest, LoadedSession};
 use crate::{
     app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
     caller_context::CallerContext,

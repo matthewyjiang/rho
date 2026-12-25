@@ -161,8 +161,8 @@ async fn start(
     use std::io::{self, Write};
 
     use rho_protocol::{
-        methods::{SessionNew, SessionPrompt},
-        ContentBlock, ErrorCode, SessionPromptParams,
+        methods::{SessionNewQueried, SessionPrompt},
+        ContentBlock, ErrorCode, SessionNewQuery, SessionPromptParams,
     };
 
     use super::{automation, daemon_cli};
@@ -184,24 +184,30 @@ async fn start(
         .await
         .map_err(|error| AutomationExit::other(error.to_string()))?
         .client;
-    let opened = client.request::<SessionNew>(&new).await.map_err(|error| {
-        let message = format!("could not open a daemon session: {error}");
-        match error.error_code() {
-            // An agent, mode or setup the session cannot open with, or an
-            // environment or cwd the daemon refuses.
-            Some(
-                ErrorCode::SessionOpenFailed
-                | ErrorCode::InvalidParams
-                | ErrorCode::AgentNotForSessions
-                | ErrorCode::ModelRequired
-                | ErrorCode::PermissionModeUnsupported,
-            ) => AutomationExit::configuration(message),
-            // As a turn that failed on its credentials exits.
-            Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
-            _ => AutomationExit::other(message),
-        }
-    })?;
-    crate::worktree::require(new.worktree, opened.worktree.as_ref())
+    let worktree = new.worktree;
+    // Nobody watches a detached run.
+    let query = SessionNewQuery::from(new).unattended();
+    let opened = client
+        .request::<SessionNewQueried>(&query)
+        .await
+        .map_err(|error| {
+            let message = format!("could not open a daemon session: {error}");
+            match error.error_code() {
+                // An agent, mode or setup the session cannot open with, or an
+                // environment or cwd the daemon refuses.
+                Some(
+                    ErrorCode::SessionOpenFailed
+                    | ErrorCode::InvalidParams
+                    | ErrorCode::AgentNotForSessions
+                    | ErrorCode::ModelRequired
+                    | ErrorCode::PermissionModeUnsupported,
+                ) => AutomationExit::configuration(message),
+                // As a turn that failed on its credentials exits.
+                Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
+                _ => AutomationExit::other(message),
+            }
+        })?;
+    crate::worktree::require(worktree, opened.worktree.as_ref())
         .map_err(|error| AutomationExit::configuration(error.to_string()))?;
     let session = opened.session;
     let prompted = client

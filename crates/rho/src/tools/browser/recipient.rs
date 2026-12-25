@@ -98,9 +98,12 @@ impl<'a> Asks<'a> {
     pub(super) fn still_on(&self, page: &str) -> Result<(), ToolError> {
         // The browser's own page for a failed load goes by the URL that failed.
         if !page.starts_with("chrome-error:") && site(page) != site(&self.page) {
+            let to = match page {
+                "" => "another page".to_owned(),
+                page => text::url(page),
+            };
             return Err(execution(format!(
-                "The tab moved to {} meanwhile, so rho stopped. Take a screenshot to see the page.",
-                text::url(page)
+                "The tab moved to {to} meanwhile, so rho stopped. Take a screenshot to see the page."
             )));
         }
         Ok(())

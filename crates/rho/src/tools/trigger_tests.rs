@@ -1,4 +1,4 @@
-use pretty_assertions::assert_eq;
+use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
 use crate::{
@@ -39,7 +39,7 @@ enum Rights {
 
 /// What `tool` asks for `arguments`, in Supervised and in Plan.
 async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
-    let asked = match tool.parse(arguments, None) {
+    let asked = match tool.parse(arguments, /*workspace*/ None) {
         Ok(call) => tool.asks(&call).await,
         Err(error) => Err(error),
     };
@@ -74,9 +74,9 @@ async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
 
 // Covers: an agent running a command, reaching another session, or ending a
 // trigger that is none of its session's, without the approval or against the
-// rights that doing so itself has; one kept from ending its own, or one
-// whose folder is gone; an approved ending that covers a run too; and a run
-// in the daemon's folder for one named by `.`
+// rights that doing so itself has, or setting a daily limit; one kept from
+// ending its own, or one whose folder is gone; an approved ending that covers
+// a run too; and a run in the daemon's folder for one named by `.`
 // Owner: trigger tool
 #[tokio::test]
 async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
@@ -148,6 +148,12 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
             add(json!({"workspace": "."})),
             (Asks::Invalid, Asks::Invalid),
         ),
+        // Only a person sets it.
+        (
+            Rights::Full,
+            add(json!({"daily_limit": 60})),
+            (Asks::Invalid, Asks::Invalid),
+        ),
     ] {
         let asked = asks(&tool(rights), call.clone()).await;
         assert_eq!(asked, expected, "{rights:?} {call}");
@@ -157,7 +163,10 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     let mut requests = Vec::new();
     for action in ["run", "pause", "remove"] {
         let tool = tool(Rights::Full);
-        let call = tool.parse(json!({"action": action, "name": "elsewhere"}), None);
+        let call = tool.parse(
+            json!({"action": action, "name": "elsewhere"}),
+            /*workspace*/ None,
+        );
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
         requests.push(asked);
@@ -211,17 +220,69 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
         environment: SessionEnvironment::new(Ambient::client(&[])),
         max_output_bytes: 1_000,
     };
-    let asked = async |call: Value| tool.asks(&tool.parse(call, None).unwrap()).await.unwrap();
-    let approved = asked(json!({
-        "action": "add", "name": "ci", "prompt": "Look at it.", "check": "true",
-    }))
-    .await;
-    for action in ["run", "resume"] {
-        let covered = [
-            asked(json!({"action": action, "name": "agents"})).await == approved,
-            asked(json!({"action": action, "name": "persons"})).await == approved,
-        ];
-        assert_eq!(covered, [true, false], "{action}");
+    let asked = async |call: Value| {
+        tool.asks(&tool.parse(call, /*workspace*/ None).unwrap())
+            .await
+            .unwrap()
+    };
+    for (name, covers) in [("agents", true), ("persons", false)] {
+        let approved = asked(json!({
+            "action": "add", "name": name, "prompt": "Look at it.", "check": "true",
+        }))
+        .await;
+        for action in ["run", "resume"] {
+            let covered = asked(json!({"action": action, "name": name})).await == approved;
+            assert_eq!(covered, covers, "{action} {name}");
+        }
+    }
+}
+
+// Covers: a person who allows a trigger, not told when it runs or what it
+// says; and an "Allow for session" for the same prompt or command alone, or
+// for another schedule, that covers it
+// Owner: trigger tool
+#[tokio::test]
+async fn an_approval_says_what_the_trigger_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own.clone()),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let elsewhere = TriggerTarget::Workspace {
+        path: crate::paths::canonicalize(folder.path()).unwrap(),
+    };
+    let here = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    for (target, check) in [(elsewhere, None), (here, Some("echo x"))] {
+        let mut asked = Vec::new();
+        for every in ["1h", "5m"] {
+            let mut trigger = Trigger::new("q", "say hello", target.clone());
+            trigger.when = time_of(Some(every), /*at*/ None).unwrap();
+            trigger.check = check.map(str::to_owned);
+            triggers
+                .save(trigger.clone(), By::Agent(&own))
+                .await
+                .unwrap();
+            let trigger = Box::new(trigger);
+            let add = tool.asks(&Call::Add(trigger.clone())).await.unwrap();
+            for call in [Call::Run(trigger.clone()), Call::Resume(trigger)] {
+                assert_eq!(tool.asks(&call).await.unwrap(), add);
+            }
+            asked.extend(add);
+        }
+        let [hourly, often] = &asked[..] else {
+            panic!("each asks once: {asked:?}");
+        };
+        assert_ne!(hourly, often);
+        let says = Some("Every hour, as trigger q: say hello");
+        assert_eq!(hourly.purpose(), says);
+        triggers.remove("q").unwrap();
     }
 }
 

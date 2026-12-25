@@ -32,8 +32,7 @@ fn missing_hooks_files_yield_an_empty_catalog() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Untrusted,
-    )
-    .unwrap();
+    );
 
     assert!(catalog.is_empty());
     assert!(catalog.files().is_empty());
@@ -57,8 +56,7 @@ fn an_untrusted_project_file_is_inactive_but_inspectable() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Untrusted,
-    )
-    .unwrap();
+    );
 
     assert_eq!(catalog.len(), 1);
     assert_eq!(
@@ -95,8 +93,7 @@ fn a_trusted_project_file_loads_after_user_hooks() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Trusted,
-    )
-    .unwrap();
+    );
 
     assert_eq!(
         catalog
@@ -123,8 +120,7 @@ fn a_project_may_reuse_a_user_hook_id_without_collision() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Trusted,
-    )
-    .unwrap();
+    );
 
     assert_eq!(
         catalog
@@ -136,15 +132,39 @@ fn a_project_may_reuse_a_user_hook_id_without_collision() {
     );
 }
 
+// Covers: a file that cannot be read costs only its own hooks: a trusted
+// project's never the user's, nor the other way round, and it says that a
+// blocking hook may be missing.
+// Owner: host hook discovery.
 #[test]
-fn an_invalid_trusted_project_file_fails_discovery() {
-    let project = TempDir::new().unwrap();
-    write(&project.path().join(".rho/hooks.toml"), "version = 9\n");
+fn a_broken_file_costs_only_its_own_hooks() {
+    const BROKEN: &str = "version = 9\n";
+    let right = user_hooks(&["log"]);
+    // The project's programs are named by path.
+    let project_right = right.replace("\"logger\"", "\"./x\"");
+    for (user, project, runs) in [
+        (right.as_str(), BROKEN, "user:log"),
+        (BROKEN, project_right.as_str(), "project:log"),
+    ] {
+        let home = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+        write(&home.path().join("hooks.toml"), user);
+        write(&root.path().join(".rho/hooks.toml"), project);
+        write(&root.path().join("x"), "#!/bin/sh\n");
 
-    let error = HookCatalog::discover(None, Some(project.path()), ProjectTrust::Trusted)
-        .expect_err("an invalid trusted file must not be skipped silently");
+        let catalog =
+            HookCatalog::discover(Some(home.path()), Some(root.path()), ProjectTrust::Trusted);
 
-    assert_eq!(error.field.as_deref(), Some("version"));
+        let ids: Vec<_> = catalog
+            .hooks()
+            .iter()
+            .map(HookDefinition::qualified_id)
+            .collect();
+        assert_eq!(
+            (ids, catalog.may_miss_a_block().is_some()),
+            (vec![runs.to_owned()], true)
+        );
+    }
 }
 
 #[test]
@@ -182,7 +202,7 @@ command = ["d"]
 timeout = "1s"
 "#,
     );
-    let catalog = HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted).unwrap();
+    let catalog = HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted);
 
     let matched: Vec<_> = catalog
         .matching(rho_sdk::hooks::HookEventKind::BeforeToolUse, Some("bash"))
@@ -210,8 +230,11 @@ fn a_hook_its_file_turns_off_does_not_run_but_is_still_validated() {
         HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted)
     };
 
-    let catalog = discover(&[GUARD_OFF, LOG]).unwrap();
-    let invalid = discover(&[GUARD_OFF.replace("\"1s\"", "\"0s\"").as_str()]).unwrap_err();
+    let catalog = discover(&[GUARD_OFF, LOG]);
+    let invalid = discover(&[GUARD_OFF.replace("\"1s\"", "\"0s\"").as_str()]);
+    let [invalid] = invalid.problems() else {
+        panic!("one wrong entry: {:?}", invalid.problems());
+    };
 
     assert_eq!(
         (
@@ -226,7 +249,7 @@ fn a_hook_its_file_turns_off_does_not_run_but_is_still_validated() {
                 .into_iter()
                 .map(|(state, contract)| (contract.id, state))
                 .collect::<Vec<_>>(),
-            discover(&[GUARD_OFF]).unwrap().is_empty(),
+            discover(&[GUARD_OFF]).is_empty(),
             (invalid.hook_id.as_deref(), invalid.field.as_deref()),
         ),
         (
@@ -250,7 +273,7 @@ fn the_spawn_contract_shows_everything_that_decides_what_runs() {
         &project.path().join(".rho/hooks.toml"),
         "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ntools = [\"str_replace\"]\ncommand = [\"./.rho/hooks/fmt\", \"--all\"]\ntimeout = \"5s\"\nenv = [\"MY_TOKEN\"]\n",
     );
-    let catalog = HookCatalog::discover(None, Some(project.path()), ProjectTrust::Trusted).unwrap();
+    let catalog = HookCatalog::discover(None, Some(project.path()), ProjectTrust::Trusted);
 
     let contract = catalog.spawn_contract();
     let entry = &contract[0].1;

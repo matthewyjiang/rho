@@ -38,7 +38,7 @@ pub struct Document {
 pub enum Origin {
     /// The page, or a frame that shares its process.
     Page,
-    /// A cross-site frame, by the URL it opened with.
+    /// A cross-site frame, by the URL it showed then.
     Frame(String),
     /// A worker, by its script's URL.
     Worker(String),
@@ -110,12 +110,14 @@ impl Store {
     }
 
     /// Takes in `event` from `session`, whose page script's reports start
-    /// with `marker`. `last` is the session's last report.
+    /// with `marker`. `last` is the session's last report. A frame's `origin`
+    /// follows it to each page it shows: the browser attaches to the frame
+    /// before it has any.
     pub(super) fn event(
         &mut self,
         event: &Event,
         session: &PageSession,
-        origin: &Origin,
+        origin: &mut Origin,
         marker: &str,
         last: &mut Option<Report>,
     ) {
@@ -142,6 +144,9 @@ impl Store {
             // A target's id is its root frame's.
             if frame.id.as_str() == session.target_id().as_str() {
                 self.requests.new_document(session, &frame.loader_id);
+                if let Origin::Frame(url) = origin {
+                    *url = bounded(frame.url.clone(), ORIGIN_BYTES, redact);
+                }
             }
             if *origin == Origin::Page && frame.parent_id.is_none() {
                 self.navigated(frame.url, &frame.loader_id);

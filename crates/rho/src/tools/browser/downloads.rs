@@ -14,6 +14,13 @@ use url::Url;
 /// this time; a longer one is left to a later reply rather than hold up the call.
 const GRACE: Duration = Duration::from_millis(500);
 
+/// How long an action whose navigation led to no page waits for a download to
+/// begin, as a click on a `mailto:` link or one answered with 204 starts none.
+/// Of 450, the slowest had its file 64 ms after the navigation stopped, and
+/// 147 with 110 processes ready to run on 24 threads (chrome-headless-shell
+/// 158, Linux). A later one is told of in the next reply.
+const BEGIN_LIMIT: Duration = Duration::from_millis(250);
+
 /// A call's look at the session's downloads.
 pub(super) struct Started<'a> {
     downloads: &'a Downloads,
@@ -37,9 +44,21 @@ impl<'a> Started<'a> {
     /// started, as when the browser said a navigation became one: its event
     /// may still be on the way.
     pub(super) async fn expected(&self) {
+        self.settled(GRACE).await;
+    }
+
+    /// Waits up to [`BEGIN_LIMIT`] for a download the call may have started.
+    /// [`Self::told`] waits on for one that began.
+    pub(super) async fn possible(&self) {
+        self.settled(BEGIN_LIMIT).await;
+    }
+
+    async fn settled(&self, limit: Duration) {
         let until = self.until.get_or_init(|| Instant::now() + GRACE);
         let left = until.saturating_duration_since(Instant::now());
-        self.downloads.settled(self.before + 1, left).await;
+        self.downloads
+            .settled(self.before + 1, left.min(limit))
+            .await;
     }
 
     /// Waits up to [`GRACE`] for downloads the call started, if any, and

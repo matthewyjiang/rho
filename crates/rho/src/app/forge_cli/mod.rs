@@ -9,12 +9,12 @@ use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
-        read_branch, read_description, read_detail, read_resolved, read_status, read_summary,
-        ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, CommitId,
-        HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest, Rollup,
-        Summary,
+        read_branch, read_description, read_detail, read_diff, read_resolved, read_status,
+        read_summary, ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus,
+        CommitId, HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest,
+        Rollup, Summary,
     },
-    methods::PullRequestActionKind,
+    methods::{PullRequestActionKind, FORGE_DIFF_MAX_BYTES},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -216,6 +216,9 @@ impl Check<'_> {
         } else {
             None
         };
+        if offers.diff {
+            self.diff(pr, summary.as_ref(), report).await;
+        }
         self.branch(pr, NO_BRANCH, &offers, report).await;
         if let Some(head) = head {
             self.branch(pr, &head, &offers, report).await;
@@ -424,6 +427,31 @@ impl Check<'_> {
         head
     }
 
+    async fn diff(&self, pr: &PrId, summary: Option<&Summary>, report: &mut Report) {
+        let (mut call, answer) = self.ask(Verb::Diff, &self.request(pr), read_diff).await;
+        if let Some(answer) = answer {
+            match answer::diff(answer, FORGE_DIFF_MAX_BYTES) {
+                Ok(changes) => {
+                    call.said = format!(
+                        "{} files changed, {} bytes of patch, {} files left out",
+                        changes.files,
+                        changes.cut.patch.len(),
+                        changes.cut.left_out.len()
+                    );
+                    let head = summary.and_then(|summary| summary.head_oid.as_ref());
+                    if head.is_some_and(|head| *head.as_str() != changes.head_oid) {
+                        call.findings.ignored.push(
+                            "`head_oid`: isn't the one `summary` gave; that is right only when someone pushed in between"
+                                .to_owned(),
+                        );
+                    }
+                }
+                Err(why) => call.findings.wrong.push(why),
+            }
+        }
+        report.calls.push(call);
+    }
+
     async fn branch(&self, pr: &PrId, branch: &str, offers: &Offers, report: &mut Report) {
         let request = BranchRequest::new(self.host, repo(pr), branch);
         let (mut call, answer) = self.ask(Verb::Branch, &request, read_branch).await;
@@ -562,6 +590,7 @@ fn described(offers: &Offers) -> String {
     let resolve = offers.links != Links::default();
     let verbs = [
         (offers.detail, "detail"),
+        (offers.diff, "diff"),
         (offers.status, "status"),
         (resolve, "resolve"),
     ];

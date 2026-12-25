@@ -196,6 +196,20 @@ pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> Loaded
     opened(sessions, root, Load::Waking, provider, /*parent*/ None).await
 }
 
+/// A session as [`load`] loads one [`Load::Unsaved`], opened but not yet
+/// added.
+pub(super) async fn opened_unsaved(sessions: &Sessions, root: &TempDir) -> LoadedSession {
+    let provider = Arc::new(HangUntilCancel);
+    opened(
+        sessions,
+        root,
+        Load::Unsaved,
+        provider,
+        /*parent*/ None,
+    )
+    .await
+}
+
 /// A session loaded in `sessions` as [`load`] loads one, which works in
 /// `workspace` as given (canonical, as `Workspace::parse` records one), as
 /// its job records.

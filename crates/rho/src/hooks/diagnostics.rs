@@ -107,10 +107,13 @@ pub struct HookReport {
     pub skipped_untrusted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_untrusted_error: Option<String>,
-    /// A hooks file that loads but could not be read or validated; the
-    /// session keeps the hooks listed.
+    /// A hooks file a reload would refuse; the session keeps the hooks
+    /// listed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid: Option<InvalidHooksFileView>,
+    /// What the session, or one it started, runs without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<MissingHookView>,
     pub hooks: Vec<HookContractView>,
     pub recent_activity: Vec<HookActivityView>,
 }
@@ -123,6 +126,42 @@ pub struct InvalidHooksFileView {
     pub error: String,
 }
 
+/// A hook that does not run because its file is wrong, as [`HookReport`]
+/// shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingHookView {
+    pub path: String,
+    /// What is wrong and with which entry, without the path.
+    pub error: String,
+    /// Whether it blocks tools, or may.
+    pub may_block: bool,
+}
+
+impl MissingHookView {
+    /// What the session runs without, in one line for the person.
+    pub(crate) fn warning(&self) -> String {
+        let Self {
+            path,
+            error,
+            may_block,
+        } = self;
+        match may_block {
+            true => format!("a hook that can block tools may not run: {path}: {error}"),
+            false => format!("a hook does not run: {path}: {error}"),
+        }
+    }
+}
+
+impl From<&rho_protocol::MissingHook> for MissingHookView {
+    fn from(hook: &rho_protocol::MissingHook) -> Self {
+        Self {
+            path: crate::paths::display(&hook.path),
+            error: hook.error.clone(),
+            may_block: hook.may_block,
+        }
+    }
+}
+
 /// What a session's hooks are and did, read at one moment: the source of
 /// both [`HookReport`] and the typed report a daemon session answers
 /// (`SessionReport::Hooks`).
@@ -132,6 +171,7 @@ pub struct HookSnapshot {
     files: Vec<PathBuf>,
     skipped_untrusted: Option<SkippedHooksFile>,
     invalid: Option<InvalidHooksFile>,
+    missing: Vec<HookConfigError>,
     hooks: Vec<ListedHook>,
     activity: Vec<HookActivity>,
 }
@@ -151,6 +191,7 @@ impl HookSnapshot {
             files: Vec::new(),
             skipped_untrusted: None,
             invalid: None,
+            missing: Vec::new(),
             hooks: Vec::new(),
             activity: Vec::new(),
         }
@@ -166,31 +207,36 @@ impl HookSnapshot {
     /// without (see [`HookPorts`]), which refuses the whole reload. One the
     /// session runs that the files no longer define is stale, which is how
     /// a hook its file has since turned off reads, beside the file's `off`
-    /// hook, until a reload. Files that do not load are reported as
-    /// `invalid` with the hooks the session runs.
+    /// hook, until a reload. Files that may miss a blocking hook, which a
+    /// reload refuses, are reported as `invalid` with the hooks the session
+    /// runs. `missing` is what the session runs without. A session that runs
+    /// the blocking hooks alone is not told of the others.
     pub(super) fn checked(
         running: Option<&HookPipeline>,
-        files: Result<HookCatalog, HookConfigError>,
+        files: HookCatalog,
+        missing: Vec<HookConfigError>,
     ) -> Self {
+        let files = match running {
+            Some(hooks) => hooks.for_session(files),
+            None => files,
+        };
         let ports = HookPorts::of(running);
         let current = running.map(|hooks| hooks.engine().catalog());
         let activity = running.map_or_else(Vec::new, |hooks| hooks.engine().activity());
-        let files = match files {
-            Ok(files) => files,
-            Err(error) => {
-                return Self {
-                    enabled: running.is_some(),
-                    invalid: Some(InvalidHooksFile {
-                        path: error.path.clone(),
-                        error: error.detail(),
-                    }),
-                    activity,
-                    ..current
-                        .as_deref()
-                        .map_or_else(Self::disabled, Self::running)
-                };
-            }
-        };
+        if let Some(error) = files.may_miss_a_block() {
+            return Self {
+                enabled: running.is_some(),
+                invalid: Some(InvalidHooksFile {
+                    path: error.path.clone(),
+                    error: error.detail(),
+                }),
+                missing,
+                activity,
+                ..current
+                    .as_deref()
+                    .map_or_else(Self::disabled, Self::running)
+            };
+        }
         let runs: Vec<HookSpawnContract> = current
             .map(|catalog| that_run(&catalog.spawn_contract()))
             .unwrap_or_default();
@@ -226,6 +272,7 @@ impl HookSnapshot {
             files: files.files().to_vec(),
             skipped_untrusted: skipped_untrusted(&files),
             invalid: None,
+            missing,
             hooks,
             activity,
         }
@@ -238,6 +285,7 @@ impl HookSnapshot {
             files: catalog.files().to_vec(),
             skipped_untrusted: skipped_untrusted(catalog),
             invalid: None,
+            missing: Vec::new(),
             hooks: catalog
                 .spawn_contract()
                 .into_iter()
@@ -276,6 +324,11 @@ impl HookSnapshot {
                 path: crate::paths::display(&invalid.path),
                 error: invalid.error.clone(),
             }),
+            missing: self
+                .missing
+                .iter()
+                .map(|problem| MissingHookView::from(&missing_hook(problem)))
+                .collect(),
             hooks: self.hooks.iter().map(contract_view).collect(),
             recent_activity: self.activity.iter().map(HookActivityView::from).collect(),
         }
@@ -288,6 +341,7 @@ impl HookSnapshot {
             files: self.files.clone(),
             skipped_untrusted: self.skipped_untrusted.clone(),
             invalid: self.invalid.clone(),
+            missing: self.missing.iter().map(missing_hook).collect(),
             hooks: self.hooks.iter().map(listed_contract).collect(),
             recent_activity: self.activity.iter().map(activity_record).collect(),
         }
@@ -327,6 +381,7 @@ impl HookInspector {
     pub fn snapshot(&self) -> HookSnapshot {
         HookSnapshot {
             activity: self.engine.activity(),
+            missing: self.engine.environment().watch().missing(),
             ..HookSnapshot::running(&self.engine.catalog())
         }
     }
@@ -404,6 +459,16 @@ pub(super) fn contract(contract: &HookSpawnContract, status: HookStatus) -> Hook
             .into_iter()
             .collect(),
     }
+}
+
+/// `problem` as the typed reports carry it.
+pub(super) fn missing_hook(problem: &HookConfigError) -> rho_protocol::MissingHook {
+    rho_protocol::MissingHook::new(
+        problem.path.clone(),
+        problem.hook_id.clone(),
+        problem.detail(),
+        problem.may_block(),
+    )
 }
 
 fn activity_record(activity: &HookActivity) -> HookActivityRecord {

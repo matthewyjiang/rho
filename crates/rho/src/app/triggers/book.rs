@@ -12,6 +12,7 @@ use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, Record, Refused},
+    rights::permit_limit,
     run::{LastRun, Opened, Pending, Run, LATE},
     seen::{fitted, Seen},
 };
@@ -139,6 +140,7 @@ impl Book {
     /// one, is new and runs first.
     pub(super) fn admit(&self, trigger: &Trigger, by: By<'_>) -> Result<bool, Refused> {
         parse(trigger)?;
+        permit_limit(by, trigger)?;
         self.may_change(by)?;
         let Ok(old) = self.get(&trigger.name) else {
             admit_trigger(self.triggers.len())?;

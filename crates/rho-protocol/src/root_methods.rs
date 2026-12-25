@@ -1,8 +1,10 @@
 //! The [`crate::methods`] types the crate root re-exports, beside the
-//! constants of `root_method_names.rs`, one per line in name order, so two
-//! changes that each add one merge cleanly: a list rustfmt wraps rewraps
-//! whole at one more name.
+//! constants of `root_method_names.rs`. A module whose public items all
+//! belong at the root is re-exported whole, constants too. The rest are one
+//! per line in name order, so two changes that each add one merge cleanly: a
+//! list rustfmt wraps rewraps whole at one more name.
 
+pub use crate::methods::forge::*;
 pub use crate::methods::transcript::*;
 pub use crate::methods::AgentAccess;
 pub use crate::methods::AgentInfo;
@@ -53,11 +55,15 @@ pub use crate::methods::BackgroundStatus;
 pub use crate::methods::BackgroundWork;
 pub use crate::methods::Bot;
 pub use crate::methods::BotAccount;
+pub use crate::methods::BotAction;
 pub use crate::methods::BotAddParams;
+pub use crate::methods::BotApproval;
+pub use crate::methods::BotAsker;
 pub use crate::methods::BotChangeResponse;
 pub use crate::methods::BotChannel;
 pub use crate::methods::BotChannelCanReadParams;
 pub use crate::methods::BotChannelLevelParams;
+pub use crate::methods::BotChannelName;
 pub use crate::methods::BotChannelOpenResponse;
 pub use crate::methods::BotChannelParams;
 pub use crate::methods::BotChannelWritersResponse;
@@ -79,6 +85,7 @@ pub use crate::methods::BotSetParams;
 pub use crate::methods::BotSetResponse;
 pub use crate::methods::BotState;
 pub use crate::methods::BotVisibleChannel;
+pub use crate::methods::BotWork;
 pub use crate::methods::BranchLookup;
 pub use crate::methods::BranchPullRequest;
 pub use crate::methods::BrowserCloseParams;
@@ -250,19 +257,6 @@ pub use crate::methods::ExcerptRole;
 pub use crate::methods::FastModeOptions;
 pub use crate::methods::FileOnlyTable;
 pub use crate::methods::FinishedJobs;
-pub use crate::methods::ForgeActParams;
-pub use crate::methods::ForgeActResponse;
-pub use crate::methods::ForgeFetchParams;
-pub use crate::methods::ForgeFetchResponse;
-pub use crate::methods::ForgeKind;
-pub use crate::methods::ForgeListParams;
-pub use crate::methods::ForgeListResponse;
-pub use crate::methods::ForgePullRequestActParams;
-pub use crate::methods::ForgePullRequestActResponse;
-pub use crate::methods::ForgePullRequestAction;
-pub use crate::methods::ForgeSource;
-pub use crate::methods::ForgeState;
-pub use crate::methods::ForgeStatusParams;
 pub use crate::methods::FsFilesParams;
 pub use crate::methods::FsFilesResponse;
 pub use crate::methods::FsGitCheckout;
@@ -283,12 +277,6 @@ pub use crate::methods::FsSubfolder;
 pub use crate::methods::FsWrite;
 pub use crate::methods::FsWriteOver;
 pub use crate::methods::FsWriteParams;
-pub use crate::methods::GhAccount;
-pub use crate::methods::GhAuth;
-pub use crate::methods::GhFoundBy;
-pub use crate::methods::GhState;
-pub use crate::methods::GhStatus;
-pub use crate::methods::GhTokenSource;
 pub use crate::methods::GitCloneParams;
 pub use crate::methods::GitCloneResponse;
 pub use crate::methods::GitDiff;
@@ -405,7 +393,6 @@ pub use crate::methods::LinkState;
 pub use crate::methods::LinkedMachine;
 pub use crate::methods::LinkedPullRequest;
 pub use crate::methods::ListedBackgroundWork;
-pub use crate::methods::ListedForge;
 pub use crate::methods::ListedSessionBackground;
 pub use crate::methods::ListedSessionPullRequests;
 pub use crate::methods::ListedTrigger;
@@ -501,6 +488,7 @@ pub use crate::methods::MeshVouchLinkParams;
 pub use crate::methods::MeshVouchLinkResponse;
 pub use crate::methods::MessageId;
 pub use crate::methods::MessageOrigin;
+pub use crate::methods::MissingHook;
 pub use crate::methods::ModelChoice;
 pub use crate::methods::ModelList;
 pub use crate::methods::ModelListKind;
@@ -617,6 +605,7 @@ pub use crate::methods::PullRequestState;
 pub use crate::methods::PullRequestSummary;
 pub use crate::methods::PullRequestTarget;
 pub use crate::methods::PullRequestThread;
+pub use crate::methods::PullRequestThreadSide;
 pub use crate::methods::PullRequestThreadState;
 pub use crate::methods::PullRequestTrouble;
 pub use crate::methods::PullRequestVerdict;

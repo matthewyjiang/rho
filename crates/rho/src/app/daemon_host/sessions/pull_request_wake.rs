@@ -44,7 +44,7 @@ use rho_sdk::SessionId;
 
 use super::{
     super::machine_git::FolderRepos,
-    open::OpenWith,
+    grant::OpenWith,
     unattended::{NotUnattended, OpenedFor},
     LoadedSession, Sessions,
 };
@@ -271,7 +271,7 @@ impl Sessions {
         let Some(grant) = self.jobs.grant_of(&session.job) else {
             return;
         };
-        let opening = OpenWith::of_open(session, grant);
+        let opening = OpenWith::of_open(session, grant).unloaded();
         let reopened_for = {
             let mut kept = self.pull_requests.kept();
             let kept = kept.entry(id.clone()).or_default();

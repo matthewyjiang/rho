@@ -54,23 +54,13 @@ impl SessionRuntime {
     /// [`crate::hooks::read_snapshot`]).
     pub(crate) fn hooks_report(&self) -> HookSnapshot {
         let environment = &self.build.host.environment;
-        crate::hooks::read_snapshot(
-            self.built.hooks.as_ref(),
-            self.cwd(),
-            environment.project_trust(),
-            crate::hooks::running_inside_hook(&environment.current()),
-        )
+        crate::hooks::read_snapshot(self.built.hooks.as_ref(), self.cwd(), environment)
     }
 
     /// Reloads the session's hooks from their files, as `/hooks` asks (see
     /// [`crate::hooks::reload_for_session`]).
     pub(crate) fn reload_hooks(&self) -> Result<(), crate::hooks::HookReloadError> {
         let environment = &self.build.host.environment;
-        crate::hooks::reload_for_session(
-            self.built.hooks.as_ref(),
-            self.cwd(),
-            environment.project_trust(),
-            crate::hooks::running_inside_hook(&environment.current()),
-        )
+        crate::hooks::reload_for_session(self.built.hooks.as_ref(), self.cwd(), environment)
     }
 }

@@ -507,6 +507,18 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.
     SharedChecks,
+    /// It serves [`super::FORGE_DIFF`], which reads what a pull request
+    /// changes. A daemon that names [`Self::Forges`] but not this answers it
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client opens the
+    /// changes in a browser.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the ForgeDiff feature gate; every daemon serves rho/forge/diff.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    ForgeDiff,
     /// It keeps triggers and serves `rho/triggers/*`.
     ///
     /// # Next major
@@ -565,6 +577,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     GuestPackInstall,
+    /// It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).
+    /// An earlier daemon ignores it and keeps the normal one, so a client
+    /// sends it only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a client tells one
+    /// that takes it by this name until then.
+    TriggerDailyLimit,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

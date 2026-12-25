@@ -9,7 +9,7 @@ use super::text::{self, READ_LIMIT};
 use rho_browser::cdp::dom::SetFileInputFiles;
 use rho_browser::cdp::runtime::{CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject};
 use rho_browser::frames::DocumentId;
-use rho_sdk::tool::ToolError;
+use rho_sdk::{tool::ToolError, Workspace};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -25,25 +25,36 @@ pub(super) fn uploads(dir: &Path, paths: &[PathBuf]) -> Result<Uploads, String> 
     if paths.is_empty() {
         return Err("paths must name at least one file".to_owned());
     }
-    let root = dir.canonicalize().map_err(|error| {
+    let unusable = |error: &dyn std::fmt::Display| {
         format!(
             "the upload directory {} (browser.upload_dir) is unusable: {error}",
             dir.display()
         )
-    })?;
+    };
+    let root = dir.canonicalize().map_err(|error| unusable(&error))?;
+    let within = Workspace::new(&root)
+        .map_err(|error| unusable(&error))?
+        // `..` and links are followed below, then held to `root`.
+        .with_unrestricted_file_access()
+        .without_network_paths();
     let files = paths
         .iter()
         .map(|path| {
-            let file = root
-                .join(path)
-                .canonicalize()
-                .map_err(|error| format!("could not upload {}: {error}", path.display()))?;
-            if !file.starts_with(&root) {
-                return Err(format!(
+            let outside = || {
+                format!(
                     "could not upload {}: only files in the upload directory {} can be uploaded",
                     path.display(),
                     root.display()
-                ));
+                )
+            };
+            // `dir` as configured may be spelled differently from `root`.
+            let file = within
+                .resolve(path.strip_prefix(dir).unwrap_or(path))
+                .map_err(|_| outside())?
+                .canonicalize()
+                .map_err(|error| format!("could not upload {}: {error}", path.display()))?;
+            if !file.starts_with(&root) {
+                return Err(outside());
             }
             if !file.is_file() {
                 return Err(format!("could not upload {}: not a file", path.display()));

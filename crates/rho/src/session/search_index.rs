@@ -63,8 +63,8 @@ pub(crate) struct Refresh {
     pub indexing: bool,
 }
 
-/// Opens session root `root`'s search index, creating or rebuilding it
-/// when it has no tables of this build's schema.
+/// Opens session root `root`'s search index, creating, upgrading or
+/// rebuilding it when it has no tables of this build's schema.
 pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     let path = root.join("search.sqlite3");
     for database in [&path, &root.join("index.sqlite3")] {
@@ -110,6 +110,21 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
     if version == SCHEMA_VERSION {
         return Ok(());
     }
+    if (version, SCHEMA_VERSION) == (7, 8) {
+        // Version 7 lacks `bot` alone, but may hold a bot's session as a
+        // person's. By its folder's name, which others may have too, no search
+        // finds such a one until the next refresh has read it again: an empty
+        // stamp matches no file.
+        transaction.execute_batch(
+            r"alter table files add column bot text;
+              update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bot[/\]*';
+              insert or replace into pending(path,attempts)
+                  select path,0 from files where stamp='';",
+        )?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.commit()?;
+        return Ok(());
+    }
     if version > 0 {
         // The index is derived, so an older layout is dropped and rebuilt
         // with current extraction rather than migrated. Version 1 anchors
@@ -119,8 +134,7 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
         // held evidence from format 1-3 sessions, which no longer open;
         // version 5 held every branch's evidence, without where replay
         // shows it or when it was saved; version 6 kept no count of a
-        // pending transcript's failed reads; version 7 did not tell the
-        // sessions that answer in a bot's channel from others left out.
+        // pending transcript's failed reads.
         transaction.execute_batch(
             "drop trigger if exists evidence_insert;
              drop trigger if exists evidence_delete;

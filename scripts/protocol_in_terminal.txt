@@ -117,6 +117,7 @@ rho/device/revokes cli: rho machines
 rho/device/revokes/dismiss cli: rho machines dismiss
 rho/device/vouch cli: rho machines pair --all
 rho/forge/act tui
+rho/forge/diff gap: reading what a pull request changes
 rho/forge/fetch no: pictures from a forge
 rho/forge/list gap: seeing which forges and accounts rho uses
 rho/forge/pull_request/act no: rho/forge/act replaced it

@@ -3,7 +3,7 @@
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
-use super::{Acted, AdapterError, Description, Detail, Failure, Resolved, Status, Summary};
+use super::{Acted, AdapterError, Description, Detail, Diff, Failure, Resolved, Status, Summary};
 
 /// Why an adapter's answer does not read. The message may quote the answer,
 /// so show it to the person and keep it out of logs.
@@ -47,6 +47,11 @@ pub fn read_detail(stdout: &[u8]) -> Result<Detail, AnswerError> {
     let summary = read_summary(stdout)?;
     let detail: Detail = read(stdout)?;
     Ok(Detail { summary, ..detail })
+}
+
+/// Reads what `diff` printed.
+pub fn read_diff(stdout: &[u8]) -> Result<Diff, AnswerError> {
+    read(stdout)
 }
 
 /// Reads what `resolve` printed: `None` when the reference is not one of

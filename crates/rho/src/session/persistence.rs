@@ -1,7 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs::{self, OpenOptions},
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -9,7 +9,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
-use anyhow::Context;
+use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -21,6 +21,7 @@ use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
+use super::left_on_disk::{left_on_disk, unread};
 use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink};
 use super::{
     index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
@@ -308,13 +309,33 @@ pub(crate) struct StoredDisplayMessage {
     /// Who wrote the row, a user message, when the person did not
     /// (`SessionNode::display_origins`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    pub(crate) message_origin: Option<MessageOrigin>,
     /// What the row, a tool result, showed that the model did not get
     /// (`SessionNode::display_outputs`). Only
     /// `SessionTree::projected_display_rows` fills it: a later node may hold
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+/// `message` for people. No text of it looks like another's line.
+pub(crate) fn discord_line(message: &DiscordMessage) -> String {
+    let DiscordMessage { name, text, .. } = message;
+    let bot = if message.bot { " (bot)" } else { "" };
+    let text = text.replace("\r\n", "\n").replace(['\r', '\n'], "\n  ");
+    format!("{name}{bot}: {text}")
+}
+
+/// What people wrote in a row from Discord, whose text is the model's.
+pub(super) fn discord_text(origin: Option<&MessageOrigin>) -> Option<String> {
+    match origin {
+        Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
+            let lines: Vec<_> = messages.iter().map(discord_line).collect();
+            // A blank line, so Markdown doesn't run them into one another.
+            Some(lines.join("\n\n"))
+        }
+        _ => None,
+    }
 }
 
 impl StoredDisplayMessage {
@@ -327,6 +348,17 @@ impl StoredDisplayMessage {
             subagent: None,
             message_origin: None,
             output: None,
+        }
+    }
+
+    /// What whoever asked wrote, if this is a user message. The model reads one
+    /// from Discord as data, with what others wrote before it.
+    pub(super) fn user_text(&self) -> Option<String> {
+        match &self.message_origin {
+            Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
+                messages.last().map(|asked| asked.text.clone())
+            }
+            _ => user_message_text(&self.message),
         }
     }
 }
@@ -643,42 +675,6 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
     }
 }
 
-/// The transcripts under `root` of the sessions `ids`, by id. The index names
-/// only sessions it could read, so one it misses may still be there. Fails
-/// when that cannot be told, as when `root` no longer holds the index that
-/// was just read: its folder went away, and at most an empty one is there.
-fn left_on_disk(root: &Path, ids: &HashSet<&str>) -> anyhow::Result<HashMap<String, PathBuf>> {
-    let looked = || format!("could not look for saved sessions in {}", root.display());
-    let index = root.join(index::INDEX_FILE_NAME);
-    fs::metadata(index).with_context(looked)?;
-    let mut found = HashMap::new();
-    for entry in fs::read_dir(root).with_context(looked)? {
-        let dir = entry.with_context(looked)?.path();
-        match fs::metadata(&dir) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => continue,
-            // Deleted meanwhile, or a link to nothing.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).with_context(looked),
-        }
-        let there = transcripts_in(&dir, |id| ids.contains(id));
-        found.extend(there.with_context(looked)?);
-    }
-    Ok(found)
-}
-
-/// Why session `id`, whose transcript is on disk, is not found.
-fn unread(id: &str, transcript: &Path) -> anyhow::Error {
-    let path = transcript.display();
-    match read_session_cwd(transcript) {
-        Ok(cwd) => anyhow::anyhow!(
-            "session {id} is saved in {path}, which is not the place for its workspace {}",
-            cwd.display()
-        ),
-        Err(error) => error.context(format!("could not read session {id} from {path}")),
-    }
-}
-
 /// The session indexed under exactly `id`, in whichever workspace it is.
 fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
@@ -961,7 +957,7 @@ pub(super) fn session_file_stats(path: &Path) -> (Option<i64>, Option<i64>) {
     (file_size, file_mtime)
 }
 
-pub(super) fn user_message_text(message: &Message) -> Option<String> {
+fn user_message_text(message: &Message) -> Option<String> {
     let rho_sdk::model::SemanticMessage::User(blocks) = message.semantic() else {
         return None;
     };

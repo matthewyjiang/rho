@@ -333,7 +333,7 @@ impl Listener {
         self.tab.lock().store.event(
             event,
             &self.session,
-            &self.origin,
+            &mut self.origin,
             &self.marker,
             &mut self.last_report,
         );

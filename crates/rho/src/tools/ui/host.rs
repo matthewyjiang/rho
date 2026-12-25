@@ -22,14 +22,17 @@ use std::{
 
 use rho_a2ui::{
     parse_payload, Action, AgentMessage, AllowedMessage, Catalog, Express, Framing, Functions,
-    MessageProcessor, PromptOptions, Property, Resolved, ResolvedComponent, Scope, Validation,
-    ValidationConfig,
+    MessageProcessor, PromptOptions, Property, Resolved, ResolvedComponent, Scope, Surface,
+    Validation, ValidationConfig,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
-use super::reach::{misplaced, reached, removed};
+use super::{
+    answers::{answers, SurfaceAnswer},
+    reach::{misplaced, reached, removed},
+};
 use crate::session::tree::ShownSurface;
 
 #[path = "waiting.rs"]
@@ -48,7 +51,7 @@ const ALLOWED: [AllowedMessage; 4] = [
 /// How many components one call resolves. A template over a long list
 /// resolves a component per item, and a surface that large is checked only
 /// this far.
-const MAX_RESOLVED: usize = 2_000;
+pub(super) const MAX_RESOLVED: usize = 2_000;
 
 static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
     Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
@@ -129,13 +132,15 @@ impl SurfaceContent {
     }
 }
 
-/// Something the user did on a surface, as the model reads it.
+/// Something the user did on a surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SurfaceAction {
     pub(crate) surface: String,
     /// The body of A2UI's `action` message, with the surface's data model
-    /// as `dataModel` when the client sent one.
+    /// as `dataModel` when the client sent one: what the model reads.
     pub(crate) action: Value,
+    /// What it answers, as the transcript shows it.
+    pub(crate) answers: Vec<SurfaceAnswer>,
 }
 
 /// A session's surfaces, shared by its `ui` tool, its replay and its host.
@@ -347,7 +352,8 @@ impl SurfaceHost {
         data_model: Option<Value>,
     ) -> Result<(), String> {
         let mut state = self.state();
-        let mut action = state.checked_action(surface, message)?;
+        let (shown, mut action) = state.checked_action(surface, message)?;
+        let answers = answers(shown, &action);
         state.answered(surface, &action);
         if let Some(data_model) = data_model {
             action.insert("dataModel".to_owned(), data_model);
@@ -355,6 +361,7 @@ impl SurfaceHost {
         let mut action = SurfaceAction {
             surface: surface.to_owned(),
             action: Value::Object(action),
+            answers,
         };
         let waiting = state.waiting.remove(surface);
         state.tell(Found::New);
@@ -545,13 +552,13 @@ impl State {
         None
     }
 
-    /// The body of `message`, A2UI's `action` message for `surface`, once
-    /// a component of the surface is found to send it.
+    /// The surface, and the body of `message`, A2UI's `action` message for
+    /// it, once a component of the surface is found to send it.
     fn checked_action(
         &self,
         surface: &str,
         message: &Value,
-    ) -> Result<serde_json::Map<String, Value>, String> {
+    ) -> Result<(&Surface, serde_json::Map<String, Value>), String> {
         let Some(shown) = self.processor.surface(surface) else {
             return Err(format!("the session has no surface `{surface}`"));
         };
@@ -579,7 +586,7 @@ impl State {
         {
             return Err(format!("component `{source}` has no action `{name}`"));
         }
-        Ok(action.clone())
+        Ok((shown, action.clone()))
     }
 }
 
