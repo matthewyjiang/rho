@@ -275,21 +275,6 @@ impl DaemonHost {
         self
     }
 
-    /// The host, which answers for `service`.
-    pub(super) fn with_service(mut self, service: Arc<HostedService>) -> Self {
-        self.machine.set_service(Arc::clone(&service));
-        self.service = Some(service);
-        self
-    }
-
-    /// The rho a restart runs, when it is not the one at the daemon's path.
-    pub(super) fn moved_to(&self) -> Option<PathBuf> {
-        self.moved_to
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     /// The links to other machines this daemon keeps up: run `keep_up`
     /// beside the daemon, and hand it the bridge's reverse channels.
     pub(super) fn links(&self) -> &crate::app::mesh::supervisor::Links {

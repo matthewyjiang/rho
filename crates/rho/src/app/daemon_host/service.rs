@@ -178,6 +178,13 @@ impl MovingIn {
 }
 
 impl DaemonHost {
+    /// The host, which answers for `service`.
+    pub(in crate::app) fn with_service(mut self, service: Arc<HostedService>) -> Self {
+        self.machine.set_service(Arc::clone(&service));
+        self.service = Some(service);
+        self
+    }
+
     /// Makes way for the service's process, once it waits and nothing would
     /// be cut short. Whether the daemon ends for it.
     pub(super) async fn move_into_service(&self, moving: &mut MovingIn) -> bool {

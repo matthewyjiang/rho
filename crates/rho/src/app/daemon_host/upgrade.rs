@@ -23,6 +23,7 @@
 
 use std::{
     future::Future,
+    path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -156,6 +157,11 @@ impl Upgrades {
 }
 
 impl DaemonHost {
+    /// The rho a restart runs, when it is not the one at the daemon's path.
+    pub(in crate::app) fn moved_to(&self) -> Option<PathBuf> {
+        lock(&self.moved_to).clone()
+    }
+
     /// Restarts the daemon once `executable` was replaced and nothing would
     /// be cut short, checking every [`UPGRADE_CHECK_INTERVAL`], or moves it
     /// onto the rho an update on its machine installed, as that update
