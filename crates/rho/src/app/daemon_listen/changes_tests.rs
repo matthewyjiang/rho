@@ -85,6 +85,31 @@ fn a_public_mcp_address_never_gets_the_bridge_unasked() {
     }
 }
 
+// Covers: pairing just works after a token opened the address, also where the
+// overlay gave this machine a name; once a person took the bridge away it is
+// refused, and `rho daemon bridge setup`, which the refusal names, puts it
+// back on the same address with MCP's names, so that pairing works again.
+// Owner: daemon_listen::changes.
+#[test]
+fn pairing_works_after_a_token_and_after_setup() {
+    let both = vec![entry(OVERLAY, Both, &["mac"]), entry(LOCAL, Both, &[])];
+    let pair = |there| open(there, AskedFor::Others, false, &[OVERLAY, LOCAL]);
+
+    let by_token = open(Vec::new(), AskedFor::Mcp, false, &[]).unwrap();
+    assert_eq!(by_token, both);
+    assert_eq!(pair(by_token.clone()), Ok(both));
+
+    let mut removed = record(by_token);
+    removed.drop_bridge();
+    let refused = Err(NotOpened::McpOnly(OVERLAY.parse().unwrap()));
+    assert_eq!(pair(removed.addresses.clone()), refused);
+
+    removed.move_bridge(OVERLAY.parse().unwrap(), &["mac".to_owned()], None);
+    let set_up = vec![entry(OVERLAY, Both, &["mac"]), entry(LOCAL, Mcp, &[])];
+    assert_eq!(removed.addresses, set_up);
+    assert_eq!(pair(set_up.clone()), Ok(set_up));
+}
+
 /// What the record of `there` holds once `OVERLAY`, of the name `mac`, is
 /// opened in it, where other programs have `taken`.
 fn open(

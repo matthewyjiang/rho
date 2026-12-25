@@ -837,8 +837,8 @@ mod listening {
     // Covers: a new MCP token opens loopback on a machine without an overlay
     // and says where clients connect, its secret alone on stdout; no device
     // is paired there, as none could connect; a pairing then adds the
-    // overlay's address, and `rho daemon bridge setup` moves the bridge,
-    // leaving MCP clients what they had.
+    // overlay's address. `rho daemon bridge remove` leaves MCP clients both,
+    // and a pairing then refuses with the command that lets it work again.
     // Owner: rho mcp token rotate and bridge setup, through the real binary.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_new_mcp_token_opens_loopback_and_pairing_adds_the_overlay() {
@@ -878,20 +878,28 @@ mod listening {
             network(&lab).await,
             Some(vec![
                 at(local.clone(), vec![bridge, mcp]),
-                at(overlay, vec![bridge])
+                at(overlay.clone(), vec![bridge, mcp])
             ])
         );
 
-        let elsewhere = format!("{OVERLAY_IP}:{}", free_port());
-        run(
-            &lab,
-            &port,
-            &["daemon", "bridge", "setup", "--http", &elsewhere],
-        )
-        .await;
+        run(&lab, &port, &["daemon", "bridge", "remove"]).await;
+        let refused = lab.rho(&["pair", "--name", "tablet", "--json"]).await;
+        let why = String::from_utf8(refused.stderr).unwrap();
+        assert!(!refused.status.success(), "{why}");
+        assert!(why.contains("`rho daemon bridge setup`"), "{why}");
+        let removed = network(&lab).await;
+        let setup = ["daemon", "bridge", "setup", "--http", &overlay];
+        run(&lab, &port, &setup).await;
+        lab.said(&["pair", "--name", "tablet", "--json"]).await;
         assert_eq!(
-            network(&lab).await,
-            Some(vec![at(local, vec![mcp]), at(elsewhere, vec![bridge])])
+            (removed, network(&lab).await),
+            (
+                Some(vec![
+                    at(local.clone(), vec![mcp]),
+                    at(overlay.clone(), vec![mcp])
+                ]),
+                Some(vec![at(local, vec![mcp]), at(overlay, vec![bridge, mcp])])
+            )
         );
     }
 }
