@@ -57,14 +57,14 @@ pub(super) async fn scan<T>(
 pub(super) async fn titles<'a>(
     daemon: &Reached<'_>,
     wanted: impl IntoIterator<Item = (&'a SessionId, &'a Path)>,
-) -> Result<HashMap<SessionId, String>, ControlError> {
+) -> HashMap<SessionId, String> {
     let mut workspaces: HashMap<&Path, HashSet<&SessionId>> = HashMap::new();
     for (session, workspace) in wanted {
         workspaces.entry(workspace).or_default().insert(session);
     }
     let mut titles = HashMap::new();
     for (workspace, mut wanted) in workspaces {
-        scan(daemon, Some(workspace), |saved| {
+        let scanned = scan(daemon, Some(workspace), |saved| {
             if wanted.remove(&saved.session) {
                 if let Some(title) = saved.title {
                     titles.insert(saved.session, title);
@@ -72,7 +72,11 @@ pub(super) async fn titles<'a>(
             }
             wanted.is_empty().then_some(())
         })
-        .await?;
+        .await;
+        // As for one whose disk doesn't answer: the others keep theirs.
+        if let Err(error) = scanned {
+            tracing::warn!(%error, workspace = %workspace.display(), "could not read the titles saved in a workspace");
+        }
     }
-    Ok(titles)
+    titles
 }

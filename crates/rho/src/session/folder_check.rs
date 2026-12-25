@@ -11,7 +11,7 @@
 //! answers, so it holds one thread however many sessions are on it and
 //! however often they are listed. A disk that still answers for its top
 //! folder, as one the system remembers, but not for those in it holds
-//! [`ASKS_PER_DISK`] at most.
+//! [`ASKS_PER_DISK`] at most, or twice that once clients name others in it.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -72,10 +72,19 @@ enum Look {
     /// [`ASKS_PER_DISK`] never answered, or that had no time left after the
     /// look under way before this one.
     Some,
-    /// At one a client named. It is asked about however many others on its
-    /// disk hang, at the cost of a thread if it hangs too, and has the whole
-    /// limit once it is its turn.
+    /// At one a client named. It is asked about though [`Look::Some`] gave
+    /// up on its disk, and has the whole limit once it is its turn.
     Named,
+}
+
+impl Look {
+    /// The most folders asked about at once on one disk.
+    fn asks_per_disk(self) -> usize {
+        match self {
+            Self::Some => ASKS_PER_DISK,
+            Self::Named => 2 * ASKS_PER_DISK,
+        }
+    }
 }
 
 /// What a look found.
@@ -199,7 +208,7 @@ impl FolderChecks {
         let mut waiting: HashMap<PathBuf, Option<Disk>> = HashMap::new();
         loop {
             for (disk, ready) in &mut ready {
-                while !ready.is_empty() && self.asked_on(disk, &waiting, look) < ASKS_PER_DISK {
+                while !ready.is_empty() && self.asked_on(disk, &waiting) < look.asks_per_disk() {
                     let Some(at) = ready.pop() else { break };
                     if lock(&self.asking).contains_key(at) {
                         continue;
@@ -241,18 +250,10 @@ impl FolderChecks {
 
     /// How many folders are asked about below those on `disk`: those the
     /// look under way is `waiting` for, answered or not until it takes the
-    /// answer, as each has a thread, and, but for a [`Look::Named`], those an
-    /// earlier one gave up on.
-    fn asked_on(
-        &self,
-        disk: &Option<Disk>,
-        waiting: &HashMap<PathBuf, Option<Disk>>,
-        look: Look,
-    ) -> usize {
+    /// answer, as each has a thread, and those an earlier one gave up on.
+    fn asked_on(&self, disk: &Option<Disk>, waiting: &HashMap<PathBuf, Option<Disk>>) -> usize {
         let asking = lock(&self.asking);
-        let given_up = asking
-            .iter()
-            .filter(|(at, _)| look == Look::Some && !waiting.contains_key(*at));
+        let given_up = asking.iter().filter(|(at, _)| !waiting.contains_key(*at));
         let on_disk = given_up.chain(waiting).filter(|(_, on)| *on == disk);
         on_disk.count()
     }

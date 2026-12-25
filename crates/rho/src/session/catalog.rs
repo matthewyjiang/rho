@@ -165,7 +165,7 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
             Session::list_in_root(root, &cwd).map_err(CatalogError::Store)
         }
         Some(_) if presence == Presence::Unknown => Err(CatalogError::Store(anyhow::anyhow!(
-            "{} did not answer, so the sessions saved in it are not known",
+            "could not look at {}, so the sessions saved in it are not known",
             cwd.display()
         ))),
         Some(_) | None => Ok(Vec::new()),

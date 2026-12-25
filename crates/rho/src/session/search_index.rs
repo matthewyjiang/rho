@@ -449,9 +449,11 @@ fn refresh_file(
             anyhow::ensure!(!cancellation.is_cancelled(), "{error}");
             transaction.execute("delete from files where path=?1", [&path_string])?;
             if transient(&error) {
+                // One read before waited for its scope alone.
+                let failed = if indexed.is_some() { 0 } else { attempts };
                 transaction.execute(
                     "insert or replace into pending(path,attempts) values(?1,?2)",
-                    params![path_string, attempts.saturating_add(1)],
+                    params![path_string, failed.saturating_add(1)],
                 )?;
             } else {
                 tracing::debug!(%error, path = %path.display(), "not a session transcript; not indexed");
