@@ -30,11 +30,32 @@ concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Two builds, because one runs out of memory: rustc needs several GB for rho's
+# library and as much again for its unit tests, both at the same time. On the
+# 16 GB runner that committed 17 to 18 GB, and the machine swapped for minutes
+# (run 51600595639).
+#
+# Together the two calls build what --all-targets builds, except benches, which
+# no crate has. Once one has, add `--bench '*'` to `integration`. It fails while
+# there are none, and `--benches` would build the unit tests there again.
 jobs:
-  windows:
-    name: Windows workspace
+  unit:
+    name: Windows unit tests
     uses: ./.github/workflows/workspace-tests.yml
     with:
       os: windows-latest
+      suite: unit
+      targets: --lib
       shards: '[1, 2, 3]'
-      all-targets: true
+
+  integration:
+    name: Windows integration tests
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      suite: integration
+      # Also builds the examples and the binaries' own tests.
+      targets: --bins --examples --test '*'
+      # One, because this build usually ends first: a second shard would take
+      # another runner and seldom end the workflow sooner.
+      shards: '[1]'
