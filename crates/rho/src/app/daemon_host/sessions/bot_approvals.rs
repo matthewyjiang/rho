@@ -13,7 +13,12 @@ use rho_protocol::{
     ErrorCode, InputRequestId, Resolution, RpcError,
 };
 
-use super::{engine::Engine, inputs::Answered, LoadedSession, Sessions};
+use super::{
+    bot_work::{NotOpened, FOLDER_ELSE},
+    engine::Engine,
+    inputs::Answered,
+    LoadedSession, Sessions,
+};
 use crate::{
     app::{
         bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
@@ -102,7 +107,11 @@ impl Sessions {
                 Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
                 // Another try can't help.
                 Err(why) => (Ended::Closed(why.to_string()), None),
-                Ok(()) => (Ended::Allowed, Some(self.open_work(session, work).await?)),
+                Ok(()) => match self.open_work(session, work).await {
+                    Ok(opened) => (Ended::Allowed, Some(opened)),
+                    Err(NotOpened::FolderElse) => (Ended::Closed(FOLDER_ELSE.to_owned()), None),
+                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
+                },
             },
         };
         let resolution = match ended {
@@ -120,8 +129,8 @@ impl Sessions {
             Ok::<_, Refused>(waited)
         });
         if !matches!(waited, Ok(true)) {
-            if let Some(work) = &work {
-                self.discard_work(work).await;
+            if let Some(opened) = &work {
+                self.discard_work(&deciding.work, opened).await;
             }
         }
         if !waited.map_err(not_counted)? {
@@ -160,6 +169,16 @@ impl LoadedSession {
     /// to the session of the `work` it tells of: after the turn under way,
     /// which its row must not cut in two.
     pub(super) fn leave_line(self: &Arc<Self>, line: String, work: Option<WorkSession>) {
+        self.leave_line_over(line, /*below*/ None, work);
+    }
+
+    /// As [`Self::leave_line`], with the words `below` it as they are.
+    pub(super) fn leave_line_over(
+        self: &Arc<Self>,
+        line: String,
+        below: Option<String>,
+        work: Option<WorkSession>,
+    ) {
         let subject = match work {
             Some(WorkSession { session, machine }) => NotificationSubject::BotApproval {
                 session: Some(session),
@@ -184,12 +203,12 @@ impl LoadedSession {
                     recipient: "you".to_owned(),
                     delivery: NotificationDelivery::Received,
                     tone: NotificationTone::Neutral,
-                    preview: NotificationPreview::default(),
+                    preview: NotificationPreview::Full,
                     visibility: NotificationVisibility::Conversation,
                     reference: None,
                     subtitle: None,
                     body: String::new(),
-                    output: None,
+                    output: below,
                     details: Vec::new(),
                 },
                 subject,

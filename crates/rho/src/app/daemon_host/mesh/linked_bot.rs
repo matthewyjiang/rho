@@ -11,11 +11,10 @@ use rho_protocol::{
 use super::{linked::Driving, Mesh};
 use crate::{
     app::{
-        bot::{Lent, NotLent},
+        bot::{is_project, Lent, NotLent},
         daemon_host::auth::off_workers,
     },
     caller_context::Workspaces,
-    worktree,
 };
 
 impl Mesh {
@@ -30,15 +29,18 @@ impl Mesh {
         };
         let bots = sessions.bot()?.clone();
         let workspaces = limit.workspaces.clone();
-        let lent = off_workers(move || bots.lend(&folder, &workspaces)).await?;
-        let Lent { path, shown, lead } = match lent {
+        let lent = off_workers(move || {
+            let lent = bots.lend(&folder, &workspaces)?;
+            Ok((is_project(&lent.path), lent))
+        });
+        let (is_project, Lent { path, shown, lead }) = match lent.await? {
             Ok(lent) => lent,
             Err(NotLent::OutsideLink) => return Ok(BotLinkedFolderResponse::OutsideLink),
             Err(NotLent::NotReadable) => return Ok(BotLinkedFolderResponse::NotReadable),
         };
         let work = if matches!(limit.workspaces, Workspaces::Only(_)) {
             BotLinkedWork::NoWorktrees
-        } else if !worktree::in_repository(&path).await {
+        } else if !is_project {
             BotLinkedWork::NoRepository
         } else {
             let mode = sessions.opens_in(&limit).await?.into();

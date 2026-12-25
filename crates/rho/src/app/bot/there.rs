@@ -7,18 +7,18 @@ use std::{path::Path, time::Duration};
 use rho_protocol::{
     methods, BotFolder, BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams,
     BotLinkedReadResponse, BotLinkedWork, BotReadTool, ClientError, DaemonFeature, DaemonId,
-    DaemonIdentity, MeshPingParams,
+    DaemonIdentity, ErrorCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    approvals::There,
+    approvals::{self, There},
     ids::ChannelId,
     lent::stays_inside,
     service::{Bots, Refused},
     session::ChannelSession,
-    work::Project,
+    work::{not_a_project, Project},
 };
 use crate::app::mesh::{
     reach::MeshReach,
@@ -30,6 +30,10 @@ use crate::permission::PermissionMode;
 //
 // As long as session control waits for one (`session_control::router`).
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The longest path a linked machine may name for work, in bytes: Linux's
+/// limit. It is in the question, which has to show what it asks.
+const LONGEST_PATH: usize = 4096;
 
 /// A folder on a linked machine that the bot may read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +61,7 @@ pub(crate) struct ReadThere {
 }
 
 /// Why a linked machine gave no answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NoAnswer {
     Unlinked,
     /// It is off, asleep or away.
@@ -65,8 +69,19 @@ pub(crate) enum NoAnswer {
     TimedOut,
     /// Its Rho doesn't have the call.
     TooOld,
-    /// It refused the call, or failed.
-    Refused,
+    /// It refused the call, or failed, for this reason of its own. Only for
+    /// this machine's person ([`said_there`]), never for a channel.
+    Refused(String),
+}
+
+/// Why no work can start on a linked machine now.
+#[derive(Debug)]
+pub(crate) enum NoStart {
+    NoAnswer(NoAnswer),
+    /// Something else took the folder's place.
+    FolderElse,
+    /// For this reason, a sentence of ours.
+    NotThere(String),
 }
 
 fn links() -> Option<&'static Links> {
@@ -98,11 +113,46 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     Ok(link)
 }
 
-/// As [`link_to`], once `machine` answered: one that fell asleep without a
-/// word looks connected for a minute or more.
-pub(crate) async fn answering_link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
-    ask::<methods::MeshPing>(machine, &MeshPingParams::default()).await?;
-    link_to(machine)
+/// The live link to `machine` for work in `folder` there, which that machine
+/// resolved. That machine says now whether it still can start: a path here
+/// can't tell, and one that fell asleep without a word looks connected for a
+/// minute or more.
+pub(crate) async fn link_for_work(
+    There { machine, shown }: &There,
+    folder: &Path,
+) -> Result<PeerLink, NoStart> {
+    // As it was approved, not as that machine words it by now.
+    let shown = approvals::shown(shown);
+    let params = BotLinkedFolderParams::new(folder);
+    let asked = ask::<methods::BotLinkedFolderAsked>(&machine.id, &params).await;
+    let there = match asked.map_err(NoStart::NoAnswer)? {
+        BotLinkedFolderResponse::Allowed(there) if there.path == folder => there,
+        BotLinkedFolderResponse::Allowed(_) => return Err(NoStart::FolderElse),
+        // Gone, or away for now, as a drive can be.
+        BotLinkedFolderResponse::NotReadable => {
+            let why = format!("{} can't open {shown} now", machine.name);
+            return Err(NoStart::NotThere(why));
+        }
+        _ => {
+            let why = format!("{} lets this machine start no work there", machine.name);
+            return Err(NoStart::NotThere(why));
+        }
+    };
+    match there.work {
+        BotLinkedWork::Possible { .. } => link_to(&machine.id).map_err(NoStart::NoAnswer),
+        work => Err(NoStart::NotThere(no_work(&work, &machine.name, &shown))),
+    }
+}
+
+/// Why no work can start in `folder` on `machine`, which says `work` of it.
+fn no_work(work: &BotLinkedWork, machine: &str, folder: &str) -> String {
+    match work {
+        BotLinkedWork::NoRepository => not_a_project(folder),
+        BotLinkedWork::NoWorktrees => {
+            format!("{machine} lets this machine work in certain folders only, so no work can start there")
+        }
+        _ => format!("no work can start in {folder}"),
+    }
 }
 
 async fn ask<M: methods::Method>(
@@ -112,9 +162,14 @@ async fn ask<M: methods::Method>(
     let link = link_to(machine)?;
     match tokio::time::timeout(PATIENCE, link.client.request::<M>(params)).await {
         Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(ClientError::Rpc { error, .. }))
+            if error.error_code() == Some(ErrorCode::DaemonStopping) =>
+        {
+            Err(NoAnswer::Away)
+        }
         Ok(Err(ClientError::Rpc { error, .. })) => {
             tracing::warn!(%error, %machine, "a linked machine refused the bot's call");
-            Err(NoAnswer::Refused)
+            Err(NoAnswer::Refused(error.message))
         }
         Ok(Err(_)) => Err(NoAnswer::Away),
         Err(_) => Err(NoAnswer::TimedOut),
@@ -219,7 +274,11 @@ impl Bots {
             }
             Err(why) => return Some(Err(refused(why, &name))),
         };
+        let bytes = there.path.as_os_str().len().max(there.shown.len());
         let why = match there.work {
+            _ if bytes > LONGEST_PATH => {
+                format!("the path of that folder on {name} has {bytes} bytes; work can start in one of at most {LONGEST_PATH}")
+            }
             BotLinkedWork::Possible { mode } => match PermissionMode::try_from(mode) {
                 Ok(mode) => {
                     let machine = DaemonIdentity::new(folder.machine.id, name);
@@ -232,11 +291,7 @@ impl Bots {
                 }
                 Err(_) => format!("{name} would start work in a mode this Rho doesn't know"),
             },
-            BotLinkedWork::NoRepository => format!("{asked} is in no Git project"),
-            BotLinkedWork::NoWorktrees => {
-                format!("{name} lets this machine work in certain folders only, so no work can start there")
-            }
-            _ => format!("no work can start in {asked}"),
+            work => no_work(&work, &name, asked),
         };
         Some(Err(Refused::Folder(why)))
     }
@@ -334,7 +389,7 @@ pub(crate) fn refused(why: NoAnswer, machine: &str) -> Refused {
         NoAnswer::Unlinked => format!("{machine} is not linked with this one"),
         NoAnswer::Away | NoAnswer::TimedOut => format!("{machine} isn't connected"),
         NoAnswer::TooOld => format!("Rho on {machine} is too old for this; update it there"),
-        NoAnswer::Refused => format!("{machine} refused; its log says why"),
+        NoAnswer::Refused(_) => format!("{machine} refused; its log says why"),
     })
 }
 
@@ -416,7 +471,7 @@ impl ChannelSession {
             }
             Err(NoAnswer::Away) => Err(away()),
             Err(NoAnswer::TooOld) => Err(format!("Rho on {machine} is too old for this.")),
-            Ok(_) | Err(NoAnswer::Unlinked | NoAnswer::Refused) => Err(nothing()),
+            Ok(_) | Err(NoAnswer::Unlinked | NoAnswer::Refused(_)) => Err(nothing()),
         }
     }
 }

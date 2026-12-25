@@ -33,7 +33,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{link_to, Asker, Bots, Modes, NoAnswer, Refused, There, Work},
+        bot::{Asker, Bots, Had, Modes, Refused, Work},
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
     },
@@ -69,6 +69,41 @@ fn hook_missing_in(folder: &Path, trust: ProjectTrust) -> Option<HookConfigError
     hooks.may_miss_a_block().cloned()
 }
 
+/// Why approved work got no session. Each error is for its person to read.
+#[derive(Debug)]
+pub(super) enum NotOpened {
+    /// It may get one later, as when the other machine is back.
+    Later(RpcError),
+    Failed(RpcError),
+    /// Another folder took the place of the one the question named.
+    FolderElse,
+}
+
+/// Why a question ends whose folder on a linked machine is another one now.
+pub(super) const FOLDER_ELSE: &str = "the folder is another by now";
+
+/// How work ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkEnd {
+    Answered(String),
+    /// It failed or was stopped, and its session shows why.
+    Stopped,
+    /// It never began, for this reason, which is for its person alone.
+    NotStarted(String),
+}
+
+impl From<Option<String>> for WorkEnd {
+    fn from(answer: Option<String>) -> Self {
+        answer.map_or(Self::Stopped, Self::Answered)
+    }
+}
+
+impl NotOpened {
+    pub(super) fn failed(why: impl Into<String>) -> Self {
+        Self::Failed(RpcError::new(ErrorCode::SessionOpenFailed, why))
+    }
+}
+
 impl Sessions {
     /// What decides the mode work would run in now: that of a session the
     /// private chat starts.
@@ -88,18 +123,19 @@ impl Sessions {
         &self,
         chat: &LoadedSession,
         work: &Work,
-    ) -> Result<wire::SessionId, RpcError> {
+    ) -> Result<wire::SessionId, NotOpened> {
         if let Some(there) = &work.there {
             return self.open_work_there(chat, work, there).await;
         }
         // The setting's word, as `Opener::ApprovedWork` opens it by.
-        let config = config_for_new(&self.settings).await?;
+        let config = config_for_new(&self.settings).await;
+        let config = config.map_err(NotOpened::Failed)?;
         let hooks = ProjectTrust::of_hooks_setting(&config);
         // Before a worktree is added for nothing.
         if let Some(problem) = hook_missing_in(&work.folder, hooks) {
             tracing::warn!(%problem, "a hook keeps the bot's work from starting");
             let why = format!("This can't start while {}.", wrong_hook(&problem));
-            return Err(RpcError::new(ErrorCode::SessionOpenFailed, why));
+            return Err(NotOpened::failed(why));
         }
         let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: work.folder.clone(),
@@ -122,7 +158,7 @@ impl Sessions {
             Err(error) => {
                 tracing::warn!(%error, "could not open a session for the bot's work");
                 let why = "The session for this work could not be opened. The log says why.";
-                Err(RpcError::new(ErrorCode::SessionOpenFailed, why))
+                Err(NotOpened::failed(why))
             }
         }
     }
@@ -192,53 +228,62 @@ impl Sessions {
         };
         let ended = match &on.work.there {
             Some(there) => Ok(self.work_ended_there(bot, &there.machine, session).await),
-            None => self.work_ended(bot, session, earlier).await,
+            None => self
+                .work_ended(bot, session, earlier)
+                .await
+                .map(WorkEnd::from),
         };
-        let answer = match ended {
+        let end = match ended {
             Err(error)
                 if error.error_code() == Some(ErrorCode::SessionNotFound)
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                None
+                WorkEnd::Stopped
             }
-            answer => answer?,
+            end => end?,
         };
         // The next daemon goes on with one that this one's stop ended.
         if !self.stopping.is_cancelled() {
-            self.end_work(bot, session, answer).await?;
+            self.end_work(bot, session, end).await?;
         }
         Ok(())
     }
 
     /// The work of `session` is over. Its person sees in the private chat if
     /// that was without an answer.
-    async fn end_work(
+    pub(super) async fn end_work(
         &self,
         bot: &Bots,
         session: &str,
-        answer: Option<String>,
+        end: WorkEnd,
     ) -> Result<(), Refused> {
-        let stopped = answer
-            .is_none()
-            .then(|| bot.stopped_work(session, &machine_name()))
-            .flatten();
+        let stopped = |had| bot.stopped_work(session, had, &machine_name());
+        let (answer, stopped, why) = match end {
+            WorkEnd::Answered(answer) => (Some(answer), None, None),
+            WorkEnd::Stopped => (None, stopped(Had::Begun), None),
+            WorkEnd::NotStarted(why) => (None, stopped(Had::NotBegun), Some(why)),
+        };
         bot.work_is_over(session, answer)?;
         let Some((line, work)) = stopped else {
             return Ok(());
         };
         let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
         match chat.await {
-            Ok(chat) => chat.leave_line(line, Some(work)),
+            Ok(chat) => chat.leave_line_over(line, why, Some(work)),
             Err(error) => tracing::warn!(%error, "could not open the private chat"),
         }
         Ok(())
     }
 
-    /// Deletes `opened`, a session just opened for work that isn't to run
-    /// there, and its worktree. One on a linked machine, which no job here
-    /// knows, was told nothing, so nothing of it is saved there.
-    pub(super) async fn discard_work(&self, opened: &wire::SessionId) {
+    /// Deletes `opened`, a session just opened for `work` that isn't to run
+    /// there, and its worktree. One on a linked machine was told nothing, so
+    /// nothing of it is saved there; its id is that machine's word, and must
+    /// not name a session here.
+    pub(super) async fn discard_work(&self, work: &Work, opened: &wire::SessionId) {
+        if work.there.is_some() {
+            return;
+        }
         let id = parse_session(opened);
         let Ok(SessionJob::Last(job)) = id.map(|id| self.jobs.session_job(&id)) else {
             return;
@@ -251,7 +296,7 @@ impl Sessions {
 
     /// Whether session `id` has a file: from its first message on, or from its
     /// start on another runtime.
-    async fn is_saved(&self, id: &SessionId) -> Result<bool, RpcError> {
+    pub(super) async fn is_saved(&self, id: &SessionId) -> Result<bool, RpcError> {
         match saved_file(&self.rho_home, id).await {
             Ok(_) => Ok(true),
             Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => Ok(false),
@@ -277,22 +322,23 @@ impl Sessions {
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
-        let is_away = |there: &There| matches!(link_to(&there.machine.id), Err(NoAnswer::Away));
         let another = match self.open_work(&chat, &work).await {
             Ok(another) => another,
-            Err(error)
-                if self.stopping.is_cancelled() || work.there.as_ref().is_some_and(is_away) =>
-            {
-                return Err(error)
-            }
+            Err(NotOpened::Later(error)) => return Err(error),
+            Err(NotOpened::Failed(error)) if self.stopping.is_cancelled() => return Err(error),
             // Its person sees that it stopped, rather than Rho trying for ever.
             Err(error) => {
-                tracing::warn!(session, %error, "could not open the bot's work again");
-                return Ok(self.end_work(bot, session, None).await?);
+                tracing::warn!(session, ?error, "could not open the bot's work again");
+                let why = match error {
+                    NotOpened::Later(error) | NotOpened::Failed(error) => error.message,
+                    NotOpened::FolderElse => FOLDER_ELSE.to_owned(),
+                };
+                let end = WorkEnd::NotStarted(why);
+                return Ok(self.end_work(bot, session, end).await?);
             }
         };
         if let Err(error) = bot.work_moved(session, another.as_str()) {
-            self.discard_work(&another).await;
+            self.discard_work(&work, &another).await;
             return Err(error.into());
         }
         Ok(())

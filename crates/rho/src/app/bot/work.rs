@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     answering::AskedTurn,
-    approvals::{stopped_line, There, Work, WorkSession},
+    approvals::{stopped_line, Had, There, Work, WorkSession},
     folders,
     ids::{AccountId, ChannelId},
     owed::{Answering, Say, Sentence},
@@ -28,6 +28,7 @@ use crate::{
     caller_context::ModeCap,
     paths::{home_dir, is_within},
     permission::PermissionMode,
+    tools::notification_format::MODEL_NOTIFICATION_BYTES,
 };
 
 /// The longest task, in characters: the person reads all of it.
@@ -205,6 +206,18 @@ impl Channel {
 }
 
 impl Discord {
+    /// Whether `session` has work whose end its asker didn't hear yet. Work is
+    /// found by its session, so no two may have one.
+    pub(super) fn has_work_of(&self, session: &str) -> bool {
+        let mut works = self.channels.values().flat_map(|channel| &channel.works);
+        works.any(|started| started.session == session)
+    }
+
+    fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
+        let mut works = self.channels.values_mut().flat_map(|it| &mut it.works);
+        works.find(|started| started.session == session)
+    }
+
     /// Takes the work of `session` off its channel, which it returns with the
     /// @ that wanted it.
     fn take_work(&mut self, session: &str) -> Option<(Ask, &mut Channel)> {
@@ -316,13 +329,18 @@ impl Bots {
         if !is_allowed {
             return Err(not_allowed(folder));
         }
-        if !real.join(".git").exists() {
-            return Err(Refused::Folder(format!(
-                "{} is not the top folder of a Git project",
-                shown_folder(folder, home_dir().as_deref())
-            )));
+        if !folders::is_project(&real) {
+            let shown = shown_folder(folder, home_dir().as_deref());
+            return Err(Refused::Folder(not_a_project(&shown)));
         }
         Ok(real)
+    }
+
+    /// Whether `session` has work whose end its asker didn't hear yet.
+    pub(crate) fn has_work_of(&self, session: &str) -> bool {
+        let state = self.state();
+        let discord = state.record.discord();
+        discord.is_ok_and(|discord| discord.has_work_of(session))
     }
 
     /// The sessions whose work goes on, as far as the record knows.
@@ -364,15 +382,20 @@ impl Bots {
     }
 
     /// The line of `session`'s work once it ended without an answer, and its
-    /// session, both for its person. `here` is this machine's name. `None` once
-    /// it is theirs.
-    pub(crate) fn stopped_work(&self, session: &str, here: &str) -> Option<(String, WorkSession)> {
+    /// session, both for its person. `here` is this machine's name. `None`
+    /// once it is theirs.
+    pub(crate) fn stopped_work(
+        &self,
+        session: &str,
+        had: Had,
+        here: &str,
+    ) -> Option<(String, WorkSession)> {
         let state = self.state();
         let discord = state.record.discord().ok()?;
         discord.channels.iter().find_map(|(id, channel)| {
             let of = |started: &&Started| started.session == session && started.over.is_none();
             let Started { ask, work, .. } = channel.works.iter().find(of)?;
-            let line = stopped_line(&discord.shown(*id, channel, ask, work), here);
+            let line = stopped_line(&discord.shown(*id, channel, ask, work), had, here);
             Some((line, work.done_in(session)))
         })
     }
@@ -402,12 +425,18 @@ impl Bots {
     ///
     /// # Errors
     ///
-    /// [`Refused::NotAsked`] if it went meanwhile, as with its channel.
+    /// [`Refused::NotAsked`] if it went meanwhile, as with its channel, and
+    /// [`Refused::OtherWork`] if `another` does some already.
     pub(crate) fn work_moved(&self, session: &str, another: &str) -> Result<(), Refused> {
-        match self.change_work(session, |started| started.session = another.to_owned())? {
-            true => Ok(()),
-            false => Err(Refused::NotAsked),
-        }
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            if discord.has_work_of(another) {
+                return Err(Refused::OtherWork);
+            }
+            let started = discord.started_mut(session).ok_or(Refused::NotAsked)?;
+            started.session = another.to_owned();
+            Ok(())
+        })
     }
 
     /// Changes the work of `session`. `false` if it is none.
@@ -417,9 +446,7 @@ impl Bots {
         change: impl FnOnce(&mut Started),
     ) -> Result<bool, Refused> {
         self.change(|record, _| {
-            let works = record.discord_mut()?.channels.values_mut();
-            let mut works = works.flat_map(|channel| &mut channel.works);
-            let started = works.find(|started| started.session == session);
+            let started = record.discord_mut()?.started_mut(session);
             Ok(started.map(change).is_some())
         })
     }
@@ -431,6 +458,7 @@ impl Bots {
         session: &str,
         answer: Option<String>,
     ) -> Result<(), Refused> {
+        let answer = answer.map(shortened);
         self.change_work(session, |started| started.over = Some(Over { answer }))
             .map(drop)
     }
@@ -538,6 +566,23 @@ impl Bots {
         });
         warn_unsaved(&over.session, told);
     }
+}
+
+/// `answer` as a channel's turn reads it: no longer than any end of work
+/// beside a session, and saying so if it was.
+fn shortened(mut answer: String) -> String {
+    let bytes = answer.len();
+    if bytes > MODEL_NOTIFICATION_BYTES {
+        answer.truncate(answer.floor_char_boundary(MODEL_NOTIFICATION_BYTES));
+        answer += &format!(
+            "\n[Rho cut this here: it had {bytes} bytes, and at most {MODEL_NOTIFICATION_BYTES} are shown]"
+        );
+    }
+    answer
+}
+
+pub(super) fn not_a_project(shown: &str) -> String {
+    format!("{shown} is not the top folder of a Git project")
 }
 
 fn not_allowed(folder: &Path) -> Refused {

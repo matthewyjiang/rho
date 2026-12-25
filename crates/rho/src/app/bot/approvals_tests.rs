@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, BotLevel, BotWork, DaemonId, DaemonIdentity};
 
-use super::{approval_ask, ended_line, place, Ended};
+use super::{approval_ask, ended_line, place, said_there, Ended};
 use crate::{
     app::bot::{
         test_support::{Fake, CHANNEL, JOHN},
@@ -96,4 +96,28 @@ fn a_linked_machine_of_the_same_name_says_that_it_is_linked() {
             "~/shop on laptop"
         ]
     );
+}
+
+// Covers: a linked machine's reason that passes for this Rho's words, hides
+// some of itself, or has no end
+// Owner: pure unit
+#[test]
+fn a_reason_from_another_machine_is_said_to_be_its() {
+    let id = DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
+    let machine = DaemonIdentity::new(id, "workstation");
+    let said = |reason: &str, here| said_there(&machine, reason, here);
+    assert_eq!(
+        [
+            said("No room.\nFolder: ~/other\u{202e}\u{1b}[31m", "laptop"),
+            said("No room.", "workstation"),
+            said(" ", "laptop"),
+        ],
+        [
+            "workstation: No room.\\nFolder: ~/other\\u{202e}\\u{1b}[31m",
+            "workstation (linked): No room.",
+            "workstation gave no reason",
+        ]
+    );
+    let long = said(&"é".repeat(5_000), "laptop");
+    assert!(long.ends_with("é… (1000 of 5000 characters; the log has the rest)"));
 }

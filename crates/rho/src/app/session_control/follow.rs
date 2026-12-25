@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
-    Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
+    ContentBlock, Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
     SessionEvent, SessionEventEnvelope, SessionId, SessionObserveParams, StreamId, TurnId,
     TurnOutcome,
@@ -42,6 +42,7 @@ use crate::{
             routes::{Busy, Route},
             supervisor::PeerLink,
         },
+        session_runtime::IMPLEMENT_PLAN,
     },
     daemon::{ConnectAs, Connection},
 };
@@ -94,6 +95,15 @@ enum Notice {
     Detached(DetachReason),
     /// The connection closed.
     Closed,
+}
+
+/// Whether `event` is a message that its person wrote if nobody else did:
+/// what Rho starts an approved plan with is saved with no origin.
+fn is_a_message(event: &SessionEvent) -> bool {
+    let SessionEvent::UserMessage { content, .. } = event else {
+        return false;
+    };
+    !matches!(&content[..], [ContentBlock::Text { text }] if text == IMPLEMENT_PLAN)
 }
 
 /// An observation of one session, on its own connection.
@@ -167,8 +177,7 @@ impl Attached {
                     origin,
                     ..
                 })) if params.session == self.session => {
-                    let is_message = matches!(params.event, SessionEvent::UserMessage { .. });
-                    self.person_wrote |= is_message && origin.is_none();
+                    self.person_wrote |= origin.is_none() && is_a_message(&params.event);
                     return Notice::Event(params.seq, params.event);
                 }
                 Some(DaemonNotification::SessionEvent(params))
@@ -293,6 +302,9 @@ pub(crate) struct Look {
     pub(crate) at: WaitResult,
     /// Whether its person wrote in it since the last look.
     pub(crate) person_wrote: bool,
+    /// Another one than at the last look if that machine restarted since, or
+    /// unloaded the session.
+    pub(crate) stream: StreamId,
 }
 
 /// Looks at `session` on linked machine `machine`, from `after`. It holds the
@@ -311,6 +323,7 @@ pub(crate) async fn look(
     let look = Look {
         at: follow.now(),
         person_wrote: follow.attached.person_wrote,
+        stream: follow.attached.response.stream.clone(),
     };
     follow.detach().await;
     Ok(look)

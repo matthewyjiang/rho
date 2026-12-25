@@ -2234,7 +2234,7 @@
           "type": "object"
         },
         {
-          "description": "The folder is in no Git repository, so it has no worktrees.",
+          "description": "The folder is not the top one of a Git repository: it is in none, or\nbelow its top, and a worktree would have all of the repository.",
           "properties": {
             "kind": {
               "const": "no_repository",

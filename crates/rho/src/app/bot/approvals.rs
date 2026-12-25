@@ -138,7 +138,7 @@ impl Discord {
 
 /// `text`, with all that would hide or reorder some of it written out. No
 /// client has to.
-fn shown(text: &str) -> String {
+pub(super) fn shown(text: &str) -> String {
     escape_controls(text, LineBreaks::Escape)
 }
 
@@ -184,12 +184,37 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
 /// says another. A linked machine can have the name of this one, and the
 /// person must know which of both gets the work.
 fn place(work: &BotWork, here: &str) -> String {
-    let (machine, linked) = match &work.machine {
-        Some(machine) if machine.name.eq_ignore_ascii_case(here) => (&*machine.name, " (linked)"),
-        Some(machine) => (&*machine.name, ""),
-        None => (here, ""),
-    };
-    format!("{} on {}{linked}", work.folder, shown(machine))
+    let machine = work.machine.as_ref();
+    let machine = machine.map_or_else(|| shown(here), |machine| linked_name(machine, here));
+    format!("{} on {machine}", work.folder)
+}
+
+/// The name of the linked `machine` as its person reads it.
+fn linked_name(machine: &DaemonIdentity, here: &str) -> String {
+    let is_ours_too = machine.name.eq_ignore_ascii_case(here);
+    let linked = if is_ours_too { " (linked)" } else { "" };
+    format!("{}{linked}", shown(&machine.name))
+}
+
+/// The most characters of a linked machine's reason that are shown: each of
+/// Rho's own is a sentence or two, and what a tool there wrote may follow.
+const LONGEST_REASON: usize = 1_000;
+
+/// `reason`, a linked `machine`'s own words for why it starts no work, for
+/// this machine's person alone. It is on one line and said to be from there,
+/// so that none of it passes for this Rho's.
+pub(crate) fn said_there(machine: &DaemonIdentity, reason: &str, here: &str) -> String {
+    let name = linked_name(machine, here);
+    let all = reason.trim().chars().count();
+    let kept: String = reason.trim().chars().take(LONGEST_REASON).collect();
+    match all {
+        0 => format!("{name} gave no reason"),
+        1..=LONGEST_REASON => format!("{name}: {}", shown(&kept)),
+        _ => format!(
+            "{name}: {}… ({LONGEST_REASON} of {all} characters; the log has the rest)",
+            shown(&kept)
+        ),
+    }
 }
 
 /// What the bot asks for with `ask`, if it is the bot that asks: such a
@@ -217,8 +242,19 @@ pub(crate) fn ended_line(approval: &BotApproval, ended: &Ended, here: &str) -> S
 }
 
 /// The one that follows once the work of `approval` ended with no answer.
-pub(crate) fn stopped_line(approval: &BotApproval, here: &str) -> String {
-    line(approval, "stopped without an answer", here)
+pub(super) fn stopped_line(approval: &BotApproval, had: Had, here: &str) -> String {
+    let how = match had {
+        Had::Begun => "stopped without an answer",
+        Had::NotBegun => "not started",
+    };
+    line(approval, how, here)
+}
+
+/// Whether work that ended with no answer had begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Had {
+    Begun,
+    NotBegun,
 }
 
 fn line(approval: &BotApproval, how: &str, here: &str) -> String {
@@ -308,8 +344,12 @@ pub(crate) struct Deciding<'a> {
 impl Deciding<'_> {
     /// `session` does the work. `false` if the question was withdrawn
     /// meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::OtherWork`] if `session` does some already.
     pub(crate) fn started(&self, session: &str) -> Result<bool, Refused> {
-        self.end(|channel, Approval { ask, work, .. }| {
+        self.end(Some(session), |channel, Approval { ask, work, .. }| {
             channel.say(ask.clone(), Sentence::Approved);
             let started = Started::new(ask, work, session.to_owned());
             channel.works.push(started);
@@ -318,12 +358,22 @@ impl Deciding<'_> {
 
     /// Nothing starts, now or later. `false` as for [`Self::started`].
     pub(crate) fn refused(&self) -> Result<bool, Refused> {
-        self.end(|channel, asked| channel.say(asked.ask, Sentence::NotApproved))
+        self.end(/*session*/ None, |channel, asked| {
+            channel.say(asked.ask, Sentence::NotApproved)
+        })
     }
 
-    fn end(&self, end: impl FnOnce(&mut Channel, Approval)) -> Result<bool, Refused> {
+    fn end(
+        &self,
+        session: Option<&str>,
+        end: impl FnOnce(&mut Channel, Approval),
+    ) -> Result<bool, Refused> {
         self.bots.change(|record, _| {
-            let channel = record.discord_mut()?.channels.get_mut(&self.channel);
+            let discord = record.discord_mut()?;
+            if session.is_some_and(|session| discord.has_work_of(session)) {
+                return Err(Refused::OtherWork);
+            }
+            let channel = discord.channels.get_mut(&self.channel);
             let Some(channel) = channel else {
                 return Ok(false);
             };
