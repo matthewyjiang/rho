@@ -14,10 +14,12 @@ use crate::{
     server_host_fs::FsCall,
     server_host_git::GitCall,
     server_mesh::MeshCall,
+    server_queue::QueueCall,
     server_settings::WatchRequest,
     server_skills::SkillsCall,
     server_streams::{AttachRequest, StreamRequest},
     server_sync::SyncCall,
+    server_triggers::TriggerCall,
 };
 
 /// What a call does to anything that outlives its answer.
@@ -146,17 +148,32 @@ impl ServiceCall {
             | Self::SharedSet(_)
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
-            | Self::SaveTrigger(_)
-            | Self::RemoveTrigger(_)
-            | Self::PauseTrigger(_)
-            | Self::RunTrigger(_)
             | Self::RefreshModels(_) => Effect::Changes,
+            Self::Queue(call) => call.effect(),
+            Self::Triggers(call) => call.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
             Self::Browser(call) => call.effect(),
             Self::Mesh(call) => call.effect(),
             Self::Host(call) => call.effect(),
+        }
+    }
+}
+
+impl QueueCall {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Read(_) => Effect::Reads,
+            Self::Remove(_) => Effect::Changes,
+        }
+    }
+}
+
+impl TriggerCall {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Save(_) | Self::Remove(_) | Self::Pause(_) | Self::Run(_) => Effect::Changes,
         }
     }
 }

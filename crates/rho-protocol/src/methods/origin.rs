@@ -152,6 +152,11 @@ pub struct SessionPromptQuery {
     /// session with no turn under way its turn starts at once. A daemon
     /// that does not name [`super::DaemonFeature::PromptQueue`] ignores it.
     ///
+    /// A prompt that starts with a [`super::CommandKind::Slash`] command the
+    /// session lists ([`super::SessionOptions::commands`]) is never kept:
+    /// while a turn is under way it is refused with `SessionBusy` all the
+    /// same. Keep its text, and say that it can run once the turn ends.
+    ///
     /// NEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,

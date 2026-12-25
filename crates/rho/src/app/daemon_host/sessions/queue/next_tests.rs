@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ContentBlock, SessionCancelParams, SessionCancelQuery, SessionEvent, TurnId, TurnOutcome,
+    self as wire, CommandKind, CompactionStatus, CompactionTrigger, ContentBlock, QueueRemoval,
+    SessionCancelParams, SessionCancelQuery, SessionEvent, TurnId, TurnOutcome,
 };
 use rho_sdk::{
     model::{ContentBlock as ModelBlock, ModelIdentity, ModelResponse},
@@ -12,7 +13,7 @@ use tempfile::TempDir;
 use super::{
     super::{
         tests::{message, texts},
-        CutOff, Place,
+        Asker, CutOff, Place,
     },
     *,
 };
@@ -129,6 +130,69 @@ async fn a_message_sent_after_a_stop_runs_before_the_stopped_one() {
     )
     .await;
     assert_eq!(shown(&session), ["sent after", "stopped"]);
+}
+
+// Covers: a message whose turn was stopped before it began, and that ran
+// under another, reads as started to a client that knew it by either turn,
+// also once later turns ran and in a daemon that did not load the session;
+// a turn nothing waited as does not.
+// Kills: "not found" for a message that ran, which its client then sends a
+// second time.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_message_that_ran_reads_as_started_under_each_of_its_turns() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, session) = answered(&root, &home).await;
+    let stopped = message("stopped", Owner::Person);
+    let first = stopped.turn.clone();
+    let Entered::Started(started) = take(&sessions, &session, &stopped) else {
+        panic!("an idle session starts the turn");
+    };
+    let mut view = view_of(&session, started, stopped);
+    assert!(view.accept().is_ok());
+    stop(&sessions, &session).await;
+    // Runs first, and the stopped one after it.
+    take(&sessions, &session, &message("next", Owner::Person));
+    view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
+    let waiting = session.queue.listed().messages;
+    let put_back = waiting.iter().find(|waits| waits.text == "stopped");
+    let second = put_back.unwrap().turn.clone();
+    assert_ne!(first, second);
+    until(
+        || prompts_shown(&session) == 2 && !session.queue.holds_any(),
+        "both messages run",
+    )
+    .await;
+    until(|| session.turn().active.is_none(), "the last turn to end").await;
+    let Entered::Started(_later) = take(&sessions, &session, &message("later", Owner::Person))
+    else {
+        panic!("an idle session starts the turn");
+    };
+
+    let next_daemon = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let id = session_to_wire(session.id.clone());
+    for daemon in [&sessions, &next_daemon] {
+        let removal = |turn: &TurnId| {
+            let removed = daemon.remove_queued(&id, turn, &Asker::Person);
+            removed.unwrap().outcome
+        };
+        assert_eq!(
+            [
+                removal(&first),
+                removal(&second),
+                removal(&TurnId::new("no"))
+            ],
+            [
+                QueueRemoval::Started,
+                QueueRemoval::Started,
+                QueueRemoval::NotFound
+            ]
+        );
+    }
 }
 
 // Covers: a person who sends a message again that waits in a held queue, as
@@ -313,4 +377,93 @@ async fn a_stop_for_an_ended_turn_spares_the_next_message() {
         [stop(&ended).await, stop(&next).await],
         [(false, false), (true, true)]
     );
+}
+
+// Covers: a command that waited runs as the command, not as a prompt to the
+// model, by itself after what came before it, and first in a held queue
+// its person set going.
+// Kills: a queue that hands its messages to the model past the commands.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_command_that_waited_runs_as_a_command() {
+    for held in [false, true] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (sessions, session) = answered(&root, &home).await;
+        let command = message("/compact", Owner::Person);
+        for waits in [&message("hello", Owner::Person), &command] {
+            session.queue.add(waits, Place::Last).unwrap();
+        }
+        if held {
+            session.hold_queue();
+            // Sent again, it goes first.
+            take(&sessions, &session, &command);
+        }
+        sessions.run_queue(&session).await;
+
+        let started = || {
+            let mut events = session.feed.buffered_for_tests().into_iter();
+            events.find_map(|event| match event {
+                SessionEvent::Compaction {
+                    status: CompactionStatus::Started { trigger },
+                    ..
+                } => trigger,
+                _ => None,
+            })
+        };
+        until(|| started().is_some(), "the command to run").await;
+        assert_eq!(started(), Some(CompactionTrigger::Command), "held: {held}");
+    }
+}
+
+// Covers: while a turn is under way, or the queue is about to start one, a
+// command the session lists is refused as busy and leaves nothing behind,
+// though its client asked to keep it; a message that only looks like one,
+// or mentions a skill, waits.
+// Kills: a command that runs long after its person sent it.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_listed_command_never_waits() {
+    let command = |name: &str, kind| wire::SessionCommand {
+        name: name.into(),
+        kind,
+        description: String::new(),
+        input_hint: None,
+        audience: wire::CommandAudience::Everyone,
+    };
+    for turn_runs in [true, false] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (sessions, session) = answered(&root, &home).await;
+        session.feed.update_commands(vec![
+            command("compact", CommandKind::Slash),
+            command("prompt:review", CommandKind::Slash),
+            command("pdf", CommandKind::Skill),
+        ]);
+        let before = message("before", Owner::Person);
+        if turn_runs {
+            take(&sessions, &session, &before);
+        } else {
+            session.queue.add(&before, Place::Last).unwrap();
+        }
+        let waits = |text: &str| {
+            let mut turn = session.enter().unwrap();
+            let sent = message(text, Owner::Person);
+            let taken = sessions.take_prompt(&session, &mut turn, &sent, /*limit*/ None);
+            let busy = |error: RpcError| error.error_code() == Some(ErrorCode::SessionBusy);
+            (
+                taken.map(drop).map_err(busy),
+                session.queue.waits_with(&sent.key).is_some(),
+            )
+        };
+
+        for text in [
+            "/compact",
+            " /compact keep the plan",
+            "/prompt:review it\nall",
+        ] {
+            assert_eq!(waits(text), (Err(true), false), "{text:?}, {turn_runs}");
+        }
+        for text in ["/compacted", "see /compact", "/pdf", "$pdf"] {
+            assert_eq!(waits(text), (Ok(()), true), "{text:?}, {turn_runs}");
+        }
+    }
 }

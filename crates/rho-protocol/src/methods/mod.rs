@@ -780,7 +780,7 @@ protocol! {
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
         SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
-        // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery and SessionCancelQueried.
+        // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
         SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,

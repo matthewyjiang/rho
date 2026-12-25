@@ -17,7 +17,7 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
-    server_queue::QueueCall,
+    server_queue::{QueueCall, QueueService as _},
     server_read::Schedule,
     server_skills::SkillsCall,
     server_sync::SyncCall,

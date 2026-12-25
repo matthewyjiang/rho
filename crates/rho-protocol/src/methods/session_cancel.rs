@@ -11,7 +11,7 @@ use super::{Method, SessionCancelParams, SessionCancelResponse, TurnId, SESSION_
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery and SessionCancelQueried.
+/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
 ///
 /// `SessionCancelParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -44,12 +44,18 @@ impl SessionCancelQuery {
     pub(crate) fn unguarded(self) -> Result<SessionCancelParams, crate::RpcError> {
         match self.turn {
             None => Ok(self.params),
-            Some(_) => Err(crate::RpcError::new(
-                crate::ErrorCode::InvalidParams,
-                "this cancel cannot name a turn",
-            )),
+            Some(_) => Err(cannot_name_a_turn()),
         }
     }
+}
+
+/// The refusal of a cancel that names a turn, where only a whole session can
+/// be stopped.
+pub(crate) fn cannot_name_a_turn() -> crate::RpcError {
+    crate::RpcError::new(
+        crate::ErrorCode::InvalidParams,
+        "this cancel cannot name a turn",
+    )
 }
 
 impl From<SessionCancelParams> for SessionCancelQuery {
@@ -65,7 +71,7 @@ impl From<SessionCancelParams> for SessionCancelQuery {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery and SessionCancelQueried.
+/// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
 pub struct SessionCancelQueried;
 
 impl Method for SessionCancelQueried {

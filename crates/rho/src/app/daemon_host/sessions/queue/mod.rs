@@ -39,7 +39,7 @@ mod store;
 pub(in crate::app::daemon_host) use message::Asker;
 pub(super) use message::{Brought, Message, Owner};
 pub(super) use requests::busy;
-pub(super) use settings::setting;
+pub(super) use settings::{setting, SettingWaits};
 use store::{QueueFile, Saved};
 
 /// Every session's queue, loaded or not.
@@ -180,8 +180,9 @@ struct State {
     cut_off: Option<KeyDigest>,
     /// The session's settings that wait to apply, in the order chosen.
     settings: Vec<Arc<SessionChange>>,
-    /// Those of them the last daemon left, until the session loads.
-    settings_left: Vec<Arc<SessionChange>>,
+    /// How many of them, the first, the last daemon left, until the session
+    /// loads.
+    settings_left: usize,
 }
 
 /// What becomes of the message whose turn the last daemon's end cut off.
@@ -279,6 +280,17 @@ impl Queue {
 
     fn is_empty(&self) -> bool {
         self.lock().messages.is_empty()
+    }
+
+    /// Every turn that names the message `turn` names, if it waits here.
+    pub(super) fn names_of(&self, turn: &TurnId) -> Vec<TurnId> {
+        let state = self.lock();
+        let Some(at) = state.position(turn) else {
+            return Vec::new();
+        };
+        let mut names = state.messages[at].earlier.clone();
+        names.push(turn.clone());
+        names
     }
 
     /// Whether messages wait that the daemon runs by itself.
@@ -509,11 +521,9 @@ impl State {
     /// Nothing is held where nothing waits.
     fn settle(&mut self) {
         if self.messages.is_empty() {
-            *self = Self {
-                settings: std::mem::take(&mut self.settings),
-                settings_left: std::mem::take(&mut self.settings_left),
-                ..Self::default()
-            };
+            self.starting = None;
+            self.release();
+            self.cut_off = None;
         }
     }
 }

@@ -442,7 +442,7 @@ impl Sessions {
             prompted_by,
             ..match message {
                 Some(message) => TurnRecord {
-                    earlier: message.earlier.clone(),
+                    waited_as: session.queue.names_of(&message.turn),
                     ..TurnRecord::of_prompt(message.turn.clone(), message.key.clone())
                 },
                 None => TurnRecord::starting(/*key_digest*/ None),

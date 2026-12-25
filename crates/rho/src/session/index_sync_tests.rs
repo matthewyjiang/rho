@@ -725,6 +725,12 @@ fn a_session_that_cannot_be_read_is_not_reported_gone() {
         fs::remove_dir_all(&workspace).unwrap();
         assert_eq!(lookups(&root, &cwd), [Some(false); 3], "{transcript}");
     }
+    // The home went away while its index is open.
+    let root = TempDir::new().unwrap();
+    open_index(root.path()).unwrap();
+    fs::remove_dir_all(root.path()).unwrap();
+    let of_all = SessionStore::workspaces_of(root.path(), &[id.to_owned()]).remove(0);
+    assert!(of_all.is_err());
 }
 
 // Covers: global listing must return one canonical summary when two index rows

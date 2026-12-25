@@ -1,6 +1,7 @@
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -33,7 +34,7 @@ use super::id_match::{matching_session_files, session_id, single_match, single_w
 pub(super) use super::layout::{
     ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
     session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, transcript_on_disk, unix_timestamp_secs,
+    set_private_file_permissions, timestamp, transcripts_on_disk, unix_timestamp_secs,
     workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
@@ -158,16 +159,34 @@ impl SessionStore {
                 continue;
             }
             *found = match &reconciled {
-                Ok(()) => indexed_workspace(root, id).and_then(|found| {
-                    if found.is_none() {
-                        ensure_gone(root, id)?;
-                    }
-                    Ok(found)
-                }),
+                Ok(()) => indexed_workspace(root, id),
                 Err(why) => Err(anyhow::anyhow!(
                     "could not reconcile the session index: {why}"
                 )),
             };
+        }
+        let gone: HashSet<_> = ids
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| missing(found))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if gone.is_empty() {
+            return found;
+        }
+        let left = left_on_disk(root, &gone).map_err(|error| format!("{error:#}"));
+        for (id, found) in ids.iter().zip(&mut found) {
+            if !missing(found) {
+                continue;
+            }
+            match &left {
+                Ok(left) => {
+                    if let Some(transcript) = left.get(id) {
+                        *found = Err(unread(id, transcript));
+                    }
+                }
+                Err(why) => *found = Err(anyhow::anyhow!("{why}")),
+            }
         }
         found
     }
@@ -179,7 +198,10 @@ impl SessionStore {
         let found =
             self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))?;
         if found.is_none() {
-            ensure_gone_from(&session_dir_in_root(&self.root, &self.cwd), id)?;
+            let dir = session_dir_in_root(&self.root, &self.cwd);
+            if let Some((_, transcript)) = transcripts_on_disk(&dir, |saved| saved == id)?.first() {
+                return Err(unread(id, transcript));
+            }
         }
         Ok(found)
     }
@@ -612,43 +634,45 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
         return Ok(Some(found));
     }
     index::reconcile_all_workspaces(root)?;
-    let found = indexed(root, id)?;
-    if found.is_none() {
-        ensure_gone(root, id)?;
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    match left_on_disk(root, &HashSet::from([id]))?.get(id) {
+        Some(transcript) => Err(unread(id, transcript)),
+        None => Ok(None),
+    }
+}
+
+/// The transcripts under `root` of the sessions `ids`, by id. The index names
+/// only sessions it could read, so one it misses may still be there. Fails
+/// when that cannot be told, as when `root`, which holds the index, is gone.
+fn left_on_disk(root: &Path, ids: &HashSet<&str>) -> anyhow::Result<HashMap<String, PathBuf>> {
+    let looked = || format!("could not look for saved sessions in {}", root.display());
+    let mut found = HashMap::new();
+    for entry in fs::read_dir(root).with_context(looked)? {
+        let dir = entry.with_context(looked)?.path();
+        match fs::metadata(&dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            // Deleted meanwhile, or a link to nothing.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(looked),
+        }
+        let there = transcripts_on_disk(&dir, |id| ids.contains(id));
+        found.extend(there.with_context(looked)?);
     }
     Ok(found)
 }
 
-/// Fails unless no workspace of `root` has a session saved under exactly
-/// `id`. The index names only sessions it could read, so one it misses may
-/// still be there.
-fn ensure_gone(root: &Path, id: &str) -> anyhow::Result<()> {
-    if !root.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(root)? {
-        let dir = entry?.path();
-        if dir.is_dir() {
-            ensure_gone_from(&dir, id)?;
-        }
-    }
-    Ok(())
-}
-
-/// [`ensure_gone`], for the one workspace directory `dir`.
-fn ensure_gone_from(dir: &Path, id: &str) -> anyhow::Result<()> {
-    let on_disk = transcript_on_disk(dir, id)
-        .with_context(|| format!("could not look for session {id} in {}", dir.display()))?;
-    let Some(transcript) = on_disk else {
-        return Ok(());
-    };
+/// Why session `id`, whose transcript is on disk, is not found.
+fn unread(id: &str, transcript: &Path) -> anyhow::Error {
     let path = transcript.display();
-    match read_session_cwd(&transcript) {
-        Ok(cwd) => anyhow::bail!(
+    match read_session_cwd(transcript) {
+        Ok(cwd) => anyhow::anyhow!(
             "session {id} is saved in {path}, which is not the place for its workspace {}",
             cwd.display()
         ),
-        Err(error) => Err(error.context(format!("could not read session {id} from {path}"))),
+        Err(error) => error.context(format!("could not read session {id} from {path}")),
     }
 }
 

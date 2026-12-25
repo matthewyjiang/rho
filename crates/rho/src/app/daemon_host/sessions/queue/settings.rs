@@ -40,18 +40,82 @@ pub(in crate::app::daemon_host::sessions) fn setting(
     }
 }
 
+/// A setting sent to a session, from its request to its end. Dropped without
+/// one, as by a panic, it did not apply.
+pub(in crate::app::daemon_host::sessions) struct SettingWaits<'a> {
+    sessions: &'a Sessions,
+    session: SessionId,
+    setting: Arc<SessionChange>,
+    ended: bool,
+}
+
+impl<'a> SettingWaits<'a> {
+    pub(in crate::app::daemon_host::sessions) fn of(
+        sessions: &'a Sessions,
+        session: SessionId,
+        setting: Arc<SessionChange>,
+    ) -> Self {
+        Self {
+            sessions,
+            session,
+            setting,
+            ended: false,
+        }
+    }
+
+    /// It waits behind the turn of the session whose `queue` this is, saved
+    /// before this returns while any message waits.
+    pub(in crate::app::daemon_host::sessions) fn join(
+        &self,
+        queue: &Queue,
+    ) -> Result<(), RpcError> {
+        queue.setting_waits(&self.setting).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not save the setting: {error}"),
+            )
+        })
+    }
+
+    /// It applied, or did not for `error`.
+    pub(in crate::app::daemon_host::sessions) fn ended(mut self, error: Option<&RpcError>) {
+        self.ended = true;
+        let Self {
+            sessions,
+            session,
+            setting,
+            ..
+        } = &self;
+        sessions.setting_ended(session, setting, error);
+    }
+}
+
+impl Drop for SettingWaits<'_> {
+    fn drop(&mut self) {
+        // The next daemon applies one this daemon's end cut off.
+        if self.ended || self.sessions.stopping.is_cancelled() {
+            return;
+        }
+        let error = RpcError::new(ErrorCode::InternalError, "it was cut short");
+        let Self {
+            sessions,
+            session,
+            setting,
+            ..
+        } = &*self;
+        sessions.setting_ended(session, setting, Some(&error));
+    }
+}
+
 impl Queue {
     /// `setting` waits for its turn, saved before this returns while any
     /// message waits.
-    pub(in crate::app::daemon_host::sessions) fn setting_waits(
-        &self,
-        setting: &Arc<SessionChange>,
-    ) -> io::Result<()> {
+    fn setting_waits(&self, setting: &Arc<SessionChange>) -> io::Result<()> {
         self.try_edit(|state| state.settings.push(Arc::clone(setting)))
     }
 
     /// `setting` applied, or never will.
-    pub(in crate::app::daemon_host::sessions) fn setting_done(&self, setting: &Arc<SessionChange>) {
+    fn setting_done(&self, setting: &Arc<SessionChange>) {
         self.edit(|state| state.settings.retain(|waits| !Arc::ptr_eq(waits, setting)));
     }
 
@@ -63,6 +127,8 @@ impl Queue {
     /// before.
     pub(in crate::app::daemon_host::sessions) fn mode_overtaken(&self) {
         self.edit(|state| {
+            // The session is loaded, so none is left of the last daemon.
+            debug_assert_eq!(state.settings_left, 0);
             state
                 .settings
                 .retain(|waits| !matches!(**waits, SessionChange::PermissionMode { .. }));
@@ -71,7 +137,9 @@ impl Queue {
 
     /// The settings the last daemon left, once.
     fn take_left(&self) -> Vec<Arc<SessionChange>> {
-        std::mem::take(&mut self.lock().settings_left)
+        let mut state = self.lock();
+        let left = std::mem::take(&mut state.settings_left);
+        state.settings[..left].to_vec()
     }
 }
 
@@ -104,9 +172,7 @@ impl LoadedSession {
         let Some(mode) = self.stricter_mode() else {
             return Ok(());
         };
-        let config = self.config_for_permission_change().await;
-        runtime.reapply_permission_mode(mode, &config).await?;
-        self.keep_config(config);
+        self.set_mode(runtime, mode).await?;
         let auths = available_auths(runtime.credentials()).await;
         self.refresh_options(runtime, &auths);
         Ok(())
@@ -121,9 +187,7 @@ impl LoadedSession {
         let Some(mode) = self.stricter_mode() else {
             return Ok(());
         };
-        turns.set_permission_mode(mode)?;
-        let config = self.config_for_permission_change().await;
-        turns.reapply_served_mode((*config).clone()).await;
+        self.set_agent_mode(turns, mode).await?;
         self.update_options(turns.options());
         Ok(())
     }
@@ -147,7 +211,8 @@ impl Sessions {
 
     /// Applies the settings the last daemon left in `session`'s queue, in
     /// the order they were chosen, ahead of any turn. Call before the
-    /// session is added.
+    /// session is added: it takes the session's turn lock, which nothing
+    /// else can hold yet, though the loaded sessions' lock is held.
     pub(in crate::app::daemon_host::sessions) fn apply_settings_left(
         &self,
         session: &Arc<LoadedSession>,
@@ -166,11 +231,12 @@ impl Sessions {
         let session = Arc::clone(session);
         tokio::spawn(async move {
             for (setting, counted) in counted {
+                let waits = SettingWaits::of(&sessions, session.id.clone(), setting);
                 let applied = match counted {
                     Ok(counted) => sessions.apply_counted(&session, counted).await.map(drop),
                     Err(error) => Err(error),
                 };
-                sessions.setting_ended(&session.id, &setting, applied.err().as_ref());
+                waits.ended(applied.as_ref().err());
             }
         });
     }
@@ -178,7 +244,7 @@ impl Sessions {
     /// `setting` of session `id` applied, or did not for `error`, which
     /// holds the messages that waited for it. One the daemon's end cut off
     /// stays for the next daemon.
-    pub(in crate::app::daemon_host::sessions) fn setting_ended(
+    fn setting_ended(
         &self,
         id: &SessionId,
         setting: &Arc<SessionChange>,

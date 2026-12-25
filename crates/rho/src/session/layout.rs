@@ -151,29 +151,37 @@ pub(super) fn unit_id(name: &str) -> Option<&str> {
     name.rsplit_once('_').map(|(_, id)| id)
 }
 
-/// The transcript saved under exactly `id` in workspace directory `dir`,
-/// whether or not it can be read; `None` only when none is there. Fails when
-/// that cannot be told.
-pub(super) fn transcript_on_disk(dir: &Path, id: &str) -> io::Result<Option<PathBuf>> {
-    let entries = match fs::read_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        entries => entries?,
-    };
-    for entry in entries {
+/// The transcripts in workspace directory `dir` of the sessions whose id is
+/// `wanted`, each with its id, whether or not it can be read. Fails when what
+/// is there cannot be told.
+pub(super) fn transcripts_on_disk(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        let unit = if is_legacy_transcript(&path) {
-            SessionUnit::LegacyFile { path }
-        } else if path.is_dir() {
-            SessionUnit::Folder { dir: path }
+        let legacy = is_legacy_transcript(&path);
+        let name = if legacy {
+            path.file_stem()
         } else {
+            path.file_name()
+        };
+        // By name first, so only a wanted session's own trouble counts.
+        let id = name.and_then(|name| name.to_str()).and_then(unit_id);
+        let Some(id) = id.filter(|id| wanted(id)).map(str::to_owned) else {
             continue;
         };
-        let transcript = unit.transcript_path();
-        if unit.id().as_deref() == Some(id) && transcript.try_exists()? {
-            return Ok(Some(transcript));
+        let transcript = if legacy {
+            path
+        } else {
+            path.join(SESSION_TRANSCRIPT_FILE_NAME)
+        };
+        if transcript.try_exists()? {
+            found.push((id, transcript));
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 pub(super) fn session_id_from_path(path: &Path) -> Option<String> {

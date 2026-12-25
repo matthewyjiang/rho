@@ -40,8 +40,11 @@ use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::engine::Engine;
 use super::{
-    options::available_auths, queue, queued::Queued, reopen::parse_session, stopping, Held,
-    LoadedSession, Sessions, TurnSlot,
+    options::available_auths,
+    queue::{self, SettingWaits},
+    queued::Queued,
+    reopen::parse_session,
+    stopping, Held, LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
     agent::AgentRuntime,
@@ -112,11 +115,16 @@ impl Sessions {
         if params.change.for_started_sessions() {
             return self.configure_children(params).await;
         }
-        let id = params.session.clone();
-        let applied = self.apply_wire_change(params, setting.clone()).await;
-        if let Some(setting) = &setting {
-            let error = applied.as_ref().err();
-            self.setting_ended(&parse_session(&id)?, setting, error);
+        let waits = match setting {
+            Some(setting) => {
+                let id = parse_session(&params.session)?;
+                Some(SettingWaits::of(self, id, setting))
+            }
+            None => None,
+        };
+        let applied = self.apply_wire_change(params, waits.as_ref()).await;
+        if let Some(waits) = waits {
+            waits.ended(applied.as_ref().err());
         }
         applied.map(|(options, _)| SessionConfigureResponse { options })
     }
@@ -124,7 +132,7 @@ impl Sessions {
     async fn apply_wire_change(
         &self,
         params: SessionConfigureParams,
-        setting: Option<Arc<wire::SessionChange>>,
+        setting: Option<&SettingWaits<'_>>,
     ) -> Result<Changed, RpcError> {
         // A model change that waits on a `/compact`, which the turn under
         // way or last done must be.
@@ -203,13 +211,13 @@ impl Sessions {
     /// Applies `change` to session `id`, once the turn under way and the
     /// changes queued before it are done, and answers with the session's
     /// options and, for a rewind, what it did. A `setting` waits with the
-    /// session's queue from here on, until [`Self::setting_ended`].
+    /// session's queue from here on, until it ended.
     async fn apply_change(
         &self,
         id: &wire::SessionId,
         change: Change,
         after_compaction: bool,
-        setting: Option<Arc<wire::SessionChange>>,
+        setting: Option<&SettingWaits<'_>>,
     ) -> Result<Changed, RpcError> {
         let not_loaded = || {
             RpcError::new(
@@ -229,13 +237,8 @@ impl Sessions {
         let counted = {
             // `None` once the idle unload took the session after the lookup.
             let mut turn = session.enter().ok_or_else(not_loaded)?;
-            if let Some(setting) = &setting {
-                session.queue.setting_waits(setting).map_err(|error| {
-                    RpcError::new(
-                        ErrorCode::InternalError,
-                        format!("could not save the setting: {error}"),
-                    )
-                })?;
+            if let Some(setting) = setting {
+                setting.join(&session.queue)?;
             }
             Counted::under(&session, &mut turn, change, after_compaction)
         };
@@ -282,15 +285,7 @@ impl Sessions {
         let runtime = match runtime {
             Engine::Rho(runtime) => runtime,
             Engine::Acp(turns) => {
-                let mode_change = matches!(change, Change::PermissionMode(_));
                 let changed = agent_change(session, turns, change).await;
-                // The tools the session serves its agent take the mode now,
-                // reading the classifier models as they are now, as a Rho
-                // session's mode change does.
-                if let (true, Ok(_)) = (mode_change, &changed) {
-                    let config = session.config_for_permission_change().await;
-                    turns.reapply_served_mode((*config).clone()).await;
-                }
                 drop(held);
                 return changed.map(|options| (options, None));
             }
@@ -305,15 +300,11 @@ impl Sessions {
             Ok(Applied::Superseded)
         } else {
             match change {
-                Change::PermissionMode(_) => {
-                    let config = session.config_for_permission_change().await;
-                    let applied = change.apply(runtime, &config, &auths).await;
-                    // Only a mode the session took keeps the models it read.
-                    if applied.is_ok() {
-                        session.keep_config(config);
-                    }
-                    applied
-                }
+                Change::PermissionMode(mode) => session
+                    .set_mode(runtime, mode)
+                    .await
+                    .map(|()| Applied::Setting { notice: None })
+                    .map_err(setting_error),
                 // Hands the conversation off when it is under way, so a
                 // setup change sent late cannot skip the handoff either.
                 Change::Model { model, auth, setup } => {

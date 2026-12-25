@@ -41,15 +41,20 @@ pub trait QueueService: Send + Sync {
     }
 
     /// Handles `rho/session/cancel` for one turn
-    /// ([`SessionCancelQuery::turn`]). Without a turn it is
-    /// [`crate::Service::cancel_session`].
+    /// ([`SessionCancelQuery::turn`]), or refuses it with
+    /// [`ErrorCode::InvalidParams`] rather than stop another. Without a turn
+    /// it is [`crate::Service::cancel_session`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
     fn stop_turn(
         &self,
         params: SessionCancelParams,
         turn: TurnId,
     ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
         let _ = (params, turn);
-        unsupported(SESSION_CANCEL)
+        async { Err(cannot_name_a_turn()) }
     }
 }
 
