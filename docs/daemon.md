@@ -34,6 +34,8 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
+Once it stopped serving, the daemon's process ends within about two seconds and gives up what is still under way, which its log says. Only a sign-in it is saving is finished first, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives that up too, so that it can't replace a newer sign-in.
+
 ### Background processes a stop ends {#lost-processes}
 
 The next daemon tells each session's agent which background processes the last one took from it, once. The agent reads that a stop or restart ended them, or, after a crash, that they may still be running and Rho can no longer read or stop them. A process that had ended by itself just before, without the agent having heard, is told with its exit code.
