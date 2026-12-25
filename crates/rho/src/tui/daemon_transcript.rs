@@ -600,6 +600,7 @@ impl App {
             }
         };
         self.turn.stop_loading();
+        self.unsent_command = None;
         self.turn.set_current_turn_start(None);
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn

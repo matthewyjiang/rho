@@ -473,7 +473,17 @@ impl App {
         if let Some(notice) = &self.history.copy_notice() {
             render_copy_notice(frame, area, notice, now);
         }
-        if let Some(overlay) = self.status_overlay.as_ref() {
+        // A warning about what the composer holds stays under any toast.
+        let toast = self
+            .status_overlay
+            .as_ref()
+            .filter(|overlay| overlay.is_visible(now))
+            .map(|overlay| (overlay.message(), overlay.tone()))
+            .or_else(|| {
+                let notice = self.unsent_command_notice()?;
+                Some((notice, super::status_overlay::StatusTone::Warning))
+            });
+        if let Some((message, tone)) = toast {
             let copy_offset = self
                 .history
                 .copy_notice()
@@ -483,8 +493,8 @@ impl App {
             super::status_overlay::render_status_overlay(
                 frame,
                 area,
-                overlay,
-                now,
+                message,
+                tone,
                 /*top_offset*/ copy_offset,
             );
         }

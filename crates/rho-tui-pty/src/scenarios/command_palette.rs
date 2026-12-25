@@ -213,7 +213,7 @@ pub(super) const PROMPT_TEMPLATE_HOT_RELOAD_SCENARIO: Scenario = Scenario::new(
     /* smoke */ false,
 );
 
-fn write_review_template(harness: &mut PtyHarness) -> Result<()> {
+pub(super) fn write_review_template(harness: &mut PtyHarness) -> Result<()> {
     let prompts = harness
         .working_directory()
         .and_then(std::path::Path::parent)
@@ -223,52 +223,6 @@ fn write_review_template(harness: &mut PtyHarness) -> Result<()> {
     std::fs::write(prompts.join("review.md"), "Review $2 then $1.\n")?;
     Ok(())
 }
-
-// Covers: while a turn runs, the palette offers a template file written after
-// startup, Tab defers its placeholders, and Enter with arguments queues it as
-// a message the daemon expands once the turn ends.
-// Owner: interactive TUI
-const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
-    Step::WaitText {
-        text: "gpt-5.5",
-        timeout: STARTUP,
-    },
-    Step::Custom(write_review_template),
-    Step::SubmitText("fixture gated reply"),
-    Step::WaitText {
-        text: "reply waiting for release",
-        timeout: STREAM,
-    },
-    Step::Phase("complete_template_during_turn"),
-    Step::TypeText("/prompt:rev"),
-    Step::WaitText {
-        text: "/prompt:review",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Tab),
-    Step::SubmitText("alpha \"beta gamma\""),
-    Step::Phase("queued_template_runs_after_turn"),
-    Step::WaitText {
-        text: "After this turn",
-        timeout: SETTLE,
-    },
-    Step::Custom(|harness| {
-        super::fixture_release::release_fixture(harness, ".rho-fixture-release-reply")
-    }),
-    Step::WaitText {
-        text: "fixture response: Review beta gamma then alpha.",
-        timeout: STREAM,
-    },
-    Step::ExitCommand,
-];
-
-pub(super) const PROMPT_TEMPLATE_DURING_TURN_SCENARIO: Scenario = Scenario::new(
-    "prompt_template_during_turn",
-    "Complete a placeholder template mid-turn and queue it as a follow-up",
-    SIZE,
-    PROMPT_TEMPLATE_DURING_TURN_STEPS,
-    /* smoke */ false,
-);
 
 fn wait_for_tab_completed_agents(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_screen("tab completed /agents", SETTLE, |screen| {
