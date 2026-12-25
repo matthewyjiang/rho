@@ -121,6 +121,11 @@ pub(crate) fn turn_on(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<Aft
         .map_err(|error: anyhow::Error| anyhow::anyhow!("could not turn the service on: {error:#}"))
 }
 
+/// The unit of a person's own that runs the daemon now. Blocking.
+pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
+    OwnService::of(paths).ok()?.other_unit()
+}
+
 /// Turns the service off, leaving `daemon` running. Blocking.
 pub(crate) fn turn_off(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
     let turned_off = || match OwnService::of(paths) {

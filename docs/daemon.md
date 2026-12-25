@@ -472,7 +472,7 @@ rho daemon service on    # or off
 | Windows | The scheduled task `\rho\rho`, which starts Rho when you log in. |
 
 - `rho daemon service on` interrupts nothing. A daemon that already runs moves into the service once no work would be cut short, and clients reconnect by themselves.
-- That includes a daemon you run yourself, with `rho daemon run` or from a unit of your own. The service's daemon takes its place and keeps only the variables below, not that daemon's whole environment. Disable your own unit first, or it keeps failing to start.
+- That includes a daemon you run yourself, with `rho daemon run` or from a unit of your own. The service's daemon takes its place and keeps only the variables below, not that daemon's whole environment. Disable your own unit first, or it keeps failing to start. On Linux, `rho daemon service on` names that unit where it can tell.
 - `rho daemon stop` still stops the daemon, and it stays stopped until the next `rho` command, login or reboot. After a crash, the service starts it again: within about a second on Linux, within a minute on Windows.
 - `rho daemon service off` leaves the daemon and its sessions running. Lingering stays on, as something else may need it; `loginctl disable-linger` turns it off.
 - On Linux and macOS, the service keeps [the variables a daemon keeps](#starting-automatically), a proxy setting say, in its file, which only you can read. It holds no API keys. After you change one, run `rho daemon stop`, then `rho daemon service on` from that shell.

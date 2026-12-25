@@ -398,16 +398,21 @@ async fn a_denied_keychain_is_not_asked_again() {
         Accounts::at(Arc::new(DeniedStore(read)), home.path().to_owned()),
         home.path().to_owned(),
     );
-    let second_read = async {
-        reads.recv().await.unwrap();
-        reads.recv().await.unwrap();
+    let mut count = 0;
+    let two_reads = async {
+        while count < 2 {
+            reads.recv().await.unwrap();
+            count += 1;
+        }
     };
 
-    let read_again = tokio::select! {
-        biased;
-        () = second_read => true,
-        () = bridge.watch_tokens() => false,
-    };
+    tokio::select! {
+        () = two_reads => {}
+        () = bridge.watch_tokens() => {}
+    }
+    while reads.try_recv().is_ok() {
+        count += 1;
+    }
 
-    assert_eq!(read_again, !cfg!(target_os = "macos"));
+    assert_eq!(count, if cfg!(target_os = "macos") { 1 } else { 2 });
 }

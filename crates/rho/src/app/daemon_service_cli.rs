@@ -24,6 +24,8 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
     };
     match command {
         DaemonServiceCommand::On => {
+            // Before the daemon can make way for the service.
+            let other_unit = here(paths, |paths, _| Ok(daemon_service::other_unit(paths))).await?;
             let answered = match &client {
                 Some(client) => unless_unknown(
                     client
@@ -46,6 +48,11 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                     "rho stops when you log out; to change that: sudo loginctl enable-linger $USER"
                 ),
                 _ => {}
+            }
+            if let Some(unit) = other_unit {
+                println!(
+                    "rho also runs from {unit}; disable that unit, as this service takes its place"
+                );
             }
         }
         DaemonServiceCommand::Off => {

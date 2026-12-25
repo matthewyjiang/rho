@@ -41,6 +41,11 @@ pub(in crate::daemon) fn login_restarting_services() -> Option<SystemTime> {
         .ok()
 }
 
+/// Task Scheduler does not say which task started a process.
+pub(in crate::daemon) fn unit_that_started(_: u32) -> Option<String> {
+    None
+}
+
 fn logon_time() -> io::Result<SystemTime> {
     let mut token: HANDLE = ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo handle that needs no

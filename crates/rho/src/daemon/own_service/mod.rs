@@ -103,6 +103,13 @@ impl OwnService {
         })
     }
 
+    /// The unit of a person's own that runs the daemon now, where that can
+    /// be told: this service takes its place.
+    pub(crate) fn other_unit(&self) -> Option<String> {
+        let daemon = lock::holder(&self.paths).record()?;
+        platform::unit_that_started(daemon.pid).filter(|unit| *unit != self.name.unit)
+    }
+
     /// Its files as they are now.
     pub(crate) fn files(&self) -> ServiceFiles {
         let unit = match self.manager {

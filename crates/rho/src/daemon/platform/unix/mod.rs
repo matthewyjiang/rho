@@ -36,8 +36,8 @@ pub(crate) use memory::release_freed_memory;
 pub(crate) use open_files::raise_open_file_limit;
 pub(in crate::daemon) use own_service::{
     disable_own_service, login_restarting_services, own_service_enabled, register_own_service,
-    service_manager, start_own_service, stop_own_service, unregister_own_service,
-    wait_for_predecessor,
+    service_manager, start_own_service, stop_own_service, unit_that_started,
+    unregister_own_service, wait_for_predecessor,
 };
 pub(crate) use process::end_process;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};

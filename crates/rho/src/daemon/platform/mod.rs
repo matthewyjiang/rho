@@ -16,7 +16,7 @@
 //! | Open files | [`raise_open_file_limit`] |
 //! | Restart | [`relaunch`], [`run_copy`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
-//! | Own service | [`service_manager`], [`own_service_enabled`], [`register_own_service`], [`start_own_service`], [`stop_own_service`], [`unregister_own_service`], [`login_restarting_services`] |
+//! | Own service | [`service_manager`], [`own_service_enabled`], [`register_own_service`], [`start_own_service`], [`stop_own_service`], [`unregister_own_service`], [`login_restarting_services`], [`unit_that_started`] |
 //!
 //! What each must guarantee:
 //!
@@ -74,6 +74,8 @@
 //!   a process of it, and unregistering it does only when the caller knows
 //!   the daemon is elsewhere. [`login_restarting_services`] is the login
 //!   since which the manager starts a stopped daemon by itself, where it does.
+//!   [`unit_that_started`] names the systemd service whose main process a
+//!   daemon is, and is `None` elsewhere.
 
 #[cfg(unix)]
 mod unix;
@@ -99,8 +101,8 @@ pub(crate) use imp::{
 };
 pub(super) use imp::{
     disable_own_service, login_restarting_services, own_service_enabled, register_own_service,
-    service_manager, start_own_service, stop_own_service, unregister_own_service,
-    wait_for_predecessor,
+    service_manager, start_own_service, stop_own_service, unit_that_started,
+    unregister_own_service, wait_for_predecessor,
 };
 
 /// What [`take_handoff`] took over from the daemon this one restarted from.
