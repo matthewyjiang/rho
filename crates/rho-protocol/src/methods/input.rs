@@ -360,9 +360,10 @@ pub enum Operation {
     },
     /// Act on another agent session: `session` is the session the tool
     /// acts on, absent for one it starts, `workspace` that session's
-    /// workspace, and `text` what it sends. Without `text`, any action but
-    /// `cancel` starts neither a session nor a turn, such as pausing a trigger
-    /// that sends there: the ask's `reason` says what is done.
+    /// workspace, and `text` what it sends. `new`, `prompt`,
+    /// `steer` or `answer` without `text` starts neither a session nor a turn,
+    /// such as pausing a trigger that sends there: the ask's `reason` says what
+    /// is done.
     ControlSession {
         action: SessionControlAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]

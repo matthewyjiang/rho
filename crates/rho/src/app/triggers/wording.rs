@@ -10,6 +10,7 @@ use rho_protocol::{
 };
 
 use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
+use crate::control_chars::{escape_controls, LineBreaks};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.
@@ -61,7 +62,10 @@ pub(crate) fn as_trigger(trigger: &Trigger) -> String {
 /// prompt, so it comes last, quoted and escaped: nothing in it passes for
 /// Rho's own words.
 pub(crate) fn in_full(trigger: &Trigger) -> String {
-    format!("{}: {:?}", as_trigger(trigger), trigger.prompt)
+    // Not `{:?}`, which also escapes parts of letters and of emoji.
+    let prompt = trigger.prompt.replace('\\', r"\\").replace('"', r#"\""#);
+    let prompt = escape_controls(&prompt, LineBreaks::Escape);
+    format!("{}: \"{prompt}\"", as_trigger(trigger))
 }
 
 fn every(seconds: u64) -> String {

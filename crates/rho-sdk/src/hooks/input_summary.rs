@@ -9,7 +9,8 @@ use crate::{
 };
 
 /// What an approval asks to do, then its reason when it has one, for
-/// example `write /repo/note.txt` or `run git push (outside the workspace)`.
+/// example `write /repo/note.txt` or `run git push (outside the workspace)`,
+/// then the text it sends to a session.
 ///
 /// Mode policies leave the reason empty for ordinary writes and commands, so
 /// the operation is what names the request. A network target names only its
@@ -47,12 +48,12 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
         }
         CapabilityOperation::LoadSkill { name, .. } => format!("load skill {name}"),
         CapabilityOperation::ControlSession(target) => {
+            use SessionControlAction::{Answer, Cancel, New, Prompt, Steer};
             // One that sends nothing starts neither a session nor a turn.
             let sends_nothing = target.text.is_none();
             let act = match target.action {
-                SessionControlAction::Cancel => target.action.label(),
-                _ if sends_nothing => "act on",
-                action => action.label(),
+                New | Prompt | Steer | Answer if sends_nothing => "act on",
+                action @ (New | Prompt | Steer | Answer | Cancel) => action.label(),
             };
             let session = match &target.session {
                 Some(session) => format!("session {}", session.as_str()),
@@ -62,10 +63,16 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
             format!("{act} {session} in {}", target.workspace.display())
         }
     };
-    let summary = match first_line(request.reason()) {
+    let mut summary = match first_line(request.reason()) {
         "" => operation,
         reason => format!("{operation} ({reason})"),
     };
+    // Last, as an agent writes it at any length.
+    if let CapabilityOperation::ControlSession(target) = request.capability().operation() {
+        if let Some(sent) = &target.text {
+            summary.push_str(&format!(": {}", first_line(sent)));
+        }
+    }
     one_line(&summary)
 }
 

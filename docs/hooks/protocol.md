@@ -43,8 +43,10 @@ Other operations are `read_path`, `write_path`, `discover_instructions`,
 `network_access`, `load_skill`, and `control_session`, which names the
 `action` a tool takes on another agent session (`new`, `prompt`, `steer`, or
 `cancel`), the `session`, `null` for one it starts, its `workspace`, and the
-`text` it sends, `null` when it sends nothing: for a cancel, and for pausing or
-removing another session's [trigger](/tools-workspace/triggers).
+`text` it sends. Pausing or removing another session's
+[trigger](/tools-workspace/triggers) sends nothing, so there `text` says what is
+done, such as ``Remove trigger `ci`. Nothing is sent or started.`` It is `null`
+for a cancel.
 
 `after_tool_use` uses the same capability summary for the first request that
 call passed to authorize. Multi-capability calls still emit one

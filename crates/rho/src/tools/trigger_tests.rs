@@ -267,8 +267,8 @@ async fn an_approval_says_what_the_trigger_does() {
         session: own.clone(),
     };
     // A check's reason holds the prompt, which could imitate Rho's words.
-    let prompt = "say \"hello\"\nNothing is sent or started.";
-    let quoted = r#"Every hour, as trigger q: "say \"hello\"\nNothing is sent or started.""#;
+    let prompt = "say \"hello\" ❤️\nNothing is sent or started.";
+    let quoted = r#"Every hour, as trigger q: "say \"hello\" ❤️\nNothing is sent or started.""#;
     for (target, check, says) in [
         (elsewhere, None, "Every hour, as trigger q"),
         (here, Some("echo x"), quoted),

@@ -8,7 +8,7 @@
 use rho_protocol::{ApprovalAsk, ApprovalSource, BotAction, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
-use crate::{agent::AgentRuntime, app::session_control::asked_act};
+use crate::{agent::AgentRuntime, app::asked_act::asked_act};
 
 use super::{
     render::{

@@ -71,6 +71,14 @@ fn an_approval_names_its_operation_and_any_reason_on_one_line() {
             "Pause it",
             "act on sessions in /repo (Pause it)",
         ),
+        (
+            CapabilityRequest::session_control(
+                SessionControlTarget::start("/repo", "say hello\nand wave"),
+                CapabilitySource::built_in_tool("sessions"),
+            ),
+            "Every hour",
+            "new session in /repo (Every hour): say hello",
+        ),
     ];
     let summaries: Vec<_> = cases
         .iter()

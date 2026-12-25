@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::prompt::{Prompt, Reply};
 use crate::{
-    app::{bot::asked_by_bot, session_control::asked_act},
+    app::{asked_act::asked_act, bot::asked_by_bot},
     control_chars::{escape_controls, LineBreaks},
 };
 

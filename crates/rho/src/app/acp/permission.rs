@@ -12,7 +12,7 @@ use agent_client_protocol::v1::schema::{
 use rho_protocol::{self as wire, ApprovalAsk, InputAnswer, Operation, PlanApprovalAsk};
 
 use crate::{
-    app::session_control::asked_act,
+    app::asked_act::asked_act,
     control_chars::{escape_controls, LineBreaks},
     permission::PermissionMode,
     tools::plan_exit,

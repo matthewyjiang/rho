@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{
     workspace::{
         CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
-        ProcessEnvironment, ProcessExecution, ProcessInvocation,
+        ProcessEnvironment, ProcessExecution, ProcessInvocation, SessionControlAction,
     },
     StopReason,
 };
@@ -102,8 +102,8 @@ pub enum HookCapability {
     /// it (`new`, `prompt`, `steer`, `cancel`, or `answer`, which answers
     /// one of its questions), `session` the session, `null` for one it
     /// starts, `workspace` the session's workspace, and `text` what the
-    /// operation sends, `null` for one that sends nothing: a cancel, or
-    /// pausing or removing another session's trigger.
+    /// operation sends, or, when it sends nothing, what it does, such as
+    /// "Remove trigger `ci`. Nothing is sent or started." `null` for a cancel.
     ControlSession {
         action: String,
         session: Option<String>,
@@ -510,10 +510,23 @@ pub(crate) fn summarize_capability(
                 bounds,
                 truncation,
             ),
+            // A hook program is sent no reason, so what is done in place of
+            // sending goes here. A cancel says it all.
             text: target
                 .text
-                .clone()
-                .map(|text| bounded_string(text, "payload.capability.text", bounds, truncation)),
+                .as_deref()
+                .or_else(|| match target.action {
+                    SessionControlAction::Cancel => None,
+                    _ => request.purpose(),
+                })
+                .map(|text| {
+                    bounded_string(
+                        text.to_owned(),
+                        "payload.capability.text",
+                        bounds,
+                        truncation,
+                    )
+                }),
         },
     }
 }
