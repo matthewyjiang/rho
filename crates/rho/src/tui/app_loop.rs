@@ -434,7 +434,7 @@ impl App {
 
     /// Notifies of the open session, unless the daemon says which sessions
     /// call, this one among them (`session_calls.rs`).
-    fn send_notification(&self, notification: Notification) {
+    pub(super) fn send_notification(&self, notification: Notification) {
         if !self.session_calls.followed() && self.notifies() {
             self.write_notification(notification, &self.session_name());
         }
@@ -619,19 +619,21 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
-            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
-                ActivityPhase::WaitingForInput
+        let (phase, retry) = match self.input_ui.request_or_composer() {
+            // The turn goes on beside one that waits there.
+            ComposerMode::Approval(approval) if !approval.waits_beside() => {
+                (ActivityPhase::WaitingForApproval, None)
             }
-            _ if self.turn.is_queued() => ActivityPhase::Queued,
-            _ => self.turn.activity_phase(),
-        };
-        let retry = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_)
-            | ComposerMode::Questionnaire(_)
-            | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry_at(Instant::now()),
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                (ActivityPhase::WaitingForInput, None)
+            }
+            _ => {
+                let phase = match self.turn.is_queued() {
+                    true => ActivityPhase::Queued,
+                    false => self.turn.activity_phase(),
+                };
+                (phase, self.turn.provider_retry_at(Instant::now()))
+            }
         };
         ActivityStatus::from_parent_and_background(
             self.loading_active()

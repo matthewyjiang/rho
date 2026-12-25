@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     app::{
+        bot::asked_by_bot,
         daemon_cli::{self, Reach},
         mesh::{
             routes::{Busy, Route},
@@ -332,10 +333,13 @@ impl Follow {
             state: response.state,
             turn: response.turn.clone(),
             ended: None,
-            inputs: response.inputs.clone(),
+            inputs: Vec::new(),
             activity: None,
             reported: None,
         };
+        for request in &response.inputs {
+            watch.asked(request);
+        }
         // The replay ends in the state the attach reported, then the
         // session's activity.
         let mut ended = None;
@@ -437,6 +441,15 @@ struct Ended {
 }
 
 impl Watch {
+    /// `request` is open. What the bot asks holds up no turn, and only its
+    /// person is to answer it, so nothing waits for that here.
+    fn asked(&mut self, request: &InputRequest) {
+        let is_new = !self.inputs.iter().any(|open| open.id == request.id);
+        if is_new && asked_by_bot(&request.ask).is_none() {
+            self.inputs.push(request.clone());
+        }
+    }
+
     /// The replay is over: the attach's snapshot says where the job is.
     fn finish_replay(&mut self, state: JobState, turn: Option<TurnId>) {
         self.state = state;
@@ -493,11 +506,7 @@ impl Watch {
                     before,
                 });
             }
-            SessionEvent::InputRequested { request } => {
-                if !self.inputs.iter().any(|open| open.id == request.id) {
-                    self.inputs.push((**request).clone());
-                }
-            }
+            SessionEvent::InputRequested { request } => self.asked(request),
             SessionEvent::InputResolved { id, .. } => self.inputs.retain(|open| open.id != *id),
             SessionEvent::InputHolderChanged { id, held_by } => {
                 if let Some(open) = self.inputs.iter_mut().find(|open| open.id == *id) {

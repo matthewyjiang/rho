@@ -16,8 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SlashWord,
     keybindings::RunningKey,
-    App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
-    StreamControl,
+    App, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt, StreamControl,
 };
 
 /// What Esc does in the live TUI.
@@ -71,12 +70,8 @@ impl App {
             return Ok(());
         }
 
-        let size = terminal.size()?;
-        let width = usize::from(size.width);
-        let height = self.request_viewport_height(width, usize::from(size.height));
-        match self.handle_approval_key(key, width, height)? {
-            ApprovalKeyOutcome::Ignored => {}
-            ApprovalKeyOutcome::Handled => return Ok(()),
+        if self.handle_approval_key_on(key, terminal)? {
+            return Ok(());
         }
         if self.handle_secret_ask_key(key) {
             return Ok(());

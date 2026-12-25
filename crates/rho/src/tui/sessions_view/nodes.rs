@@ -14,11 +14,14 @@ use rho_protocol::{
 };
 
 use super::Scope;
-use crate::tui::{
-    agent_rail::ChildTarget,
-    daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
-    pull_request_set::{found_in_repos, is_open, name_in},
-    session_states::{is_child, newest_jobs, state_of, SessionState},
+use crate::{
+    app::bot::asked_by_bot,
+    tui::{
+        agent_rail::ChildTarget,
+        daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
+        pull_request_set::{found_in_repos, is_open, name_in},
+        session_states::{is_child, newest_jobs, state_of, SessionState},
+    },
 };
 
 /// What the daemon last said, before it is joined.
@@ -256,7 +259,9 @@ fn node(
                 .as_ref()?
                 .inputs
                 .iter()
-                .find(|ask| ask.for_person())?;
+                .filter(|request| request.for_person())
+                // What the bot asks can wait for days, and a turn can't.
+                .min_by_key(|request| asked_by_bot(&request.ask).is_some())?;
             Some((job.session.clone()?, request.clone()))
         }),
         failure: job

@@ -8,6 +8,7 @@ use rho_protocol::{Ask, InputAnswer, SessionId};
 
 use super::{nodes::Node, SessionsView};
 use crate::tui::{
+    approval::{ApprovalChoice, ApprovalPrompt, Offer},
     key_hints::{hint, Hint},
     line_editor::LineEditor,
     overlay_panel::{is_copy_key, PanelKeyOutcome},
@@ -106,8 +107,27 @@ impl Dialog {
     }
 }
 
-pub(super) fn asks_approval(node: &Node) -> bool {
-    matches!(&node.ask, Some((_, request)) if matches!(request.ask, Ask::Approval(_)))
+/// What the approval `node` asks for lets the person choose, if it asks for
+/// one.
+pub(super) fn offer(node: &Node) -> Option<Offer> {
+    match &node.ask.as_ref()?.1.ask {
+        Ask::Approval(ask) => Some(ApprovalPrompt::of_daemon_ask(ask).offer()),
+        _ => None,
+    }
+}
+
+/// What `offer` has for the list, where some of the request may be cut off
+/// (`is_cut`). A stranger wrote what the bot asks, so nobody allows it where
+/// they can't see all of it: `Enter` opens the chat, which shows it to the end.
+fn choices_here(offer: Offer, is_cut: bool) -> Vec<ApprovalChoice> {
+    let mut choices = offer.choices().to_vec();
+    match offer {
+        Offer::Bot { .. } if is_cut => {
+            choices.retain(|&choice| choice != ApprovalChoice::AllowOnce);
+        }
+        Offer::Bot { .. } | Offer::Capability => {}
+    }
+    choices
 }
 
 impl SessionsView {
@@ -173,14 +193,29 @@ impl SessionsView {
         PanelKeyOutcome::Handled
     }
 
+    /// What the selected approval can be answered with here.
+    fn choices(&self) -> Vec<ApprovalChoice> {
+        let offer = self.selected_node().and_then(offer);
+        offer.map_or_else(Vec::new, |offer| {
+            choices_here(offer, self.scroll.ask_cut.get())
+        })
+    }
+
     fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
-        let approval = self.selected_node().is_some_and(asks_approval);
+        let choices = self.choices();
+        let offers = |choice| choices.contains(&choice);
         match key.code {
             KeyCode::Tab => self.next_ask(),
             KeyCode::Esc => self.letters = Letters::Filter,
-            KeyCode::Char('y') if approval => self.answer(InputAnswer::AllowOnce),
-            KeyCode::Char('a') if approval => self.answer(InputAnswer::AllowForSession),
-            KeyCode::Char('d') if approval => self.answer(InputAnswer::Deny { reason: None }),
+            KeyCode::Char('y') if offers(ApprovalChoice::AllowOnce) => {
+                self.answer(InputAnswer::AllowOnce)
+            }
+            KeyCode::Char('a') if offers(ApprovalChoice::AllowForSession) => {
+                self.answer(InputAnswer::AllowForSession);
+            }
+            KeyCode::Char('d') if offers(ApprovalChoice::Deny) => {
+                self.answer(InputAnswer::Deny { reason: None })
+            }
             KeyCode::Char('m') => self.begin_message(),
             KeyCode::Char('r') => self.begin_rename(),
             KeyCode::Char('s') => self.confirm(Confirm::Stop),
@@ -327,7 +362,7 @@ impl SessionsView {
                     hints.push(hint("Enter open", 9));
                 }
                 hints.push(match node {
-                    Some(node) if asks_approval(node) => hint("Tab answer", 8),
+                    Some(node) if offer(node).is_some() => hint("Tab answer", 8),
                     _ => hint("Tab actions", 8),
                 });
                 match row {
@@ -342,14 +377,22 @@ impl SessionsView {
             }
             (None, Letters::Act) => {
                 if let Some(node) = node {
-                    if asks_approval(node) && self.answerable_ask(Instant::now()).is_some() {
-                        hints.push(hint("y allow once", 14));
-                        hints.push(if width < ANSWERS_WIDTH {
-                            hint("a for session", 13)
-                        } else {
-                            hint("a allow for session", 13)
-                        });
-                        hints.push(hint("d deny", 12));
+                    let answerable = self.answerable_ask(Instant::now()).is_some();
+                    if offer(node).is_some() && answerable {
+                        let choices = self.choices();
+                        if !choices.contains(&ApprovalChoice::AllowOnce) {
+                            hints.push(hint("Enter read it all", 14));
+                        }
+                        for choice in choices {
+                            hints.push(match choice {
+                                ApprovalChoice::AllowOnce => hint("y allow once", 14),
+                                ApprovalChoice::AllowForSession if width < ANSWERS_WIDTH => {
+                                    hint("a for session", 13)
+                                }
+                                ApprovalChoice::AllowForSession => hint("a allow for session", 13),
+                                ApprovalChoice::Deny => hint("d deny", 12),
+                            });
+                        }
                     } else if node.session.is_some() && node.ask.is_none() {
                         hints.push(hint("m message", 10));
                     }
@@ -486,3 +529,7 @@ fn edit(field: &mut LineEditor, code: KeyCode) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;
