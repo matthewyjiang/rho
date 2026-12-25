@@ -9,7 +9,10 @@ use rho_sdk::{
 use tempfile::TempDir;
 
 use super::{
-    super::{bot::NO_HOOKS, open::session_environment, queue::tests::message, reopen::FirstTurn},
+    super::{
+        bot::NO_HOOKS, engine::Engine, open::session_environment, queue::tests::message,
+        reopen::FirstTurn,
+    },
     *,
 };
 use crate::app::{
@@ -57,10 +60,15 @@ impl Answers {
 
     /// With the session knowing that it is the channel's, as one that was
     /// opened there does.
-    fn as_the_channels(self) -> Self {
+    async fn as_the_channels(self) -> Self {
         let id = self.session.id.clone();
         self.sessions.loaded().remove(&id);
         let session = Arc::into_inner(self.session).unwrap();
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
+            runtime.leave_prompt_out_for_tests();
+        }
         let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
         let session = insert(&self.sessions, LoadedSession { bot, ..session });
         Self { session, ..self }
@@ -153,8 +161,10 @@ async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
         (&[IN_2084][..], true),
         (&[LONG_AGO, IN_2084][..], true),
     ] {
-        let answers = Answers::on(scripted([text("One."), text("Two.")])).await;
-        let answers = answers.as_the_channels();
+        // One more for the reminder that the asker has no answer.
+        let said = ["One.", "Two.", "Three."].map(text);
+        let answers = Answers::on(scripted(said)).await;
+        let answers = answers.as_the_channels().await;
         let session = &answers.session;
         let owners = message("owner's", Owner::Person);
         session.queue_message(&owners).unwrap();

@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotLevel, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams, SessionAnswerQuery,
-    SessionPromptParams, SessionPromptQuery,
+    BotLevel, ClientRole, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
+    SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
 };
 
 use super::*;
@@ -70,7 +70,7 @@ async fn work_begins_in_a_session_that_is_saved_already() {
 
 /// A person's message to `session`, which may wait.
 fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
-    SessionPromptQuery::from(SessionPromptParams {
+    let mut prompt = SessionPromptQuery::from(SessionPromptParams {
         author: PromptAuthor::Person,
         session: session_to_wire(session.id.clone()),
         content: vec![ContentBlock::Text { text: "hi".into() }],
@@ -78,8 +78,9 @@ fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
         environment: Default::default(),
         idempotency_key: None,
         grant: None,
-    })
-    .queued()
+    });
+    prompt.role = Some(ClientRole::Frontend);
+    prompt.queued()
 }
 
 // Covers: the channel told what a session answers its person, whose message
