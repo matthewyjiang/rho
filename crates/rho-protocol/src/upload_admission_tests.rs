@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::{server_effect::Effect, server_in_flight::InFlight};
 
 // Covers: only known names and full-width counts survive a remote rejection.
 // Owner: typed protocol client.
@@ -154,6 +155,7 @@ async fn upload_refuses_before_spawn_and_decode() {
                 RequestId::Number(1),
                 &tx,
                 jsonrpc::CompressionContext::Shared,
+                Arc::<InFlight>::default().track("upload".into(), Effect::Changes),
             ),
             host.clone(),
             calls,
