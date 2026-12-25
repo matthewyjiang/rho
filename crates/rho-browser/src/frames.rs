@@ -618,11 +618,11 @@ impl Tab {
         asked.join_all().await.concat()
     }
 
-    /// Whether some frame of the tab is known to run in a process apart from
-    /// the page's. Asks the browser nothing.
-    pub fn has_isolated_frames(&self) -> bool {
+    /// Whether some frame of the tab runs in a process apart from the page's,
+    /// or may, as capture does not cover the tab. Asks the browser nothing.
+    pub fn may_have_isolated_frames(&self) -> bool {
         self.isolated_frames()
-            .is_some_and(|frames| !frames.is_empty())
+            .is_none_or(|frames| !frames.is_empty())
     }
 
     /// The frame that gets a pointer at `(x, y)` of the viewport.

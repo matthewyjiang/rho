@@ -66,6 +66,45 @@ impl Command for CancelDragging {
     type Response = Empty;
 }
 
+/// `Input.dispatchDragEvent`, to cancel a drag and drop of the page's own: the
+/// document under the point, in the session it is sent on, takes it as the end
+/// of the one it began.
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchDragEvent {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    x: f64,
+    y: f64,
+    data: DragData,
+}
+
+/// What is dragged, which the browser wants with every event.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DragData {
+    items: [(); 0],
+    drag_operations_mask: u32,
+}
+
+impl DispatchDragEvent {
+    pub fn cancel(x: f64, y: f64) -> Self {
+        Self {
+            kind: "dragCancel",
+            x,
+            y,
+            data: DragData {
+                items: [],
+                drag_operations_mask: 0,
+            },
+        }
+    }
+}
+
+impl Command for DispatchDragEvent {
+    const METHOD: &'static str = "Input.dispatchDragEvent";
+    type Response = Empty;
+}
+
 /// The modifier keys held during an input event, as the protocol's bit
 /// field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
