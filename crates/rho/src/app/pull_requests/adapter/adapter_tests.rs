@@ -25,19 +25,17 @@ use super::{
     *,
 };
 use crate::{
-    app::{
-        pull_requests::{
-            gh::{Forge as _, ReadError},
-            inbox::PullRequestError,
-            model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
-            record::LinkOrigin,
-            registry::ForgeRegistry,
-            service::{Detailed, PullRequests, Snapshot},
-            target,
-        },
-        user_login::{Login, UserLogin},
+    app::pull_requests::{
+        gh::{Forge as _, ReadError},
+        inbox::PullRequestError,
+        model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
+        record::LinkOrigin,
+        registry::ForgeRegistry,
+        service::{Detailed, PullRequests, Snapshot},
+        target,
     },
     config::{AdapterConfig, ForgeConfig, ForgesConfig},
+    daemon::user_login::{Login, UserLogin},
     executable::write_program,
     git::test_git::git,
     process_tree::process_is_running,

@@ -278,7 +278,7 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The environment of the user's login shell, which a session no client
     /// opens runs in (see [`unattended`]).
-    login: Arc<crate::app::user_login::UserLogin>,
+    login: Arc<crate::daemon::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.

@@ -17,21 +17,19 @@ use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked};
+#[cfg(unix)]
+use crate::{
+    app::pull_requests::{checkout::resolve, PullRequests},
+    config::ForgesConfig,
+    daemon::user_login::UserLogin,
+    executable::write_program,
+};
 use crate::{
     app::pull_requests::{
         checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
         BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
     git::test_git::git,
-};
-#[cfg(unix)]
-use crate::{
-    app::{
-        pull_requests::{checkout::resolve, PullRequests},
-        user_login::UserLogin,
-    },
-    config::ForgesConfig,
-    executable::write_program,
 };
 
 /// A repository at `folder` on `branch`, with `origin` at `origin` if any

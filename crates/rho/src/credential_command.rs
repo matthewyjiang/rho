@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
-    app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
+    daemon::user_login::{Origin, UserLogin},
     executable::{find_on, is_executable_file},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
     session_environment::Ambient,
