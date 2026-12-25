@@ -297,7 +297,7 @@ fn standing_style(standing: Standing<'_>) -> Style {
     match standing {
         Standing::NeedsYou => Theme::warning().add_modifier(Modifier::BOLD),
         Standing::CheckFailed(_) | Standing::NotOpened(_) | Standing::Failed => Theme::error(),
-        Standing::LimitReached(_) => Theme::warning(),
+        Standing::LimitReached { .. } => Theme::warning(),
         Standing::Running | Standing::Waiting => Theme::accent(),
         Standing::Paused | Standing::Ready => Theme::dim(),
     }
