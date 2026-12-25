@@ -13,6 +13,7 @@ use {
     crate::credential_store::AppCredentialStore,
     crate::diagnostics::RuntimeDiagnostics,
     crate::herdr::HerdrReporter,
+    crate::sdk_config::SdkBootstrapOptions,
     crate::session::SessionPersistence,
     crate::tui::SetupEntry,
     crate::update,
@@ -27,7 +28,6 @@ use super::{
     automation, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
-    sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
     sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
@@ -198,7 +198,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     }
     if let Some(Command::Uninstall { purge, dry_run }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
-            crate::uninstall::run(*purge, *dry_run).await,
+            super::uninstall::run(*purge, *dry_run).await,
         ));
     }
     if let Some(Command::Workflow { command }) = &cli.command {
