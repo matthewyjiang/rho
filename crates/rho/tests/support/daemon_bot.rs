@@ -53,7 +53,10 @@ async fn the_bot_is_there_only_with_its_switch() {
             Ok(state) if has_bot => {
                 assert_eq!(
                     state,
-                    BotState::new(Some(Bot::new("probe", BotFace::Cat, None, None)))
+                    BotState::new(
+                        Some(Bot::new("probe", BotFace::Cat, None, None)),
+                        /*removal_waits*/ None
+                    )
                 );
             }
             Err(ClientError::Rpc { error, .. }) if !has_bot => {
@@ -94,6 +97,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["channel", "add", "agents"],
         &["channel", "rm", "agents"],
         &["access", "agents", "sam", "ask"],
+        &["access", "agents", "sam", "work"],
         &["can-read", "agents", "."],
     ];
     for args in refused {

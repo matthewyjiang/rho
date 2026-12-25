@@ -234,6 +234,8 @@ async fn handshake(
     })
 }
 
-#[cfg(test)]
+// Windows keeps a pipe's name until the process that closed it is gone, so one
+// test process can't be the daemon that makes way and the one that stays.
+#[cfg(all(test, unix))]
 #[path = "client_tests.rs"]
 mod tests;

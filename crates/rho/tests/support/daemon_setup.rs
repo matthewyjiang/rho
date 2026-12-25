@@ -698,8 +698,6 @@ async fn a_rebound_session_keeps_its_root_agents_tools_after_a_reopen() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_setups_mcp_server_replaces_the_config_server_of_its_name() {
-    use std::os::unix::fs::PermissionsExt;
-
     use rho_protocol::McpServer;
 
     let sandbox = Sandbox::new();
@@ -709,15 +707,13 @@ async fn a_setups_mcp_server_replaces_the_config_server_of_its_name() {
     // goes on without its tools.
     let install = |name: &str| {
         let path = root.join(name);
-        std::fs::write(
+        rho_tui_pty::write_program(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s|%s\\n' {name} \"${{TOKEN-unset}}\" >> {}\n",
                 record.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
     };
     let configured = install("config-probe").display().to_string();

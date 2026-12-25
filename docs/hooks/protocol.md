@@ -43,7 +43,10 @@ Other operations are `read_path`, `write_path`, `discover_instructions`,
 `network_access`, `load_skill`, and `control_session`, which names the
 `action` a tool takes on another agent session (`new`, `prompt`, `steer`, or
 `cancel`), the `session`, `null` for one it starts, its `workspace`, and the
-`text` it sends, `null` for a cancel.
+`text` it sends. Pausing or removing another session's
+[trigger](/tools-workspace/triggers) sends nothing, so there `text` says what is
+done, such as ``Remove trigger `ci`. Nothing is sent or started.`` It is `null`
+for a cancel.
 
 `after_tool_use` uses the same capability summary for the first request that
 call passed to authorize. Multi-capability calls still emit one
@@ -86,11 +89,12 @@ usually agree, but read `exit_code` when you need the process's answer.
 
 `input_requested` names what the run waits for, as `approval`,
 `plan_approval`, or `question`, and summarizes it in one line: an approval's
-operation and policy reason, a plan's first line, or a questionnaire's title
-(its first question when untitled). Like other payloads, the summary carries
-path and command text unredacted, so a hook that forwards it to a push service
-sends that text too. `identity.run_id` is `null`. Answer the
-request from a client; a hook cannot.
+operation, its reason and the first line of any text it sends to a session, a
+plan's first line, or a questionnaire's title (its first question when
+untitled). Like other payloads, the summary carries paths, commands and the text
+sent to a session unredacted, so a hook that forwards it to a push service sends
+those too. `identity.run_id` is `null`. Answer the request from a client; a hook
+cannot.
 
 ```json
 {

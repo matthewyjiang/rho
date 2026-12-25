@@ -1,19 +1,16 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
-use rho_providers::credentials::CredentialStore as _;
 use serde_json::json;
 use tokio::time::timeout;
 
-use super::{
-    super::{
-        discord::gateway::Event,
-        record::{Level, Record},
-        service::{Live, Refused},
-        shown::NAME_CHARS,
-        test_support::{app, ask, take_all, Fake, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
-    },
-    TOKEN as ACCOUNT,
+use super::super::{
+    discord::gateway::Event,
+    record::{Level, Record},
+    removal::Part,
+    service::{Live, Refused},
+    shown::NAME_CHARS,
+    test_support::{app, ask, take_all, Fake, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
 };
 
 // Covers: a token kept, or the bot this machine has lost, when another
@@ -28,7 +25,7 @@ async fn a_bot_that_is_refused_changes_nothing() {
     assert_eq!(add("two words").await, Err(Refused::NotAToken));
     fake.world().app["team"] = json!({ "id": "4" });
     assert_eq!(add(TOKEN).await, Err(Refused::Team));
-    assert_eq!(fake.credentials.get_secret(ACCOUNT).unwrap(), None);
+    assert!(!fake.has_token());
     assert!(!fake.file().exists());
 
     fake.world().app = app("9");
@@ -43,7 +40,7 @@ async fn a_bot_that_is_refused_changes_nothing() {
 }
 
 // Covers: a new token for the same app dropping its channels, and a removed
-// bot leaving its token behind
+// bot that still signs in
 // Owner: runtime contract
 #[tokio::test]
 async fn the_same_app_keeps_its_channels_until_it_is_removed() {
@@ -52,8 +49,7 @@ async fn the_same_app_keeps_its_channels_until_it_is_removed() {
     let before = std::fs::read(fake.file()).unwrap();
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert_eq!(std::fs::read(fake.file()).unwrap(), before);
-    bots.remove().await.unwrap();
-    assert_eq!(fake.credentials.get_secret(ACCOUNT).unwrap(), None);
+    fake.remove(&bots, Part::Whole).await;
     assert_eq!(bots.api().await.err(), Some(Refused::NoBot));
 }
 
@@ -67,14 +63,18 @@ async fn a_bot_need_not_be_on_discord() {
     let bots = fake.bots();
     assert_eq!(
         bots.shown(),
-        BotState::new(Some(Bot::new("rho", BotFace::Cat, None, None)))
+        BotState::new(
+            Some(Bot::new("rho", BotFace::Cat, None, None)),
+            /*removal_waits*/ None
+        )
     );
     // Ends once nothing is left to connect.
     timeout(TRIPWIRE, bots.stay_connected()).await.unwrap();
     let refused = Some(Refused::NotOnDiscord);
     assert_eq!(bots.channels().await.err(), refused);
     assert_eq!(bots.add_channel(CHANNEL).await.err(), refused);
-    assert_eq!(bots.remove_channel(CHANNEL).err(), refused);
+    let removed = bots.begin_removal(Part::Channel(CHANNEL)).await;
+    assert_eq!(removed.err(), refused);
     assert_eq!(bots.writers(CHANNEL).await.err(), refused);
     let level = bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await;
     assert_eq!(level.err(), refused);
@@ -83,8 +83,8 @@ async fn a_bot_need_not_be_on_discord() {
 
     let added = bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert!(added.bot.unwrap().discord.is_some());
-    bots.remove().await.unwrap();
-    assert_eq!(bots.shown(), BotState::new(None));
+    fake.remove(&bots, Part::Whole).await;
+    assert_eq!(bots.shown(), BotState::default());
 }
 
 // Covers: a revoked level given back, or a channel no longer heard, by a

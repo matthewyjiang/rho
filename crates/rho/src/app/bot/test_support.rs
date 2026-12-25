@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::SecretValue;
-use rho_providers::credentials::MemoryCredentialStore;
+use rho_providers::credentials::{CredentialStore as _, MemoryCredentialStore};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
@@ -22,7 +22,9 @@ use super::{
     discord::{gateway::Event, wire::Guild, Hosts},
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
-    service::{Bots, Refused},
+    removal::Part,
+    service::Bots,
+    setup::TOKEN as ACCOUNT,
 };
 use crate::permission::PermissionMode;
 
@@ -162,7 +164,7 @@ impl Fake {
     }
 
     /// The daemon's bot, as one that starts finds it.
-    pub(super) fn bots(&self) -> Bots {
+    pub(in crate::app) fn bots(&self) -> Bots {
         Bots::at(
             Hosts::fake(self.address),
             &self.state_dir(),
@@ -185,14 +187,30 @@ impl Fake {
         bots
     }
 
-    /// John asks for work in the channel.
-    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) -> Result<(), Refused> {
+    /// Whether a token is saved.
+    pub(in crate::app) fn has_token(&self) -> bool {
+        self.credentials.get_secret(ACCOUNT).unwrap().is_some()
+    }
+
+    /// Removes `part`, as if all of it were deleted.
+    pub(super) async fn remove(&self, bots: &Bots, part: Part) {
+        bots.begin_removal(part).await.unwrap();
+        bots.end_removal(Ok(())).unwrap();
+    }
+
+    /// Asks the person for work that John wants in the channel.
+    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) {
+        self.asks_for_work_in(bots, Path::new("/code/shop"), task);
+    }
+
+    pub(in crate::app) fn asks_for_work_in(&self, bots: &Bots, folder: &Path, task: &str) {
         let work = Work {
-            folder: "/code/shop".into(),
+            folder: folder.to_path_buf(),
             task: task.to_owned(),
             mode: PermissionMode::Bypass,
         };
-        bots.ask_for_work(CHANNEL, JOHN, work)
+        let ask = ask(201, /*thread*/ None, JOHN, Level::Work);
+        bots.change_channel(CHANNEL, |channel| channel.ask_for(ask, work));
     }
 
     /// Begins a new session, as after one that could not be resumed.

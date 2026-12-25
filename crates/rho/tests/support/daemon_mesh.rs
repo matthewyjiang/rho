@@ -854,11 +854,11 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 
 // Covers: a session a linked machine asked to open in worktrees of its own,
 // in a mode it may not open in, is refused only once it opened, and leaves
-// none of them. Otherwise each try leaves a checkout of every repository on
-// the other machine.
+// none of them, and no job. Otherwise each try leaves a checkout of every
+// repository on the other machine.
 // Owner: daemon session open (its worktrees), refused after the open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_mode_leaves_none_of_the_worktrees_a_linked_machine_asked_for() {
+async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for() {
     let machines = Machines::start().await;
     machines.link(&machines.link_code().await).await.unwrap();
     let there = &machines.there.sandbox;
@@ -882,14 +882,18 @@ async fn a_refused_mode_leaves_none_of_the_worktrees_a_linked_machine_asked_for(
     let asked = refused(peer.request::<SessionNewQueried>(&query).await);
 
     // The root is there only once a worktree was made in it.
-    let root = std::fs::read_dir(there.isolated.rho_home().join("worktrees"));
-    let left = root.map(Iterator::count).ok();
+    let home = there.isolated.rho_home();
+    let left = ["worktrees", "daemon/jobs"].map(|folder| {
+        std::fs::read_dir(home.join(folder))
+            .map(Iterator::count)
+            .ok()
+    });
     let branches = repositories.map(|at| git(&at, &["branch", "--format=%(refname:short)"]));
     assert_eq!(
         (asked, left, branches),
         (
             Err(Some(ErrorCode::InvalidParams)),
-            Some(0),
+            [Some(0), Some(0)],
             ["main", "main"].map(str::to_owned)
         ),
         "log:\n{}",

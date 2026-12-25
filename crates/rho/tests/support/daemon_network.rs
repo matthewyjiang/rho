@@ -430,24 +430,3 @@ async fn a_locked_record_holds_up_neither_a_restart_nor_a_stop() {
     daemon_command(&sandbox, "stop").await;
     ended(&sandbox, &mut daemon).await;
 }
-
-// Covers: a daemon whose own read of the credential store hangs, as at a
-// keychain's dialog no one answers, still ends its process once stopped,
-// whether or not it listens on the network.
-// Owner: daemon_cli's `run_foreground`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_hung_credential_store_does_not_keep_a_stopped_daemon_running() {
-    for listens in [false, true] {
-        let sandbox = Sandbox::new();
-        if listens {
-            listen_on(&sandbox, &[("127.0.0.1:0", "bridge")]).await;
-        }
-        let store = sandbox.isolated.rho_home().join("credentials/secrets.lock");
-        let _held = hold_lock(&store);
-        let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
-        drop(client);
-
-        daemon_command(&sandbox, "stop").await;
-        ended(&sandbox, &mut daemon).await;
-    }
-}

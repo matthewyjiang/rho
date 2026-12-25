@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rho_protocol::{ErrorCode, RpcError, SessionNewResponse, SessionWorktree};
+use rho_protocol::{ErrorCode, RpcError, SessionId, SessionWorktree};
 use rho_sdk::CancellationToken;
 
 use super::{open::Workspace, worktree_used::why_kept, Sessions};
@@ -165,16 +165,13 @@ impl Sessions {
     pub(super) async fn undo_opened(
         &self,
         mut error: RpcError,
-        opened: &SessionNewResponse,
+        opened: &SessionId,
         job: &JobId,
         made: Option<&Made>,
     ) -> RpcError {
         let deleted = self.discard_opened(opened).await;
         let kept = match (deleted, made) {
-            (false, _) => Some(format!(
-                "session {} could not be deleted again",
-                opened.session
-            )),
+            (false, _) => Some(format!("session {opened} could not be deleted again")),
             // One that opens or works there after this check, in a folder
             // shown for moments, loses it.
             (true, Some(made)) => self.keeps_opened(made).await.map(why_kept),

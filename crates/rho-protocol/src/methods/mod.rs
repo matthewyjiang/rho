@@ -116,6 +116,7 @@
 //! | [`BOT_SET`] | [`BotSetParams`] | [`BotSetResponse`] |
 //! | [`BOT_OPEN`] | [`BotOpenParams`] | [`BotOpenResponse`] |
 //! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_REMOVAL`] | [`BotRemovalParams`] | [`BotRemoval`] |
 //! | [`BOT_DISCORD_REMOVE`] | [`BotDiscordRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
@@ -655,6 +656,7 @@ protocol! {
         BotSet = BOT_SET: BotSetParams => BotSetResponse,
         BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
         BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval,
         BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
         BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
         BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,

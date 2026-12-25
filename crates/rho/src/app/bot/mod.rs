@@ -21,7 +21,9 @@
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
+//! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
+//! - [`work`]: the work that was approved.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -59,6 +61,7 @@ mod post;
 mod prompts;
 mod record;
 mod reminder;
+mod removal;
 mod service;
 mod session;
 mod setup;
@@ -66,15 +69,18 @@ mod shown;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod there;
+mod work;
 
 pub(crate) use answering::AskedTurn;
-pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended};
+pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended, Work};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
 pub(crate) use record::Ask;
+pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;
+pub(crate) use work::{OverWork, LONGEST_TASK};

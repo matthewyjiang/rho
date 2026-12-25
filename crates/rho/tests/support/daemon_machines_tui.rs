@@ -2,11 +2,11 @@
 //! sandboxed homes, each with its own daemon and bridge on loopback, and a
 //! stand-in `ssh`.
 
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::fs;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{methods::MeshList, LinkState, LinkedMachine, MeshListParams, PermissionMode};
-use rho_tui_pty::{Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+use rho_tui_pty::{write_program, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
 use super::{machines::Machine, sessions::DEADLINE};
 
@@ -43,8 +43,7 @@ shift 2
 "#
     );
     let path = machine.bin.join("ssh");
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&path, &script);
     let folder = machine.sandbox.isolated.home.join(".ssh");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("config"), "Host *\n  User me\nHost lab\n").unwrap();

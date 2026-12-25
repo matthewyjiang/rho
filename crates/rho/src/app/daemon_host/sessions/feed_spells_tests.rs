@@ -143,8 +143,8 @@ fn a_push_that_reached_no_device_ends_its_spell() {
 }
 
 // Covers: a question of the bot that waits for days and keeps every tool
-// approval of the chat meanwhile from the person's phone, or that is pushed
-// again with each
+// approval of the chat meanwhile from the person's phone, that is pushed
+// again with each, or that a turn's request keeps from the phone
 // Owner: feed waiting spells.
 #[test]
 fn a_question_of_the_bot_holds_back_no_turn() {
@@ -168,6 +168,20 @@ fn a_question_of_the_bot_holds_back_no_turn() {
         id: InputRequestId(id),
         resolution: wire::Resolution::Answered,
     };
+    // Both are pushed, whichever came first, and a missed push of the one
+    // says nothing of the other's.
+    let feed = idle_feed();
+    let first = feed.publish_inputs([of_bot(9)]).unwrap();
+    let turns = feed.publish_inputs([opened(10, None)]).unwrap();
+    assert!(feed.begin_push(&first) && feed.begin_push(&turns));
+    feed.publish_inputs([answered(9)]);
+    let again = feed.publish_inputs([of_bot(11)]).unwrap();
+    assert_eq!(feed.push_missed(&turns), None);
+    assert_eq!(
+        [&first, &turns, &again].map(|spell| feed.begin_push(spell)),
+        [false, true, true]
+    );
+
     let feed = idle_feed();
     let begun = [
         of_bot(0),

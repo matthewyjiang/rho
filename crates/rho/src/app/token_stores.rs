@@ -64,9 +64,11 @@ impl TokenStores {
     /// store this command would use.
     pub(super) fn of_devices(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
-        let running = bridge_store::running_on(&paths.home)
-            .map(|bridges| bridges.map(|bridges| bridges.backend));
-        let known = matches!(running, Ok(Some(_)));
+        let running = bridge_store::running_on(&paths.home);
+        let known = daemon_pid(&paths)
+            .zip(running.as_ref().ok().and_then(Option::as_ref))
+            .is_some_and(|(daemon, bridges)| bridges.names(daemon));
+        let running = running.map(|bridges| bridges.map(|bridges| bridges.backend));
         let recorded = recorded(&paths, |entry| entry.serves.bridge(), known);
         let unsure = running.is_err() || recorded.is_err();
         let read = running.into_iter().chain(recorded).flatten();
@@ -82,9 +84,7 @@ impl TokenStores {
     pub(super) fn of_mcp(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
         let running = running_http(&paths.home.join(watch::DIR))?;
-        let daemon = daemon::lock_holder(&paths)
-            .record()
-            .map(|daemon| daemon.pid);
+        let daemon = daemon_pid(&paths);
         let (daemons, apart): (Vec<_>, Vec<_>) = running
             .servers
             .into_iter()
@@ -216,6 +216,11 @@ impl TokenStores {
     fn open(&self, backend: CredentialStoreBackend) -> anyhow::Result<Arc<dyn CredentialStore>> {
         Ok(bridge_store::open_backend(&self.home, backend)?)
     }
+}
+
+/// The running daemon's pid.
+fn daemon_pid(paths: &DaemonPaths) -> Option<u32> {
+    daemon::lock_holder(paths).record().map(|daemon| daemon.pid)
 }
 
 /// The store the daemon reads, or its next start will, where its listen

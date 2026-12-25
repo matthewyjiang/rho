@@ -1,4 +1,4 @@
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 use pretty_assertions::assert_eq;
 
@@ -9,8 +9,7 @@ use crate::process_tree::process_is_running;
 fn installed(body: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("aws");
-    std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
     dir
 }
 

@@ -468,14 +468,12 @@ impl Fixture {
 
 /// `executable` with site isolation on.
 pub(in super::super) fn isolating(executable: &std::path::Path, dir: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let script = dir.join("isolating");
     let run = format!(
         "#!/bin/sh\nexec '{}' --site-per-process \"$@\"\n",
         executable.display()
     );
-    std::fs::write(&script, run).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&script, &run);
     script
 }
 

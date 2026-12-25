@@ -357,13 +357,10 @@ impl SubagentManager {
 
     pub fn update_selection(
         &self,
-        provider: &str,
-        model: &str,
+        running_on: crate::config::ConversationModel,
         reasoning: rho_sdk::ReasoningLevel,
-        auth: &str,
     ) {
-        self.executor
-            .update_selection(provider, model, reasoning, auth);
+        self.executor.update_selection(running_on, reasoning);
     }
 
     /// Updates the policy snapshot used by future launches. Already-spawned

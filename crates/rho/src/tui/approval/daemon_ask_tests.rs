@@ -51,6 +51,15 @@ fn a_session_control_ask_names_its_target() {
             ask(SessionControlAction::Cancel, Some("s-1"), None, ""),
             vec![title, "cancel session s-1", workspace],
         ),
+        // Pausing another session's trigger sends nothing.
+        (
+            ask(SessionControlAction::New, None, None, "Pause it"),
+            vec![title, "act on sessions", workspace, "Pause it"],
+        ),
+        (
+            ask(SessionControlAction::Prompt, Some("s-1"), None, "Pause it"),
+            vec![title, "act on session s-1", workspace, "Pause it"],
+        ),
     ] {
         let prompt = ApprovalPrompt::of_daemon_ask(&ask);
         let frame = approval_frame_for_position(

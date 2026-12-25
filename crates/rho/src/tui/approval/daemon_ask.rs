@@ -8,7 +8,7 @@
 use rho_protocol::{ApprovalAsk, ApprovalSource, BotAction, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
-use crate::agent::AgentRuntime;
+use crate::{agent::AgentRuntime, app::asked_act::asked_act};
 
 use super::{
     render::{
@@ -131,8 +131,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
             workspace,
             text,
         } => session_control_details(
-            action.as_str(),
-            session.as_ref().map(rho_protocol::SessionId::as_str),
+            &asked_act(*action, session.as_ref(), text.as_deref()),
             workspace,
             text.as_deref(),
         ),

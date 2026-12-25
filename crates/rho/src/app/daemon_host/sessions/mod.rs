@@ -80,7 +80,10 @@ mod background_history;
 mod bot;
 mod bot_approvals;
 mod bot_chat;
+mod bot_hooks;
+mod bot_removal;
 mod bot_turns;
+mod bot_work;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -180,6 +183,7 @@ mod test_events;
 mod test_push;
 #[cfg(test)]
 mod test_sessions;
+mod titling;
 mod tool_output;
 mod tool_sources;
 mod transcript;
@@ -671,6 +675,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Before the job says it ended, which lets a trigger's next run start.
+        self.background.tell_triggers(&turn, &end);
         // First, so a client that hears of the end has the count that stays.
         self.recount_waiting();
         // Where the questions this session holds go up, should it report

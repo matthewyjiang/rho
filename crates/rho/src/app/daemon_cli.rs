@@ -19,6 +19,7 @@ use {
         daemon_restart, daemon_service_cli,
         daemon_start_report::StartReport,
     },
+    crate::credential_store::under_way,
     crate::daemon::{
         self,
         own_service::{self, FailedStart, Turn},
@@ -720,7 +721,7 @@ async fn run_foreground(
             served.release().map_err(Into::into)
         }
     };
-    exit_past_blocked_threads(i32::from(ended.is_err()));
+    exit_past_unfinished_work(paths, i32::from(ended.is_err()));
     Ok(ended)
 }
 
@@ -760,22 +761,54 @@ fn remove_service_leftovers(paths: &DaemonPaths) {
     }
 }
 
-/// How long a stopped daemon's process may take to end where a blocking
-/// thread no one waits for any more still runs.
+/// How long a stopped daemon's process may take to end once it let go of its
+/// lock.
 //
 // Tripwire: ending the runtime drops every task at once and then waits for
-// its blocking threads, which finish in milliseconds unless one hangs: a
-// list of the sessions on a slow disk, for minutes, or the daemon's own read
-// of a credential store whose keychain asks, for good.
-const BLOCKED_THREADS_GRACE: Duration = Duration::from_secs(2);
+// its blocking threads, which finish in milliseconds unless one hangs, as on
+// a slow disk or a keychain that asks the user.
+const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
 
-/// Exits with `code` [`BLOCKED_THREADS_GRACE`] from now, unless the process
-/// ended by then, so whatever must finish has to be waited for before.
-/// Another daemon may already run, but whoever watches this process, as a
-/// service manager does, would think it never stopped.
-fn exit_past_blocked_threads(code: i32) {
+/// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
+/// ended by then, and says in the log what it gave up. Whoever watches this
+/// process, as a service manager does, would else think it never stopped. A
+/// signal ends it at once.
+///
+/// A credential write under way is still waited for, until it ends or
+/// another daemon runs: a sign-in saved through that one must not be
+/// replaced by this older write. Where another can start only once this
+/// process is gone, a write is given up with the rest.
+fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
+    let paths = paths.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(BLOCKED_THREADS_GRACE);
+        // First, so that no signal ends the process halfway through a swap.
+        let _no_swap = crate::update::hold_swaps();
+        StopRequests::end_the_process();
+        // Also for a write while another daemon runs already: a client
+        // starts one within milliseconds, but a person signs in through it
+        // only seconds later.
+        std::thread::sleep(UNFINISHED_WORK_GRACE);
+        match (under_way::reads(), under_way::writing()) {
+            (0, true) => {}
+            (0, false) => tracing::warn!(
+                "gave up on a call other than a credential read that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+            (reads, _) => tracing::warn!(
+                reads,
+                "gave up on credential reads that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+        }
+        let written = under_way::finish_writes(
+            || {
+                tracing::warn!(
+                    "waiting to exit until a credential is saved, or another daemon runs"
+                )
+            },
+            || !daemon::STARTS_BESIDE_A_STOPPED_ONE || daemon::successor_runs(&paths),
+        );
+        if written == under_way::Writes::GivenUp {
+            tracing::warn!("gave up on saving a credential: another daemon runs, or can start only once this process ends");
+        }
         std::process::exit(code);
     });
 }

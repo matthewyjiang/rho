@@ -647,15 +647,15 @@ pub(super) async fn settle(
         let _ = open.drawn(frame).await;
     };
     let settled = watch.settle(drawn, NAVIGATION_LIMIT).await;
-    let still = open.tab().take_still_loading();
+    let unfinished = open.tab().take_unfinished();
     let (text, may_download) = match settled {
         Ok(Effect::Stayed) => (done, false),
         Ok(Effect::Navigated) => (
-            match still {
-                Some(still) => format!(
-                    "{done} {}",
-                    loading::is_loading("The page it led to", &still)
-                ),
+            match unfinished {
+                Some(unfinished) => {
+                    let left_open = loading::left_open("The page it led to", &unfinished).await;
+                    format!("{done} {left_open}")
+                }
                 None => done,
             },
             false,
@@ -664,8 +664,12 @@ pub(super) async fn settle(
         Err(LoadError::TimedOut(limit)) => (format!(
             "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.{}",
             limit.as_secs(),
-            loading::was_missing(still)
+            loading::was_missing(unfinished)
         ), false),
+        Err(LoadError::NextFailed { from, to, reason }) => {
+            let failed = loading::next_failed(&from, &to, reason.as_deref()).await;
+            (format!("{done} {failed}"), false)
+        }
         Err(LoadError::Closed) => {
             return Err(execution(format!(
                 "{done} Then the tab closed, or the browser exited."
