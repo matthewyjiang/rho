@@ -164,7 +164,7 @@ async fn a_push_waits_for_the_one_before_it() {
     tokio::time::pause();
     session.publish_inputs(vec![opened(1)]);
     session.publish_inputs(vec![opened(2)]);
-    // The clock is paused, so this ends only once 1's push is held up.
+    // timing-ok: the clock is paused, so this ends only once 1's push is held up
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(*sender.sent.lock().unwrap(), Vec::<String>::new());
 
