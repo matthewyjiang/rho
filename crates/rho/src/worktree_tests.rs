@@ -596,7 +596,8 @@ async fn a_worktree_from_the_remote_falls_back_to_head() {
                 let commit = repo.join(".git").join(object(&newer));
                 std::fs::create_dir_all(commit.parent().unwrap()).unwrap();
                 std::fs::copy(remote.join(object(&newer)), commit).unwrap();
-                std::fs::remove_file(remote.join(object(&tree))).unwrap();
+                // Git's objects are read-only, which Windows may not delete.
+                std::fs::rename(remote.join(object(&tree)), remote.join("gone")).unwrap();
                 repo
             }
         };
