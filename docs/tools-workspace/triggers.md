@@ -50,7 +50,7 @@ rho triggers add issues "Read each new issue and say what you'd do about it. Cha
 
 When you add a trigger, its check runs once. A check that fails is refused, and what it prints counts as seen.
 
-What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself. Neither can the agent of a session it then prompts or steers, until you write in that one.
+What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself. Neither can the agent of a session it then prompts or steers, also with `rho run --detach` in its shell, until you write in that one.
 
 ## Run one from elsewhere
 

@@ -10,7 +10,7 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    PromptedBy, RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery,
+    PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer, SessionPromptQuery,
     SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
     TurnId,
 };
@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     app::{mesh::addressed::Addressed, prompt_content::Prompt, session_runtime::CancelCause},
+    caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
     session_environment::TrustMismatch,
 };
@@ -205,7 +206,12 @@ impl Sessions {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
         }
         let agent = prompter.as_ref().and_then(Addressed::local);
-        let agent = agent.cloned().map(session_to_wire);
+        // One that a session's shell sent, as with `rho run --detach`, names
+        // that session only in its environment.
+        let agent = agent
+            .cloned()
+            .map(session_to_wire)
+            .or_else(|| with.environment.read(SESSION_ID_ENV).map(SessionId::new));
         let speaker = speaker(agent.as_ref(), prompted_by == PromptedBy::Person);
         let mut written_by = prompter
             .as_ref()

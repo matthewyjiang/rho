@@ -201,7 +201,8 @@ async fn a_trigger_from_a_sessions_shell_has_the_sessions_rights() {
 }
 
 // Covers: a session that a trigger's run began in having another add
-// triggers for it, by a prompt or a steer, until a person writes there
+// triggers for it, by a prompt, a steer or a command in its shell, until a
+// person writes there
 // Owner: daemon triggers (what a run brought)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_from_a_triggered_session_brings_its_rule_along() {
@@ -259,12 +260,29 @@ async fn a_message_from_a_triggered_session_brings_its_rule_along() {
         session: receiver.clone(),
         text: "Add it.".to_owned(),
     };
-    let steer = SessionSteerQuery::new(steer, /*attachments*/ Vec::new()).sent_by(sender);
+    let steer = SessionSteerQuery::new(steer, /*attachments*/ Vec::new()).sent_by(sender.clone());
     client.request::<SessionSteerQueried>(&steer).await.unwrap();
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     let steered = said(&sandbox, &client, &receiver).await;
 
-    let done = [prompted, by_a_person, steered];
+    let call = shell(&format!("{add} && '{RHO}' triggers rm more"));
+    sandbox.prompt_tool_call(&client, &receiver, &call).await;
+    let again_by_a_person = said(&sandbox, &client, &receiver).await;
+    // As `rho run --detach` in the sender's shell sends it.
+    let named = ("RHO_SESSION_ID".to_owned(), sender.to_string());
+    let environment = sandbox.client_environment().into_iter().chain([named]);
+    sandbox
+        .prompt_tool_call_with_environment(&client, &receiver, &shell(&add), environment.collect())
+        .await;
+    let from_its_shell = said(&sandbox, &client, &receiver).await;
+
+    let done = [
+        prompted,
+        by_a_person,
+        steered,
+        again_by_a_person,
+        from_its_shell,
+    ];
     let allowed = done.each_ref().map(|(allowed, _)| *allowed);
-    assert_eq!(allowed, [false, true, false], "{done:#?}");
+    assert_eq!(allowed, [false, true, false, true, false], "{done:#?}");
 }
