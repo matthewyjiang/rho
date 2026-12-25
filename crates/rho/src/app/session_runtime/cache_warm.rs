@@ -12,6 +12,11 @@ impl SessionRuntime {
         matches!(self.build.host.cache_warming, CacheWarming::Host(_))
     }
 
+    /// Whether the session's agent asks to be compacted when quiet.
+    pub(crate) fn agent_compacts_when_quiet(&self) -> bool {
+        self.agent.definition().compact_when_quiet
+    }
+
     /// The session's model route as its host reads it, when the host
     /// follows what the cache holds.
     pub(crate) fn cache_warm_route(&self) -> Option<&CacheWarmRoute> {

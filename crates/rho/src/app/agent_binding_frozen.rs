@@ -40,6 +40,7 @@ impl AgentBinder {
             // A workflow node is no session's started session.
             starter_hears: StarterHears::TurnEnds,
             session_model: SessionModel::StartedSessions,
+            compact_when_quiet: false,
         });
         let runtime = match frozen.runtime {
             crate::workflow::AgentRuntime::Rho => {

@@ -225,7 +225,7 @@ If the daemon can't open the session, the session shows a failed turn that says 
 
 After a session sits idle for 60 seconds, the daemon unloads it. It stops the session's MCP servers and releases the session file, so another program, such as a foreground `rho run`, can open it. The next prompt or attach reopens it within moments. A reopened session has a new event stream, so a client's cursor from before no longer resumes it; a client that sends the last saved entry its stream marked resumes from there instead of replaying the whole conversation ([resuming from a saved entry](/protocol#resuming-from-a-saved-entry)). Its input requests' ids go on from where they left off, after a daemon restart too, so an answer a client sends to a request from before, such as from a push notification, is refused as no longer open rather than taken by a newer request ([answering a turn's requests](/protocol#answering-a-turn-s-requests)).
 
-A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session.
+A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session. A lead, or another session that is [compacted once it is quiet](/configuration/compaction#quiet-sessions), stays loaded until that is done.
 
 A session that never saved anything is discarded instead of unloaded, and can't be reopened. If the daemon made a folder for that session, it removes the folder too, if it is empty and nothing else uses it. When the daemon stops or restarts, it does the same for each unsaved session no client is following; a folder whose session a client still follows stays, since the client may open a new session there.
 
@@ -243,46 +243,23 @@ To change the idle period, run the daemon yourself with `rho daemon run --unload
 
 ### Guest links
 
-A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or was installed by hand. It notes the pack's release in `guest/rho-ui-guest-v1.release`, which Rho doesn't read.
+A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or has no release noted in `guest/rho-ui-guest-v1.release`, a file Rho doesn't read.
 
-**To install or upgrade it by hand**, work on the session host, not the laptop controlling it. Choose a Rho UI release that includes `rho-ui-guest-v1.zip`. Download only that asset and `SHA256SUMS` from the **same tag**. Run as the daemon user in a private Rho home, set `RHO_HOME` if needed and replace `TAG` below. The checksum detects corruption, not a compromised release. Do not extract the archive. A running link keeps its original bytes until it ends.
+**To install or upgrade it by hand**, run one line on the machine running the session, not the one controlling it, as the user who runs Rho there. If Rho uses another home than `~/.rho`, first set it in the same terminal: `export RHO_HOME=/path`, or `$env:RHO_HOME = "C:\path"` in PowerShell.
 
-On Linux or macOS with GitHub CLI:
+On Linux or macOS:
 
 ```sh
-(
-  set -eu
-  umask 077
-  dir=${RHO_HOME:-"$HOME/.rho"}/guest
-  mkdir -p "$dir"
-  tmp=$(mktemp -d "$dir/.install.XXXXXXXX")
-  trap 'rm -rf "$tmp"' EXIT
-  asset=rho-ui-guest-v1.zip
-  gh release download TAG -R matthewyjiang/rho-ui -D "$tmp" -p "$asset" -p SHA256SUMS
-  (cd "$tmp" && awk -v name="$asset" '$2==name {print; n++} END {exit n!=1}' SHA256SUMS > check && shasum -a 256 -c check)
-  rm -f "$dir/rho-ui-guest-v1.release"
-  mv -f "$tmp/$asset" "$dir/$asset"
-)
+curl -fsSL https://matthewyjiang.github.io/rho-ui/install-guest.sh | sh
 ```
 
-On Windows with PowerShell 7 and GitHub CLI, use a user-private directory (check its inherited ACLs):
+On Windows, in PowerShell:
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$dir = Join-Path ($env:RHO_HOME ?? "$HOME\.rho") guest
-$tmp = New-Item -Type Directory -Force (Join-Path $dir ([guid]::NewGuid().ToString()))
-$asset = 'rho-ui-guest-v1.zip'
-try {
-  gh release download TAG -R matthewyjiang/rho-ui -D $tmp.FullName -p $asset -p SHA256SUMS
-  if ($LASTEXITCODE) { throw 'Release download failed' }
-  $source = Join-Path $tmp.FullName $asset
-  $lines = @(Get-Content (Join-Path $tmp.FullName SHA256SUMS) | Where-Object { $_ -match '^[a-f0-9]{64}\s+rho-ui-guest-v1\.zip$' })
-  if ($lines.Count -ne 1 -or (Get-FileHash $source -Algorithm SHA256).Hash -ne $lines[0].Substring(0,64)) { throw 'Checksum mismatch' }
-  $record = Join-Path $dir rho-ui-guest-v1.release
-  if (Test-Path -LiteralPath $record) { Remove-Item -Force -LiteralPath $record }
-  [IO.File]::Move($source, (Join-Path $dir $asset), $true)
-} finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force }
+irm https://matthewyjiang.github.io/rho-ui/install-guest.ps1 | iex
 ```
+
+This installs the newest Rho UI release's pack, checks it against the release's checksum and notes the release. A running link keeps the pack it started with until it ends. For an older release, or a machine without internet, see [Rho UI's guide to guest links](https://matthewyjiang.github.io/rho-ui/guide/guest-links).
 
 Use a **dedicated HTTPS origin** on a trusted reverse proxy forwarding to `127.0.0.1:8788` on that host. Preserve `Origin`, paths, bodies and gzip; disable request/response body logging, caching, redirects and automatic POST retries. Never forward the daemon socket, bridge or owner web app. End desktop shares and stop any previous forward first. A port conflict refuses creation. For local testing only, use `http://127.0.0.1:8788`. Keep the daemon and proxy running after logout (see [machines](guide/machines.md)).
 
