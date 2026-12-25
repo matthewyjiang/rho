@@ -38,6 +38,7 @@ mod service;
 mod shutdown;
 mod spawn;
 mod spawn_env;
+mod stop;
 #[cfg(debug_assertions)]
 pub(crate) mod test_owner;
 #[cfg(test)]
@@ -93,3 +94,4 @@ pub(crate) use spawn::{
     connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnError, SpawnFuture,
 };
 pub(crate) use spawn_env::{differing_variables, VariableKind};
+pub(crate) use stop::{stop, AfterStop};

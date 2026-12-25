@@ -55,7 +55,10 @@ class ForbiddenPackageDependency:
 
 @dataclass(frozen=True)
 class ForbiddenSourcePattern:
-    """Rust sources under ``roots`` may not contain the listed token sequences."""
+    """Rust sources under ``roots`` may not contain the listed token sequences.
+
+    A root is a file, a directory, or a glob, which also covers files added later.
+    """
 
     roots: tuple[str, ...]
     sequences: tuple[tuple[str, ...], ...]
@@ -605,13 +608,14 @@ def check_forbidden_source_patterns(
         allow = set(pattern.allow)
         sources: list[Path] = []
         for relative_root in pattern.roots:
-            path = root / relative_root
-            if path.is_file():
-                sources.append(path)
-            elif path.is_dir():
-                sources.extend(sorted(path.rglob("*.rs")))
-            else:
+            paths = sorted(root.glob(relative_root))
+            if not paths:
                 errors.append(f"source-pattern root does not exist: {relative_root}")
+            for path in paths:
+                if path.is_dir():
+                    sources.extend(sorted(path.rglob("*.rs")))
+                elif path.suffix == ".rs":
+                    sources.append(path)
         for source_path in sources:
             relative = relative_path(source_path, root)
             if relative in allow:
@@ -937,6 +941,35 @@ class ArchitectureCheckTests(unittest.TestCase):
                     errors,
                     [f"{file}: must not use reqwest::Client::builder" for file in files],
                 )
+
+    def test_forbidden_source_pattern_roots_may_be_globs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src/config_writer").mkdir(parents=True)
+            for file in ("config.rs", "config_load.rs", "config_writer/lock.rs", "config.rs.orig", "tui.rs"):
+                (root / "src" / file).write_text("use crate::app::run;\n", encoding="utf-8")
+
+            errors = check_forbidden_source_patterns(
+                root,
+                [
+                    ForbiddenSourcePattern(
+                        roots=("src/config*", "src/gone*"),
+                        sequences=(("app", "::"),),
+                        allow=(),
+                        reason="",
+                    )
+                ],
+            )
+
+            self.assertEqual(
+                errors,
+                [
+                    "source-pattern root does not exist: src/gone*",
+                    "src/config.rs: must not use app::",
+                    "src/config_load.rs: must not use app::",
+                    "src/config_writer/lock.rs: must not use app::",
+                ],
+            )
 
     def test_production_files_include_workspace_crates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
