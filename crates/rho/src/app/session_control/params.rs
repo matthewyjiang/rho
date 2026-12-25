@@ -345,20 +345,21 @@ pub(crate) struct NewParams {
     /// showed them; any the agent offers may be set here.
     #[serde(default)]
     pub(crate) options: BTreeMap<String, String>,
-    /// `true` to work in a new git worktree of the workspace's repository,
-    /// on a new branch, so the session's edits cannot collide with other
-    /// sessions' in that repository. The branch starts from `origin`'s
+    /// Work in a new git worktree on a new branch, so the session's edits
+    /// cannot collide with other sessions': `true` for one of the
+    /// workspace's repository, or, for a workspace in no repository that
+    /// holds several, a list of the ones to add a worktree of, by their
+    /// folders relative to it, such as `["api", "src/web"]`. The branch starts from `origin`'s
     /// default branch, fetched first, or from `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or
     /// `git.worktree_from_remote` is off. The daemon removes the worktree
     /// once it is clean, merged, not locked, and unused for a day, keeps the
     /// branch, and adds the worktree back if the session reopens; one with
-    /// unmerged work stays. For a `workspace` in no git repository that
-    /// holds some, as `<workspace>/<repo>` or `<workspace>/src/<repo>`: the
-    /// repositories to add a worktree of, by their folders relative to it,
-    /// such as `["api", "src/web"]`, all on one branch, under one folder the
-    /// session works in that holds each at the same place; `true` takes the
-    /// one it holds, and is refused with their names when it holds several.
+    /// unmerged work stays. The worktrees of repositories listed, each at
+    /// `<workspace>/<repo>` or `<workspace>/src/<repo>`, are all on one
+    /// branch, under one folder the session works in that holds each at the
+    /// same place; there `true` takes the one repository the workspace
+    /// holds, and is refused with their names when it holds several.
     /// Two checkouts of one repository are refused too: they would make the
     /// same branch.
     #[serde(default)]

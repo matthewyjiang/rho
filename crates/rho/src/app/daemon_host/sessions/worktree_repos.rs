@@ -41,10 +41,7 @@ fn relative_to(workspace: &Path, held: Vec<PathBuf>) -> Vec<PathBuf> {
 pub(super) fn cut_short_unnamed(workspace: &Path) -> RpcError {
     RpcError::new(
         ErrorCode::SessionOpenFailed,
-        format!(
-            "{}; name those to add a worktree of in `worktree_repos`",
-            cut(workspace)
-        ),
+        format!("{}; name the ones to add a worktree of", cut(workspace)),
     )
 }
 
@@ -91,8 +88,7 @@ pub(super) fn chosen(
         return Err(RpcError::new(
             ErrorCode::InvalidParams,
             format!(
-                "{} holds {} repositories: {}; name those to add a worktree of in \
-                 `worktree_repos`",
+                "{} holds {} repositories: {}; name the ones to add a worktree of",
                 workspace.display(),
                 held.len(),
                 names()

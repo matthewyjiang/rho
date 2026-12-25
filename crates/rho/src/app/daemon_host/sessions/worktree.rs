@@ -220,8 +220,8 @@ pub(super) async fn add_for_session(
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 format!(
-                    "`worktree_repos` names repositories of a folder in no repository, \
-                     but {} is in one or holds none",
+                    "{} is in a repository, or holds none, so none can be named to add a \
+                     worktree of; ask for a worktree without naming any",
                     workspace.path().display()
                 ),
             ));
@@ -255,8 +255,7 @@ pub(super) async fn add_for_session(
             ErrorCode::InvalidParams,
             format!(
                 "`{}` and `{}` in {} are checkouts of one repository, and a worktree of \
-                 each would make the same branch in it: name only one of them in \
-                 `worktree_repos`",
+                 each would make the same branch in it: name only one of them",
                 one.display(),
                 other.display(),
                 workspace.path().display()

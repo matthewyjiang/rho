@@ -48,10 +48,7 @@ fn the_repositories_named_are_those_a_worktree_is_added_of() {
         (
             "none named",
             named(&[]),
-            refused(
-                "/work holds 2 repositories: api, src/web; name those to add a worktree of \
-                 in `worktree_repos`",
-            ),
+            refused("/work holds 2 repositories: api, src/web; name the ones to add a worktree of"),
         ),
         (
             "named in another order, one twice",
@@ -99,7 +96,7 @@ fn the_repositories_named_are_those_a_worktree_is_added_of() {
             )),
             Err((
                 Some(ErrorCode::SessionOpenFailed),
-                format!("{cut}; name those to add a worktree of in `worktree_repos`")
+                format!("{cut}; name the ones to add a worktree of")
             )),
         )
     );
@@ -215,8 +212,8 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
             Some((
                 Some(ErrorCode::InvalidParams),
                 format!(
-                    "{} holds 4 repositories: api, api-feature, docs, src/web; name those to \
-                     add a worktree of in `worktree_repos`",
+                    "{} holds 4 repositories: api, api-feature, docs, src/web; name the ones \
+                     to add a worktree of",
                     workspace.display()
                 ),
             )),
@@ -224,8 +221,7 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
                 Some(ErrorCode::InvalidParams),
                 format!(
                     "`api` and `api-feature` in {} are checkouts of one repository, and a \
-                     worktree of each would make the same branch in it: name only one of them \
-                     in `worktree_repos`",
+                     worktree of each would make the same branch in it: name only one of them",
                     workspace.display()
                 ),
             )),
