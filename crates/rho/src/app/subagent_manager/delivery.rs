@@ -15,6 +15,8 @@ pub(crate) struct KeptChild {
     pub(crate) told: bool,
     /// Someone asked for its stop, rather than its session's shutdown.
     pub(crate) stop_asked: bool,
+    /// It ended, and its parent was not given its result yet.
+    pub(crate) unheard: bool,
     pub(crate) child: BackgroundChild,
 }
 
@@ -43,6 +45,7 @@ impl SubagentManager {
                 started,
                 told: entry.told,
                 stop_asked: entry.stop_asked,
+                unheard: !entry.observed && child.state.is_terminal(),
                 child,
             })
         });

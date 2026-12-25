@@ -192,6 +192,8 @@ pub(crate) struct KeptProcess {
     pub(crate) told: bool,
     /// Someone asked for its stop, rather than its session's shutdown.
     pub(crate) stop_asked: bool,
+    /// It ended, and its agent was not given that yet.
+    pub(crate) unheard: bool,
     pub(crate) summary: LiveProcessSummary,
 }
 

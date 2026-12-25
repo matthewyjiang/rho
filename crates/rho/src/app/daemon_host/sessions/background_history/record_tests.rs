@@ -447,3 +447,34 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
         );
     }
 }
+
+// Covers: an end the agent was not given as its idle session is unloaded
+// waits for the session's next turn, in this daemon and the next, and wakes
+// nobody; one it was given, though not saved with the conversation yet, goes
+// with the load, as it always did.
+// Owner: daemon ended-work record.
+#[test]
+fn an_end_nobody_heard_outlives_its_load() {
+    let service =
+        |id| first(process(id, BackgroundStatus::Completed, Some(0))).untold(LostKind::Service);
+    let mut record = Record::default();
+    record.observe(LOAD, &[service("unheard"), service("answered")], 1);
+
+    let unheard = BackgroundItem::Process {
+        id: "unheard".to_owned(),
+    };
+    let kept = record.keep_unheard(LOAD, &[unheard]);
+    record.unload(LOAD, DaemonPhase::Running);
+
+    let wanted = vec![LostWork::Process(LostProcess {
+        id: "unheard".into(),
+        command: "run unheard".into(),
+        kind: LostKind::Service,
+        held: true,
+        end: LostEnd::Exited(Some(0)),
+    })];
+    assert_eq!(
+        (kept, next_daemon(&record).untold()),
+        (wanted.clone(), wanted)
+    );
+}

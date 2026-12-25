@@ -11,6 +11,9 @@
 //! session, as its end would have; a lost service does not. It leaves the
 //! disk once the conversation is saved with it (see [`ReadEnds`]), so a
 //! daemon that ends before then tells it after all.
+//!
+//! A result nobody heard as this daemon unloaded its idle session, as a
+//! service's, waits here too, for the session's next turn.
 
 use std::{
     fmt,
@@ -125,6 +128,11 @@ impl LostInbox {
     /// Takes what waits, for a turn to read.
     pub(crate) fn take(&self) -> LostBatch {
         LostBatch(std::mem::take(&mut self.waiting().work))
+    }
+
+    /// `work` waits as well.
+    pub(crate) fn add(&self, mut work: Vec<LostWork>) {
+        self.waiting().work.append(&mut work);
     }
 
     /// Puts back what no turn read.

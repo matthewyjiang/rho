@@ -134,7 +134,6 @@ impl Words {
     where
         Z::Offset: fmt::Display,
     {
-        const GONE: &str = "Their output is gone, except what they wrote to files, and `process` no longer knows these ids. Start again what you still need, unless it may be what stopped the daemon.";
         match end {
             LostEnd::ByDaemon { at } => {
                 let at = at
@@ -143,7 +142,7 @@ impl Words {
                     .unwrap_or_default();
                 Self {
                     before: format!("Rho's daemon stopped or restarted{at} and ended these background processes before they finished:"),
-                    after: GONE,
+                    after: "Their output is gone, except what they wrote to files, and `process` no longer knows these ids. Start again what you still need, unless it may be what stopped the daemon.",
                 }
             }
             LostEnd::OutOfSight => Self {
@@ -151,8 +150,8 @@ impl Words {
                 after: "Rho can no longer read their output or stop them, and `process` no longer knows these ids. Check whether each still runs before you start it again, and whether it may be what ended the daemon.",
             },
             LostEnd::Exited(_) | LostEnd::Failed | LostEnd::Stopped => Self {
-                before: "These background processes ended before Rho's daemon did, which ended before it could tell you:".into(),
-                after: GONE,
+                before: "These background processes ended earlier, and Rho could not tell you until now:".into(),
+                after: "Their output is gone, except what they wrote to files, and `process` no longer knows these ids.",
             },
         }
     }

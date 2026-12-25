@@ -18,7 +18,7 @@ const SUMMARY_DETAIL_BYTES: usize = 256;
 const NOTIFICATION_HEADER: &str = "[agent notification]\n\nRun status:\n";
 const NOTIFICATION_FOOTER: &str = "\n\nAny omitted or truncated result details remain available through `agents list` or `agents status`.\n\nThis is an automated notification, not a user message. Fold the results into your ongoing work; use the agents tool for details.";
 
-const LOST_RESULTS_FOOTER: &str = "\n\nThese runs ended before Rho's daemon did, which ended before it could tell you. `agents` no longer knows them. `sessions read` shows the whole session of one that names it, and `sessions prompt` follows it up.\n\nThis is an automated notification, not a user message. Fold the results into your ongoing work.";
+const LOST_RESULTS_FOOTER: &str = "\n\nThese runs ended earlier, and Rho could not tell you until now. `agents` no longer knows them. `sessions read` shows the whole session of one that names it, and `sessions prompt` follows it up.\n\nThis is an automated notification, not a user message. Fold the results into your ongoing work.";
 
 #[derive(Clone, Copy)]
 pub(super) enum SnapshotFormat {

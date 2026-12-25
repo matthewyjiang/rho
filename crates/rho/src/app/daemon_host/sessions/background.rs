@@ -328,6 +328,32 @@ impl SessionBackground {
         );
     }
 
+    /// Keeps the ends the agent was not given for its next turn, as the idle
+    /// session is about to be unloaded.
+    pub(super) fn keep_unheard(&self) {
+        self.record();
+        let Some(history) = self.history.get() else {
+            return;
+        };
+        let sources = self.sources();
+        let processes = sources
+            .processes
+            .iter()
+            .flat_map(ProcessManager::kept_summaries)
+            .filter(|kept| kept.unheard)
+            .map(|kept| process_work(kept.summary).item);
+        let subagents = sources
+            .subagents
+            .iter()
+            .flat_map(|subagents| subagents.kept_children(&self.session_id))
+            .filter(|kept| kept.unheard)
+            .map(|kept| subagent_work(kept.child).item);
+        let unheard: Vec<_> = processes.chain(subagents).collect();
+        if !unheard.is_empty() {
+            history.keep_unheard(&unheard);
+        }
+    }
+
     /// Resolves once a process, subagent or workflow run may have started
     /// or ended, or the agent been told of an end, from now on.
     fn changes(&self) -> impl std::future::Future<Output = ()> + Send + 'static {

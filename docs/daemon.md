@@ -57,7 +57,7 @@ Work that had ended by itself just before, without the agent having heard, is to
 - You can open another session while a turn runs. The turn goes on, and [your unsent text waits](/sessions#leave-a-session) for you.
 - A new session reaches the daemon with its first prompt. If you open `rho` and quit without typing, nothing is left behind.
 - `/model`, `/permissions`, and the other settings commands change the current session. A change you make during a turn applies when the turn ends.
-- A workflow or background process that a turn started keeps running after the turn ends. When it finishes, the daemon starts a new turn that gives the model the result, whether or not a TUI is open. A process started as a service, such as a dev server, starts no turn: its result waits for your next message.
+- A workflow or background process that a turn started keeps running after the turn ends. When it finishes, the daemon starts a new turn that gives the model the result, whether or not a TUI is open. A process started as a service, such as a dev server, starts no turn: its result waits for your next message, also when the idle session is [unloaded](#unloading-idle-sessions) before that.
 - `Ctrl+T` lists every session with its state, in every project. From there you can answer approvals, send messages, stop turns, and open sessions ([Interactive TUI](/interactive-tui#all-sessions)).
 - `/login` opens the browser on the machine where the TUI runs. Sessions use the new sign-in from their next prompt.
 - You can't delete a session from the list while a client has it open, or while its turn or background work runs.

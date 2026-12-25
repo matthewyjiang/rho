@@ -22,9 +22,10 @@
 //!
 //! The record also says which processes and subagents the session's agent
 //! has yet to be told of. What a daemon leaves untold as it stops, restarts or dies, the
-//! next one tells the agent ([`BackgroundHistory::lost`]). What goes while
-//! the daemon runs on, as a result nothing would deliver with an idle
-//! session's unload, is told to nobody.
+//! next one tells the agent ([`BackgroundHistory::lost`]). So does
+//! this one for a result nothing delivered before an idle session's unload,
+//! with the session's next turn ([`LoadHistory::keep_unheard`]). What else
+//! goes while the daemon runs on is told to nobody.
 //!
 //! And it notes, before a daemon wakes the session for a lost task, that it
 //! does ([`BackgroundHistory::try_wake`]). An orderly stop or a person's
@@ -122,6 +123,7 @@ struct State {
 /// loaded. Dropping it, as the session leaves, marks the runs the load saw
 /// running and never saw end ended out of sight.
 pub(super) struct LoadHistory {
+    shared: Arc<Shared>,
     history: Arc<SessionHistory>,
     load: LoadId,
 }
@@ -286,7 +288,11 @@ impl BackgroundHistory {
             }
         };
         let load = LoadId(history.next_load.fetch_add(1, Ordering::Relaxed));
-        LoadHistory { history, load }
+        LoadHistory {
+            shared: Arc::clone(&self.0),
+            history,
+            load,
+        }
     }
 
     /// `rho/session/background/ended` for `session`.
@@ -434,6 +440,30 @@ impl LoadHistory {
         if state.record.set_held(held) {
             state.save(&self.history.session);
         }
+    }
+}
+
+impl LoadHistory {
+    /// The load is about to go while the daemon runs on, with the ends of
+    /// `unheard` not given to the agent: its next turn takes them.
+    pub(super) fn keep_unheard(&self, unheard: &[wire::BackgroundItem]) {
+        let session = &self.history.session;
+        // Before the record has them: a first read of its file would take
+        // them too.
+        let inbox = {
+            let mut lost = self.shared.lost();
+            self.shared.lost_of(&mut lost, session).inbox.clone()
+        };
+        let kept = {
+            let mut state = self.history.state();
+            let kept = state.record.keep_unheard(self.load, unheard);
+            if !kept.is_empty() {
+                state.save(session);
+            }
+            kept
+        };
+        let kept = kept.into_iter().map(|work| self.shared.with_status(work));
+        inbox.add(kept.collect());
     }
 }
 
