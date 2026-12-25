@@ -213,6 +213,32 @@ pub(super) fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
     Ok((service, home))
 }
 
+/// The bridge an earlier `rho daemon bridge setup`, or a person, gave a
+/// service of its own under the name setup uses.
+pub(super) struct SetUp {
+    pub(super) service: ServiceFiles,
+    /// The home the service is in.
+    pub(super) home: PathBuf,
+    pub(super) installed: Installed,
+}
+
+/// The bridge with a service of its own; `None` where there is none, as on
+/// an OS without a service manager.
+pub(super) fn set_up() -> anyhow::Result<Option<SetUp>> {
+    if this_manager().is_err() {
+        return Ok(None);
+    }
+    let (service, home) = bridge_service()?;
+    Ok(match Installed::of(&service)? {
+        Installed::Absent => None,
+        installed @ (Installed::ByHand | Installed::BySetup(_)) => Some(SetUp {
+            service,
+            home,
+            installed,
+        }),
+    })
+}
+
 /// What runs the bridge as `plan` says, reading `config`, the `--config`
 /// its setup was given, for the same credential store.
 pub(super) fn service_spec(plan: &Plan, config: Option<&Path>) -> anyhow::Result<ServiceSpec> {

@@ -786,12 +786,13 @@ protocol! {
     }
 }
 
-/// Whether a count is zero, for `skip_serializing_if` on a count that
-/// defaults to it.
+/// For `skip_serializing_if` on a flag that defaults to off.
 fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// Whether a count is zero, for `skip_serializing_if` on a count that
+/// defaults to it.
 fn is_zero(count: &u32) -> bool {
     *count == 0
 }

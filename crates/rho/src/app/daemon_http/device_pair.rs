@@ -1,7 +1,5 @@
 //! The bridge's side of `rho/device/pair` and `rho/mesh/link_code`: where
-//! a new device or another machine reaches the bridge, as
-//! `rho daemon bridge setup` recorded it, or, where setup has no service
-//! manager, as a bridge a person started recorded itself, and minting the
+//! a new device or another machine reaches the bridge, and minting the
 //! one-time code it redeems there ([`PairingCodeSet`]).
 
 use rho_protocol::{BridgeUrl, CodePairing, DaemonId, DaemonIdentity};
@@ -91,37 +89,32 @@ pub(crate) fn pair(
     })
 }
 
-/// Where clients reach the bridge setup installed, as it recorded it.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+/// Where devices and other machines reach this machine's bridge: the one
+/// with a service of its own, as its setup recorded it, or else the one that
+/// listens now ([`super::reached`]).
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
-    use super::{setup, setup_service::Installed, setup_service::NoPairWith};
+    use super::{
+        reached::{self, Reached},
+        setup,
+        setup_service::NoPairWith,
+    };
 
-    let (service, _home) =
-        setup::bridge_service().map_err(|error| PairRefused::NoBridge(format!("{error:#}")))?;
-    let installed = Installed::of(&service).map_err(PairRefused::Failed)?;
-    match installed.pair_with() {
-        Ok(target) => Ok(target.url),
-        Err(NoPairWith::Unpairable(unpairable)) => {
-            Err(PairRefused::NoBridge(unpairable.to_string()))
-        }
-        Err(NoPairWith::Unreadable(error)) => Err(PairRefused::Failed(error)),
+    if let Some(set_up) = setup::set_up().map_err(PairRefused::Failed)? {
+        return match set_up.installed.pair_with() {
+            Ok(target) => Ok(target.url),
+            Err(NoPairWith::Unpairable(why)) => Err(PairRefused::NoBridge(why.to_string())),
+            Err(NoPairWith::Unreadable(error)) => Err(PairRefused::Failed(error)),
+        };
     }
-}
-
-/// Where clients reach the bridge a person started by hand, as it
-/// recorded itself ([`super::by_hand::reachable`]), on an OS where setup
-/// has no service manager to install one into.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
-    use super::by_hand;
-
-    let rho_home = crate::daemon::DaemonPaths::of_this_process()
-        .map_err(PairRefused::Failed)?
-        .home;
-    let listen = by_hand::reachable(&rho_home)
-        .map_err(PairRefused::Failed)?
-        .ok_or_else(|| PairRefused::NoBridge(by_hand::guidance(&machine_name())))?;
-    super::server::ws_url(listen).map_err(PairRefused::Failed)
+    let paths = crate::daemon::DaemonPaths::of_this_process().map_err(PairRefused::Failed)?;
+    match reached::reached(&paths.home).map_err(PairRefused::Failed)? {
+        Reached::At(target) => Ok(target.url),
+        Reached::NotNow(address) => Err(PairRefused::NoBridge(reached::not_now(
+            &machine_name(),
+            address,
+        ))),
+        Reached::Nowhere => Err(PairRefused::NoBridge(reached::NOT_SET.to_owned())),
+    }
 }
 
 /// This machine's name, as every pairing string names it and a push's

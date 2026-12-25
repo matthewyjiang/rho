@@ -72,9 +72,7 @@ pub(super) enum Check {
 /// failure, as a connection that never completes, leaves the record's
 /// word while something holds the port, as binding it here tells.
 pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
-    let address_gone = std::net::TcpListener::bind(SocketAddr::new(listen.ip(), 0))
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable);
-    if address_gone {
+    if !super::reached::has_address(listen.ip()) {
         return Ok(Check::AddressGone);
     }
     let Some((pid, backend)) = bridge_store::running_on(rho_home)?
