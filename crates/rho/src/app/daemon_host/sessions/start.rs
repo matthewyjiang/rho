@@ -272,8 +272,9 @@ impl Sessions {
                     FirstTurn::Prompt,
                     |session, turn| {
                         let entered = self.take_prompt(session, turn, &message, limit)?;
-                        // As it is sent, not as it runs: one that waited may
-                        // run after a crash, with nobody there.
+                        // As it is first sent: one that waited may run, and a
+                        // client may send one again, after a crash with
+                        // nobody there.
                         let new = matches!(
                             entered,
                             Entered::Started(_)
