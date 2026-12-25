@@ -168,7 +168,7 @@ A question left on a surface after the turn ended is easy to miss, since the ses
 
 The terminal UI centers a surface in the transcript under the card of the `ui` call that showed it. The rounded frame fills the available width up to 80 columns. The key hints line up with its left edge. The frame takes the accent color while the surface has the keyboard.
 
-The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
+The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated; a [long list](#long-lists) shows part of its rows at a time.
 
 A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
 
@@ -179,7 +179,7 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
-| `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
+| `Esc` | Return the keyboard to the composer, or clear a [search](#long-lists) first. During a turn, a second `Esc` aborts the turn as usual |
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
@@ -189,12 +189,22 @@ Pressing a button whose action is an event sends it to the session and returns t
 
 After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Choices, checkboxes and other input among a `Collapsible`'s actions lock too when the button's event names their values in its context or message: they turn dim until that item changes or the turn ends. `sendDataModel` alone locks none, since it sends every value with every button. In a list whose rows come from data, when the agent changes any row, the choices of all rows unlock. If you go to another session and come back during that turn, a sent choice is open again and shows what the agent last set there. An item you had not answered stays open. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
 
+#### Long lists
+
+A vertical `List` of 20 rows or more gets a search above its rows, with their number. The agent writes the same `List` as for a short one, and dividers between rows don't count. Below the search, the list shows about ten lines of rows and follows the keyboard; `↑ 12 more` and `↓ 60 more` count the rows outside.
+
+- Typing on the search shows the rows that contain every word you type, in any order and in upper or lower case. It covers texts, titles, button labels, tab titles and media descriptions, and closed content too. A row can therefore match by a word in its closed details; it stays closed.
+- `Tab`, `Down` or `Enter` goes on to the first match. `Esc` on the search clears it, and a second `Esc` leaves the surface.
+- A hidden row keeps what you opened or answered in it. The search is never sent to the agent, and it stays while the agent updates the surface.
+
+A list gets no search if any of its rows holds an input, such as a `ChoicePicker`, a `CheckBox` or a `TextField`, even in closed content: the search could hide a question that is still open. Such a list shows all its rows.
+
 The terminal draws these components:
 
 | Component | Drawn as |
 | --- | --- |
 | `Text` | Markdown, as in an assistant reply. Headings are bold. Captions use quieter text |
-| `Row`, `Column`, `List` | Rows and horizontal lists put children side by side and stack them if they get too narrow. A row uses `justify` for spacing and `align` for vertical alignment. Children with `weight` share the remaining width. Columns and vertical lists use `align` horizontally and leave a blank line between groups |
+| `Row`, `Column`, `List` | Rows and horizontal lists put children side by side and stack them if they get too narrow. A row uses `justify` for spacing and `align` for vertical alignment. Children with `weight` share the remaining width. Columns and vertical lists use `align` horizontally and leave a blank line between groups. A vertical `List` of 20 rows or more has a [search](#long-lists) |
 | `Card` | A card at the root uses the surface frame. Cards inside the surface have a dim border, with no further border around cards nested inside them. A line of bold text that opens a card is its title |
 | `Button` | `[ Label ]`, and `[[Label]]` in the accent color for a primary button. A borderless button is its label underlined. Only the button the keyboard is on is filled |
 | `CheckBox` | `■ label` when checked, `□ label` when not |

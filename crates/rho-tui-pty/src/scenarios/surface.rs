@@ -679,3 +679,76 @@ pub(super) const SENT_CHOICE: Scenario = Scenario::new(
     SENT_CHOICE_STEPS,
     /*smoke*/ false,
 );
+
+/// One turn that shows twenty items, enough for a search, and leaves them.
+const SHOW_LONG_LIST: &str = concat!(
+    r#"fixture tools call [{"tool":"ui","arguments":{"surface":"branches","express":""#,
+    r#"$/items = [{t:\"item-01\"},{t:\"item-02\"},{t:\"item-03\"},{t:\"item-04\"},"#,
+    r#"{t:\"item-05\"},{t:\"item-06\"},{t:\"item-07\"},{t:\"item-08\"},{t:\"item-09\"},"#,
+    r#"{t:\"item-10\"},{t:\"item-11\"},{t:\"item-12\"},{t:\"item-13\"},{t:\"item-14\"},"#,
+    r#"{t:\"item-15\"},{t:\"item-16\"},{t:\"item-17\"},{t:\"item-18\"},{t:\"item-19\"},"#,
+    r#"{t:\"item-20\"}]\n"#,
+    r#"root = List(_template($/items, row))\n"#,
+    r#"row = Collapsible($t, Text(\"Stale\"), actions=[keep])\n"#,
+    r#"keep = Button(Text(\"Keep\"), action=Event(\"keep\", {item: $t}))"}}]"#,
+);
+
+/// The space tells it from `11 of 20`, which one typed character finds.
+const ONE_MATCH: &str = " 1 of 20";
+
+const SEARCH_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(SHOW_LONG_LIST),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Phase("typing_searches"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Char('1')),
+    Step::Key(Key::Char('8')),
+    Step::WaitText {
+        text: ONE_MATCH,
+        timeout: STREAM,
+    },
+    Step::AssertText("▸ item-18"),
+    Step::AssertTextGone("▸ item-01"),
+    Step::Phase("esc_clears_and_keeps_the_keyboard"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "▸ item-01",
+        timeout: STREAM,
+    },
+    Step::AssertText(FOCUSED),
+    Step::Phase("the_found_items_button_answers_for_it"),
+    Step::Key(Key::Char('1')),
+    Step::Key(Key::Char('8')),
+    Step::WaitText {
+        text: ONE_MATCH,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: r#"surface action delivered: keep item="item-18""#,
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const SEARCH: Scenario = Scenario::new(
+    "surface_search",
+    "Search a long list from the keyboard and press a found item's button",
+    TALL,
+    SEARCH_STEPS,
+    /*smoke*/ false,
+);
