@@ -308,7 +308,7 @@ fn search(
             order by local desc, best, session limit ?5 offset ?6
          ), ranked as (
             select m.rowid, m.session, l.local, l.best, l.matching_messages, l.total_sessions,
-                   row_number() over(partition by m.session order by m.score,m.rowid) as n
+                   row_number() over(partition by m.session order by m.score,m.rowid desc) as n
             from matches m join leaders l on m.session=l.session
          ) select r.session,f.id,f.cwd,r.matching_messages,r.total_sessions,
                   max(case when n=1 then r.rowid end),max(case when n=2 then r.rowid end)
@@ -355,6 +355,8 @@ fn search(
             excerpts: Vec::new(),
             omitted_matches: 0,
         };
+        // Of a text said twice, which scores the same, the later comes first
+        // and stays, so that what was said again doesn't look old.
         for rowid in [current_row.get::<_, Option<i64>>(5)?, current_row.get(6)?]
             .into_iter()
             .flatten()
