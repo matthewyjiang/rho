@@ -321,6 +321,38 @@ async fn diff_reads_a_first_commit_and_refuses_what_it_cannot_diff() {
     assert_eq!(relative.code, ErrorCode::InvalidParams.code());
 }
 
+// Covers: a submodule at another commit is a file of the patch as any
+// other, also where the person's config shows submodules as a log or a diff,
+// which a client that cuts the patch at each file can't read.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn diff_shows_a_submodule_as_a_file_whatever_the_config_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    repository(&repo, &[("a.txt", "a\n")]);
+    let sub = repo.join("sub");
+    repository(&sub, &[("b.txt", "b\n")]);
+    git(&repo, &["add", "sub"]);
+    git(&repo, &["commit", "-qm", "link sub"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
+    let (machine, caller) = (machine(), caller());
+
+    for shown_as in ["short", "log", "diff"] {
+        git(&repo, &["config", "diff.submodule", shown_as]);
+        let params = GitDiffParams::new(host(&repo), 1 << 20);
+        let diff = machine.diff(caller.clone(), params).await.unwrap();
+        let (bytes, end) = patch(&caller, diff, &repo).await;
+        assert_eq!(
+            (headers(&bytes), end),
+            (
+                vec!["diff --git a/sub b/sub".to_owned()],
+                HostStreamEnd::Done
+            ),
+            "{shown_as}"
+        );
+    }
+}
+
 async fn clone_into(
     machine: &Machine,
     caller: &Caller,

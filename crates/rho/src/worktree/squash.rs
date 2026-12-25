@@ -10,15 +10,16 @@ use tokio::io::AsyncWriteExt as _;
 use super::{command, WorktreeError};
 
 /// What every patch here is printed with, whatever the person's config
-/// sets: color, external diffs, text conversion, rename detection, or a
-/// diff relative to a subdirectory would change the patch IDs, or which
+/// sets: color, external diffs, text conversion, rename detection, a
+/// submodule shown as a log, which no ID covers, or a diff relative to a
+/// subdirectory would change the patch IDs, or which
 /// changes they cover. Pathspecs are taken literally. One line of context:
 /// a squash commit made after `base` changed a line two or more away from
 /// the branch's still has the branch's patch ID, while an unrelated commit
 /// making the same one-line change elsewhere in a file, as deleting a blank
 /// line does, has other context and does not match. An ID ignores line
 /// numbers, so the context is all that places a change.
-const PLAIN: [&str; 7] = [
+const PLAIN: [&str; 8] = [
     "--literal-pathspecs",
     "--no-color",
     "--no-ext-diff",
@@ -26,6 +27,7 @@ const PLAIN: [&str; 7] = [
     "--no-renames",
     "--no-relative",
     "--unified=1",
+    "--submodule=short",
 ];
 
 /// Whether a commit on `base` since it and `commit` parted, at `fork`,
