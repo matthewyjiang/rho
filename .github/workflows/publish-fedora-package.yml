@@ -113,8 +113,8 @@ jobs:
           fi
 
           # Fedora's default payload (zstd level 19) left 3.34.0 at 26,477,573
-          # bytes, over the size budget below. xz level 9 packs its binary
-          # 9.8% smaller; rpm has no stronger xz setting.
+          # bytes, over the size budget below. xz level 9 packed the Linux
+          # release binary 9.8% smaller; rpm has no stronger xz setting.
           #
           # CI already ran the full test suite. --nocheck skips %check so
           # packaging does not recompile the workspace under the test profile.
