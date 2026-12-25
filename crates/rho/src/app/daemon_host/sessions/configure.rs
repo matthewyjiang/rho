@@ -5,7 +5,8 @@
 //!
 //! A change sent while a turn is under way, waiting for input included,
 //! waits for the turn to end, then applies and answers, as the TUI and ACP
-//! queue settings behind a turn (#1685). A change and a prompt's turn each
+//! queue settings behind a turn (#1685). While messages wait too, a
+//! setting outlives the daemon with them (see `queue/settings.rs`). A change and a prompt's turn each
 //! join the queue on the session's runtime under the turn lock, so they
 //! take it in the order they started under that lock. The daemon's stop
 //! answers a change still queued `DaemonStopping`. A change applies even
@@ -38,7 +39,10 @@ use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::engine::Engine;
-use super::{options::available_auths, queued::Queued, stopping, Held, Sessions, TurnSlot};
+use super::{
+    options::available_auths, queue, queued::Queued, reopen::parse_session, stopping, Held,
+    LoadedSession, Sessions, TurnSlot,
+};
 use crate::{
     agent::AgentRuntime,
     app::{
@@ -98,7 +102,13 @@ impl Sessions {
         &self,
         params: SessionConfigureParams,
     ) -> Result<SessionConfigureResponse, RpcError> {
-        self.refuse_when_stopping()?;
+        let setting = queue::setting(&params.change);
+        if let Err(stopping) = self.refuse_when_stopping() {
+            if let Some(setting) = &setting {
+                self.leave_setting(&parse_session(&params.session)?, setting);
+            }
+            return Err(stopping);
+        }
         if params.change.for_started_sessions() {
             return self.configure_children(params).await;
         }
@@ -113,7 +123,7 @@ impl Sessions {
             self.keep_added_dirs(std::slice::from_ref(dir));
         }
         let (options, _) = self
-            .apply_change(&params.session, change, after_compaction)
+            .apply_change(&params.session, change, after_compaction, setting)
             .await?;
         Ok(SessionConfigureResponse { options })
     }
@@ -131,7 +141,12 @@ impl Sessions {
             tip: Some(super::tree::node_from_wire(&params.tip)?),
         };
         match self
-            .apply_change(&params.session, change, /*after_compaction*/ false)
+            .apply_change(
+                &params.session,
+                change,
+                /*after_compaction*/ false,
+                /*setting*/ None,
+            )
             .await?
         {
             (_, Some(rewound)) => Ok(rewound),
@@ -159,7 +174,12 @@ impl Sessions {
             let sessions = Arc::clone(self);
             tokio::spawn(async move {
                 if let Err(error) = sessions
-                    .apply_change(&id, Change::AgentCatalog, /*after_compaction*/ false)
+                    .apply_change(
+                        &id,
+                        Change::AgentCatalog,
+                        /*after_compaction*/ false,
+                        /*setting*/ None,
+                    )
                     .await
                 {
                     tracing::debug!(%error, session = %id.as_str(), "could not tell the session about the agent change");
@@ -170,13 +190,15 @@ impl Sessions {
 
     /// Applies `change` to session `id`, once the turn under way and the
     /// changes queued before it are done, and answers with the session's
-    /// options and, for a rewind, what it did.
+    /// options and, for a rewind, what it did. A `setting` is kept with the
+    /// session's queue until it applied (see `queue/settings.rs`).
     async fn apply_change(
         &self,
         id: &wire::SessionId,
         change: Change,
         after_compaction: bool,
-    ) -> Result<(wire::SessionOptions, Option<wire::SessionRewindResponse>), RpcError> {
+        setting: Option<Arc<wire::SessionChange>>,
+    ) -> Result<Changed, RpcError> {
         let not_loaded = || {
             RpcError::new(
                 ErrorCode::SessionNotLoaded,
@@ -189,39 +211,47 @@ impl Sessions {
         if after_compaction {
             session.require(wire::SessionCapability::Compact)?;
         }
-        let needs = change.capability(session.runtime);
-        session.require(needs).map_err(|refused| match &change {
-            Change::RuntimeOptions(options) => naming(options, refused),
-            _ => refused,
-        })?;
-        // A model of another runtime moves the session to that runtime's
-        // agent, which reopens it.
-        let switch = match (&change, needs) {
-            (Change::Model { model, .. }, wire::SessionCapability::SwitchRuntime) => {
-                Some(model.clone())
-            }
-            _ => None,
-        };
+        change.refuse_unable(&session)?;
         #[cfg(test)]
         drop(self.hold_changes.read().await);
-        let (held, queued, counted) = {
+        let counted = {
             // `None` once the idle unload took the session after the lookup.
             let mut turn = session.enter().ok_or_else(not_loaded)?;
-            let held = match switch {
-                Some(_) => Held::switch(&session, &mut turn)?,
-                None => Held::change(&session, &mut turn)?,
-            };
-            // Queued on the runtime under the turn lock a prompt starts its
-            // turn under, as the change counts: a turn started before this
-            // runs first, even one not holding the runtime yet, and a prompt
-            // that sees the count starts a turn that queues behind it.
-            (
-                held,
-                Queued::join(&session.engine),
-                CountedAt::of(&turn, after_compaction),
-            )
+            if let Some(setting) = &setting {
+                session.queue.setting_waits(setting).map_err(|error| {
+                    RpcError::new(
+                        ErrorCode::InternalError,
+                        format!("could not save the setting: {error}"),
+                    )
+                })?;
+            }
+            Counted::under(&session, &mut turn, change, after_compaction)
         };
         super::line::took_place(id);
+        let applied = match counted {
+            Ok(counted) => self.apply_counted(&session, counted).await,
+            Err(error) => Err(error),
+        };
+        if let Some(setting) = &setting {
+            self.setting_ended(&session.id, setting, applied.as_ref().err());
+        }
+        applied
+    }
+
+    /// Applies `counted`'s change to `session`, once what queued before it
+    /// is done.
+    pub(super) async fn apply_counted(
+        &self,
+        session: &Arc<LoadedSession>,
+        counted: Counted,
+    ) -> Result<Changed, RpcError> {
+        let Counted {
+            change,
+            switch,
+            held,
+            queued,
+            at: counted,
+        } = counted;
         // Behind the turn under way and the changes queued before this one.
         // The stop first: a turn that outlives the stop's drain must not
         // keep this request, and so the daemon, from exiting.
@@ -235,7 +265,7 @@ impl Sessions {
         if let Some(model) = switch {
             if !counted.superseded(&session.turn(), &change) {
                 return self
-                    .switch_runtime(&session, runtime, held, &model)
+                    .switch_runtime(session, runtime, held, &model)
                     .await
                     .map(|options| (options, None));
             }
@@ -248,7 +278,7 @@ impl Sessions {
             Engine::Rho(runtime) => runtime,
             Engine::Acp(turns) => {
                 let mode_change = matches!(change, Change::PermissionMode(_));
-                let changed = agent_change(&session, turns, change).await;
+                let changed = agent_change(session, turns, change).await;
                 // The tools the session serves its agent take the mode now,
                 // reading the classifier models as they are now, as a Rho
                 // session's mode change does.
@@ -283,7 +313,7 @@ impl Sessions {
                 // setup change sent late cannot skip the handoff either.
                 Change::Model { model, auth, setup } => {
                     handoff::switch_model(
-                        &session,
+                        session,
                         runtime,
                         handoff::ModelChange {
                             model: &model,
@@ -321,12 +351,12 @@ impl Sessions {
                 session
                     .feed
                     .publish(notice.map(|text| wire::SessionEvent::Notice { text }));
-                super::turn::save_transcript(&session, runtime);
+                super::turn::save_transcript(session, runtime);
                 Ok(())
             }
             // Every client replays the conversation as it now stands.
             Ok(Applied::Restarted) => {
-                super::turn::restart_transcript(&session, runtime).await;
+                super::turn::restart_transcript(session, runtime).await;
                 Ok(())
             }
             // A rewind that moved the conversation restarts the transcript
@@ -339,13 +369,13 @@ impl Sessions {
                 response,
             }) => {
                 if moved {
-                    super::turn::restart_transcript(&session, runtime).await;
+                    super::turn::restart_transcript(session, runtime).await;
                 }
                 session
                     .feed
                     .publish(Some(wire::SessionEvent::Notice { text: notice }));
                 if !moved {
-                    super::turn::save_transcript(&session, runtime);
+                    super::turn::save_transcript(session, runtime);
                 }
                 rewound = Some(*response);
                 Ok(())
@@ -365,6 +395,64 @@ impl Sessions {
         let options = session.refresh_options(runtime, &auths);
         drop(held);
         applied.map(|()| (options, rewound))
+    }
+}
+
+/// What a change left: the session's options and, for a rewind, what it did.
+type Changed = (wire::SessionOptions, Option<wire::SessionRewindResponse>);
+
+/// A change with its place on its session's runtime, behind the turn under
+/// way and the changes before it.
+pub(super) struct Counted {
+    change: Change,
+    /// The model of another runtime it moves the session to, whose agent
+    /// reopens it.
+    switch: Option<wire::ModelRef>,
+    held: Held,
+    queued: Queued<Option<Engine>>,
+    at: CountedAt,
+}
+
+impl Counted {
+    /// `change`, one an earlier daemon left, on `session`, which nothing
+    /// else reaches yet.
+    pub(super) fn join(
+        session: &Arc<LoadedSession>,
+        change: wire::SessionChange,
+    ) -> Result<Self, RpcError> {
+        let change = Change::parse(change)?;
+        change.refuse_unable(session)?;
+        let mut turn = session.turn();
+        Self::under(session, &mut turn, change, /*after_compaction*/ false)
+    }
+
+    /// Queued on the runtime under `turn`, the turn lock a prompt starts its
+    /// turn under, as the change counts: a turn started before this runs
+    /// first, even one not holding the runtime yet, and a prompt that sees
+    /// the count starts a turn that queues behind it.
+    fn under(
+        session: &Arc<LoadedSession>,
+        turn: &mut TurnSlot,
+        change: Change,
+        after_compaction: bool,
+    ) -> Result<Self, RpcError> {
+        let switch = match (&change, change.capability(session.runtime)) {
+            (Change::Model { model, .. }, wire::SessionCapability::SwitchRuntime) => {
+                Some(model.clone())
+            }
+            _ => None,
+        };
+        let held = match switch {
+            Some(_) => Held::switch(session, turn)?,
+            None => Held::change(session, turn)?,
+        };
+        Ok(Self {
+            change,
+            switch,
+            held,
+            queued: Queued::join(&session.engine),
+            at: CountedAt::of(turn, after_compaction),
+        })
     }
 }
 
@@ -427,6 +515,16 @@ enum Applied {
 }
 
 impl Change {
+    /// Refuses the change, typed, on a session that can never take it.
+    fn refuse_unable(&self, session: &LoadedSession) -> Result<(), RpcError> {
+        session
+            .require(self.capability(session.runtime))
+            .map_err(|refused| match self {
+                Self::RuntimeOptions(options) => naming(options, refused),
+                _ => refused,
+            })
+    }
+
     /// What a session `engine` runs must be able to do to take the change:
     /// a model of another runtime is a switch of runtime.
     fn capability(&self, engine: AgentRuntime) -> wire::SessionCapability {

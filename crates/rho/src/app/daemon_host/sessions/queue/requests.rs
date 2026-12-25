@@ -51,6 +51,7 @@ impl Sessions {
             return Ok(Entered::SentAgain(sent));
         }
         if let Some(turn) = session.queue.waits_with(&message.key) {
+            session.queue_sent_again(&turn, &message.owner);
             return Ok(Entered::Queued {
                 turn,
                 sent_again: true,
@@ -148,9 +149,13 @@ impl Sessions {
             return Ok(SessionQueueRemoveResponse::new(QueueRemoval::NotFound));
         };
         let message = queue.read(turn, asker);
+        let loaded = self.loaded().get(&id).cloned();
         let ran = |job: &JobId| {
             let last = self.jobs.get(job).and_then(|record| record.turn);
-            last.is_some_and(|last| last.began && last.id == *turn)
+            last.is_some_and(|last| last.began && last.is_named(turn))
+                || loaded
+                    .as_ref()
+                    .is_some_and(|session| session.turn().keys.began(turn))
         };
         let removed = self
             .change_queue_of(&id, &queue, |queue| queue.remove(turn, asker))

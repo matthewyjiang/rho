@@ -204,6 +204,7 @@ impl PromptKeys {
             id,
             key_digest: Some(digest),
             began: true,
+            earlier: _,
             message,
             continues_after_restart: _,
             starter: _,
@@ -238,6 +239,13 @@ impl PromptKeys {
             .get(digest)
             .filter(|sent| !matches!(*sent.start.borrow(), PromptStart::Ended(_)))
             .cloned()
+    }
+
+    /// Whether a prompt started turn `turn`, and it began.
+    pub(super) fn began(&self, turn: &TurnId) -> bool {
+        self.0
+            .values()
+            .any(|sent| sent.id == *turn && *sent.start.borrow() == PromptStart::Began)
     }
 
     /// The turn the prompt naming `digest` started ran nothing, though its

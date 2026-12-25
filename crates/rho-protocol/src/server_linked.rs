@@ -139,9 +139,9 @@ impl ServiceCall {
                 answer::<SessionPromptAnswered, _>(|| linked.prompt(peer, query))
             }
             Self::SteerSession(query) => answer::<SessionSteer, _>(|| linked.steer(peer, query)),
-            Self::CancelSession(params) => {
-                answer::<SessionCancel, _>(|| linked.cancel(peer, params))
-            }
+            Self::CancelSession(query) => answer::<SessionCancel, _>(|| async move {
+                linked.cancel(peer, query.unguarded()?).await
+            }),
             Self::Queue(call) => call.run_linked(linked, peer),
             Self::AnswerQuestion(params) => {
                 answer::<SessionAnswerQuestion, _>(|| linked.answer_question(peer, params))

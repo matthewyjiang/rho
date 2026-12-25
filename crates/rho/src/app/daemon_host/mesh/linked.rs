@@ -298,7 +298,7 @@ impl LinkedService for Mesh {
     ) -> Result<SessionCancelResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_CANCEL).await?;
         sessions.reached_by(&params.session, &limit).await?;
-        sessions.cancel(params).await
+        sessions.cancel(params.into()).await
     }
 
     async fn answer_question(

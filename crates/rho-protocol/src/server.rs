@@ -275,6 +275,21 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_CANCEL)
     }
 
+    /// Handles `rho/session/cancel` with the full query. By default, refuses
+    /// one that names its turn ([`SessionCancelQuery::turn`]) with
+    /// [`crate::ErrorCode::InvalidParams`] rather than stop another, and
+    /// otherwise calls [`Self::cancel_session`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and Service::cancel_session_query.
+    fn cancel_session_query(
+        &self,
+        query: SessionCancelQuery,
+    ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
+        async move { self.cancel_session(query.unguarded()?).await }
+    }
+
     /// Handles `rho/session/steer`: queue input for the running turn,
     /// resolving once the turn accepted it, without waiting for the turn to
     /// apply it.

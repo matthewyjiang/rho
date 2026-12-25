@@ -6,7 +6,7 @@ use std::{io, sync::Arc};
 
 use rho_protocol::TurnId;
 
-use super::{Message, Place, Queue};
+use super::{Message, Owner, Place, Queue};
 use crate::app::daemon_host::{
     jobs::{JobRecord, JobRegistry, TurnEnd},
     sessions::{LoadedSession, TurnKind, TurnSlot},
@@ -48,6 +48,17 @@ impl LoadedSession {
         };
         self.save_file();
         self.change_queue(|queue| queue.add(message, place))
+    }
+
+    /// Message `turn`, which waits, was sent again by `owner`, who may not
+    /// know that it was kept, as when the daemon was killed before it
+    /// answered. In a held queue it counts as any message sent now: it runs
+    /// first and sets the rest going, if `owner` may. Call under the turn
+    /// lock.
+    pub(super) fn queue_sent_again(&self, turn: &TurnId, owner: &Owner) {
+        if self.queue.lock().held && self.queue.releases(owner) {
+            self.change_queue(|queue| queue.release_first(turn));
+        }
     }
 
     /// Saves `message`, which its turn is about to accept without beginning

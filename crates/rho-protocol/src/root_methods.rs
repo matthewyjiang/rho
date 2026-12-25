@@ -675,6 +675,7 @@ pub use crate::methods::SessionBackgroundStopResponse;
 pub use crate::methods::SessionBrowser;
 pub use crate::methods::SessionCall;
 pub use crate::methods::SessionCancelParams;
+pub use crate::methods::SessionCancelQuery;
 pub use crate::methods::SessionCancelResponse;
 pub use crate::methods::SessionCapability;
 pub use crate::methods::SessionCapabilityStatus;

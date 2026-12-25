@@ -900,6 +900,7 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    self.apply_settings_left(&entry);
                     let _ = entry.push.set(push::SessionPush::new(
                         Arc::clone(&self.push),
                         self.push_context(),

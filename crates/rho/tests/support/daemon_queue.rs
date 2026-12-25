@@ -212,8 +212,8 @@ async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
 
 // Covers: a daemon killed during a turn. The message under way is in the
 // conversation and not in the queue; the one that waited is held, with
-// nothing of it in the conversation. Sent again, neither runs or waits
-// twice, and a person's next message runs before the held one, once.
+// nothing of it in the conversation. Sent again, the first does not run
+// again, and the held one runs, once.
 // Kills: answering a queued prompt before it is saved, and leaving a begun
 // message in the queue.
 // Owner: daemon session queue (`sessions/queue`).
@@ -232,22 +232,19 @@ async fn a_queued_message_outlives_a_killed_daemon_and_runs_once() {
     let client = sandbox.start_daemon("fixed").await;
     let after_the_kill = queue_of(&sandbox, &session).await;
     let texts_after_the_kill = texts_up_to(&sandbox, &client, &session, "hello").await;
+    let first_again = queue(&sandbox, &client, &session, "hello").await;
+    let after_the_first = queue_of(&sandbox, &session).await;
     let sent_again = [
-        queue(&sandbox, &client, &session, "hello").await,
+        first_again,
         queue(&sandbox, &client, &session, "later").await,
     ];
-    let after_sending_again = queue_of(&sandbox, &session).await;
-    sandbox
-        .prompt_text(&client, &session, "go on")
-        .await
-        .unwrap();
     let texts = texts_up_to(&sandbox, &client, &session, "later").await;
 
     let only_later = held(&[(&waiting.0, "later")]);
     assert_eq!(
         (
             (running.1, waiting.1),
-            (after_the_kill, after_sending_again),
+            (after_the_kill, after_the_first),
             texts_after_the_kill,
             sent_again,
             texts,
@@ -258,10 +255,83 @@ async fn a_queued_message_outlives_a_killed_daemon_and_runs_once() {
             (only_later.clone(), only_later),
             vec!["hello".to_owned()],
             [running.clone(), waiting.clone()],
-            vec!["hello".to_owned(), "go on".to_owned(), "later".to_owned()],
+            vec!["hello".to_owned(), "later".to_owned()],
             None,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a permission mode chosen while a turn runs, which waits for its
+// end, still applies before a message sent after it when the daemon dies or
+// restarts meanwhile, though its client never sends it again.
+// Kills: running the message with the rights its person took away.
+// Owner: daemon session queue (`sessions/queue/settings.rs`).
+// Unix: the turn blocks in a shell command.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_chosen_before_the_daemon_ended_applies_before_what_waits() {
+    use rho_protocol::{
+        methods::SessionConfigure, PermissionMode, SessionChange, SessionConfigureParams,
+    };
+
+    let writes = serde_json::json!({
+        "id": "write",
+        "name": "bash",
+        "arguments": {"command": ": > written"},
+    })
+    .to_string();
+    for killed in [true, false] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+        let session = sandbox.new_session(&client).await;
+        let blocks = serde_json::json!({
+            "id": "wait",
+            "name": "bash",
+            "arguments": {"command": "while :; do sleep 0.02; done"},
+        });
+        sandbox.prompt_tool_call(&client, &session, &blocks).await;
+        let plan = SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::PermissionMode {
+                mode: PermissionMode::Plan,
+            },
+        };
+        // In this order on the connection, which the daemon keeps.
+        let (configured, ()) = tokio::join!(client.request::<SessionConfigure>(&plan), async {
+            assert!(queue(&sandbox, &client, &session, &writes).await.1);
+            if killed {
+                daemon.kill().unwrap();
+                daemon.wait().unwrap();
+            } else {
+                let mut restart = sandbox.rho("tool-call");
+                assert!(restart
+                    .args(["daemon", "restart"])
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+        });
+        configured.unwrap_err();
+
+        let client = match killed {
+            true => sandbox.start_daemon("tool-call").await,
+            false => sandbox.connect().await,
+        };
+        if killed {
+            // Held: sent again, it runs.
+            queue(&sandbox, &client, &session, &writes).await;
+        }
+        let texts = texts_up_to(&sandbox, &client, &session, &writes).await;
+        settled_job(&sandbox, &client, &session).await;
+
+        assert_eq!(
+            (texts.len(), sandbox.workspace.join("written").exists()),
+            (2, false),
+            "killed: {killed}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

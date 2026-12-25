@@ -232,6 +232,13 @@ impl TurnTask {
                             })
                         }
                     };
+                    if matches!(slot, budget::Slot::Budgeted { .. }) {
+                        let taken = session.take_agents_stricter_mode(turns).await;
+                        taken.map_err(|error| wire::TurnError {
+                            kind: wire::TurnErrorKind::Other,
+                            message: format!("{error:#}"),
+                        })?;
+                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -313,6 +320,9 @@ impl TurnTask {
                             Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
                             Err(NotAccepted::Unsaved(error)) => return Err(error),
                         };
+                        if matches!(slot, budget::Slot::Budgeted { .. }) {
+                            session.take_stricter_mode(runtime).await?;
+                        }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.

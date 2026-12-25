@@ -362,6 +362,10 @@ pub(super) enum Keeping {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TurnRecord {
     pub(super) id: rho_protocol::TurnId,
+    /// The turns that ended before they began the message this one is for
+    /// (see `sessions::queue::Message::earlier`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) earlier: Vec<rho_protocol::TurnId>,
     /// The digest of the key the prompt that started the turn named, if it
     /// named one; never the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,6 +438,11 @@ pub(in crate::app::daemon_host) struct SentSteer {
 }
 
 impl TurnRecord {
+    /// Whether `turn` names this one, or an earlier one of its message.
+    pub(super) fn is_named(&self, turn: &rho_protocol::TurnId) -> bool {
+        self.id == *turn || self.earlier.contains(turn)
+    }
+
     /// Turn `id`, about to start for the prompt whose key `key_digest` is of.
     pub(super) fn of_prompt(id: rho_protocol::TurnId, key_digest: KeyDigest) -> Self {
         Self {
@@ -447,6 +456,7 @@ impl TurnRecord {
     pub(super) fn starting(key_digest: Option<KeyDigest>) -> Self {
         Self {
             id: rho_protocol::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+            earlier: Vec::new(),
             key_digest,
             began: false,
             message: None,

@@ -215,6 +215,7 @@ impl Sessions {
         }
         let message = Arc::new(Message {
             turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
+            earlier: Vec::new(),
             key: match &key {
                 Some(key) => KeyDigest::of(&parse_session(&params.session)?, key),
                 None => KeyDigest::random(),
@@ -429,7 +430,10 @@ impl Sessions {
                 && limit.is_none(),
             prompted_by,
             ..match message {
-                Some(message) => TurnRecord::of_prompt(message.turn.clone(), message.key.clone()),
+                Some(message) => TurnRecord {
+                    earlier: message.earlier.clone(),
+                    ..TurnRecord::of_prompt(message.turn.clone(), message.key.clone())
+                },
                 None => TurnRecord::starting(/*key_digest*/ None),
             }
         };

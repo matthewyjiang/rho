@@ -504,11 +504,11 @@ impl Service for DaemonHost {
         self.sessions.prompt_sent(params).await
     }
 
-    async fn cancel_session(
+    async fn cancel_session_query(
         &self,
-        params: SessionCancelParams,
+        query: rho_protocol::SessionCancelQuery,
     ) -> Result<SessionCancelResponse, RpcError> {
-        self.sessions.cancel(params).await
+        self.sessions.cancel(query).await
     }
 
     async fn steer_session_query(

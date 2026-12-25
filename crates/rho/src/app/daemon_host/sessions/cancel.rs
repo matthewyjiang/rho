@@ -1,6 +1,6 @@
 //! Cancelling the turn a session runs, for the cause its saved end names.
 
-use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse};
+use rho_protocol::{RpcError, SessionCancelQuery, SessionCancelResponse, TurnId};
 
 use super::{reopen::parse_session, LoadedSession, Sessions, TurnSlot};
 use crate::app::session_runtime::CancelCause;
@@ -8,20 +8,22 @@ use crate::app::session_runtime::CancelCause;
 impl Sessions {
     /// Stops a session for a client: cancels its turn, if one is under way,
     /// even one that has not begun its prompt yet, and holds the messages
-    /// that wait, also in a session that is not loaded.
+    /// that wait, also in a session that is not loaded. One for a turn that
+    /// is not under way any more does nothing: what waited behind it runs.
     pub(in crate::app::daemon_host) async fn cancel(
         &self,
-        params: SessionCancelParams,
+        query: SessionCancelQuery,
     ) -> Result<SessionCancelResponse, RpcError> {
+        let SessionCancelQuery { params, turn, .. } = query;
         let mut session = self.loaded_session(&params.session).await?;
-        if session.is_none() {
+        if session.is_none() && turn.is_none() {
             let id = parse_session(&params.session)?;
             self.hold_queue_of(&id, /*problem*/ None);
             // A load meanwhile may have started its first message.
             session = self.loaded().get(&id).cloned();
         }
         if let Some(session) = session {
-            session.stop();
+            session.stop(turn.as_ref());
         }
         Ok(SessionCancelResponse {})
     }
@@ -30,9 +32,13 @@ impl Sessions {
 impl LoadedSession {
     /// Holds what waits, then cancels the turn under way, in one step under
     /// the turn lock, so a message sent from here on is one sent after the
-    /// stop.
-    fn stop(&self) {
+    /// stop. Does nothing when `only` names a turn that is not the one under
+    /// way.
+    fn stop(&self, only: Option<&TurnId>) {
         let mut turn = self.turn();
+        if only.is_some() && turn.active.as_ref() != only {
+            return;
+        }
         turn.stopped = true;
         self.hold_queue();
         self.cancel_turn_for(&turn, CancelCause::Stopped);

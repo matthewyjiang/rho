@@ -72,7 +72,7 @@ pub(crate) enum ServiceCall {
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptQuery),
     PromptSent(SessionPromptSentParams),
-    CancelSession(SessionCancelParams),
+    CancelSession(SessionCancelQuery),
     SteerSession(SessionSteerQuery),
     UnsteerSession(SessionUnsteerParams),
     AnswerSession(SessionAnswerQuery),
@@ -221,7 +221,9 @@ impl ServiceCall {
                 decode_params::<SessionPromptQueried>(params).map(Self::PromptSession)
             }
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
-            SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
+            SESSION_CANCEL => {
+                decode_params::<SessionCancelQueried>(params).map(Self::CancelSession)
+            }
             SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
             SESSION_ANSWER => {
@@ -390,7 +392,10 @@ impl ServiceCall {
                 ..
             })
             | Self::PromptSent(SessionPromptSentParams { session, .. })
-            | Self::CancelSession(SessionCancelParams { session, .. })
+            | Self::CancelSession(SessionCancelQuery {
+                params: SessionCancelParams { session },
+                ..
+            })
             | Self::SteerSession(SessionSteerQuery {
                 params: SessionSteerParams { session, .. },
                 ..
@@ -689,8 +694,8 @@ impl ServiceCall {
             Self::PromptSent(params) => {
                 answer::<SessionPromptSent, _>(|| service.prompt_sent(params))
             }
-            Self::CancelSession(params) => {
-                answer::<SessionCancel, _>(|| service.cancel_session(params))
+            Self::CancelSession(query) => {
+                answer::<SessionCancel, _>(|| service.cancel_session_query(query))
             }
             Self::SteerSession(mut query) => {
                 query.role = caller.role;

@@ -392,6 +392,7 @@ impl TurnView for DaemonView {
                 // Before the implementation turn starts, so a change queued
                 // during it still applies afterwards.
                 session.turn().plan_switches += 1;
+                session.queue.mode_overtaken();
                 None
             }
         };
