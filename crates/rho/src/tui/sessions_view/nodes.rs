@@ -42,8 +42,6 @@ pub(super) struct Node {
     pub(super) session: Option<SessionId>,
     /// What Enter opens; `None` for a run of no session the daemon knows.
     pub(super) opens: Option<ChildTarget>,
-    /// Whether a session or an agent started it, listed or not.
-    pub(super) child: bool,
     /// The key of the entry that started it, when that is listed.
     pub(super) parent: Option<String>,
     pub(super) title: String,
@@ -243,7 +241,6 @@ fn node(
         None => updated,
     };
     let mut node = Node {
-        child,
         here,
         in_progress: job.is_some_and(|job| job.state.in_progress()),
         title: title(job, saved),
