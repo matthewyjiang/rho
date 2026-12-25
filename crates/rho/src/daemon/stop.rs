@@ -39,7 +39,7 @@ pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
         Ok(connection) => {
             mark_before(paths, after);
             if let Err(error) = ask_to_stop(&connection.client, after).await {
-                own_service::clear_stop(paths)?;
+                forget_stop(paths);
                 return Err(error.into());
             }
             connection.hello.daemon.pid
@@ -54,7 +54,7 @@ pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
             match terminate_recorded_daemon(paths) {
                 Ok(asked) => asked.ok_or(ConnectError::NotRunning)?,
                 Err(error) => {
-                    own_service::clear_stop(paths)?;
+                    forget_stop(paths);
                     return Err(error);
                 }
             }
@@ -85,6 +85,14 @@ fn mark_before(paths: &DaemonPaths, after: AfterStop) {
     match after {
         AfterStop::Nothing => own_service::mark_stopped(paths),
         AfterStop::Replacement => {}
+    }
+}
+
+/// Takes back [`mark_before`] where the daemon could not be asked to stop,
+/// which is the error to report.
+fn forget_stop(paths: &DaemonPaths) {
+    if let Err(error) = own_service::clear_stop(paths) {
+        tracing::warn!(%error, "could not forget the stop; the rho service may stay stopped");
     }
 }
 

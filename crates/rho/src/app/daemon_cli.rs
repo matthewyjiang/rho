@@ -21,7 +21,7 @@ use {
     },
     crate::daemon::{
         self,
-        own_service::{self, Turn},
+        own_service::{self, FailedStart, Turn},
         AfterStop, ConnectAs, DaemonPaths, Ending, Executable, Handed, Served, Shutdown,
         StopRequests, DAEMON_RESTART_TIMEOUT,
     },
@@ -47,20 +47,28 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             exec_handoff,
         } => {
             let unload_idle_after = unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER);
-            run_foreground(&paths, unload_idle_after, exec_handoff.as_deref())
-                .await
-                .inspect_err(|error| {
-                    // The daemon that restarted into this one may have had
-                    // the service's process stay stopped meanwhile, which
-                    // must now start rho again.
-                    if exec_handoff.is_some() {
-                        let _ = own_service::clear_stop(&paths);
-                    }
-                    // Nobody sees what the service's process prints.
-                    if own_service::in_service() {
-                        tracing::error!(error = %format!("{error:#}"), "the rho daemon ended");
-                    }
-                })
+            let ended = run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await;
+            let served = ended.is_ok();
+            let ended = ended.flatten().inspect_err(|error| {
+                // The daemon that restarted into this one may have had
+                // the service's process stay stopped meanwhile, which
+                // must now start rho again.
+                if exec_handoff.is_some() {
+                    let _ = own_service::clear_stop(&paths);
+                }
+                // Nobody sees what the service's process prints.
+                if own_service::in_service() {
+                    tracing::error!(error = %format!("{error:#}"), "the rho daemon ended");
+                }
+            });
+            // A restart that failed is tried again at once, as a new start.
+            if served || exec_handoff.is_some() {
+                return ended;
+            }
+            match own_service::wait_after_failed_start(&paths).await {
+                FailedStart::TryAgain => ended,
+                FailedStart::Stop => Ok(()),
+            }
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
@@ -357,11 +365,13 @@ pub(super) fn runs_daemon(command: Option<&Command>) -> bool {
 /// Runs the daemon until it stops, unloading each session once it sat idle
 /// for `unload_idle_after`. A daemon restarted in place takes over its
 /// predecessor's lock and socket from `handoff`, the token it was run with.
+/// The inner result is how a daemon that served ended; the outer one fails
+/// where it never came to serve.
 async fn run_foreground(
     paths: &DaemonPaths,
     unload_idle_after: Duration,
     handoff: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<anyhow::Result<()>> {
     // Without it the daemon runs on, only unable to restart in place.
     let executable = watched_executable()
         .inspect_err(|error| {
@@ -431,7 +441,7 @@ async fn run_foreground(
         if own_service::move_to_copy(&running, paths)
             .with_context(|| format!("could not run a copy of {}", running.display()))?
         {
-            return Ok(());
+            return Ok(Ok(()));
         }
     }
     let (handed, startup) = match handoff {
@@ -443,7 +453,7 @@ async fn run_foreground(
                         // Task Scheduler starts one every minute.
                         tracing::debug!("the rho daemon was stopped; staying stopped");
                         remove_service_leftovers(paths);
-                        return Ok(());
+                        return Ok(Ok(()));
                     }
                 },
                 socket: None,
@@ -702,7 +712,7 @@ async fn run_foreground(
         }
     };
     exit_past_blocked_threads(i32::from(ended.is_err()));
-    ended
+    Ok(ended)
 }
 
 /// The executable the daemon watches for a replacement: where the service

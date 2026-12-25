@@ -157,7 +157,7 @@ pub(super) fn render(
     };
     match service.manager {
         ServiceManager::Systemd => {
-            definition.systemd_unit(SYSTEMD_UNIT, &format!("{unset}{SYSTEMD_SERVICE}"))
+            definition.systemd_unit(&systemd_unit(program), &format!("{unset}{SYSTEMD_SERVICE}"))
         }
         ServiceManager::Launchd => definition.launchd_plist(&service.unit, LAUNCHD_SETTINGS),
         ServiceManager::TaskScheduler => definition.scheduled_task(
@@ -166,8 +166,13 @@ pub(super) fn render(
     }
 }
 
-/// systemd never gives up on the daemon.
-const SYSTEMD_UNIT: &str = "StartLimitIntervalSec=0\n";
+/// systemd never gives up on the daemon, except while there is no `program`
+/// to run, as after someone deleted rho: it would try every second for good.
+fn systemd_unit(program: &Path) -> String {
+    // `Definition` checks that it is UTF-8; `%` starts a specifier.
+    let program = program.to_string_lossy().replace('%', "%%");
+    format!("ConditionPathExists={program}\nStartLimitIntervalSec=0\n")
+}
 
 /// With no output of its own the daemon logs to its file, as one a client
 /// starts does. `rho daemon stop` exits with success, so it stays stopped.

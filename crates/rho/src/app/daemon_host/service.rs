@@ -189,9 +189,14 @@ impl DaemonHost {
             return false;
         }
         // Not while an update of rho runs or waits to be settled, which the
-        // daemon's end would cut short.
+        // daemon's end would cut short. Nor while a session lives in memory
+        // alone, also one no client follows just now: unlike an update, this
+        // promises to interrupt nothing.
         let updates = self.machine.updates();
-        if !updates.commit(Follow::Watch, || self.claim_idle()) {
+        let sessions = &self.work.sessions;
+        if !updates.commit(Follow::Watch, || {
+            !sessions.any_unsaved() && self.claim_idle()
+        }) {
             return false;
         }
         tracing::info!("making way for the rho service");

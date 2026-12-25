@@ -9,6 +9,7 @@
 //! rho home: the process waits for the daemon's lock ([`wait_for_turn`]),
 //! so whichever daemon runs is followed by the service's.
 
+mod failed_start;
 mod name;
 mod process;
 mod stop_marker;
@@ -25,6 +26,7 @@ use std::{
 use anyhow::Context as _;
 use rho_protocol::AfterLogout;
 
+pub(crate) use failed_start::{wait_after_failed_start, FailedStart};
 #[cfg(debug_assertions)]
 pub(in crate::daemon) use name::TEST_NAME_VARIABLE;
 pub(crate) use name::{NoService, ServiceName};
