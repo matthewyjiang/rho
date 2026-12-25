@@ -57,7 +57,7 @@ mod parent_steering;
 pub(crate) mod peer_sessions;
 mod plugins_cli;
 mod policy;
-mod prompt_content;
+pub(crate) mod prompt_content;
 pub(crate) mod provider_context_report;
 pub(crate) mod pull_requests;
 pub(crate) mod push;
