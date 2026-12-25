@@ -127,6 +127,33 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     );
 }
 
+// Covers: a reaction under the bot's own message, what the person wrote to it
+// since, or an older @
+// Owner: tui bot talk
+#[test]
+fn a_reaction_stands_under_the_message_that_asked() {
+    let row = |name, text, by| Entry::Said(said(name, text, by));
+    let mut rows = vec![
+        row("john", "@Pip is it done?", Speaker::Other),
+        row("Pip", "Yes.", Speaker::Bot),
+        row("john", "@Pip thanks", Speaker::Other),
+        row("Pip", "You're welcome.", Speaker::Bot),
+        Entry::User("and the docs?".into()),
+    ];
+    let mut app = test_app();
+    app.history.set_entries(rows.clone());
+
+    app.insert_reaction(said("Pip", "👍", Speaker::Reaction));
+
+    rows.insert(3, row("Pip", "👍", Speaker::Reaction));
+    let shown = |rows: &[Entry]| {
+        rows.iter()
+            .map(|row| format!("{row:?}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(app.history.entries()), shown(&rows));
+}
+
 // Covers: the bot's work shown among its messages, an error hidden with it,
 // or work that the details don't bring back
 // Owner: tui transcript
