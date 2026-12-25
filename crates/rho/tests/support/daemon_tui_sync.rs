@@ -70,7 +70,9 @@ async fn held(machine: &Machine, key: &str) -> (Option<SettingValue>, SharedStat
     (value, item.status)
 }
 
-/// Waits until `machine` holds `value` of `key`, standing as `status`.
+/// Waits until `machine` holds `value` of `key`, standing as `status`. A
+/// terminal may learn of it later: before going on there, wait for it to show
+/// the change too.
 async fn wait_held(machine: &Machine, key: &str, value: SettingValue, status: SharedStatus) {
     let expected = (Some(value), status);
     machine
@@ -263,6 +265,7 @@ async fn a_value_kept_here_is_shared_with_its_group_only_after_a_yes() {
     .await;
     terminal.key(Key::Tab);
     terminal.sees("● All machines");
+    terminal.sees("Override on workstation");
     let kept = item(&machine, THRESHOLD).await;
 
     terminal.enter("Compact target", "on all machines");
@@ -322,6 +325,7 @@ async fn a_kept_value_is_named_and_stays_kept_when_it_is_shared() {
     wait_held(&machine, TIMEOUT, kept.clone(), SharedStatus::Override).await;
     terminal.key(Key::Tab);
     terminal.sees("● All machines");
+    terminal.sees("Override on workstation");
     terminal.enter("Questionnaire timeout", "on all machines");
     terminal.key(Key::Enter);
     terminal.sees("200s with all machines?");
@@ -396,6 +400,7 @@ async fn a_change_from_elsewhere_never_puts_enter_on_bypass() {
     // The page is still open, and nothing was set.
     terminal.enter("Allow edits", "Agent ·");
     wait_held(&machine, MODE, mode("allow_edits"), SharedStatus::Following).await;
+    terminal.gone("Not synced yet");
 
     terminal.key(Key::Tab);
     terminal.sees("● laptop only");
@@ -410,6 +415,7 @@ async fn a_change_from_elsewhere_never_puts_enter_on_bypass() {
     // The first row, once nothing is typed.
     terminal.0.type_into_field("R").unwrap();
     terminal.key(Key::Backspace);
+    terminal.gone("> R");
     terminal.sees("→ Remove override");
     follow_mode(&machine).await;
     terminal.gone("Remove override");

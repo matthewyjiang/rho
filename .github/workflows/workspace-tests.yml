@@ -1,7 +1,7 @@
 name: workspace tests
 
-# Linux and Windows each build one nextest archive and run it across
-# parallel shards. macOS runs unsharded in macos.yml.
+# Builds one nextest archive and runs it across parallel shards: once for
+# Linux, twice for Windows (see windows.yml). macOS runs unsharded in macos.yml.
 on:
   workflow_call:
     inputs:
@@ -12,10 +12,16 @@ on:
         # JSON list of shard numbers, e.g. '[1, 2, 3]'.
         type: string
         required: true
-      all-targets:
-        # Windows also builds and tests examples and benches.
-        type: boolean
-        default: false
+      suite:
+        # Names this call's artifacts. Calls in one workflow run need
+        # different ones.
+        type: string
+        default: all
+      targets:
+        # Cargo's target flags, e.g. '--lib'. Empty builds the default test
+        # targets.
+        type: string
+        default: ''
       docs-proof-plate:
         # Needs a Unix PTY and the debug rho the test build leaves.
         type: boolean
@@ -41,6 +47,8 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
+          # Not per suite: the two Windows builds compile the same dependencies,
+          # so the cache that is saved first serves both.
           shared-key: workspace-tests-${{ inputs.os }}
           # Pull requests restore main's cache. Saving one per pull request
           # pushed the repository past its 10 GB cache limit and evicted it.
@@ -51,12 +59,12 @@ jobs:
           tool: cargo-nextest
       - name: Build the workspace tests
         run: >-
-          cargo nextest archive --workspace ${{ inputs.all-targets && '--all-targets' || '' }}
+          cargo nextest archive --workspace ${{ inputs.targets }}
           --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
       - name: Upload the test archive
         uses: actions/upload-artifact@v7
         with:
-          name: nextest-archive-${{ inputs.os }}
+          name: nextest-archive-${{ inputs.os }}-${{ inputs.suite }}
           path: nextest-archive.tar.zst
           retention-days: 1
           # Already zstd-compressed.
@@ -83,7 +91,7 @@ jobs:
           tool: cargo-nextest
       - uses: actions/download-artifact@v8
         with:
-          name: nextest-archive-${{ inputs.os }}
+          name: nextest-archive-${{ inputs.os }}-${{ inputs.suite }}
       - name: Warm up Windows PowerShell
         # Windows tests spawn powershell.exe (the process and shell tools). On
         # a fresh runner the first concurrent launches wait 2.5-4.7 s for
@@ -118,6 +126,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: native-pty-${{ inputs.os }}-${{ matrix.shard }}-artifacts
+          name: native-pty-${{ inputs.os }}-${{ inputs.suite }}-${{ matrix.shard }}-artifacts
           path: ${{ runner.temp }}/rho-pty-native-artifacts/
           if-no-files-found: ignore

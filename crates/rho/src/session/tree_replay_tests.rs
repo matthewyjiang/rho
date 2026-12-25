@@ -1,10 +1,13 @@
-use std::fs;
+use std::{fs, sync::Arc};
 
-use rho_providers::model::{Message, ModelIdentity};
+use rho_providers::model::{ContentBlock, Message, ModelIdentity, ToolCall, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 use serde_json::{json, Value};
 
-use crate::session::{tree::SessionTree, Session};
+use crate::session::{
+    tree::{SessionTree, StoredStateTransition},
+    Session,
+};
 
 // Covers: deferred replay must not accept changed state at an unchanged revision,
 // or skip base/session/compaction validation after the first delta.
@@ -87,4 +90,88 @@ fn replay_validates_every_delta_even_when_revision_is_unchanged() {
             "accepted corrupt delta field {field}"
         );
     }
+}
+
+// Covers: a session read from its file held what each compaction kept, and
+// metadata no save changed, once more per node; and sharing them must not
+// change a byte of what the next request is built from.
+// Owner: session tree loader.
+#[test]
+fn a_loaded_session_shares_what_its_nodes_repeat() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    let call = |id: &str, arguments: &str| {
+        Message::Assistant(
+            vec![ContentBlock::ToolCall(ToolCall::new(
+                id.into(),
+                "read".into(),
+                serde_json::from_str(arguments).unwrap(),
+            ))]
+            .into(),
+        )
+    };
+    let result = |id: &str, text: &str| Message::ToolResult(ToolResult::succeeded(id, text).into());
+    let at = |revision: u64, history: &[Message], compaction: &CompactionState| {
+        SessionSnapshot::new(
+            SessionId::from_string(session.id().to_owned()).unwrap(),
+            Revision::from_u64(revision),
+            history.to_vec(),
+            ModelIdentity::new("provider", "api", "model"),
+            compaction.clone(),
+        )
+        .with_metadata("setting", "same")
+    };
+    let full = [
+        Message::user_text("prompt"),
+        call("a", r#"{"x":1,"y":2}"#),
+        result("a", "long output"),
+        call("b", r#"{"x":1,"y":2}"#),
+        result("b", "kept output"),
+    ];
+    let mut elided = full.clone();
+    elided[2] = result("a", "stub");
+    // Equal as a value, but not the bytes a request would hold.
+    elided[3] = call("b", r#"{"y":2,"x":1}"#);
+    let none = CompactionState::default();
+    let compacted = CompactionState::from_parts(1, 0, Some(Revision::from_u64(4)));
+    let saves = [
+        at(1, &full[..1], &none),
+        at(2, &full[..3], &none),
+        at(3, &full, &none),
+        at(4, &elided, &compacted),
+    ];
+    for snapshot in &saves {
+        session.save_snapshot(snapshot, &[]).unwrap();
+    }
+
+    let tree = SessionTree::load(session.path()).unwrap();
+    let nodes: Vec<_> = tree.nodes_in_storage_order().collect();
+    for (node, saved) in nodes.iter().zip(&saves) {
+        let restored = tree.state_for(node.id()).unwrap().snapshot.unwrap();
+        pretty_assertions::assert_eq!(restored.to_json().unwrap(), saved.to_json().unwrap());
+    }
+    let [StoredStateTransition::Snapshot { snapshot: first }, StoredStateTransition::SnapshotDelta { delta: second }, StoredStateTransition::SnapshotDelta { delta: third }, StoredStateTransition::Snapshot { snapshot: last }] =
+        [0, 1, 2, 3].map(|index| nodes[index].transition())
+    else {
+        panic!("unexpected transitions");
+    };
+    assert!(std::ptr::eq(second.metadata(), third.metadata()));
+    let earlier = [
+        first.history(),
+        second.appended_history(),
+        third.appended_history(),
+    ]
+    .concat();
+    let shared: Vec<_> = earlier
+        .iter()
+        .zip(last.history())
+        .map(|pair| match pair {
+            (Message::User(old), Message::User(new))
+            | (Message::Assistant(old), Message::Assistant(new)) => Arc::ptr_eq(old, new),
+            (Message::ToolResult(old), Message::ToolResult(new)) => Arc::ptr_eq(old, new),
+            _ => panic!("message kind changed"),
+        })
+        .collect();
+    pretty_assertions::assert_eq!(shared, [true, true, false, false, true]);
 }

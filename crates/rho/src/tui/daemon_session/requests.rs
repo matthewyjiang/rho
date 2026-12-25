@@ -4,9 +4,11 @@
 //! queue, and nothing shows its answer.
 
 use anyhow::Context as _;
-use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
-use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange};
+use crate::{
+    app::daemon_client,
+    tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange},
+};
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -37,20 +39,13 @@ impl DaemonSession {
     }
 
     /// Tells the daemon the person saw the session, which stops other
-    /// clients from listing it as unread. A failure is not worth showing,
-    /// and a reattach says the session rests again.
+    /// clients from listing it as unread. After a failure, a reattach says
+    /// the session rests again.
     pub(in crate::tui) fn mark_seen(&self) {
         let Target::Attached { link, session } = self.target.borrow().clone() else {
             return;
         };
-        if !link.names(DaemonFeature::SessionSeen) {
-            return;
-        }
-        tokio::spawn(async move {
-            let _ = link
-                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
-                .await;
-        });
+        tokio::spawn(async move { daemon_client::mark_seen(link.client(), session).await });
     }
 
     /// Request live inventory without waiting for the active turn.
@@ -180,6 +175,20 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .set_config(params, words)
+    }
+
+    /// Saves whether projects' hooks are trusted; how it went arrives as a
+    /// view in `words`, and the change itself as `SettingsChanged`.
+    pub(in crate::tui) fn set_hooks_trust(
+        &self,
+        trusted: bool,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .set_hooks_trust(trusted, words)
     }
 
     /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.

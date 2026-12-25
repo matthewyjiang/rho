@@ -54,9 +54,13 @@ pub(super) fn failed() -> ScriptedTurn {
 
 /// Sessions of a daemon whose home is `home`.
 pub(super) fn sessions_in(home: &TempDir) -> Arc<Sessions> {
+    sessions_at(home.path())
+}
+
+pub(super) fn sessions_at(home: &std::path::Path) -> Arc<Sessions> {
     Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
+        Arc::new(JobRegistry::open(JobStore::open(home).unwrap())),
+        home,
         ScriptedForge::new(),
     )
 }

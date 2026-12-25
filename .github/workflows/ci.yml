@@ -146,7 +146,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   # The Linux workspace tests as one build-then-shards chain
-  # (workspace-tests.yml). Windows runs the same chain from windows.yml.
+  # (workspace-tests.yml). Windows runs two such chains from windows.yml.
   linux:
     name: Linux workspace
     uses: ./.github/workflows/workspace-tests.yml

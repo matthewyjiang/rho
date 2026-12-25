@@ -11,7 +11,9 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
+    crate::{
+        compaction::CompactionPercents, model_aliases::ModelAliases, tools::mcp::config::McpConfig,
+    },
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -371,20 +373,17 @@ pub(crate) fn resolve(
     config.waiting_internal_agents = waiting;
     cross_field(config.resolve_internal_agent_model_aliases(), &mut errors);
     cross_field(config.normalize_provider_profiles(), &mut errors);
-    if config.compact_target_percent >= config.compact_threshold_percent {
-        // The file may set only one of the two, so a default is said.
+    let compaction = config.compaction_levels().own();
+    if let Some(CompactionPercents { threshold, target }) =
+        compaction.filter(|percents| percents.target >= percents.threshold)
+    {
+        // The file may set only one of the two, so the other's is said.
         let default = |key: &str, percent| match doc.get(key) {
             Some(_) => String::new(),
             None => format!("; {key} is unset, so {percent}"),
         };
-        let target = default(
-            "compaction.compact_target_percent",
-            config.compact_target_percent,
-        );
-        let threshold = default(
-            "compaction.compact_threshold_percent",
-            config.compact_threshold_percent,
-        );
+        let target = default("compaction.compact_target_percent", target);
+        let threshold = default("compaction.compact_threshold_percent", threshold);
         errors.push(ConfigError::at(
             "compaction.compact_target_percent",
             doc.placed(

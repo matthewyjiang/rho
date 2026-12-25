@@ -54,6 +54,7 @@ use crate::{
     app::{
         acp::{
             daemon,
+            host_features::Turns,
             inputs::{InputContext, Inputs},
             prompt,
             updates::{self, Delivery, Updates},
@@ -701,7 +702,19 @@ impl Pump {
     /// prompt's turn with the stop reason or error, once acknowledged,
     /// before the prompt hears `end`. A prompt whose turn ended before its
     /// user message went by is acknowledged here, as the daemon saved it.
+    /// A host told how a turn ended has shown it, so the session is seen.
     fn settle(&mut self, end: Result<TurnOutcome, AcpError>) {
+        let hears_end = match &self.following {
+            Some(Following::Prompt(_)) => true,
+            Some(Following::Announced(_)) => match self.context.features.turns {
+                Turns::Any => true,
+                Turns::Prompted => false,
+            },
+            None => false,
+        };
+        if hears_end && end.is_ok() {
+            Arc::clone(&self.attacher).mark_seen(self.context.session.clone());
+        }
         let told = match self.following.take() {
             Some(Following::Prompt(armed)) => {
                 let told = match (&end, armed.shown) {

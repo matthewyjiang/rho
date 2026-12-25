@@ -28,6 +28,7 @@ fn definition(model: ModelPolicy) -> Arc<AgentDefinition> {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     })
 }
 
