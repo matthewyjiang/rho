@@ -354,6 +354,16 @@ impl Session {
         layout::ids_on_disk(&layout::session_root_in(rho_home))
     }
 
+    /// The id and workspace of each session of `rho_home` that was written to
+    /// at `since` or later, in Unix seconds, by any rho: it fails rather than
+    /// leave out one it could not tell that of.
+    pub(crate) fn changed_since(
+        rho_home: &Path,
+        since: u64,
+    ) -> anyhow::Result<Vec<(String, PathBuf)>> {
+        layout::changed_since(&layout::session_root_in(rho_home), since)
+    }
+
     /// Opens the session saved under exactly `id` in `cwd`'s workspace, with
     /// its model history, or `None` when nothing is. `id` is never read as a
     /// prefix and no other workspace is searched.
