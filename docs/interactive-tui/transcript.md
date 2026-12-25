@@ -261,7 +261,8 @@ If a response interleaves answer text and reasoning, Rho keeps those segments in
 Image thumbnails from `read_file` paint in supporting terminals. So do images
 the assistant shows with a standalone `![alt](path)` line, where the path is
 absolute, `~/`, `file://`, or relative to the session working directory. Images
-inside prose and remote URLs render as alt text. Details:
+inside prose, remote URLs, and paths that name another computer, such as
+`\\server\share\plot.png`, render as alt text. Details:
 [Documents and images](/tools-workspace/documents-and-images).
 
 ## Minimal mode
