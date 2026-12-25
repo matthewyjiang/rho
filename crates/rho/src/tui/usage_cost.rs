@@ -97,10 +97,7 @@ pub(super) fn main_cost_with_live(
 }
 
 /// Positive catalog estimate for display, or `None` when unpriced or free.
-pub(super) fn estimated_cost_usd_micros(
-    usage: &ModelUsage,
-    metadata: Option<&ModelMetadata>,
-) -> Option<u64> {
+fn estimated_cost_usd_micros(usage: &ModelUsage, metadata: Option<&ModelMetadata>) -> Option<u64> {
     catalog_cost_usd_micros(usage, metadata?).filter(|micros| *micros > 0)
 }
 
@@ -164,7 +161,7 @@ pub(super) fn session_total_cost_usd_micros(
 #[path = "usage_cost_tests.rs"]
 mod tests;
 
-pub(super) fn merge_usage(total: &mut Option<ModelUsage>, mut usage: ModelUsage) {
+fn merge_usage(total: &mut Option<ModelUsage>, mut usage: ModelUsage) {
     usage.total_tokens = usage.total_tokens.or_else(|| usage_total_tokens(&usage));
     let Some(total) = total.as_mut() else {
         *total = Some(usage);

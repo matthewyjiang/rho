@@ -470,7 +470,10 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
-        // Nor does a session not opened yet, or an older daemon, say what
+        // Token counts are replayed only for a session that has some, which
+        // one handed off to another runtime does not.
+        self.usage.tokens = None;
+        // A session not opened yet, or an older daemon, does not say what
         // runs the session.
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());

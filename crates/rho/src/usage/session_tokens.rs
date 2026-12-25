@@ -4,23 +4,20 @@
 use rho_protocol::TokenUsage;
 use rho_providers::model::ModelUsage;
 
-/// The tokens one request used. Providers disagree on whether the prompt
-/// they report includes its cached part, and some report no cache at all, so
-/// uncached input is the whole prompt less its cached parts, as
-/// [`catalog_cost_usd_micros`](super::pricing::catalog_cost_usd_micros) bills
-/// it.
+use super::pricing::uncached_prompt_tokens;
+
+/// The tokens one request used, each once: providers disagree on whether the
+/// prompt they report includes its cached part, and some report no cache at
+/// all.
 pub(crate) fn request_tokens(usage: &ModelUsage) -> TokenUsage {
-    let prompt = usage.inclusive_prompt_tokens();
     let mut tokens = TokenUsage::default();
-    tokens.input_tokens = prompt.map(|prompt| {
-        prompt
-            .saturating_sub(usage.cache_read_tokens.unwrap_or_default())
-            .saturating_sub(usage.cache_write_tokens.unwrap_or_default())
-    });
+    tokens.input_tokens = uncached_prompt_tokens(usage);
     tokens.output_tokens = usage.output_tokens;
     tokens.cache_read_tokens = usage.cache_read_tokens;
     tokens.cache_write_tokens = usage.cache_write_tokens;
-    tokens.cache_prompt_tokens = usage.cache_read_tokens.and(prompt);
+    tokens.cache_prompt_tokens = usage
+        .cache_read_tokens
+        .and_then(|_| usage.inclusive_prompt_tokens());
     tokens
 }
 
