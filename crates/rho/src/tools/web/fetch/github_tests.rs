@@ -61,6 +61,11 @@ async fn a_clone_is_read_only_inside_its_folder() {
         cases.extend([
             (Blob, "within.txt".to_owned(), Ok("inside".to_owned())),
             (Blob, "out.txt".to_owned(), outside("out.txt")),
+            (
+                Blob,
+                "README.md/x".to_owned(),
+                Err("could not read path 'README.md/x': not a directory".to_owned()),
+            ),
             (Blob, "out/a.txt".to_owned(), outside("out/a.txt")),
             (Tree, "out".to_owned(), outside("out")),
             (
