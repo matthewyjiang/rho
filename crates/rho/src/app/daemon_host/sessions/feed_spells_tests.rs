@@ -192,9 +192,9 @@ fn a_question_of_the_bot_holds_back_no_turn() {
 
 // Covers: a spell's push is due only while that spell is under way. A
 // question the person waits on (as one reopened after a restart is, for a
-// moment) that goes to its holder and comes back within the grace period
-// starts a second spell on the same request; the first spell's push must
-// then not go, or the person gets two notifications for one question.
+// moment) that goes to its holder and comes back starts a second spell on
+// the same request, even once its push went; the first spell's push must
+// then not go, or the person gets two notifications for one return.
 // Owner: feed waiting spells.
 #[test]
 fn only_the_spell_under_way_is_due() {

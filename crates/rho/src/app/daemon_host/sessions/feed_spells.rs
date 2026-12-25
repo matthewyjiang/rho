@@ -72,7 +72,7 @@ impl Feed {
 
     /// The push of `spell` reached no device, or never went as its request
     /// waited no more, which ends the spell. Returns the one that starts at
-    /// once if a request that opened meanwhile waits on the person; else the
+    /// once if a request waits on the person whose push has not gone; else the
     /// next to open starts it.
     pub(in crate::app::daemon_host::sessions) fn push_missed(
         &self,
@@ -108,7 +108,8 @@ impl Feed {
 impl FeedState {
     /// Pushes `events`, a change of the open requests, and returns the
     /// waiting spell it started: it may start one if the person was not
-    /// waiting before the change, or the last spell's push missed.
+    /// waiting before the change, or the last spell's push missed. What the
+    /// bot asks holds back only the bot's.
     fn publish_inputs(
         &mut self,
         events: impl IntoIterator<Item = wire::SessionEvent>,

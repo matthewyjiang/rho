@@ -135,19 +135,20 @@ impl Push {
     }
 
     /// Sends the push a waiting spell made `due` once `grace` resolves, if
-    /// push is still on and `still_waiting` says its request still waits on
-    /// the person, to the devices `context` names then; `title` gives the
-    /// session's title then. `sending`, the session's, lets one of its pushes
-    /// go at a time. Returns the task, which gives whom the push reached:
-    /// `Nobody` also if its request was answered first, `None` if push was off
-    /// by then. No task while push is off.
+    /// push is still on and `begin` lets it go, to the devices `context` names
+    /// then; `title` gives the session's title then. `begin` is called once,
+    /// just before the push goes: it says whether the request still waits on
+    /// the person, and if so records its push as gone. `sending`, the
+    /// session's, lets one of its pushes go at a time. Returns the task, which
+    /// gives whom the push reached: `Nobody` also if its request was answered
+    /// first, `None` if push was off by then. No task while push is off.
     pub(crate) fn schedule(
         self: &Arc<Self>,
         due: Due,
         context: Arc<dyn PushContext>,
         sending: Arc<tokio::sync::Mutex<()>>,
         grace: impl Future<Output = Duration> + Send + 'static,
-        still_waiting: impl Fn() -> bool + Send + 'static,
+        begin: impl FnOnce() -> bool + Send + 'static,
         title: impl Fn() -> Option<String> + Send + 'static,
     ) -> Option<tokio::task::JoinHandle<Option<Reach>>> {
         self.sender()?;
@@ -158,7 +159,7 @@ impl Push {
                 return None;
             }
             let _one_at_a_time = sending.lock().await;
-            if !still_waiting() {
+            if !begin() {
                 // It told no one, so it must not hold back the requests that
                 // still wait.
                 tracing::debug!(session = %due.session.as_str(), "answered before its push went");

@@ -332,7 +332,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let context = MemoryContext::new();
     let session = SessionId::new("sess-1");
     let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let still_waiting = {
+    let begin = {
         let answered = Arc::clone(&answered);
         move || !answered.load(std::sync::atomic::Ordering::SeqCst)
     };
@@ -343,7 +343,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
         context.clone(),
         Arc::default(),
         grace,
-        still_waiting,
+        begin,
         title,
     );
     answered.store(true, std::sync::atomic::Ordering::SeqCst);
