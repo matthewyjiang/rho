@@ -144,7 +144,7 @@ impl Bots {
     /// and notes that it is to be deleted.
     pub(crate) async fn begin_removal(&self, part: Part) -> Result<(), Refused> {
         // A token being saved, or a session being started, is recorded first.
-        let _signing = self.0.signing.lock().await;
+        let _signing = self.signing().await?;
         let _opening = self.opening().await;
         // Before anything goes, rather than with half of it gone.
         for place in self.going(part)?.places() {
@@ -164,6 +164,19 @@ impl Bots {
             }
         }
         Ok(())
+    }
+
+    /// Waits for a sign-in under way, but not for what is being deleted: that
+    /// can take until someone unlocks the credential store.
+    pub(super) async fn signing(&self) -> Result<MutexGuard<'_, ()>, Refused> {
+        if let Ok(signing) = self.0.signing.try_lock() {
+            return Ok(signing);
+        }
+        {
+            let state = self.state();
+            state.record.refuse_while_removing(&state.live)?;
+        }
+        Ok(self.0.signing.lock().await)
     }
 
     /// Held while what was removed is deleted. No bot signs in and nothing
@@ -273,12 +286,13 @@ impl Bots {
         let shown = |path: &PathBuf| escape_controls(&path.to_string_lossy(), LineBreaks::Escape);
         let named = files.iter().take(NAMED_FILES).map(shown).collect();
         Ok(BotRemoval::new(
-            removal.chat.is_some(),
+            /*chat*/ removal.chat.is_some(),
+            /*channel_conversations*/
             removal.channels.values().map(BTreeSet::len).sum::<usize>() as u64,
-            has_memory,
-            removal.token,
+            /*memory*/ has_memory,
+            /*token*/ removal.token,
             named,
-            files.len() as u64,
+            /*file_count*/ files.len() as u64,
         ))
     }
 

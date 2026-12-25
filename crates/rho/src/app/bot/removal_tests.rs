@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotRemoval, BotState, SecretValue};
 use rho_sdk::SessionId;
@@ -97,6 +98,26 @@ async fn a_second_removal_joins_the_first() {
     assert!(removal.whole && removal.token);
     bots.end_removal(Ok(())).unwrap();
     assert_eq!(bots.shown(), BotState::default());
+}
+
+// Covers: a sign-in or a second removal that waits without a word for a
+// deletion, which waits for someone to unlock the credential store
+// Owner: runtime contract
+#[tokio::test]
+async fn nothing_waits_for_a_deletion_that_waits() {
+    let fake = Fake::start().await;
+    let bots = talking(&fake).await;
+    bots.begin_removal(Part::Discord).await.unwrap();
+    let _removing = bots.removing().await;
+    bots.removal_waits("it is locked");
+    let token = SecretValue::new(SECRET);
+    let signed_in = bots.add_discord(&token).now_or_never();
+    let removed = bots.begin_removal(Part::Whole).now_or_never();
+    let refused = Refused::Removing("it is locked".to_owned());
+    assert_eq!(
+        (signed_in.map(Result::err), removed.map(Result::err)),
+        (Some(Some(refused.clone())), Some(Some(refused)))
+    );
 }
 
 // Covers: another channel's files, the memory or what a link leads to deleted

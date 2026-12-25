@@ -91,7 +91,7 @@ impl Bots {
     /// replaces its token, and keeps its channels. A machine without a bot
     /// gets one, called what it is on Discord.
     pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
-        let _signing = self.0.signing.lock().await;
+        let _signing = self.signing().await?;
         self.change(|record, live| record.refuse_while_removing(live))?;
         let token = token.expose().trim();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {

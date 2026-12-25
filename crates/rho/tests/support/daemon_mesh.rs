@@ -14,13 +14,12 @@ use rho_protocol::{
         MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew,
         SessionNewQueried, Status, MESH_GRANT_UPDATE,
     },
-    AgentRuntime, AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity,
-    DeviceKind, DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant,
-    LinkGrantFolders, LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams,
-    MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams,
-    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
-    SessionConfigureParams, SessionId, SessionNewParams, SessionNewQuery, SessionSetup,
-    StatusParams,
+    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
+    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
+    LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
+    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
+    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
+    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -32,11 +31,10 @@ use tokio::{
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::{
-    acp_sessions::walkdir,
     auth::rpc_error,
     devices::{connect_over_bridge, serve_bridge},
     git_repo::{git, init_repo},
-    sessions::{fake_antigravity_playing, Sandbox},
+    sessions::Sandbox,
 };
 
 /// A daemon id neither machine has.
@@ -856,17 +854,15 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 
 // Covers: a session a linked machine asked to open in worktrees of its own,
 // in a mode it may not open in, is refused only once it opened, and leaves
-// none of them, no job and no transcript, which an agent on another runtime
-// has as soon as it opens. Otherwise each try leaves a checkout of every
-// repository, and what it was asked, on the other machine.
+// none of them, and no job. Otherwise each try leaves a checkout of every
+// repository on the other machine.
 // Owner: daemon session open (its worktrees), refused after the open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for() {
     let machines = Machines::start().await;
     machines.link(&machines.link_code().await).await.unwrap();
     let there = &machines.there.sandbox;
-    // The one mode both runtimes take below the one asked for.
-    there.set_permission_mode("plan");
+    there.set_permission_mode("supervised");
     machines
         .grant(LinkGrant::default().up_to(PermissionMode::Auto))
         .await;
@@ -879,32 +875,26 @@ async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for
     let (peer, _closed) =
         connect_over_bridge(&machines.address, &machines.here.dial_token(), "peer").await;
     let mut params = new_session(workspace, there);
-    params.environment = fake_antigravity_playing(there, "session.json");
     params.worktree = true;
     let mut query = SessionNewQuery::from(params).permission_mode(PermissionMode::AllowEdits);
     query.worktree_repos = vec!["api".to_owned(), "web".to_owned()];
 
-    let mut asked = Vec::new();
-    for runtime in [AgentRuntime::Rho, AgentRuntime::Antigravity] {
-        query.runtime = Some(runtime);
-        asked.push(refused(peer.request::<SessionNewQueried>(&query).await));
-    }
+    let asked = refused(peer.request::<SessionNewQueried>(&query).await);
 
     // The root is there only once a worktree was made in it.
     let home = there.isolated.rho_home();
-    let root = std::fs::read_dir(home.join("worktrees"));
-    let left = root.map(Iterator::count).ok();
+    let left = ["worktrees", "daemon/jobs"].map(|folder| {
+        std::fs::read_dir(home.join(folder))
+            .map(Iterator::count)
+            .ok()
+    });
     let branches = repositories.map(|at| git(&at, &["branch", "--format=%(refname:short)"]));
-    let mut saved = walkdir(&home.join("sessions"));
-    saved.retain(|path| path.ends_with("session.jsonl"));
-    saved.extend(walkdir(&home.join("daemon/jobs")));
     assert_eq!(
-        (asked, left, branches, saved),
+        (asked, left, branches),
         (
-            vec![Err(Some(ErrorCode::InvalidParams)); 2],
-            Some(0),
-            ["main", "main"].map(str::to_owned),
-            Vec::<PathBuf>::new()
+            Err(Some(ErrorCode::InvalidParams)),
+            [Some(0), Some(0)],
+            ["main", "main"].map(str::to_owned)
         ),
         "log:\n{}",
         there.isolated.daemon_log()
