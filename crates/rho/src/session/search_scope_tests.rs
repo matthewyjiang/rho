@@ -120,7 +120,7 @@ impl Machine {
 #[test]
 fn repo_scope_covers_the_repositories_a_session_works_in() {
     let machine = Machine::new();
-    let lead = machine.session("lead", "leads/one", None);
+    let lead = machine.session("lead", "leads/one", /*started_by*/ None);
     let dirs = ["alpha", "beta"].map(|name| machine.folder(name));
     let history = vec![Message::user_text("plan")];
     let snapshot = SessionSnapshot::new(
