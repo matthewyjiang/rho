@@ -172,11 +172,47 @@ fn tab_in_shell_mode_stays_in_the_command() {
         app.open_request(confirm_form());
         app.input_ui.mark_request_drawn(Instant::now() - KEY_HOLD);
 
-        app.handle_request_tab(key(KeyCode::Tab));
+        app.handle_request_tab(key(KeyCode::Tab), Instant::now());
 
         let message_has_keyboard = matches!(app.input_ui.composer(), ComposerMode::Input);
         assert_eq!(message_has_keyboard, in_message, "shell mode: {shell:?}");
     }
+}
+
+// Covers: right after a request closes only a plain `Tab` in the message is
+// ignored: other keys and shell completion work at once, the screen is as
+// without a request, and the next request has a whole pause of its own.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn a_closed_request_holds_back_only_tab() {
+    let mut app = test_app();
+    app.open_request(confirm_form());
+    app.go_to_message();
+    let closing = Instant::now();
+    app.close_request();
+
+    for code in [KeyCode::Char('h'), KeyCode::Enter, KeyCode::Esc] {
+        assert!(!app.settle_request_key(key(code), closing), "{code:?}");
+        assert!(!app.handle_request_tab(key(code), closing), "{code:?}");
+    }
+    assert_eq!(
+        app.composer_frame(80, 24).lines,
+        test_app().composer_frame(80, 24).lines
+    );
+    assert!(app.request_band_frame(80, 24, 1).is_none());
+    app.input_ui
+        .set_shell_mode(Some(InlineShellMode::ExcludeFromContext));
+    assert!(!app.handle_request_tab(key(KeyCode::Tab), closing));
+    app.input_ui.set_shell_mode(None);
+    assert!(app.handle_request_tab(key(KeyCode::Tab), closing));
+
+    app.open_request(confirm_form());
+    let enter = key(KeyCode::Enter);
+    assert!(app.settle_request_key(enter, closing + KEY_HOLD * 10));
+    let drawn = closing + KEY_HOLD * 10;
+    app.input_ui.mark_request_drawn(drawn);
+    assert!(app.settle_request_key(enter, drawn));
+    assert!(!app.settle_request_key(enter, drawn + KEY_HOLD));
 }
 
 /// The keyboard on the only card, which still runs, with `confirm_form`

@@ -276,6 +276,7 @@ mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
+mod suggestion;
 mod surface;
 mod synced_backend;
 mod terminal_events;
@@ -651,6 +652,8 @@ struct App {
     drafts: drafts::Drafts,
     /// The asides of the sessions this TUI left, by session id.
     left_side_chats: HashMap<String, side_chat::SideChat>,
+    /// What the daemon suggests as the next message; see `suggestion`.
+    suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
