@@ -393,7 +393,8 @@ fn detail_paging_reaches_command_suffix_and_meta() {
 }
 
 // Covers: work that is allowed before the screen has shown its task to the end,
-// also with keys faster than the screen; a refusal that has to wait for it
+// also with keys faster than the screen; a refusal that has to wait for it; the
+// history taking the keys that page through the task
 // Owner: approval prompt
 #[tokio::test]
 async fn work_starts_only_once_its_task_was_shown_to_the_end() {
@@ -401,9 +402,12 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     let mut asked = bot_asks();
     let task: Vec<_> = (0..60).map(|line| format!("    step {line}")).collect();
     asked.details.primary.extend(task);
-    let press = |app: &mut App, code| {
+    let mut screen = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut press = |app: &mut App, code| {
         let key = KeyEvent::new(code, KeyModifiers::NONE);
-        app.handle_approval_key(key, 80, 24).unwrap();
+        assert!(!app.handle_history_key(key, &mut screen).unwrap());
+        let height = app.request_viewport_height(80, 24);
+        app.handle_approval_key(key, 80, height).unwrap();
     };
 
     let mut app = crate::tui::tests::test_app();
@@ -418,14 +422,15 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     assert!(!frame(&mut app));
     app.go_to_request();
     press(&mut app, KeyCode::Down);
-    let mut is_shown = false;
-    while !is_shown {
+    // A page has a line at least.
+    let is_shown = (0..60).any(|_| {
         press(&mut app, KeyCode::Enter);
         assert_eq!(decision.try_recv().ok(), None);
         press(&mut app, KeyCode::PageDown);
         press(&mut app, KeyCode::PageDown);
-        is_shown = frame(&mut app);
-    }
+        frame(&mut app)
+    });
+    assert!(is_shown);
     for line in 0..60 {
         assert!(shown.contains(&format!("step {line} ")), "step {line}");
     }
