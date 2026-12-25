@@ -390,7 +390,7 @@ one:
 - `new`, `prompt`, `cancel`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
   session storage. The approval of `new` names what the call sets: a new
-  worktree and the repositories it lists for one, the agent, the runtime, its
+  worktree and the folder of each repository that gets one, the agent, the runtime, its
   options, and the model. "Allow for session" covers only the same start again.
 - A new session runs in its workspace's permission mode, which can be looser
   than the agent's, unless a person chose the permission mode and model of the

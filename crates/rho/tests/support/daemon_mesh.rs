@@ -855,7 +855,9 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // Covers: a session a linked machine asked to open in worktrees of its own,
 // in a mode it may not open in, is refused only once it opened, and leaves
 // none of them, and no job. Otherwise each try leaves a checkout of every
-// repository on the other machine.
+// repository on the other machine. Before that, one that names a repository
+// outside the folders its caller reaches there, through a link in one, makes
+// none.
 // Owner: daemon session open (its worktrees), refused after the open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for() {
@@ -879,6 +881,21 @@ async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for
     let mut query = SessionNewQuery::from(params).permission_mode(PermissionMode::AllowEdits);
     query.worktree_repos = vec!["api".to_owned(), "web".to_owned()];
 
+    let link = repositories[0].join("web");
+    std::os::unix::fs::symlink(&repositories[1], &link).unwrap();
+    let mut outside = query.clone();
+    outside.params.cwd = repositories[0].clone();
+    outside.params.grant = Some(rho_protocol::SessionGrant {
+        depth: 1,
+        access: rho_protocol::GrantAccess::Write,
+        workspaces: rho_protocol::GrantWorkspaces::Only(vec![repositories[0].clone()]),
+        origin: None,
+        max_permission_mode: None,
+    });
+    outside.worktree_repos = vec![link.to_str().unwrap().to_owned()];
+
+    let outside = refused(peer.request::<SessionNewQueried>(&outside).await);
+    let before = there.isolated.rho_home().join("worktrees").exists();
     let asked = refused(peer.request::<SessionNewQueried>(&query).await);
 
     // The root is there only once a worktree was made in it.
@@ -890,8 +907,10 @@ async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for
     });
     let branches = repositories.map(|at| git(&at, &["branch", "--format=%(refname:short)"]));
     assert_eq!(
-        (asked, left, branches),
+        (outside, before, asked, left, branches),
         (
+            Err(Some(ErrorCode::InvalidParams)),
+            false,
             Err(Some(ErrorCode::InvalidParams)),
             [Some(0), Some(0)],
             ["main", "main"].map(str::to_owned)

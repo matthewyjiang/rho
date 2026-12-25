@@ -81,7 +81,10 @@ fn an_agent_in_a_folder_of_worktrees_is_given_the_original_folders_files() {
         path: folder.clone(),
         origin: origin.clone(),
     };
-    let repos = vec!["api".into()];
+    let repos = vec![crate::worktree::Placed {
+        repository: origin.join("api"),
+        place: "api".into(),
+    }];
     crate::worktree::Made::recorded(worktree, repos)
         .unwrap()
         .remember();

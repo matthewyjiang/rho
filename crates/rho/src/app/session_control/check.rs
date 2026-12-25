@@ -6,7 +6,7 @@
 //! tool does, checks before asking, so nobody approves a call the core would
 //! refuse, and names the session it acts on ([`ActedOn`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rho_protocol::{Ask, InputRequest, InputRequestId, QuestionAnswer, QuestionAsk, SessionId};
 use serde_json::{Map, Value};
@@ -166,7 +166,7 @@ impl SessionControl {
                 (CheckedCall::Wait { params, at }, None)
             }
             Action::New => {
-                let params: NewParams = parse_arguments(action.name(), arguments)?;
+                let mut params: NewParams = parse_arguments(action.name(), arguments)?;
                 let target = self.machine(caller, params.machine.as_deref())?;
                 // Refused for good before the link or the cap is asked, so
                 // a caller never reads it as one that may pass.
@@ -202,6 +202,11 @@ impl SessionControl {
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };
+                for repo in params.worktree.repos_mut() {
+                    if let Some(at) = repository_at(caller, repo, &target)? {
+                        *repo = at;
+                    }
+                }
                 prompt_content(&params.prompt)?;
                 caller.check_depth()?;
                 // A machine out of reach fails now, before anyone approves.
@@ -212,7 +217,7 @@ impl SessionControl {
                     session: None,
                     workspace: workspace.path().to_path_buf(),
                     text: Some(params.prompt.clone()),
-                    setup: params.setup(),
+                    setup: params.setup(workspace.path(), &target),
                 });
                 let call = CheckedCall::New {
                     params,
@@ -282,6 +287,50 @@ impl SessionControl {
                 "input request {request} of session {session} is not a question: only a person answers an approval or a plan approval"
             )),
         })
+    }
+}
+
+/// The repository `named` by its absolute path to give a session on `target` a
+/// worktree of, held to what `caller` reaches there as the session's workspace
+/// is, so what a person approves is what the daemon opens; `None` for one
+/// named by its folder in the workspace.
+fn repository_at(
+    caller: &Caller,
+    named: &str,
+    target: &Target,
+) -> Result<Option<String>, ControlError> {
+    let path = Path::new(named);
+    if crate::paths::names_another_computer(path) {
+        return Err(ControlError::Invalid(format!(
+            "{named} names another computer; name a repository on the session's"
+        )));
+    }
+    if !path.is_absolute() {
+        return Ok(None);
+    }
+    let path = match target {
+        Target::Local => {
+            let at = canonical(caller, path)?;
+            caller.grant.reach(&at)?;
+            crate::paths::without_verbatim_prefix(at)
+        }
+        // Its machine resolves it, and holds it to the same folders again.
+        Target::Peer(_) => {
+            if !crate::paths::is_plain_absolute(path) {
+                return Err(ControlError::Invalid(format!(
+                    "{named} is not a plain absolute path; name the repository on that machine from its root, with no `..`"
+                )));
+            }
+            caller.on(target).grant.reach(path)?;
+            path.to_path_buf()
+        }
+    };
+    match path.into_os_string().into_string() {
+        Ok(path) => Ok(Some(path)),
+        Err(path) => Err(ControlError::Invalid(format!(
+            "{} is not valid Unicode",
+            path.display()
+        ))),
     }
 }
 

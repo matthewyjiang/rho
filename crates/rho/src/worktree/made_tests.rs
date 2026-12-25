@@ -8,8 +8,9 @@ use crate::workspace::project_ancestor_dirs;
 // it was asked for, at the same place, also through a folder of worktrees
 // that one is itself and after an agent made the new folder a repository; in
 // a worktree in it, or another repository there, and in a single worktree,
-// they are its own. Otherwise a session there runs without its workspace's
-// rules, or with ones its agent wrote.
+// they are its own; one made for a folder in a repository stands for none.
+// Otherwise a session there runs without its workspace's rules, or with ones
+// its agent wrote.
 // Owner: the worktrees rho made (whose project files apply).
 #[test]
 fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
@@ -25,7 +26,11 @@ fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
             path: at(path),
             origin: at(origin),
         };
-        let repos = repos.iter().map(PathBuf::from).collect();
+        let repos = repos.iter().map(|place| Placed {
+            repository: at(origin).join(place),
+            place: place.into(),
+        });
+        let repos = repos.collect();
         Made::recorded(worktree, repos).unwrap().remember();
     };
     made("made", "work", &["api"]);
@@ -42,6 +47,24 @@ fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
     made("single", "repository", &[]);
     // Recorded by a rho that did not say of what.
     made("unsaid", "work", &[]);
+
+    // Made for a folder in one of its repositories, whose worktree has the
+    // files that apply.
+    let worktree = SessionWorktree {
+        branch: "rho/beside".to_owned(),
+        path: at("beside"),
+        origin: at("repository/src"),
+    };
+    let own = Placed {
+        repository: at("repository"),
+        place: "repository".into(),
+    };
+    Made::recorded(worktree, vec![own]).unwrap().remember();
+    std::fs::create_dir_all(at("beside/repository/.git")).unwrap();
+    assert_eq!(
+        ["beside", "beside/repository/src"].map(|cwd| project_files_of(&at(cwd))),
+        [ProjectFiles::Unknown, ProjectFiles::Own]
+    );
 
     let cases = [
         ("made", vec!["work"]),

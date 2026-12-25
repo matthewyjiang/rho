@@ -32,6 +32,7 @@ use crate::{
     server_calls::{answer, refuse, Answer, ServiceCall},
     server_host::{Caller, HostService as _},
     server_mesh::MeshCall,
+    server_worktrees::{with_worktrees, WorktreeService},
     DaemonIdentity, ErrorCode, RpcError,
 };
 
@@ -171,7 +172,8 @@ impl ServiceCall {
     ) -> Answer<'a> {
         let linked = service.host().linked();
         let named = self.session().cloned();
-        let answer = match self.run_linked(linked, peer) {
+        let worktrees = service.host().worktrees();
+        let answer = match self.run_linked(linked, worktrees, peer) {
             ControlFlow::Break(answer) => answer,
             ControlFlow::Continue(Self::ListSessions(params)) => {
                 answer::<SessionList, _>(|| async move {
@@ -202,10 +204,15 @@ impl ServiceCall {
     fn run_linked<'a>(
         self,
         linked: &'a impl LinkedService,
+        worktrees: &'a impl WorktreeService,
         peer: &'a DaemonIdentity,
     ) -> ControlFlow<Answer<'a>, Self> {
         ControlFlow::Break(match self {
-            Self::NewSession(query) => answer::<SessionNew, _>(|| linked.new_session(peer, *query)),
+            Self::NewSession(query) => {
+                answer::<SessionNewAnswered, _>(|| {
+                    with_worktrees(worktrees, linked.new_session(peer, *query))
+                })
+            }
             Self::PromptSession(query) => {
                 answer::<SessionPromptAnswered, _>(|| linked.prompt(peer, query))
             }

@@ -113,18 +113,26 @@ pub struct SessionNewQuery {
     /// answer's options show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<super::PermissionMode>,
-    /// For a [`SessionNewParams::worktree`] session whose `cwd` is in no git
-    /// repository: those it holds to add a worktree of, by their folders
-    /// relative to `cwd` with `/` between parts, up to two below it; empty,
-    /// the one it holds. All are on one new branch, under one new folder
-    /// that holds each at its place in `cwd`, which the session works in and
-    /// [`super::SessionNewResponse::worktree`] names. All are added or none.
+    /// The repositories a [`SessionNewParams::worktree`] session gets a
+    /// worktree of beside the one `cwd` is in, each by the absolute path of
+    /// its top, or of a worktree of it. For a `cwd` in no git repository, all
+    /// of them, where one it holds, up to two folders below it, may also be
+    /// named by its folder relative to `cwd` with `/` between parts; empty,
+    /// the one it holds.
     ///
-    /// A name `cwd` does not hold, none for a `cwd` that holds several (the
-    /// message names them), two checkouts of one repository, a `cwd` in a
-    /// repository, or names without `worktree`, is
-    /// [`crate::ErrorCode::InvalidParams`]. A daemon that does not name
-    /// [`super::DaemonFeature::RepoWorktrees`] ignores it.
+    /// All are on one new branch, under one new folder, which
+    /// [`super::SessionNewResponse::worktree`] names: one named relative to
+    /// `cwd` at its place there, any other under its folder's name. The
+    /// session works in the folder, or, for a `cwd` in a repository, at its
+    /// place in that one's worktree, with the others as added directories.
+    /// All are added or none.
+    ///
+    /// A path that is not the top of a repository or that names another
+    /// computer, a name `cwd` does not hold, none for a `cwd` that holds
+    /// several (the message names them), two checkouts of one repository, two
+    /// at one place in the folder or one inside the other, or names without
+    /// `worktree`, is [`crate::ErrorCode::InvalidParams`]. A daemon that does
+    /// not name [`super::DaemonFeature::RepoWorktrees`] ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_repos: Vec<String>,
     /// Whether nobody is there to see a warning as the session opens, as

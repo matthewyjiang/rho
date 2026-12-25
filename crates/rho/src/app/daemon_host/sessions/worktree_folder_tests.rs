@@ -35,7 +35,7 @@ use crate::{
     git::test_git::git,
     permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
-    worktree::{Aside, Kind, Made},
+    worktree::{Aside, Kind, Made, Placed},
 };
 
 const NAME: &str = "shop-1a2b3c4d";
@@ -1281,13 +1281,17 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
 #[tokio::test]
 async fn work_in_a_refused_sessions_new_worktrees_keeps_them() {
     let shop = Shop::unowned();
+    let repos = PLACES.map(|place| Placed {
+        repository: shop.shop.join(place),
+        place: place.into(),
+    });
     let made = Made {
         worktree: SessionWorktree {
             branch: BRANCH.to_owned(),
             path: shop.folder.clone(),
             origin: shop.shop.clone(),
         },
-        kind: Kind::Folder(PLACES.map(PathBuf::from).to_vec()),
+        kind: Kind::Folder(repos.to_vec()),
     };
     let kept = || async { shop.sessions.keeps_opened(&made).await.map(wordless) };
     // Commits it started from are not its own, though only what its

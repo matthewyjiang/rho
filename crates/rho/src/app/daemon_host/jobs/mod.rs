@@ -32,7 +32,6 @@ mod retention;
 mod state;
 mod store;
 
-pub(super) use registry::PeerHops;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
     Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
@@ -41,6 +40,7 @@ pub(super) use registry::{
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use registry::{KeptReport, UntoldReport};
+pub(super) use registry::{OwnWorktree, PeerHops};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -231,12 +231,12 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
-    /// The repositories `worktree` was made of, by their place in it, for a
+    /// The repositories `worktree` was made of and their places in it, for a
     /// folder of worktrees; empty for a single worktree. It tells the two
     /// apart, whose project files apply ([`crate::worktree::Made`]). What
     /// the folder holds now is only ever read from disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) worktree_repos: Vec<PathBuf>,
+    pub(super) worktrees_of: Vec<crate::worktree::Placed>,
     /// The commit `worktree` had checked out when the daemon removed it, by
     /// its cleanup or as a person asked it to, which a reopen or read adds
     /// it back at. `None` while it is on disk, and for one a person removed
@@ -549,13 +549,17 @@ impl JobRecord {
             JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
         };
         let worktree = self.worktree.as_ref().or(run)?.clone();
-        let repos = match self.worktree_repos.is_empty() {
-            false => self.worktree_repos.clone(),
+        let repos = match self.worktrees_of.is_empty() {
+            false => self.worktrees_of.clone(),
             // A folder's record by a rho that did not say of what still says
             // what the folder held when it was removed.
             true => {
                 let held = self.worktrees_removed.iter();
-                held.map(|one| one.place.clone()).collect()
+                held.map(|one| crate::worktree::Placed {
+                    repository: worktree.origin.join(&one.place),
+                    place: one.place.clone(),
+                })
+                .collect()
             }
         };
         crate::worktree::Made::recorded(worktree, repos)
@@ -701,7 +705,7 @@ impl JobRecord {
             outcome: None,
             turn: None,
             worktree: None,
-            worktree_repos: Vec::new(),
+            worktrees_of: Vec::new(),
             worktree_removed_at: None,
             worktree_git_dir: None,
             worktree_branch: None,

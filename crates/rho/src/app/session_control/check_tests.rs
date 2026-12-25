@@ -117,6 +117,104 @@ fn only_an_open_question_takes_an_answer() {
     assert_eq!(found, expected);
 }
 
+// Covers: a repository named by path is held to the folders the caller
+// reaches, as the workspace is: a token's, a limited session's, and a token's
+// on a linked machine, links resolved here; one a caller reaches is given
+// back resolved, as the approval shows it and the daemon opens it. A path to
+// another computer is refused, and one by its folder is left to the daemon.
+// Otherwise an agent held to one folder gets a checkout of any repository.
+// Owner: session-control check.
+#[cfg(unix)]
+#[test]
+fn a_repository_named_by_path_is_held_to_the_callers_folders() {
+    use std::collections::BTreeMap;
+
+    use super::super::{Grant, Holder, Limits, MachineReach};
+    use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let [mine, theirs] = ["mine", "theirs"].map(|name| home.join(name));
+    for folder in [&mine, &theirs] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    std::os::unix::fs::symlink(&theirs, mine.join("out")).unwrap();
+    std::os::unix::fs::symlink(&mine, theirs.join("in")).unwrap();
+    let only = Workspaces::Only(vec![mine.clone()]);
+    let mac = rho_protocol::DaemonIdentity::new(
+        rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+        "mac",
+    );
+    let caller = |holder, workspaces, machines| {
+        let grant = Grant {
+            holder,
+            scope: Scope::of(Access::Write, workspaces),
+            machines,
+        };
+        Caller::new(
+            grant,
+            &CallerContext::ROOT,
+            Default::default(),
+            Limits::NONE,
+        )
+    };
+    let token = Holder::Token("bot".into());
+    let there = MachineReach::Named(BTreeMap::from([("mac".to_owned(), only.clone())]));
+    let limited = CallerContext {
+        scope: Scope::of(Access::Write, only.clone()),
+        ..CallerContext::ROOT
+    };
+    let callers = [
+        (caller(token.clone(), only, there.clone()), Target::Local),
+        (
+            Caller::session(
+                SessionId::new("s"),
+                &limited,
+                Default::default(),
+                Limits::NONE,
+            ),
+            Target::Local,
+        ),
+        (caller(token, Workspaces::Any, there), Target::Peer(mac)),
+    ];
+
+    let held = callers.map(|(caller, target)| {
+        let at = |path: &Path| {
+            let named = repository_at(&caller, path.to_str().unwrap(), &target);
+            named.map_err(|error| matches!(error, ControlError::Refused(_)))
+        };
+        [
+            at(&mine),
+            at(&theirs),
+            at(&mine.join("out")),
+            at(&theirs.join("in")),
+            at(Path::new("//server/share")),
+            at(Path::new("api")),
+        ]
+    });
+
+    let resolved = Ok(Some(mine.to_str().unwrap().to_owned()));
+    let here = [
+        resolved.clone(),
+        Err(true),
+        Err(true),
+        resolved.clone(),
+        Err(false),
+        Ok(None),
+    ];
+    // That machine resolves it, and holds it to them again.
+    let as_named = Ok(Some(mine.join("out").to_str().unwrap().to_owned()));
+    let on_the_mac = [
+        resolved,
+        Err(true),
+        as_named,
+        Err(true),
+        Err(false),
+        Ok(None),
+    ];
+    assert_eq!(held, [here.clone(), here, on_the_mac]);
+}
+
 // Covers: a new session's folder, or the one a list is held to, taken on the
 // network where the calling session's tools take no network path.
 // Owner: session control's folders, on Windows.

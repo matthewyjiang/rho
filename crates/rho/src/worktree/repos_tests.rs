@@ -26,6 +26,15 @@ fn folder_of_repositories(home: &Path, folders: &[&str], empty: &[&str]) -> Path
     crate::paths::canonicalize(&workspace).unwrap()
 }
 
+/// The repositories of `workspace` at `folders`, each at its place there.
+fn placed(workspace: &Path, folders: &[&str]) -> Vec<Placed> {
+    let each = folders.iter().map(|folder| Placed {
+        repository: workspace.join(folder),
+        place: folder.into(),
+    });
+    each.collect()
+}
+
 // Covers: a folder of repositories gets one folder under the root that
 // holds a worktree of each at its place in the workspace, all on one new
 // branch named for the workspace, each with its repository's files; the
@@ -36,7 +45,7 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
     let home = TempDir::new().unwrap();
     let workspace = folder_of_repositories(home.path(), &["api", "src/web"], &[]);
     let root = home.path().join("rho-home/worktrees");
-    let repos = [PathBuf::from("api"), PathBuf::from("src/web")];
+    let repos = placed(&workspace, &["api", "src/web"]);
 
     let added = add_repos(
         &root,
@@ -67,11 +76,8 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
             added.worktree.origin.clone(),
-            added
-                .repos
-                .iter()
-                .map(|repo| (repo.folder.clone(), repo.started.clone()))
-                .collect::<Vec<_>>(),
+            added.cwd == *path,
+            added.started,
             each("api"),
             each("src/web"),
         ),
@@ -80,10 +86,8 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
             true,
             branch.strip_prefix("rho/").map(str::to_owned),
             workspace.clone(),
-            vec![
-                (repos[0].clone(), Started::Head),
-                (repos[1].clone(), Started::Head),
-            ],
+            true,
+            vec![Started::Head; 2],
             (
                 branch.clone(),
                 "api".to_owned(),
@@ -108,9 +112,10 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
 #[tokio::test]
 async fn one_that_fails_leaves_nothing_of_the_others() {
     let home = TempDir::new().unwrap();
-    let workspace = folder_of_repositories(home.path(), &["api", "src/new"], &["src/new"]);
+    let folders = ["api", "web", "src/new"];
+    let workspace = folder_of_repositories(home.path(), &folders, &["src/new"]);
     let root = home.path().join("worktrees");
-    let repos = [PathBuf::from("api"), PathBuf::from("src/new")];
+    let repos = placed(&workspace, &folders);
 
     let refused = add_repos(
         &root,
@@ -122,7 +127,13 @@ async fn one_that_fails_leaves_nothing_of_the_others() {
     )
     .await;
 
-    let api = workspace.join("api");
+    let left = ["api", "web"].map(|name| {
+        let repository = workspace.join(name);
+        (
+            git(&repository, &["branch", "--list", "rho/*"]),
+            worktrees(&repository),
+        )
+    });
     assert_eq!(
         (
             matches!(
@@ -130,10 +141,9 @@ async fn one_that_fails_leaves_nothing_of_the_others() {
                 Err(WorktreeError::Git { repository, .. }) if *repository == workspace.join("src/new")
             ),
             std::fs::read_dir(&root).unwrap().count(),
-            git(&api, &["branch", "--list", "rho/*"]),
-            worktrees(&api),
+            left,
         ),
-        (true, 0, String::new(), 1),
+        (true, 0, [(String::new(), 1), (String::new(), 1)]),
         "{refused:?}"
     );
 }
@@ -170,7 +180,7 @@ async fn a_failed_start_is_undone_and_forgets_no_other_worktree() {
          git worktree lock \"$PWD\"",
     );
     let root = home.path().join("worktrees");
-    let repos = [PathBuf::from("api"), PathBuf::from("web")];
+    let repos = placed(&workspace, &["api", "web"]);
 
     let refused = add_repos(
         &root,
@@ -220,7 +230,8 @@ async fn one_that_needs_its_own_program_leaves_nothing_of_the_others() {
     std::fs::create_dir_all(&info).unwrap();
     std::fs::write(info.join("attributes"), "* filter=x\n").unwrap();
     let root = home.path().join("worktrees");
-    let repos = ["api", "auth", "web"].map(PathBuf::from);
+    let names = ["api", "auth", "web"];
+    let repos = placed(&workspace, &names);
     let stopping = CancellationToken::new();
 
     let allowed = Allowed::Project;
@@ -228,7 +239,7 @@ async fn one_that_needs_its_own_program_leaves_nothing_of_the_others() {
 
     let of_auth = |refused: &Result<_, WorktreeError>| matches!(refused, Err(WorktreeError::NeedsPrograms(needs)) if needs.repository == auth);
     assert!(of_auth(&refused), "{refused:?}");
-    let left = repos.map(|repo| {
+    let left = names.map(|repo| {
         let repository = workspace.join(repo);
         let branches = git(&repository, &["branch", "--list", "rho/*"]);
         (branches, worktrees(&repository))
@@ -285,7 +296,7 @@ async fn undoing_deletes_nothing_elsewhere_and_says_what_is_left() {
         std::fs::write(keep.join("mine.txt"), "mine").unwrap();
         post_checkout(&api, &format!("KEEP='{}/'\n{hook}", keep.display()));
         let root = home.path().join("worktrees");
-        let repos = [PathBuf::from("src/api"), PathBuf::from("new")];
+        let repos = placed(&workspace, &["src/api", "new"]);
         let stopping = CancellationToken::new();
         let refused = add_repos(
             &root,
@@ -473,7 +484,7 @@ async fn every_repository_fetches_at_once() {
         std::fs::copy(config(names[0]), config(name)).unwrap();
     }
     let root = home.path().join("worktrees");
-    let repos: Vec<_> = names.iter().map(PathBuf::from).collect();
+    let repos = placed(&workspace, &names);
     let stopping = CancellationToken::new();
 
     let (added, ()) = tokio::join!(
@@ -491,14 +502,8 @@ async fn every_repository_fetches_at_once() {
         }
     );
 
-    let started: Vec<_> = added
-        .unwrap()
-        .repos
-        .into_iter()
-        .map(|repo| repo.started)
-        .collect();
     assert_eq!(
-        started,
+        added.unwrap().started,
         vec![Started::Remote("origin/main".to_owned()); repos.len()]
     );
 }
@@ -520,7 +525,7 @@ async fn a_failure_or_a_stop_does_not_wait_for_the_fetches() {
             std::fs::write(workspace.join("bad/.git"), "gitdir: /nowhere").unwrap();
         }
         let root = home.path().join("worktrees");
-        let repos = [PathBuf::from("slow"), PathBuf::from("bad")];
+        let repos = placed(&workspace, &["slow", "bad"]);
         let stopping = CancellationToken::new();
         let adding = add_repos(
             &root,
@@ -567,7 +572,7 @@ async fn a_stop_amid_the_checkouts_undoes_them() {
         post_checkout(&workspace.join(name), &held.script());
     }
     let root = home.path().join("worktrees");
-    let repos: Vec<_> = names.iter().map(PathBuf::from).collect();
+    let repos = placed(&workspace, &names);
     let stopping = CancellationToken::new();
 
     let (refused, ()) = tokio::join!(
@@ -620,22 +625,16 @@ async fn two_checkouts_of_one_repository_are_found() {
             "../rho-feature",
         ],
     );
-    let folders = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let at = |name: &str| workspace.join(name);
 
     let found = (
-        same_repository(&workspace, &folders(&["api", "rho", "rho-feature"]))
+        same_repository(&placed(&workspace, &["api", "rho", "rho-feature"]))
             .await
             .unwrap(),
-        same_repository(&workspace, &folders(&["rho-feature", "api"]))
+        same_repository(&placed(&workspace, &["rho-feature", "api"]))
             .await
             .unwrap(),
     );
 
-    assert_eq!(
-        found,
-        (
-            Some((PathBuf::from("rho"), PathBuf::from("rho-feature"))),
-            None
-        )
-    );
+    assert_eq!(found, (Some((at("rho"), at("rho-feature"))), None));
 }

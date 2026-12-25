@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_host::machine_git::FolderRepos,
+        daemon_host::{jobs::OwnWorktree, machine_git::FolderRepos},
         pull_requests::{
             checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
             ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
@@ -128,9 +128,7 @@ impl Sessions {
             .into_iter()
             .zip(workspaces.into_iter().zip(worktrees))
             .filter_map(|(named, (workspace, own))| {
-                let workspace = workspace?;
-                let worktree = worktree_of(&workspace, own.as_ref());
-                Some((named, (workspace, worktree)))
+                Some((named, branches_of(&workspace?, own.as_ref())))
             })
             .unzip();
         let service = self.pull_requests.service();
@@ -199,7 +197,7 @@ impl Sessions {
             .session_worktrees(std::slice::from_ref(&id))
             .pop()
             .flatten();
-        let worktree = worktree_of(&workspace, own.as_ref());
+        let (workspace, worktree) = branches_of(&workspace, own.as_ref());
         let look = self
             .folder_repos()
             .look(service.forges(), &workspace)
@@ -367,15 +365,20 @@ impl Sessions {
     }
 }
 
-/// Whose worktree `workspace` is, given the root of the worktree the
-/// daemon added for its session and when, if it did.
-pub(super) fn worktree_of(workspace: &Path, own: Option<&(PathBuf, u64)>) -> Worktree {
-    match own {
-        Some((root, added_at)) if workspace.starts_with(root) => Worktree::Own {
-            added_at: *added_at,
-        },
-        Some(_) | None => Worktree::Shared,
-    }
+/// Where to look for the branches a session in `workspace` is on, and whose
+/// worktree that is, given its `own`, if the daemon added one for it. One in a
+/// folder of worktrees is on the branch of each, also when it works in one of
+/// them.
+pub(super) fn branches_of(workspace: &Path, own: Option<&OwnWorktree>) -> (PathBuf, Worktree) {
+    let Some(own) = own.filter(|own| workspace.starts_with(&own.root)) else {
+        return (workspace.to_path_buf(), Worktree::Shared);
+    };
+    let at = match own.holds_several {
+        true => &own.root,
+        false => workspace,
+    };
+    let added_at = own.added_at;
+    (at.to_path_buf(), Worktree::Own { added_at })
 }
 
 /// The refusal of a value of `what` this daemon does not know.

@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 
 use rho_protocol::{
-    methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
+    methods::{ModelListMethod, SessionConfigure, SessionNewAnswered},
     ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
     ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
     SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
@@ -187,11 +187,11 @@ impl SessionControl {
             }
             None => {}
         }
-        let opened = match reached
-            .request_unbounded::<SessionNewQueried>(&query, "opened the session")
+        let answer = match reached
+            .request_unbounded::<SessionNewAnswered>(&query, "opened the session")
             .await
         {
-            Ok(opened) => opened,
+            Ok(answer) => answer,
             Err(mut error) => {
                 folder.discard_unopened(&error).await;
                 if let Some(mode) = limited_to {
@@ -200,6 +200,7 @@ impl SessionControl {
                 return Err(error);
             }
         };
+        let opened = answer.response;
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
         crate::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
@@ -230,6 +231,7 @@ impl SessionControl {
             session: at.shown(),
             workspace,
             worktree: opened.worktree,
+            worktrees: answer.worktrees,
         })
     }
 

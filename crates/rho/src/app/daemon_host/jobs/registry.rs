@@ -56,6 +56,17 @@ pub(in crate::app::daemon_host) struct JobRegistry {
     changed: tokio::sync::Notify,
 }
 
+/// The git worktree the daemon added for a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) struct OwnWorktree {
+    /// Its folder, or that of the worktrees it holds.
+    pub(in crate::app::daemon_host) root: PathBuf,
+    /// Whether it is a folder of worktrees.
+    pub(in crate::app::daemon_host) holds_several: bool,
+    /// When it was added: the job's creation, in unix seconds.
+    pub(in crate::app::daemon_host) added_at: u64,
+}
+
 /// The daemon found idle, as of [`JobRegistry::idle`]: no job was in
 /// progress then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,31 +368,32 @@ impl JobRegistry {
         })
     }
 
-    /// The root of the git worktree the daemon added for each of
-    /// `sessions` (#1673), in order, with when it was added (the job's
-    /// creation, in unix seconds), as a job of its turns records it; `None`
+    /// The git worktree the daemon added for each of `sessions` (#1673), in
+    /// order, as a job of its turns records it; `None`
     /// for a session in a workspace of its own choosing. One pass over the
     /// jobs, however many sessions are asked.
     pub(in crate::app::daemon_host) fn session_worktrees(
         &self,
         sessions: &[rho_sdk::SessionId],
-    ) -> Vec<Option<(PathBuf, u64)>> {
+    ) -> Vec<Option<OwnWorktree>> {
         let jobs = self.lock();
-        let mut worktrees: HashMap<&rho_sdk::SessionId, (&Path, u64)> = HashMap::new();
+        let mut worktrees: HashMap<&rho_sdk::SessionId, (&Path, &JobRecord)> = HashMap::new();
         for record in jobs.values() {
             let (JobSubject::Session { session }, Some(worktree)) =
                 (&record.subject, &record.worktree)
             else {
                 continue;
             };
-            worktrees.insert(session, (&worktree.path, record.created_at));
+            worktrees.insert(session, (&worktree.path, record));
         }
         sessions
             .iter()
             .map(|session| {
-                worktrees
-                    .get(session)
-                    .map(|(path, added_at)| (path.to_path_buf(), *added_at))
+                worktrees.get(session).map(|(path, record)| OwnWorktree {
+                    root: path.to_path_buf(),
+                    holds_several: !record.worktrees_of.is_empty(),
+                    added_at: record.created_at,
+                })
             })
             .collect()
     }

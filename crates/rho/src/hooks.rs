@@ -471,8 +471,9 @@ fn catalog_for_cwd(cwd: &std::path::Path, environment: &SessionEnvironment) -> H
 ///
 /// The project's hooks file loads only under `trust`'s hook trust, the
 /// session's. Hook recursion is the caller's decision (see
-/// [`running_inside_hook`]). Reports any skipped untrusted project file
-/// through `report` so a host can show it once instead of on every dispatch.
+/// [`running_inside_hook`]). Reports any skipped untrusted project file,
+/// or that rho can't tell which project's file it is, through `report` so a
+/// host can show it once instead of on every dispatch.
 pub fn discover_for_cwd(
     cwd: &std::path::Path,
     trust: ProjectTrusts,
@@ -485,6 +486,12 @@ pub fn discover_for_cwd(
         report(format!(
             "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
             crate::paths::display(&skipped.path)
+        ));
+    }
+    if project_root.is_none() && trust.hooks == ProjectTrust::Trusted {
+        report(format!(
+            "project hooks are not running in {}: rho doesn't know which folder these worktrees were made for",
+            crate::paths::display(cwd)
         ));
     }
     catalog

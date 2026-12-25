@@ -18,9 +18,9 @@
 //! those back. It never removes one a process works in, one holding work
 //! nobody merged, nor one `git worktree lock` locked.
 //!
-//! A folder there may also hold worktrees of several repositories, each at a
-//! place of its own in it ([`Folder::Worktrees`]). It is removed, deleted and
-//! added back whole: never one of them alone.
+//! A folder there may also hold worktrees of several repositories, which may
+//! lie anywhere, each at a place of its own in it ([`Folder::Worktrees`]). It
+//! is removed, deleted and added back whole: never one of them alone.
 //!
 //! A person can delete one of those too, after seeing what it loses:
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
@@ -66,13 +66,13 @@ pub(crate) use bring_back::{on_no_branch, ToBringBack};
 pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
 pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use left::left_of;
-pub(crate) use made::{project_files_of, prompt_lines, Kind, Made, ProjectFiles};
+pub(crate) use made::{own_of, project_files_of, prompt_lines, Kind, Made, Placed, ProjectFiles};
 pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use programs::Allowed;
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
     for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
-    merge_origin, place_in_repository, present, tip_of,
+    merge_origin, place_in_repository, present, tip_of, toplevel,
 };
 pub(crate) use restore::{added_by_hand, forget_unstarted, restore, Checkout};
 pub(crate) use size::size;
@@ -206,17 +206,12 @@ pub(crate) enum WorktreeError {
     /// checkouts of one, in which a worktree of each would make the same
     /// branch.
     #[error(
-        "`{}` and `{}` in {} are checkouts of one repository, and a worktree of each would make \
-         the same branch in it: name only one of them",
+        "{} and {} are checkouts of one repository, and a worktree of each would make the same \
+         branch in it: leave one of them out",
         one.display(),
-        other.display(),
-        workspace.display()
+        other.display()
     )]
-    SameRepository {
-        workspace: PathBuf,
-        one: PathBuf,
-        other: PathBuf,
-    },
+    SameRepository { one: PathBuf, other: PathBuf },
     /// A checkout needs programs that only the repository's own settings name,
     /// and nobody allowed them ([`Allowed`]).
     #[error(transparent)]
@@ -274,7 +269,7 @@ pub(crate) async fn add(
     start: Start,
     allowed: Allowed,
 ) -> Result<Added, WorktreeError> {
-    let toplevel = repository::toplevel(workspace).await?;
+    let toplevel = toplevel(workspace).await?;
     let name = new_name(&toplevel);
     let branch = format!("rho/{name}");
     std::fs::create_dir_all(root).map_err(|error| WorktreeError::Io {
