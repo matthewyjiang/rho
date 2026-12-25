@@ -63,6 +63,7 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
             (&[" /compact"], "then send /compact."),
             (&["/compact keep", "the names"], "then send /compact."),
             (&["/skill:rho-config", "hi"], "then send /skill:rho-config."),
+            (&["/$rho-config hi"], "then send /$rho-config."),
             (&["/workflow:run/one"], "then send /workflow:run/one."),
             (&["/agents create one"], "then send /agents create."),
             (

@@ -94,8 +94,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
 /// What a message's leading `/word` is, when it names no built-in command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SlashWord {
-    /// A command the session lists, or a saved plan's or run's, which it
-    /// leaves out. Its daemon runs them.
+    /// A command the session lists, a saved plan's or run's, which it leaves
+    /// out, or `/$<skill>`. Its daemon runs them.
     Command,
     /// `/skill:<name>`, for a skill the session may load.
     Skill(String),
@@ -155,6 +155,12 @@ impl App {
     pub(super) fn slash_word(&mut self, name: &str) -> SlashWord {
         if self.daemon_prompt_command_available(name) || discover::names_saved_workflow(name) {
             return SlashWord::Command;
+        }
+        // The protocol's own form of `/skill:<name>`, sent as typed.
+        if let Some(skill) = name.strip_prefix('$') {
+            if self.daemon_may_load_skill(skill) {
+                return SlashWord::Command;
+            }
         }
         if let Some(skill) = name.strip_prefix("skill:") {
             if self.daemon_may_load_skill(skill) {
