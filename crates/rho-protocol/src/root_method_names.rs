@@ -11,6 +11,7 @@ pub use crate::methods::BOT_CHANNELS;
 pub use crate::methods::BOT_CHANNEL_ADD;
 pub use crate::methods::BOT_CHANNEL_CAN_READ;
 pub use crate::methods::BOT_CHANNEL_LEVEL;
+pub use crate::methods::BOT_CHANNEL_OPEN;
 pub use crate::methods::BOT_CHANNEL_REMOVE;
 pub use crate::methods::BOT_CHANNEL_WRITERS;
 pub use crate::methods::BOT_DISCORD_ADD;

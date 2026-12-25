@@ -96,6 +96,11 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
+        if session.channel.is_some() {
+            // Its own tools would come with it.
+            let why = "the session answers in a Discord channel, on rho alone";
+            return Err(could_not(ErrorCode::InvalidParams, why));
+        }
         // As `rho/session/new` refuses an agent session, from the
         // environment the reopen opens it in.
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {

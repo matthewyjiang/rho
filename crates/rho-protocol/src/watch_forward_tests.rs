@@ -36,6 +36,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

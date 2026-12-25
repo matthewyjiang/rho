@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::{grep_search, truncate_chars, GrepRequest, MAX_FILE_BYTES};
+use super::{grep_search, truncate_chars, GrepRequest, IgnoreRules, MAX_FILE_BYTES};
 use crate::tool::{compact_display_path, resolve_path, ToolError};
 
 /// Runs grep the way the SDK adapter does: parse, resolve the root against the
@@ -11,7 +11,8 @@ fn call_grep(dir: &TempDir, args: serde_json::Value) -> Result<String, ToolError
     let request = GrepRequest::from_arguments(args)?;
     let root = resolve_path(dir.path(), &request.path);
     let display = compact_display_path(dir.path(), &request.path);
-    grep_search(&root, &display, &request, &|| false).map(|output| output.text().to_owned())
+    grep_search(&root, &display, &request, IgnoreRules::Any, &|| false)
+        .map(|output| output.text().to_owned())
 }
 
 fn write(dir: &TempDir, relative: &str, content: &str) {
@@ -146,7 +147,7 @@ fn cancellation_stops_the_walk_and_is_reported() {
     let dir = TempDir::new().unwrap();
     write(&dir, "a.txt", "needle\n");
     let request = GrepRequest::from_arguments(json!({"pattern": "needle"})).unwrap();
-    let out = grep_search(dir.path(), ".", &request, &|| true)
+    let out = grep_search(dir.path(), ".", &request, IgnoreRules::Any, &|| true)
         .unwrap()
         .text()
         .to_owned();

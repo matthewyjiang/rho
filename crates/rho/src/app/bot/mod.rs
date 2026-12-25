@@ -12,10 +12,18 @@
 //! - [`connection`]: keeping connected, and what the connection brings.
 //! - [`history`]: reading what no connection brought.
 //! - [`shown`]: the bot as clients see it.
+//! - [`owed`]: what turns leave in the record, and their limits.
+//! - [`answering`]: the record and Discord as the daemon's turns use them.
+//! - [`backlog`]: what a turn reads.
+//! - [`session`]: what a channel's session may do.
+//! - [`post`]: a message to post.
+//!
+//! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).
 //!
 //! Everything Discord sends is someone else's text, names too: Rho goes by
 //! ids and shows names cleaned. Messages of a channel nobody added are
-//! dropped unread, and those of one are never kept: an @ is kept as its id.
+//! dropped unread, and those of one are kept only in the session that answers
+//! there: the record has an @ as its id.
 
 /// Turns the bot on, when `1`, in the daemon and in `rho bot`.
 const SWITCH: &str = "RHO_UNRELEASED_BOT";
@@ -28,17 +36,27 @@ pub(crate) fn is_on() -> bool {
 }
 
 mod addressed;
+mod answering;
+mod backlog;
 mod connection;
 mod discord;
 mod folders;
 mod history;
 mod ids;
+mod owed;
+mod post;
 mod record;
 mod service;
+mod session;
 mod setup;
 mod shown;
 #[cfg(test)]
-mod test_support;
+pub(in crate::app) mod test_support;
 
-pub(crate) use service::{Bots, Refused};
+pub(crate) use answering::AskedTurn;
+pub(crate) use ids::ChannelId;
+pub(crate) use owed::TurnWas;
+pub(crate) use record::Ask;
+pub(crate) use service::{answering_sessions, Bots, Refused};
+pub(crate) use session::{Asker, ChannelSession};
 pub(crate) use setup::id;

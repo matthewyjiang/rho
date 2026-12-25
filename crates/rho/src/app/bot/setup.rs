@@ -182,22 +182,22 @@ impl Bots {
         let servers = api.servers().await?;
         let of = servers.into_iter().find(|on| on.id == server);
         let server_name = of.and_then(|on| on.name).ok_or(Refused::NotAChannel)?;
-        let noticed = self.newest(&api, server, &found).await?;
+        let noticed = match self.newest(&api, server, &found).await {
+            Err(ApiError::NotShown) => return Err(Refused::NoHistory),
+            noticed => noticed?,
+        };
         let folder = self.folder(channel);
         std::fs::create_dir_all(&folder)
             .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            discord.channels.entry(channel).or_insert_with(|| Channel {
-                name: cleaned(found.name.as_deref().unwrap_or_default()),
-                server: Server {
+            discord.channels.entry(channel).or_insert_with(|| {
+                let server = Server {
                     id: server,
                     name: cleaned(&server_name),
-                },
-                accounts: BTreeMap::new(),
-                can_read: Default::default(),
-                noticed,
-                waiting: Vec::new(),
+                };
+                let name = cleaned(found.name.as_deref().unwrap_or_default());
+                Channel::new(name, server, noticed)
             });
             Ok(())
         })?;
@@ -213,7 +213,7 @@ impl Bots {
         })?;
         let live = &mut self.state().live;
         live.reading.remove(&channel);
-        live.missing.remove(&channel);
+        live.unreadable.remove(&channel);
         Ok(())
     }
 
@@ -229,7 +229,7 @@ impl Bots {
         {
             return Err(Refused::NotAdded);
         }
-        let messages = api.messages(channel, None).await?;
+        let messages = api.messages(channel, /*before*/ None).await?;
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
@@ -322,9 +322,17 @@ impl Bots {
                 .get_mut(&channel)
                 .ok_or(Refused::NotAdded)?;
             match level {
-                Level::None => channel.accounts.remove(&account),
-                _ => channel.accounts.insert(account, user),
-            };
+                Level::None => {
+                    channel.accounts.remove(&account);
+                    channel.owes_nobody(account);
+                }
+                Level::Ask | Level::Work => {
+                    channel.accounts.insert(account, user);
+                    if now == Level::None {
+                        channel.renew();
+                    }
+                }
+            }
             Ok(())
         })
     }

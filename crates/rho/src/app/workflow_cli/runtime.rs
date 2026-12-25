@@ -518,6 +518,7 @@ impl WorkflowRuntime {
                 permission_mode,
                 session_writes,
                 environment.current().path(),
+                /*channel*/ None,
             ),
             approvals: command_approvals,
             hooks,

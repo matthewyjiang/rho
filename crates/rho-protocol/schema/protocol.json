@@ -1482,6 +1482,13 @@
         "id": {
           "type": "string"
         },
+        "lacks": {
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "missing": {
           "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
           "type": "boolean"
@@ -1491,6 +1498,17 @@
         },
         "server": {
           "$ref": "#/$defs/BotServer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
         }
       },
       "required": [
@@ -1549,8 +1567,20 @@
       ],
       "type": "object"
     },
+    "BotChannelOpenResponse": {
+      "description": "Result of [`BOT_CHANNEL_OPEN`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "BotChannelParams": {
-      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and\n[`BOT_CHANNEL_WRITERS`].",
+      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
         "channel": {
           "description": "The channel's id.",
@@ -5804,6 +5834,13 @@
             "null"
           ]
         },
+        "bot_channel": {
+          "description": "The Discord channel this session answers in as the machine's bot, by\nid ([`super::BotChannel::id`]), also once another session has taken\nits place; absent for any other session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cwd": {
           "description": "The workspace the session was saved in, which an attach reopens it\nin.",
           "type": "string"
@@ -6389,6 +6426,27 @@
         }
       ],
       "description": "What a diff row represents, which decides its sign and color."
+    },
+    "DiscordMessage": {
+      "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
+      "properties": {
+        "bot": {
+          "description": "Whether a bot wrote it, or a webhook, which takes any name.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name of whoever wrote it, as it was then.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
     },
     "EndedBackgroundWork": {
       "description": "One piece of a session's ended background work: as the session's\nbackground work listed it last, and when it ran.",
@@ -10643,6 +10701,13 @@
             "null"
           ]
         },
+        "bot_channel": {
+          "description": "The Discord channel the session of a [`JobKind::Session`] job answers\nin as the machine's bot, by id ([`super::BotChannel::id`]), also once\nanother session has taken its place; absent for any other job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -14368,6 +14433,46 @@
           "type": "object"
         },
         {
+          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "properties": {
+            "account": {
+              "description": "The account's id.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "The channel's name as it was then.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            },
+            "messages": {
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "items": {
+                "$ref": "#/$defs/DiscordMessage"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "The account's name as it was then, which another may share.",
+              "type": "string"
+            },
+            "older_left_out": {
+              "description": "Whether older ones were left out, for being too much to read.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "account",
+            "name",
+            "channel",
+            "messages"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -14381,7 +14486,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`] or\n[`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
     },
     "ModelChoice": {
       "description": "One model a session may switch to.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `reasoning`,\nadded in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust\nclients that build it with a struct literal or destructure it without\n`..`; the wire only gained an optional field.",
@@ -29172,7 +29277,7 @@
           "description": "The id the prompt's [`super::SessionEvent::UserMessage`] carries,\nlive and replayed alike, so a client finds it in its transcript."
         },
         "text": {
-          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone.",
+          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone. Of one from Discord, what its asker wrote.",
           "type": "string"
         }
       },
@@ -32612,6 +32717,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/open": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelOpenResponse"
       }
     },
     "rho/bot/channel/remove": {

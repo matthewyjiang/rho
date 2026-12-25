@@ -508,12 +508,12 @@ fn text(bot: Option<&Bot>) -> String {
     };
     let mut text = format!("{}  Discord · {connection}\n", bot.name);
     for channel in &discord.channels {
-        let missing = if channel.missing {
-            "  Not on Discord"
-        } else {
-            ""
+        let state = match &channel.lacks {
+            _ if channel.missing => "  Deleted, or the bot can't see it".to_owned(),
+            Some(permission) => format!("  Needs {permission}"),
+            None => String::new(),
         };
-        text += &format!("\n#{}  {}{missing}\n", channel.name, channel.server.name);
+        text += &format!("\n#{}  {}{state}\n", channel.name, channel.server.name);
         let names = channel
             .accounts
             .iter()

@@ -177,6 +177,7 @@ impl BotCall {
             Self::DiscordAdd(_)
             | Self::Remove(_)
             | Self::ChannelAdd(_)
+            | Self::ChannelOpen(_)
             | Self::ChannelRemove(_)
             | Self::ChannelLevel(_)
             | Self::ChannelCanRead(_) => Effect::Changes,

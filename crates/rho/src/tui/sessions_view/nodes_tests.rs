@@ -68,6 +68,7 @@ pub(in crate::tui::sessions_view) fn job(
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

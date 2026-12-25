@@ -6,6 +6,7 @@ mod browser;
 pub(crate) mod code_mode;
 mod coding;
 pub(crate) mod mcp;
+mod message_channel;
 pub(crate) mod notification_format;
 #[cfg(test)]
 #[path = "notification_format_tests.rs"]

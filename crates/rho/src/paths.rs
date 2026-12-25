@@ -300,6 +300,25 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 /// The rho home's folder that holds a folder for each lead.
 pub(crate) const LEADS: &str = "leads";
 
+/// The rho home's folder that holds one for each channel of the machine's
+/// bot, named by the channel's id, so a channel added again finds its own.
+pub(crate) const BOT: &str = "bot";
+
+/// The channel whose folder in `rho_home` `cwd` is. A session that works
+/// there answers in that channel, and nothing else opens one there: the
+/// folder is all that marks it. `cwd` is resolved.
+pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
+    let folders = cwd.parent()?;
+    if folders.file_name()? != BOT {
+        return None;
+    }
+    let channel = cwd.file_name()?.to_str()?.parse().ok()?;
+    // Both as they lead now: a saved session names the home it began in,
+    // which may have moved and left a link.
+    let real = |home: &Path| canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    same(&real(folders.parent()?), &real(rho_home)).then_some(channel)
+}
+
 /// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
 pub(crate) fn user_workflows_dir(rho_home: &Path) -> PathBuf {
     rho_home.join("workflows")
@@ -530,6 +549,25 @@ mod tests {
     fn env(vars: &[(&str, &str)], name: &str) -> Option<OsString> {
         vars.iter()
             .find_map(|(key, value)| (*key == name).then(|| OsString::from(value)))
+    }
+
+    // Covers: a channel's session opened as any other, with the owner's hooks,
+    // once the rho home moved and left a link where the session began
+    // Owner: path rules
+    #[cfg(unix)]
+    #[test]
+    fn a_channels_folder_is_known_by_the_homes_old_path_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let (old, new) = (folder.path().join("old"), folder.path().join("new"));
+        std::fs::create_dir_all(new.join(BOT)).unwrap();
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        for (cwd, channel) in [
+            (old.join(BOT).join("7"), Some(7)),
+            (new.join(BOT).join("7"), Some(7)),
+            (folder.path().join(BOT).join("7"), None),
+        ] {
+            assert_eq!(bot_channel(&cwd, &new), channel, "{}", cwd.display());
+        }
     }
 
     #[test]

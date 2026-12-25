@@ -51,6 +51,14 @@ pub(crate) enum Request {
 }
 
 impl Request {
+    /// It, in `scope` whatever it asked for.
+    pub(crate) fn in_scope(mut self, only: Scope) -> Self {
+        match &mut self {
+            Self::Search { scope, .. } | Self::Read { scope, .. } => *scope = only,
+        }
+        self
+    }
+
     pub(crate) fn validate(&self, budget: usize) -> anyhow::Result<()> {
         match self {
             Self::Search {

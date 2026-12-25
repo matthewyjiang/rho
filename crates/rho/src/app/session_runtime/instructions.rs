@@ -179,9 +179,13 @@ impl SessionRuntime {
         .await
         .ok()
         .flatten();
-        let Some(current) = current else {
+        let Some(mut current) = current else {
             return NextInstructions::Unavailable(Unavailable::NoDefinition);
         };
+        // As it was opened.
+        if self.channel().is_some() {
+            current.prompt = current.prompt.alone();
+        }
         if current.runtime.runtime() != AgentRuntime::Rho {
             return NextInstructions::Unavailable(Unavailable::OtherRuntime);
         }
