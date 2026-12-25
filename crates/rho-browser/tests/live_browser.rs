@@ -481,6 +481,63 @@ async fn the_browser_checks_every_page_it_loads() {
     within(browser.close()).await.expect("the exit status");
 }
 
+// Covers: a frame from another site runs in the page's process, where a flaw
+// in Chrome that the frame exploits opens the page's data to it.
+// Owner: browser launch, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_frame_from_another_site_gets_a_process_of_its_own() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let server = serve(|path| {
+        let body = match path.strip_prefix("/around?") {
+            Some(port) => format!(
+                "<iframe src=/same></iframe><iframe src=http://localhost:{port}/other></iframe>"
+            ),
+            None => "a frame".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let port = server.port();
+    let page = format!("http://127.0.0.1:{port}/around?{port}");
+
+    tab.load(&page, Duration::from_secs(30)).await.unwrap();
+    // `load` may return before slow frames are in; the page's load event comes
+    // after theirs.
+    within(tab.page().call(&Evaluate {
+        expression: "document.readyState === 'complete' || new Promise(done => addEventListener('load', () => done(true)))".to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: true,
+        timeout: None,
+    }))
+    .await
+    .unwrap();
+
+    // A frame is a target only when it runs apart from the page around it.
+    let targets: BTreeSet<_> = within(browser.connection().call(&target::GetTargets {}))
+        .await
+        .unwrap()
+        .target_infos
+        .into_iter()
+        .map(|target| (target.kind, target.url))
+        .collect();
+    within(browser.close()).await.expect("the exit status");
+    let expected = [
+        ("page".to_owned(), page),
+        (
+            "iframe".to_owned(),
+            format!("http://localhost:{port}/other"),
+        ),
+    ];
+    assert_eq!(targets, BTreeSet::from(expected));
+}
+
 /// How a path begins that [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 

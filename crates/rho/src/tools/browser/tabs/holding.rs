@@ -446,8 +446,6 @@ impl Tabs {
 #[path = "holding_tests.rs"]
 mod tests;
 
-// Their pages are those of the tests that turn site isolation on, which takes
-// a shell script.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "holding_live_tests.rs"]
 mod live_tests;

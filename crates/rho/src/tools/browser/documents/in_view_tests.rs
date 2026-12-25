@@ -46,7 +46,7 @@ fn whole_page(frame: &FrameId) -> Wanted<'_> {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn the_part_in_view_reads_as_the_whole_tree_does() {
-    let fixture = Fixture::new(/*isolated*/ false, "/field").await;
+    let fixture = Fixture::new("/field").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let open = held.tabs.get(None).unwrap();
     open.evaluate(FILL).await.unwrap();
@@ -86,7 +86,7 @@ async fn the_part_in_view_reads_as_the_whole_tree_does() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_page_that_changed_meanwhile_is_read_whole() {
-    let fixture = Fixture::new(/*isolated*/ false, "/field").await;
+    let fixture = Fixture::new("/field").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let open = held.tabs.get(None).unwrap();
     let title = "document.getElementById('title')";

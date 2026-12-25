@@ -286,8 +286,8 @@ impl Following {
     }
 
     /// Reports a download that ended before the browser made its file, if
-    /// a tab of this context caused it, not a frame in one: only then is it
-    /// known whose it was.
+    /// a tab of this context caused it, or a frame in one with a process of its
+    /// own: only then is it known whose it was.
     /// Asks in a task of its own, so events are not kept waiting.
     fn never_stored(&self, begun: DownloadWillBegin) {
         let connection = self.connection.clone();
