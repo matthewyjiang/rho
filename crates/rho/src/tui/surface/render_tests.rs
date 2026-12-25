@@ -563,7 +563,7 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
                 image(PictureSize::Large),
             ]))]),
             80,
-            vec![(3..19, 4..60)],
+            vec![(4..20, 4..60)],
         ),
         (
             "two share a row",
@@ -578,10 +578,14 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
             vec![(1..5, 9..22)],
         ),
         (
-            "small, before text",
-            row(vec![image(PictureSize::Small), text("Ada")]),
+            "small, before text that needs the rest of the row",
+            row(vec![
+                image(PictureSize::Small),
+                text(&"word ".repeat(20)),
+                image(PictureSize::Small),
+            ]),
             80,
-            vec![(1..5, 4..17)],
+            vec![(1..5, 4..17), (1..5, 63..76)],
         ),
         (
             "at the bottom of its row",

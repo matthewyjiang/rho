@@ -1,7 +1,7 @@
 //! An `Image`, a `Video` or an `AudioPlayer`: two lines that say what it is
 //! and where, or the picture where the terminal draws it.
 
-use super::{clip_line, secondary, wrapped, Block, Line, Painter, Span, Theme};
+use super::{clip_line, secondary, wrapped, Block, Line, Node, Painter, Span, Theme};
 use crate::tui::{
     feed_image::{FeedImage, RenderedImagePlacement},
     markdown_image::MAX_MARKDOWN_IMAGE_CACHE_BYTES,
@@ -53,6 +53,12 @@ impl Painter<'_> {
             pictures: image.map(place).into_iter().collect(),
             ..Block::plain(self.lead(lines, /*focus*/ None, /*at*/ 0))
         }
+    }
+
+    /// Whether `node` is a picture that is drawn, or will be once it is read.
+    pub(super) fn keeps_picture(&self, node: &Node) -> bool {
+        matches!(node, Node::Media { kind, url, .. }
+            if self.picture_width(*kind, url, /*width*/ 1).is_some())
     }
 
     /// The width a drawn picture asks for, or `None` where lines stand for it.
