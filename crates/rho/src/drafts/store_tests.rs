@@ -20,7 +20,10 @@ fn message(text: &str) -> DraftMessage {
             content: "a\nb".into(),
         }],
         shell: Some(DraftShell::InContext),
-        taken: vec![TurnId::new("waits")],
+        copies: DaemonCopies {
+            taken: vec![TurnId::new("waits")],
+            unanswered: vec![IdempotencyKey::new("sent")],
+        },
     }
 }
 

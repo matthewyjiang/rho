@@ -30,28 +30,27 @@ impl DaemonSession {
             return Ok(());
         };
         let params = SessionCancelParams { session };
-        let shown = self
-            .attachment()
-            .and_then(|attachment| attachment.events.turn_shown())
-            .cloned();
-        link.ask::<SessionCancelQueried>(&match &shown {
-            Some(turn) => SessionCancelQuery::of_turn(params, turn.clone()),
+        link.ask::<SessionCancelQueried>(&match self.shown_turn() {
+            Some(turn) => SessionCancelQuery::of_turn(params, turn),
             None => params.into(),
         })
         .await?;
-        self.stopping(shown);
+        if let Following::Attached(attachment) = &mut self.following {
+            attachment.events.shown_turn.stop_asked();
+        }
         Ok(())
+    }
+
+    /// The turn under way, as last shown, when the daemon named it.
+    fn shown_turn(&self) -> Option<TurnId> {
+        self.attachment()?.events.shown_turn.id().cloned()
     }
 
     /// Forgets that this terminal stopped the turn under way: what the person
     /// wants next is not what waits.
     pub(in crate::tui) fn forget_stop(&mut self) {
-        self.stopping(None);
-    }
-
-    fn stopping(&mut self, turn: Option<TurnId>) {
         if let Following::Attached(attachment) = &mut self.following {
-            attachment.events.stopping(turn);
+            attachment.events.shown_turn.forget_stop();
         }
     }
 
@@ -69,7 +68,11 @@ impl DaemonSession {
         if !attachments.is_empty() && !link.steers_attachments() {
             anyhow::bail!("this rho daemon steers with text alone");
         }
-        let query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
+        let mut query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
+        // Not the next turn, which a queued message may have started already.
+        if let Some(turn) = self.shown_turn().filter(|_| link.guards_steers()) {
+            query = query.with_expected_turn(turn);
+        }
         let steered = link.ask::<SessionSteerQueried>(&query).await;
         let id = match steered {
             Ok(response) => response.id,

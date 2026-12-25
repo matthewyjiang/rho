@@ -3,21 +3,24 @@
 //!
 //! No crash on either side may lose the text or run it twice. So it goes into
 //! the message box and its saved draft first, with the turn that names it in
-//! the queue ([`DraftMessage::taken`]), and only then out of the queue. Without
+//! the queue ([`DaemonCopies::taken`]), and only then out of the queue. Without
 //! an answer to that it stays in both, and the turn in the draft, until the
 //! daemon is asked again: once the session is attached again, or before the
 //! text is sent.
 //!
-//! [`DraftMessage::taken`]: crate::drafts::DraftMessage::taken
+//! [`DaemonCopies::taken`]: crate::drafts::DaemonCopies::taken
 
-use rho_protocol::{ContentBlock, ErrorCode, QueueRemoval, TurnId};
+use rho_protocol::{ContentBlock, QueueRemoval, TurnId};
 use rho_providers::model::ImageContent;
 
 use super::{
-    chat_media::ChatTextDocument, daemon_failure::DaemonFailure, daemon_session::AlreadySent,
-    drafts, App, ChatMedia, ComposerMode, DefaultTerminal,
+    chat_media::ChatTextDocument, daemon_failure::DaemonFailure, drafts, App, ChatMedia,
+    ComposerMode, DefaultTerminal,
 };
 use crate::drafts::Draft;
+
+/// The answer to it never came, and its turn had begun by then.
+const ALREADY_SENT: &str = "that message was already sent; send it again to repeat it";
 
 /// Why a message is not known to have left the queue for the message box.
 enum NotTaken {
@@ -111,7 +114,7 @@ impl App {
     /// box is what went in.
     async fn take_back(&mut self, turn: &TurnId, mut draft: Draft) -> Result<(), NotTaken> {
         let before = self.message_box();
-        draft.message.taken = vec![turn.clone()];
+        draft.message.copies.taken = vec![turn.clone()];
         self.show_draft(draft);
         if !self.save_draft_now() {
             self.replace_message_box(before);
@@ -136,7 +139,7 @@ impl App {
     /// said left the queue, once there is a daemon to ask. Returns whether it
     /// did.
     pub(super) async fn poll_taken(&mut self) -> bool {
-        if self.drafts.taken.is_empty()
+        if self.drafts.copies.taken.is_empty()
             || !self.drafts.ask_for_taken
             || !self.info.session.daemon.connected()
         {
@@ -154,7 +157,7 @@ impl App {
     async fn finish_taking_back(&mut self) -> Result<(), NotTaken> {
         self.drafts.ask_for_taken = false;
         let mut finished = Ok(());
-        for turn in self.drafts.taken.clone() {
+        for turn in self.drafts.copies.taken.clone() {
             let asked = self.ask_removal(&turn).await;
             if matches!(asked, Ok(()) | Err(NotTaken::Started | NotTaken::NotQueued)) {
                 self.forget_taken(&turn);
@@ -165,7 +168,7 @@ impl App {
     }
 
     fn forget_taken(&mut self, turn: &TurnId) {
-        self.drafts.taken.retain(|taken| taken != turn);
+        self.drafts.copies.taken.retain(|taken| taken != turn);
     }
 
     /// Whether what the message box holds may be sent: not while the queue may
@@ -175,7 +178,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        if self.drafts.taken.is_empty() && !self.info.session.daemon.has_unconfirmed() {
+        if self.drafts.copies.is_empty() {
             return Ok(true);
         }
         if !self
@@ -184,21 +187,8 @@ impl App {
         {
             return Ok(false);
         }
-        // The person may have changed its text since, so its key alone would
-        // not keep it from running as well.
-        match self.info.session.daemon.settle_unconfirmed().await {
-            Ok(Some(sent)) if sent.queued => self.drafts.taken.push(sent.response.turn),
-            Ok(Some(_)) => {
-                self.say_refused(AlreadySent.to_string());
-                return Ok(false);
-            }
-            Ok(None) => {}
-            // An older daemon, which only the key can ask.
-            Err(error) if was_refused(&error) => {}
-            Err(error) => {
-                self.notify_status(format!("could not send the message: {error:#}"));
-                return Ok(false);
-            }
+        if !self.settle_unanswered().await {
+            return Ok(false);
         }
         if let Err(why) = self.finish_taking_back().await {
             self.notify_status(why.notice());
@@ -207,25 +197,51 @@ impl App {
         Ok(true)
     }
 
+    /// Asks what became of each message in the message box whose answer never
+    /// came, as the person may have changed its text since, and its key alone
+    /// would not keep it from running as well. One that waits is to be taken
+    /// out of the queue. Returns whether the text may go on its way.
+    async fn settle_unanswered(&mut self) -> bool {
+        while let Some(key) = self.drafts.copies.unanswered.first().cloned() {
+            let sent = match self.info.session.daemon.prompt_sent(key).await {
+                Ok(sent) => sent,
+                // An older daemon, which only the key can ask.
+                Err(error) if refused_for_good(&error) => None,
+                Err(error) => {
+                    self.notify_status(format!("could not send the message: {error:#}"));
+                    return false;
+                }
+            };
+            self.drafts.copies.unanswered.remove(0);
+            if let Some(sent) = sent {
+                self.info.session.daemon.forget_unconfirmed();
+                if !sent.queued {
+                    self.say_refused(ALREADY_SENT.to_owned());
+                    return false;
+                }
+                self.drafts.copies.taken.push(sent.response.turn);
+            }
+        }
+        true
+    }
+
     async fn ask_removal(&self, turn: &TurnId) -> Result<(), NotTaken> {
         match self.info.session.daemon.remove_queued(turn).await {
             Ok(QueueRemoval::Removed) => Ok(()),
             Ok(QueueRemoval::Started) => Err(NotTaken::Started),
             // Nor does it wait under an outcome this rho does not know.
             Ok(_) => Err(NotTaken::NotQueued),
-            Err(error) if was_refused(&error) => Err(NotTaken::Refused(error)),
+            Err(error) if refused_for_good(&error) => Err(NotTaken::Refused(error)),
             Err(_) => Err(NotTaken::Unanswered),
         }
     }
 }
 
-/// Whether the daemon answered with `error`, and goes on running.
-fn was_refused(error: &anyhow::Error) -> bool {
+/// Whether the daemon refused with `error`, and has done nothing.
+fn refused_for_good(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<DaemonFailure>()
-        .is_some_and(|failure| {
-            failure.was_refused() && failure.error_code() != Some(ErrorCode::DaemonStopping)
-        })
+        .is_some_and(DaemonFailure::refused_for_good)
 }
 
 /// A message's `content` as the message box holds it: its texts, and images

@@ -197,7 +197,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
             Step::ReplayEnded => views.extend(events.end_replay()),
             Step::Answering(id) => events.answering(id),
             Step::Refused(id, refusal) => views.extend(events.answer_refused(id, refusal)),
-            Step::Stop => events.stopping(events.turn_shown().cloned()),
+            Step::Stop => events.shown_turn.stop_asked(),
         }
     }
     // The tables compare what text shows, not when it was said; the test

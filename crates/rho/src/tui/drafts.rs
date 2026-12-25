@@ -22,16 +22,14 @@ use std::{
     sync::{mpsc::Receiver, Arc},
 };
 
-use rho_protocol::TurnId;
-
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
     PasteSegment, QueuedPrompt,
 };
 use crate::drafts::{
-    Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell, InputChanges,
-    InputPlace, SurfaceInput,
+    DaemonCopies, Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell,
+    InputChanges, InputPlace, SurfaceInput,
 };
 use crate::presentation::label::plural;
 
@@ -51,9 +49,10 @@ pub(super) struct Drafts {
     saved: Draft,
     /// What the message box held, while the launch's prompt is in it.
     pub(super) aside: Option<Draft>,
-    /// The message box's [`DraftMessage::taken`].
-    pub(super) taken: Vec<TurnId>,
-    /// Whether the daemon is to be asked again for `taken`, once connected.
+    /// The message box's [`DraftMessage::copies`].
+    pub(super) copies: DaemonCopies,
+    /// Whether the daemon is to be asked again for the taken ones, once
+    /// connected.
     pub(super) ask_for_taken: bool,
     /// Whether drafts have a file.
     saves: bool,
@@ -71,7 +70,7 @@ impl Drafts {
             message: Draft::default(),
             saved: Draft::default(),
             aside: None,
-            taken: Vec::new(),
+            copies: DaemonCopies::default(),
             ask_for_taken: false,
             saves,
             errors,
@@ -185,7 +184,7 @@ fn typed(text: &str, pastes: &[PasteSegment]) -> DraftMessage {
         cursor: text.chars().count(),
         pastes: pastes.iter().map(DraftPaste::from).collect(),
         shell: None,
-        taken: Vec::new(),
+        copies: DaemonCopies::default(),
     }
 }
 
@@ -206,7 +205,7 @@ fn joined(parts: Vec<DraftMessage>) -> DraftMessage {
                 ..paste
             }));
         whole.text.push_str(&part.text);
-        whole.taken.extend(part.taken);
+        whole.copies.extend(part.copies);
     }
     whole
 }
@@ -230,13 +229,13 @@ impl App {
         {
             Some(draft) => DraftMessage {
                 shell: draft.shell_mode.map(DraftShell::from),
-                taken: self.drafts.taken.clone(),
+                copies: self.drafts.copies.clone(),
                 ..typed(&draft.input, &draft.paste_segments)
             },
             None => DraftMessage {
                 cursor: input.cursor(),
                 shell: input.shell_mode().map(DraftShell::from),
-                taken: self.drafts.taken.clone(),
+                copies: self.drafts.copies.clone(),
                 ..typed(input.text(), input.paste_segments())
             },
         };
@@ -305,7 +304,7 @@ impl App {
             self.drafts.writer.save(deleted.clone(), Draft::default());
             self.forget_surface_input(deleted);
             // Their queue went with the session.
-            self.drafts.taken.clear();
+            self.drafts.copies = DaemonCopies::default();
             self.restore_draft();
         }
     }
@@ -327,12 +326,12 @@ impl App {
         if shown.is_empty() {
             self.info.session.daemon.forget_unconfirmed();
         }
-        if shown.is_empty() && !self.drafts.taken.is_empty() {
+        if shown.is_empty() && !self.drafts.copies.is_empty() {
             // The person cleared it: what still waits stays in the queue. An
             // undo would bring the text back as if it did not.
             self.input_ui.clear_text();
-            self.drafts.taken.clear();
-            shown.message.taken.clear();
+            self.drafts.copies = DaemonCopies::default();
+            shown.message.copies = DaemonCopies::default();
         }
         let message = match &self.drafts.aside {
             Some(aside) => stacked(aside.clone(), shown.clone()),
@@ -368,14 +367,14 @@ impl App {
     /// Sets what the message box holds aside, for the launch's prompt.
     pub(super) fn set_message_box_aside(&mut self) {
         self.drafts.aside = Some(self.message_box());
-        self.drafts.taken.clear();
+        self.drafts.copies = DaemonCopies::default();
         self.clear_message_box();
     }
 
     /// Has the message box hold `draft` alone.
     pub(super) fn replace_message_box(&mut self, draft: Draft) {
         self.clear_message_box();
-        self.drafts.taken.clear();
+        self.drafts.copies = DaemonCopies::default();
         self.show_draft(draft);
     }
 
@@ -471,8 +470,8 @@ impl App {
         let whole = stacked(draft, self.message_box());
         self.drafts.message = whole.clone();
         let message = whole.message;
-        self.drafts.ask_for_taken |= !message.taken.is_empty();
-        self.drafts.taken = message.taken;
+        self.drafts.ask_for_taken |= !message.copies.taken.is_empty();
+        self.drafts.copies = message.copies;
         self.input_ui.apply_input_draft(InputDraft {
             input: message.text,
             paste_segments: message.pastes.into_iter().map(PasteSegment::from).collect(),

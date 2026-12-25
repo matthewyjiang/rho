@@ -16,15 +16,10 @@ use std::time::Instant;
 use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_failure::DaemonFailure,
-    daemon_prompt,
-    daemon_session::{AlreadySent, CameBack},
-    drafts,
-    during_turn::RunningTerminalError,
-    message_queue::RESTART_TO_QUEUE,
-    pending_input::AcceptedSteering,
-    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
-    StreamControl, TurnPrompt,
+    daemon_failure::DaemonFailure, daemon_prompt, daemon_session::CameBack, drafts,
+    during_turn::RunningTerminalError, message_queue::RESTART_TO_QUEUE,
+    pending_input::AcceptedSteering, App, ChatMedia, DefaultTerminal, Entry, FrameScheduler,
+    PasteSegment, QueuedPrompt, StreamControl, TurnPrompt,
 };
 
 impl App {
@@ -47,6 +42,8 @@ impl App {
         paste_segments: Vec<PasteSegment>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        // What the person wants next is this, not what waits.
+        self.info.session.daemon.forget_stop();
         if !self
             .ensure_promptable_daemon_session("could not send the prompt", terminal)
             .await?
@@ -181,9 +178,6 @@ impl App {
             Some(
                 TurnOutcome::Failed { .. } | TurnOutcome::Cancelled | TurnOutcome::TimedOut { .. },
             ) => {}
-            None if error.is::<AlreadySent>() => {
-                self.say_refused(AlreadySent.to_string());
-            }
             None if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::SessionBusy)
                 && !self.info.session.daemon.keeps_messages() =>
             {
@@ -194,7 +188,10 @@ impl App {
                 "could not send the prompt: {error:#}"
             ))),
         }
-        self.give_back_turn(turn, media, paste_segments);
+        let mut draft = drafts::unsent(&turn.display, &paste_segments, &media);
+        let unanswered = self.info.session.daemon.unconfirmed_key();
+        draft.message.copies.unanswered = unanswered.into_iter().collect();
+        self.show_draft(draft);
     }
 
     /// Starts a daemon turn of `turn` with `media`. Once this returns, what

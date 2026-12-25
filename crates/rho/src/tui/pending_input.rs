@@ -177,6 +177,11 @@ impl App {
                 // SteeringApplied, not this receipt, inserts the steer into the transcript.
                 self.notify_status("steer can no longer be changed");
             }
+            // Not the running turn's: the end of the one that had it, which is
+            // still to show, puts it in the message box unless it was read.
+            Ok(rho_sdk::SteeringRetraction::NotFound) if edit_prompt.is_some() => {
+                self.notify_status("the turn this steer was for just ended");
+            }
             Ok(rho_sdk::SteeringRetraction::NotFound) => {
                 let _ = self.take_accepted_steering(std::slice::from_ref(&id));
                 self.notify_status("steer is no longer pending");

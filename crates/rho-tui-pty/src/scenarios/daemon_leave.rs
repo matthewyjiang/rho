@@ -56,7 +56,11 @@ fn pick(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
 }
 
 /// Kills the TUI once `draft` is on disk, as a crash would.
-fn kill_once_saved(harness: &mut PtyHarness, home: &IsolatedHome, draft: &str) -> Result<()> {
+pub(super) fn kill_once_saved(
+    harness: &mut PtyHarness,
+    home: &IsolatedHome,
+    draft: &str,
+) -> Result<()> {
     let files = ["tui-drafts.sqlite3", "tui-drafts.sqlite3-wal"];
     let saved = || {
         files.iter().any(|file| {

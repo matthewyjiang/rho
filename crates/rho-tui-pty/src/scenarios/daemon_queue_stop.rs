@@ -6,6 +6,7 @@ use anyhow::{ensure, Result};
 use super::{
     assert_helpers::wait_for_composer,
     config,
+    daemon_leave::kill_once_saved,
     daemon_queue::{ensure_answers, queue, wait_for_list, HELD, RUNS_ON},
     daemon_resume::write_daemon_config,
     status_clicks::PNG_4X4,
@@ -83,7 +84,8 @@ impl<'a> Sandbox<'a> {
 // message, or one of them gets the second; with the daemon or the TUI killed
 // before or after the daemon took the message off its list, that message is
 // gone, runs twice, or runs after the second; one whose answer never came
-// runs as it was as well, once the person changed and sent it.
+// runs as it was as well, once the person changed and sent it, also in a
+// terminal opened since.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let sandbox = Sandbox::new(runner)?;
@@ -99,7 +101,11 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
                 })?;
             }
         }
-        crash_while_queueing(runner)
+        for reopened in [false, true] {
+            crash_while_queueing(runner, reopened)
+                .map_err(|error| error.context(format!("reopened: {reopened}")))?;
+        }
+        Ok(())
     })();
 
     if harness.is_running() {
@@ -175,8 +181,9 @@ fn stop_in_two_terminals(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<
 }
 
 /// Kills the daemon once it has a queued message and before the TUI knows,
-/// then changes the message, which came back, and sends it.
-fn crash_while_queueing(runner: &ScenarioRunner) -> Result<()> {
+/// then changes the message, which came back, and sends it, from another TUI
+/// if `reopened`.
+fn crash_while_queueing(runner: &ScenarioRunner, reopened: bool) -> Result<()> {
     let sandbox = Sandbox::new(runner)?;
     let mut harness = sandbox.start_turn()?;
     harness.submit_text("/exit")?;
@@ -195,6 +202,13 @@ fn crash_while_queueing(runner: &ScenarioRunner) -> Result<()> {
     sandbox.home.kill_daemon()?;
     harness.wait_for_text("could not send the prompt", STREAM)?;
     wait_for_composer(&mut harness, "hello first")?;
+    if reopened {
+        // Its text was on disk before it was sent; its key was not.
+        kill_once_saved(&mut harness, &sandbox.home, r#""unanswered":[""#)?;
+        harness = sandbox.resume()?;
+        wait_for_list(&mut harness, HELD, &["hello first"])?;
+        wait_for_composer(&mut harness, "hello first")?;
+    }
     harness.type_text(" changed")?;
     wait_for_composer(&mut harness, "hello first changed")?;
     harness.settle_plain_text_input();

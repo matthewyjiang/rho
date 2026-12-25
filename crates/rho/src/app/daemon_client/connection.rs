@@ -348,6 +348,12 @@ impl Link {
         self.steers_attachments
     }
 
+    /// Whether the daemon keeps a steer to the turn it names; an earlier one
+    /// ignores that.
+    pub(crate) fn guards_steers(&self) -> bool {
+        self.names(DaemonFeature::SessionUploads)
+    }
+
     pub(crate) async fn request<M: Method>(
         &self,
         params: &M::Params,

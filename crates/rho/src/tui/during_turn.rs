@@ -16,7 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt, StreamControl,
+    App, ComposerMode, InputSubmissionMode, QueuedPrompt, StreamControl,
 };
 
 /// What Esc does in the live TUI.
@@ -274,19 +274,18 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
+        let prompt = QueuedPrompt {
+            prompt,
+            display_prompt,
+            paste_segments,
+            media,
+        };
         match delivery {
             Delivery::Steer => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)
+                self.queue_steering_prompt(prompt);
+                Ok(())
             }
-            Delivery::AfterTurn => {
-                let prompt = QueuedPrompt {
-                    prompt,
-                    display_prompt,
-                    paste_segments,
-                    media,
-                };
-                self.queue_prompt(prompt, terminal).await
-            }
+            Delivery::AfterTurn => self.queue_prompt(prompt, terminal).await,
         }
     }
 
@@ -312,27 +311,15 @@ impl App {
             .map(|unsent| unsent.notice.as_str())
     }
 
-    pub(super) fn queue_steering_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
+    fn queue_steering_prompt(&mut self, prompt: QueuedPrompt) {
         self.reset_input_history_navigation();
         self.clear_submitted_input();
-        self.pending.steering_prompts_mut().push_back(QueuedPrompt {
-            prompt,
-            display_prompt,
-            paste_segments,
-            media,
-        });
+        self.pending.steering_prompts_mut().push_back(prompt);
         self.select_pending_recall_target();
         self.set_status(format!(
             "queued steer {} for after the current assistant turn",
             self.pending.steering_prompts().len()
         ));
-        Ok(())
     }
 
     /// Says why `invocation` cannot run while a turn does; false when it can.

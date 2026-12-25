@@ -36,11 +36,11 @@ use rho_protocol::{
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
-mod asked_stop;
 mod open_cards;
+mod shown_turn;
 
-use asked_stop::AskedStop;
 use open_cards::OpenCards;
+use shown_turn::ShownTurn;
 
 use super::{
     activity::ProviderRetryHint,
@@ -382,11 +382,7 @@ pub(super) struct DaemonEvents {
     /// Whether the last replay is a reset: history, where a tail holds
     /// only events the TUI has yet to see.
     reset: bool,
-    /// Whether the job's state, as last shown, has a turn under way.
-    turn_under_way: bool,
-    /// That turn, when the daemon named it.
-    turn: Option<TurnId>,
-    asked_stop: AskedStop,
+    pub(super) shown_turn: ShownTurn,
     /// The live title a turn under way holds back. The daemon names a
     /// session seconds into its first turn; saying so then would put the
     /// notice amid the turn's rows, so it follows the turn's rest.
@@ -429,12 +425,10 @@ impl DaemonEvents {
         match replay {
             Replay::Reset => {
                 // The launch's switch outlives a reset before the first
-                // replay ended, which a reattach brings. The turn still
-                // shows until the replay says what became of it.
+                // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
-                    turn: self.turn.take(),
-                    asked_stop: std::mem::take(&mut self.asked_stop),
+                    shown_turn: self.shown_turn.across_reset(),
                     unsent: self.unsent.is_some().then(UnsentAnswer::default),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
@@ -467,16 +461,6 @@ impl DaemonEvents {
         }
         self.replay_end = Some((state, turn));
         self.turn_since = turn_since;
-    }
-
-    /// The turn under way, as last shown, when the daemon named it.
-    pub(super) fn turn_shown(&self) -> Option<&TurnId> {
-        self.turn.as_ref()
-    }
-
-    /// This terminal asked `turn` to stop, or no longer waits for one to.
-    pub(super) fn stopping(&mut self, turn: Option<TurnId>) {
-        self.asked_stop = AskedStop::of(turn);
     }
 
     /// The replay is over, ending where the attach said: whether a turn
@@ -517,7 +501,7 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                let stopped_here = self.asked_stop.rested(state, turn.as_ref());
+                let stopped_here = self.shown_turn.rested(state, turn.as_ref());
                 past.into_iter()
                     .chain([rest])
                     .chain(over)
@@ -713,7 +697,7 @@ impl DaemonEvents {
                 }
                 vec![DaemonView::Title(title)]
             }
-            SessionEvent::TitleChanged { title } if self.turn_under_way => {
+            SessionEvent::TitleChanged { title } if self.shown_turn.is_under_way() => {
                 self.held_title = Some(title.clone());
                 vec![DaemonView::Title(title)]
             }
@@ -749,11 +733,11 @@ impl DaemonEvents {
                         views.extend(self.compact_turn_over());
                     }
                 }
-                if !self.turn_under_way {
+                if !self.shown_turn.is_under_way() {
                     views.extend(self.held_title.take().as_deref().map(title_notice));
                 }
                 if shown {
-                    views.extend(self.asked_stop.rested(state, turn.as_ref()));
+                    views.extend(self.shown_turn.rested(state, turn.as_ref()));
                 }
                 views
             }
@@ -872,11 +856,7 @@ impl DaemonEvents {
             // rather than as a turn that never ends.
             _ => resting(Rest::Ready),
         };
-        self.turn_under_way = match shown {
-            TurnState::Queued | TurnState::Running | TurnState::WaitingForInput => true,
-            TurnState::Resting(..) => false,
-        };
-        self.turn = turn.filter(|_| self.turn_under_way).cloned();
+        self.shown_turn.show(&shown, turn);
         DaemonView::Turn(shown)
     }
 

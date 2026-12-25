@@ -176,8 +176,14 @@ fn message_line(
 ) -> Line<'static> {
     let marker = if selected { "▸ " } else { "  " };
     let number = format!("{number}  ");
-    let sender = message.from.as_ref().and_then(sender_name);
-    let sender = sender.map(|name| format!("From {name} · "));
+    let sender = message
+        .from
+        .as_ref()
+        .map(|origin| match sender_name(origin) {
+            Some(name) => format!("From {name} · "),
+            // A kind a newer daemon sends.
+            None => "Not from you · ".to_owned(),
+        });
     let attachments = match message.attachments {
         0 => String::new(),
         count => plural(count as usize, "attachment"),

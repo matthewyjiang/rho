@@ -28,7 +28,6 @@ async fn opening_doctor_does_not_queue_model_context() {
     app.begin_provider_turn_ui();
     app.start_doctor_command().unwrap();
 
-    assert!(app.pending.steering_prompts().is_empty());
     assert!(app.pending.is_empty());
     assert!(matches!(
         app.input_ui.composer(),

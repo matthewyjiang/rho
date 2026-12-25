@@ -46,11 +46,11 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::{
-    display::NotificationSubject, methods::SessionAttachQueried, ClientEnvironment, ContentBlock,
-    DetachReason, SessionAttachAnswer, SessionAttachParams, SessionAttachQuery, SessionId,
-    SessionNewParams, SessionOptions,
+    display::NotificationSubject, methods::SessionAttachQueried, ClientEnvironment, DetachReason,
+    SessionAttachAnswer, SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams,
+    SessionOptions,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
@@ -81,6 +81,7 @@ mod initial_settings;
 mod leave;
 mod mcp;
 mod models;
+mod prompt;
 mod queue;
 mod relink;
 mod requests;
@@ -93,8 +94,7 @@ use draft::Draft;
 pub(in crate::tui) use follow::CameBack;
 use follow::{EndedLink, Follow};
 pub(in crate::tui) use mcp::DaemonMcp;
-pub(in crate::tui) use queue::AlreadySent;
-use queue::{may_have_saved, Unconfirmed};
+use prompt::Unconfirmed;
 use relink::{Reattached, Relink};
 use tool_sources::ToolSources;
 
@@ -683,142 +683,6 @@ impl DaemonSession {
             return Ok(self.daemon.reach().await?);
         }
         self.live_link()
-    }
-
-    /// Starts a turn of `content` in the opened session, or, for a person's
-    /// while another client's turn is under way, has it wait in the session's
-    /// queue. Once this returns, the views of what the daemon sent before it
-    /// answered, such as the turn's start, are waiting for
-    /// [`Self::take_views`], and the session is saved: the daemon answers
-    /// once the turn, or the queue, saved the prompt.
-    pub(in crate::tui) async fn prompt(
-        &mut self,
-        content: Vec<ContentBlock>,
-        author: rho_protocol::PromptAuthor,
-        persistent: super::persistent_command::PromptMode,
-    ) -> anyhow::Result<()> {
-        // The app opens a new session first (`ensure_daemon_session`), so a
-        // failure reads as the open's own.
-        if self.is_draft() {
-            anyhow::bail!(NOT_OPENED);
-        }
-        let pinned = if persistent.requires_confirmation() {
-            let link = self.live_link()?;
-            let fence = self
-                .requests
-                .as_ref()
-                .expect("attached session has requests")
-                .fence()?;
-            self.await_answer(fence).await?;
-            Some(link)
-        } else {
-            None
-        };
-        self.catch_up().await;
-        // A reset can arrive in pieces. Do not submit against the old
-        // selection until the daemon confirms it or finishes without it.
-        while let Following::Attached(attachment) = &mut self.following {
-            if !attachment.events.awaiting_persistent {
-                break;
-            }
-            anyhow::ensure!(matches!(attachment.follow, Follow::Live), LOST);
-            let routed = attachment.routed.recv().await;
-            let mut views = Vec::new();
-            self.read(routed, &mut views);
-            self.pending.extend(views);
-        }
-        persistent.check(&self.pending)?;
-        self.send_prompt(content, author, pinned).await
-    }
-
-    /// Attaches again first after a restart the TUI has not caught up with
-    /// yet, so a prompt reaches the restarted daemon.
-    async fn catch_up(&mut self) {
-        let mut views = self.take_views();
-        views.extend(self.finish_reattach().await.unwrap_or_default());
-        self.pending.extend(views);
-    }
-
-    /// Sends a prompt of `content`, on `pinned` alone if there is one, and
-    /// waits until the daemon has it.
-    async fn send_prompt(
-        &mut self,
-        content: Vec<ContentBlock>,
-        author: rho_protocol::PromptAuthor,
-        pinned: Option<Arc<Link>>,
-    ) -> anyhow::Result<()> {
-        self.live_link()?;
-        let (key, resent) = self.prompt_key(&content);
-        let sent = self
-            .requests
-            .as_ref()
-            .expect("attached session has requests")
-            .prompt(content.clone(), author, key.clone(), pinned);
-        // The requests queue sends it under one idempotency key, again
-        // on the restarted daemon when this one refused it as stopping,
-        // which may be after its turn already saved the prompt: the
-        // daemon runs it once.
-        let answer = match sent {
-            Ok(answer) => self.await_answer(answer).await,
-            Err(error) => Err(error),
-        };
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(error) => {
-                if resent || may_have_saved(&error) {
-                    self.unconfirmed = Some(Unconfirmed { content, key });
-                }
-                return Err(error);
-            }
-        };
-        if let Following::Attached(attachment) = &mut self.following {
-            attachment.saved = true;
-        }
-        // Its turn began the first time: this send ran nothing.
-        if resent && answer.sent_again && !answer.queued {
-            return Err(AlreadySent.into());
-        }
-        Ok(())
-    }
-
-    /// Waits for a prompt's `answer` while reading what the daemon sends
-    /// the session meanwhile, into `pending`: the prompt may queue behind
-    /// a change that waits for the session to reattach after a restart,
-    /// which only reading the session's detach brings about.
-    async fn await_answer<T>(
-        &mut self,
-        mut answer: oneshot::Receiver<anyhow::Result<T>>,
-    ) -> anyhow::Result<T> {
-        loop {
-            let Following::Attached(attachment) = &mut self.following else {
-                return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
-            };
-            match &attachment.follow {
-                Follow::Stopped(_) | Follow::Ended(_) => {
-                    return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
-                }
-                Follow::Reattaching(_) => tokio::select! {
-                    biased;
-                    sent = &mut answer => {
-                        return sent.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
-                    }
-                    views = self.finish_reattach() => {
-                        self.pending.extend(views.unwrap_or_default());
-                    }
-                },
-                Follow::Live => tokio::select! {
-                    biased;
-                    sent = &mut answer => {
-                        return sent.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
-                    }
-                    routed = attachment.routed.recv() => {
-                        let mut views = Vec::new();
-                        self.read(routed, &mut views);
-                        self.pending.extend(views);
-                    }
-                },
-            }
-        }
     }
 
     /// The session's id, saved or not, once the daemon opened it.
