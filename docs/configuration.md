@@ -195,6 +195,8 @@ Run `/init` in the [interactive TUI](/interactive-tui#commands) to survey the re
 
 Instructions are cached for the current session and re-read from disk whenever you start or switch to a different session: `/new` (or `/clear`), `/resume` of another session, or cross-session tree selection. After `/init` or a manual instruction edit, start or switch sessions to load the updated global and project files, or restart Rho. Model switches and same-session tree navigation do not reload `AGENTS.md`. [Added workspace directories](/tools-workspace#additional-workspace-directories) load their own `AGENTS.md` files too. `--no-system-prompt` omits instruction files entirely.
 
+If an `AGENTS.md` file exists but Rho cannot read it, for example because of its permissions or because it is not UTF-8 text, the session runs without it and shows a notice with the path and the reason. A missing file is normal and shows nothing. A session on another runtime, such as Claude Code, repeats the notice each turn that runs without the file; Rho does not check the files that runtime reads itself.
+
 Use `/remember <text>` in the [interactive TUI](/interactive-tui#commands) to append one bullet to the Git-root `AGENTS.md` (or the current directory's file outside a repository). Use `/remember global <text>` for an instruction that applies across projects:
 
 ```text
