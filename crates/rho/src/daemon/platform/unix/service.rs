@@ -12,7 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::daemon::service::{Registration, ServiceManager};
+use crate::daemon::{
+    manager_request::ask,
+    service::{Registration, ServiceManager},
+};
 
 /// How long a stop waits for launchd to finish tearing down an agent that
 /// `launchctl bootout` already returned for.
@@ -156,10 +159,8 @@ pub(in crate::daemon) fn start_service(
 pub(crate) fn user_services_keep_running() -> io::Result<bool> {
     // SAFETY: getuid has no arguments or memory-safety preconditions.
     let uid = unsafe { libc::getuid() }.to_string();
-    let output = Command::new("loginctl")
-        .args(["show-user", &uid, "--property=Linger", "--value"])
-        .stdin(Stdio::null())
-        .output()?;
+    let output =
+        ask(Command::new("loginctl").args(["show-user", &uid, "--property=Linger", "--value"]))?;
     Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "yes")
 }
 
