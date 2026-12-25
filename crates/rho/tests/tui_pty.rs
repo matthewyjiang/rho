@@ -1378,8 +1378,9 @@ fn surface_keeps_what_was_entered_and_not_sent() {
 }
 
 // Covers: a choice the user sent must not change or be taken back while the
-// turn that took it runs, or the board shows an answer the agent never got. A question left
-// open can still be answered, and the sent one again once the turn ends.
+// turn that took it runs, or the board shows an answer the agent never got. A
+// question left open can still be answered, and the sent one again once the
+// turn ends.
 // Owner: interactive TUI
 #[test]
 fn surface_choice_is_locked_from_send_until_the_turn_ends() {

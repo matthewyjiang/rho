@@ -253,7 +253,9 @@ impl SurfaceStore {
     }
 
     /// Locks the controls beside a title whose values the event of `action`
-    /// just brought to the session, as a button's answer locks its group.
+    /// just brought to the session, as a button's answer locks its group. A
+    /// whole data model sent along locks none: it goes with every event, also
+    /// one that answers nothing.
     pub(super) fn lock_carried(&mut self, surface: &str, scope: &Scope, action: &Action) {
         let Some(shown) = Snapshot::read(&self.processor, surface) else {
             return;
