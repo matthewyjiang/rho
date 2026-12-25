@@ -161,7 +161,7 @@ async fn scripts_sum_and_take_json_text_apart() {
         r#"
 rows = json.decode('[{"n": 2, "ok": true}, {"n": 3000000000, "ok": null}, {"n": 0.5, "ok": true}]')
 result = {
-    "sums": [sum([row["n"] for row in rows]), sum([row["ok"] == True for row in rows]), sum([], 4), sum((1, 2), start=3)],
+    "sums": [sum([row["n"] for row in rows]), sum([row["ok"] == True for row in rows]), sum([], 4), sum((1, 2), start=True)],
     "again": json.decode(json.encode(rows)) == rows,
     "text": json.encode({"a": [1, None, "[é\""]}),
 }
@@ -173,7 +173,7 @@ result = {
     assert_eq!(
         evaluation.result.unwrap(),
         json!({
-            "sums": [3000000002.5, 2, 4, 6],
+            "sums": [3000000002.5, 2, 4, 4],
             "again": true,
             "text": r#"{"a":[1,null,"[é\""]}"#,
         })

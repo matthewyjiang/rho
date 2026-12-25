@@ -330,13 +330,13 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<Value<'v>> {
         let heap = eval.heap();
-        let mut total = start;
+        let number = |value: Value<'v>| match value.unpack_bool() {
+            Some(counted) => heap.alloc(i32::from(counted)),
+            None => value,
+        };
+        let mut total = number(start);
         for item in iterable.iterate(heap)? {
-            let item = match item.unpack_bool() {
-                Some(counted) => heap.alloc(i32::from(counted)),
-                None => item,
-            };
-            total = total.add(item, heap)?;
+            total = total.add(number(item), heap)?;
             check_heap(eval)?;
         }
         Ok(total)
