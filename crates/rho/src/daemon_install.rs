@@ -356,7 +356,12 @@ async fn noticed(
 
 /// Waits for the daemon that began restarting to answer, and reports it.
 async fn restarted(paths: &DaemonPaths, pid: u32, output: &mut impl Write) -> anyhow::Result<()> {
-    let restarted = tokio::time::timeout(DAEMON_RESTART_TIMEOUT, connect_once_up(paths)).await;
+    // Starts none: that would be this rho, which the update replaced.
+    let restarted = tokio::time::timeout(
+        DAEMON_RESTART_TIMEOUT,
+        daemon::connect_restarting(paths, ConnectAs::Command.hello()),
+    )
+    .await;
     match restarted {
         Ok(Ok(connection)) => {
             let daemon = connection.hello.daemon;
@@ -385,21 +390,6 @@ async fn restarted(paths: &DaemonPaths, pid: u32, output: &mut impl Write) -> an
             "rho daemon (pid {pid}) did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting; see {}",
             paths.log_file.display()
         ),
-    }
-}
-
-/// Connects to the daemon that took over, once it listens. Fails as soon as
-/// none runs any more, and starts none: that would be this rho, which the
-/// update replaced.
-async fn connect_once_up(paths: &DaemonPaths) -> Result<daemon::Connection, ConnectError> {
-    loop {
-        match daemon::connect_restarting(paths, ConnectAs::Command.hello()).await {
-            // It holds the lock before it listens.
-            Err(ConnectError::NotRunning) if daemon::lock_holder(paths) != LockHolder::Nobody => {
-                tokio::time::sleep(STATUS_POLL_INTERVAL).await;
-            }
-            connected => return connected,
-        }
     }
 }
 
