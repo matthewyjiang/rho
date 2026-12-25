@@ -33,7 +33,7 @@ use super::{
     reopen::FirstTurn,
     started_agent::{Names, RuntimeFrom, StartRequest, StartersModel},
     store::store_blocking,
-    worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
+    worktree_repos, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
     agent::{AgentRuntime, SessionAge},
@@ -310,10 +310,10 @@ impl Sessions {
             runtime,
             runtime_options,
             permission_mode,
-            worktree_repos,
+            worktree_repos: repos,
             ..
         } = query;
-        if !worktree && !worktree_repos.is_empty() {
+        if !worktree && !repos.is_empty() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "`worktree_repos` names repositories to add worktrees of, but `worktree` is not set",
@@ -438,10 +438,10 @@ impl Sessions {
                 .transpose()?,
             (_, None, ..) => None,
         };
-        // Added last, once the request is otherwise sound, since a failed
-        // open leaves it behind.
-        let (workspace, worktree, worktree_repos, opening_worktree) = match worktree {
-            false => (workspace, None, Vec::new(), None),
+        // Added last, once the request is otherwise sound: a failed open
+        // removes it again, which takes as long.
+        let (workspace, made, opening_worktree) = match worktree {
+            false => (workspace, None, None),
             true => {
                 if engine != AgentRuntime::Rho {
                     let agent = agent.as_deref();
@@ -464,17 +464,13 @@ impl Sessions {
                     .folder_repos()
                     .look(self.forges(), workspace.path())
                     .await;
-                let (root, named) = (&self.worktrees.root, &worktree_repos);
+                let (root, named) = (&self.worktrees.root, &repos);
                 let stopping = &self.stopping;
-                let added =
-                    worktree::add_for_session(root, &workspace, &found, named, start, stopping)
-                        .await?;
-                (
-                    added.workspace,
-                    Some(added.worktree),
-                    added.repos,
-                    Some(added.opening),
+                let added = worktree_repos::add_for_session(
+                    root, &workspace, &found, named, start, stopping,
                 )
+                .await?;
+                (added.workspace, Some(added.made), Some(added.opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -506,7 +502,7 @@ impl Sessions {
             Some(_) => Some(self.choices.opening.read().await),
             None => None,
         };
-        let mut opened = open_session(
+        let opened = open_session(
             Opening::New {
                 workspace,
                 agent,
@@ -534,8 +530,11 @@ impl Sessions {
                 choice_refused(&choosing.id, "in the permission mode", &error.message)
             }
             _ => error,
-        })
-        .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+        });
+        let mut opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+        };
         let started = choosing.as_ref().map(|owner| &owner.id).zip(chosen);
         let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
         let set_up = match (started, &mut opened.engine) {
@@ -569,7 +568,7 @@ impl Sessions {
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
-            return Err(worktree::kept(error, worktree.as_ref()));
+            return Err(worktree_repos::undo(error, made.as_ref()).await);
         }
         let persons_own =
             matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
@@ -597,8 +596,11 @@ impl Sessions {
             // prompt widens it (#1796).
             grant_limit: (!with.grant.is_root()).then(|| with.grant.clone()),
             grant: with.grant,
-            worktree: worktree.clone(),
-            worktree_repos,
+            worktree: made.as_ref().map(|made| made.worktree.clone()),
+            worktree_repos: made
+                .as_ref()
+                .map(|made| made.repos().to_vec())
+                .unwrap_or_default(),
             ..JobRecord::new_session(
                 job.clone(),
                 opened.engine.workspace_root().to_path_buf(),
@@ -611,24 +613,32 @@ impl Sessions {
                 opened,
                 FirstTurn::Daemon,
             )
-            .await
-            .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+            .await;
+        let added = match added {
+            Ok(added) => added,
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+        };
         // The session's job names its workspace now.
-        drop((_opening_choice, opening_in, opening_worktree));
+        drop((_opening_choice, opening_in));
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),
             options: added.feed.options(),
-            worktree,
+            worktree: made.as_ref().map(|made| made.worktree.clone()),
         };
-        match (asked, cap) {
+        let held = match (asked, cap) {
             // Within the cap already, and a mode no more permissive than
             // the session opened in, so within it too.
-            (AskedMode::HeldTo(mode), _) => self.hold_to_asked(&mut opened, mode).await?,
+            (AskedMode::HeldTo(mode), _) => self.hold_to_asked(&mut opened, mode).await,
             (AskedMode::Unasked | AskedMode::OpensIn(_), Some(cap)) => {
-                self.hold_to_cap(&mut opened, cap).await?;
+                self.hold_to_cap(&mut opened, cap).await
             }
-            (AskedMode::Unasked | AskedMode::OpensIn(_), None) => {}
+            (AskedMode::Unasked | AskedMode::OpensIn(_), None) => Ok(()),
+        };
+        drop(opening_worktree);
+        if let Err(error) = held {
+            let undone = self.undo_opened(error, &opened, &job, made.as_ref());
+            return Err(undone.await);
         }
         Ok(opened)
     }

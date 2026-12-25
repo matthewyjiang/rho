@@ -143,15 +143,22 @@ async fn a_folder_of_worktrees_uses_the_files_of_the_folder_it_came_from() {
     run(&sandbox, &client, &opened.session, trusting()).await;
     let reopened = (instruction_files(&client, &opened.session).await, ran());
 
+    // A `.git` file says no more than a folder that rho made it a worktree.
+    std::fs::remove_dir_all(folder.join(".git")).unwrap();
+    let elsewhere = workspace.parent().unwrap().join("elsewhere.git");
+    let separate = [
+        "init",
+        "--quiet",
+        "--separate-git-dir",
+        elsewhere.to_str().unwrap(),
+    ];
+    git(&folder, &separate);
+    let call = serde_json::json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}});
     let own = sandbox
         .rho("tool-call")
         .current_dir(&folder)
-        .envs([("RHO_TRUST_PROJECT_HOOKS", "1")])
-        .args([
-            "run",
-            &serde_json::json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}})
-                .to_string(),
-        ])
+        .env("RHO_TRUST_PROJECT_HOOKS", "1")
+        .args(["run", &call.to_string()])
         .status();
     assert!(own.unwrap().success());
     let untrusting = || sandbox.client_environment();
@@ -166,6 +173,33 @@ async fn a_folder_of_worktrees_uses_the_files_of_the_folder_it_came_from() {
             (files, "original\noriginal\n".to_owned()),
             "original\noriginal\n".to_owned(),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session that fails to open once its worktrees were made, as with
+// an agent there is none of, leaves none of them, nor their branches.
+// Otherwise each try leaves a checkout of every repository, gigabytes, that
+// nobody was told how to remove.
+// Owner: daemon session open (its worktrees).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_open_leaves_none_of_its_worktrees() {
+    let sandbox = sandbox_of_repositories();
+    let client = sandbox.start_daemon("fixed").await;
+
+    let failed = open(&sandbox, &client, Some("nobody"), trusting(&sandbox)).await;
+
+    let made = std::fs::read_dir(sandbox.isolated.rho_home().join("worktrees"));
+    let left = REPOSITORIES.map(|name| {
+        let repository = sandbox.workspace.join(name);
+        let branches = git(&repository, &["branch", "--format=%(refname:short)"]);
+        let worktrees = git(&repository, &["worktree", "list", "--porcelain"]);
+        (branches, worktrees.matches("worktree ").count())
+    });
+    assert_eq!(
+        (failed.is_err(), made.map_or(0, Iterator::count), left),
+        (true, 0, REPOSITORIES.map(|_| ("main".to_owned(), 1))),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

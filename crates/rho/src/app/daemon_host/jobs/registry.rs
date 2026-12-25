@@ -195,8 +195,8 @@ impl JobRegistry {
         {
             let mut jobs = registry.lock();
             for record in jobs.values() {
-                if let Some(worktree) = &record.worktree {
-                    crate::worktree::remember(worktree, &record.worktree_repos);
+                if let Some(made) = record.made_worktree() {
+                    made.remember();
                 }
             }
             registry.interrupt_unfinished(&mut jobs);

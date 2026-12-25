@@ -233,7 +233,7 @@ pub(super) struct JobRecord {
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
     /// The repositories `worktree` was made of, by their place in it, for a
     /// folder of worktrees; empty for a single worktree. It tells the two
-    /// apart, whose project files apply ([`crate::worktree::remember`]). What
+    /// apart, whose project files apply ([`crate::worktree::Made`]). What
     /// the folder holds now is only ever read from disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) worktree_repos: Vec<PathBuf>,
@@ -530,6 +530,18 @@ impl JobRecord {
             branch: self.worktree_branch.as_ref().or(own).cloned(),
             git_dir: self.worktree_git_dir.clone(),
         }))
+    }
+
+    /// The worktree rho made for its session or run, as it made it, if it can
+    /// be told.
+    pub(super) fn made_worktree(&self) -> Option<crate::worktree::Made> {
+        let run = match &self.subject {
+            JobSubject::Subagent { worktree, .. } => worktree.as_ref(),
+            JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
+        };
+        let worktree = self.worktree.as_ref().or(run)?.clone();
+        let repos = self.worktree_repos.clone();
+        crate::worktree::Made::recorded(worktree, repos)
     }
 
     /// Records that the daemon removed its worktree, or, with `None`, that

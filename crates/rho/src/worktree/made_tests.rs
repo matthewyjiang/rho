@@ -14,8 +14,9 @@ use crate::workspace::project_ancestor_dirs;
 #[test]
 fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
     let home = TempDir::new().unwrap();
-    let at = |place: &str| home.path().join(place);
-    for repository in ["made/api", "made/new", "single", "planted"] {
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let at = |place: &str| home.join(place);
+    for repository in ["made/api", "made/new", "planted"] {
         std::fs::create_dir_all(at(repository).join(".git")).unwrap();
     }
     let made = |path: &str, origin: &str, repos: &[&str]| {
@@ -24,13 +25,23 @@ fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
             path: at(path),
             origin: at(origin),
         };
-        let repos: Vec<_> = repos.iter().map(PathBuf::from).collect();
-        remember(&worktree, &repos);
+        let repos = repos.iter().map(PathBuf::from).collect();
+        Made::recorded(worktree, repos).unwrap().remember();
     };
     made("made", "work", &["api"]);
     made("again", "made", &["api"]);
     made("planted", "work", &["api"]);
+    // As git links a worktree it keeps in a repository elsewhere.
+    for folder in ["single", "record", "work"] {
+        std::fs::create_dir_all(at(folder)).unwrap();
+    }
+    let gitdir = format!("gitdir: {}\n", at("record").display());
+    std::fs::write(at("single/.git"), gitdir).unwrap();
+    let named = format!("{}\n", at("single/.git").display());
+    std::fs::write(at("record/gitdir"), named).unwrap();
     made("single", "repository", &[]);
+    // Recorded by a rho that did not say of what.
+    made("unsaid", "work", &[]);
 
     let cases = [
         ("made", vec!["work"]),
@@ -40,6 +51,7 @@ fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
         ("made/api/src", vec!["made/api", "made/api/src"]),
         ("made/new", vec!["made/new"]),
         ("single", vec!["single"]),
+        ("unsaid", vec!["work"]),
     ];
     let found = cases
         .each_ref()

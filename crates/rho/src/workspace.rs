@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use rho_protocol::ClientEnvironment;
 
-use crate::client_variables::{self, ClientVariables};
+use crate::{
+    client_variables::{self, ClientVariables},
+    worktree::{project_files_of, ProjectFiles},
+};
 
 /// Environment variable that grants a workspace's project hooks.
 pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
@@ -189,26 +192,47 @@ impl ProjectTrusts {
 /// its repository's root down to it, or `cwd` alone in no repository.
 ///
 /// In a folder of worktrees rho made, they are those of the folder it was
-/// asked for ([`crate::worktree::original_of`]), so a session there finds
-/// what one in that folder does, and nothing an agent wrote in the new one.
+/// asked for ([`ProjectFiles`]), so a session there finds what one in that
+/// folder does, and nothing an agent wrote in the new one.
+///
+/// Where rho does not know whose files apply they are those there, which an
+/// agent may have written: what runs a command from them asks
+/// [`hooks_root`].
 pub fn project_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
-    match crate::worktree::original_of(cwd, git_root(cwd)) {
-        // It may be in such a folder itself.
-        Some(original) => project_ancestor_dirs(&original),
-        None => own_ancestor_dirs(cwd),
+    match project_place(cwd) {
+        Place::Known(place) | Place::Unknown(place) => own_ancestor_dirs(&place),
     }
 }
 
 /// The project whose hooks may run in `cwd`: the first of
-/// [`project_ancestor_dirs`]. `None` in a folder of worktrees rho made whose
-/// origin this process does not know
-/// ([`crate::worktree::is_of_unknown_origin`]): its own hooks are not the
-/// ones that apply, and which do nobody can say.
+/// [`project_ancestor_dirs`]. `None` where rho does not know whose apply
+/// ([`ProjectFiles::Unknown`]).
 pub(crate) fn hooks_root(cwd: &Path) -> Option<PathBuf> {
-    if crate::worktree::is_of_unknown_origin(cwd, git_root(cwd)) {
-        return None;
+    match project_place(cwd) {
+        Place::Known(place) => own_ancestor_dirs(&place).into_iter().next(),
+        Place::Unknown(_) => None,
     }
-    project_ancestor_dirs(cwd).into_iter().next()
+}
+
+/// Where the project files that apply in a folder are looked for.
+enum Place {
+    /// Those of this one apply.
+    Known(PathBuf),
+    /// Those of another apply, which rho can't name; this one was made from
+    /// it.
+    Unknown(PathBuf),
+}
+
+fn project_place(cwd: &Path) -> Place {
+    let mut place = cwd.to_path_buf();
+    loop {
+        match project_files_of(&place) {
+            // It may be in such a folder itself.
+            ProjectFiles::Of(original) => place = original,
+            ProjectFiles::Own => return Place::Known(place),
+            ProjectFiles::Unknown => return Place::Unknown(place),
+        }
+    }
 }
 
 /// [`project_ancestor_dirs`] as a program that knows nothing of rho's
@@ -224,7 +248,8 @@ pub(crate) fn own_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn git_root(cwd: &Path) -> Option<&Path> {
+/// The closest folder at or above `cwd` with a `.git`.
+pub(crate) fn git_root(cwd: &Path) -> Option<&Path> {
     cwd.ancestors().find(|dir| dir.join(".git").exists())
 }
 

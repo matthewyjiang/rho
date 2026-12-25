@@ -2,7 +2,8 @@
 //! added itself, and those the daemon's job records name, which it reads as
 //! it starts. Where a session works says what applies to it: a folder of
 //! worktrees stands for the folder it was asked for, whose project files
-//! apply in it ([`original_of`]).
+//! apply in it ([`project_files_of`]), and the agent is told what it works in
+//! ([`prompt_lines`]).
 //!
 //! Never read from the folder, which the agent in it writes. Nothing is
 //! forgotten: a folder's name holds a random suffix, so no other gets it.
@@ -15,28 +16,87 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
+use super::{canonical, folder::admin_named_by, repository::dot_git_named_by, WorktreeError};
+
 /// A worktree rho made, or a folder of them.
-#[derive(Clone, Debug)]
-struct Made {
-    worktree: SessionWorktree,
-    /// For a folder of worktrees, the repositories one was made of, by their
-    /// place in it and in its origin; empty for a single worktree. The folder
-    /// may hold others since.
-    repos: Vec<PathBuf>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Made {
+    pub(crate) worktree: SessionWorktree,
+    pub(crate) kind: Kind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Single,
+    /// The repositories it was made of a worktree of each of, by their place
+    /// in it and in its origin; empty when rho recorded none. The folder may
+    /// hold others since.
+    Folder(Vec<PathBuf>),
+}
+
+/// Whose project files apply in a directory, as rho recorded it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProjectFiles {
+    /// Its own.
+    Own,
+    /// Those of this one, for which a folder of worktrees stands.
+    Of(PathBuf),
+    /// Another folder's, but this process does not know which: another
+    /// process made the folder, as for a `rho run` started in it, or the job
+    /// that named it is gone. An agent may have written those in it.
+    Unknown,
 }
 
 /// Each by its folder.
 static MADE: RwLock<BTreeMap<PathBuf, Made>> = RwLock::new(BTreeMap::new());
 
-/// Keeps `worktree`, a folder with a worktree of each of `repos`, by their
-/// place in it, or, with none, a worktree itself.
-pub(crate) fn remember(worktree: &SessionWorktree, repos: &[PathBuf]) {
-    let made = Made {
-        worktree: worktree.clone(),
-        repos: repos.to_vec(),
-    };
-    let mut all = MADE.write().unwrap_or_else(PoisonError::into_inner);
-    all.insert(worktree.path.clone(), made);
+impl Made {
+    /// `worktree`, which a job recorded as made of `repos`. A record that
+    /// names none is a single worktree's, or of a folder of them by a rho
+    /// that did not record them yet. Git says which while it is there, else
+    /// its origin does: only a folder's is in no repository. `None` when
+    /// neither can tell now.
+    pub(crate) fn recorded(worktree: SessionWorktree, repos: Vec<PathBuf>) -> Option<Self> {
+        let SessionWorktree { path, origin, .. } = &worktree;
+        let single = if !repos.is_empty() {
+            false
+        } else if is_linked_from_outside(path) {
+            true
+        } else if origin.is_dir() {
+            !path.is_dir() && crate::workspace::git_root(origin).is_some()
+        } else {
+            return None;
+        };
+        let kind = match single {
+            true => Kind::Single,
+            false => Kind::Folder(repos),
+        };
+        Some(Self { worktree, kind })
+    }
+
+    /// What a job records of [`Self::kind`], for [`Self::recorded`].
+    pub(crate) fn repos(&self) -> &[PathBuf] {
+        match &self.kind {
+            Kind::Single => &[],
+            Kind::Folder(repos) => repos,
+        }
+    }
+
+    /// Has this process know it from now on.
+    pub(crate) fn remember(self) {
+        let mut all = MADE.write().unwrap_or_else(PoisonError::into_inner);
+        all.insert(self.worktree.path.clone(), self);
+    }
+
+    /// Removes it and its branches, which hold nothing but their start, for
+    /// a session or run it was just added for that could not start in it. A
+    /// single worktree goes only while it is clean.
+    pub(crate) async fn discard(&self) -> Result<(), WorktreeError> {
+        match &self.kind {
+            Kind::Single => super::discard(&self.worktree).await,
+            Kind::Folder(repos) => super::repos::discard_repos(&self.worktree, repos).await,
+        }
+    }
 }
 
 /// The worktree rho made that `cwd` is in.
@@ -45,46 +105,78 @@ fn holding(cwd: &Path) -> Option<Made> {
     cwd.ancestors().find_map(|folder| all.get(folder)).cloned()
 }
 
-/// The folder whose project files apply in `cwd`, whose repository is at
-/// `git_root`, if it is in one, when rho made it a folder of worktrees: the
-/// same place in the folder that was asked for. `None` in one of the
-/// worktrees, or another repository in the folder, which has its own, and
-/// anywhere else. A `.git` in the folder itself changes nothing: rho makes
-/// none there.
-pub(crate) fn original_of(cwd: &Path, git_root: Option<&Path>) -> Option<PathBuf> {
-    let Made { worktree, repos } = holding(cwd)?;
-    let folder = &worktree.path;
-    if repos.is_empty() || git_root.is_some_and(|root| !folder.starts_with(root)) {
-        return None;
+/// Whose project files apply in `cwd`. In a folder of worktrees rho made,
+/// those of the same place in the folder that was asked for; in one of the
+/// worktrees, or another repository in the folder, and anywhere else, its
+/// own. A `.git` in the folder itself changes nothing: rho makes none there.
+pub(crate) fn project_files_of(cwd: &Path) -> ProjectFiles {
+    let Some(Made { worktree, kind }) = holding(cwd) else {
+        return unrecorded(cwd).unwrap_or(ProjectFiles::Own);
+    };
+    if kind == Kind::Single || in_repository_below(&worktree.path, cwd) {
+        return ProjectFiles::Own;
     }
-    let place = cwd.strip_prefix(folder).ok()?;
-    // Joining an empty place would end the path with a separator.
-    Some(match place.as_os_str().is_empty() {
-        true => worktree.origin,
-        false => worktree.origin.join(place),
+    ProjectFiles::Of(match cwd.strip_prefix(&worktree.path) {
+        // Joining an empty place would end the path with a separator.
+        Ok(place) if !place.as_os_str().is_empty() => worktree.origin.join(place),
+        Ok(_) | Err(_) => worktree.origin,
     })
 }
 
-/// Whether `cwd`, whose repository is at `git_root`, is in a folder of
-/// worktrees rho made, though not in one of them, that this process does not
-/// know: another process made it, as for a `rho run` started in it, or the
-/// job that named it is gone. An agent may have written what the folder holds
-/// itself, and nobody can say which folder it stands for.
-pub(crate) fn is_of_unknown_origin(cwd: &Path, git_root: Option<&Path>) -> bool {
-    let Ok(rho_home) = crate::paths::rho_dir() else {
+/// [`project_files_of`] `cwd` in a folder in this process's rho home's
+/// directory for worktrees that no record names; `None` anywhere else.
+fn unrecorded(cwd: &Path) -> Option<ProjectFiles> {
+    let root = canonical(&super::root(&crate::paths::rho_dir().ok()?)).ok()?;
+    // As it was typed, for a `rho run` in it; one that is gone, as written.
+    let cwd = canonical(cwd).unwrap_or_else(|_| cwd.to_owned());
+    let folder = root.join(cwd.strip_prefix(&root).ok()?.iter().next()?);
+    let own = in_repository_below(&folder, &cwd) || is_linked_from_outside(&folder);
+    Some(match own {
+        true => ProjectFiles::Own,
+        false => ProjectFiles::Unknown,
+    })
+}
+
+/// Whether `cwd`, in `folder`, is in a repository of its own there, below the
+/// folder itself.
+fn in_repository_below(folder: &Path, cwd: &Path) -> bool {
+    crate::workspace::git_root(cwd).is_some_and(|root| root != folder && root.starts_with(folder))
+}
+
+/// Whether `dir`, canonical, is a worktree git keeps in a repository outside
+/// it, as rho adds a single one: its `.git` file and git's record of it name
+/// each other. Files in `dir` alone can't say so.
+fn is_linked_from_outside(dir: &Path) -> bool {
+    let Ok(Some(admin)) = admin_named_by(dir) else {
         return false;
     };
-    let Ok(root) = super::canonical(&super::root(&rho_home)) else {
-        return false;
+    let named = dot_git_named_by(&admin).and_then(|named| canonical(named.parent()?).ok());
+    !admin.starts_with(dir) && named.as_deref() == Some(dir)
+}
+
+/// What the instructions of an agent that works in `cwd` say of the worktree
+/// rho made that it is in, if it is in one: which, on what branch, and what
+/// it must leave alone. The same on every open, so the prompt cache holds.
+pub(crate) fn prompt_lines(cwd: &Path) -> Option<String> {
+    let Made { worktree, kind } = holding(cwd)?;
+    let [path, origin] = [&worktree.path, &worktree.origin].map(|at| crate::paths::prompt_data(at));
+    let branch = &worktree.branch;
+    let Kind::Folder(repos) = kind else {
+        return Some(format!(
+            "{path} is a git worktree rho added for this work, on the new branch `{branch}`. It was added from {origin}: edit nothing there.\n"
+        ));
     };
-    let Some(name) = cwd.strip_prefix(&root).ok().and_then(|at| at.iter().next()) else {
-        return false;
+    let named: Vec<_> = repos
+        .iter()
+        .map(|at| crate::paths::prompt_data(at))
+        .collect();
+    let named = match named.is_empty() {
+        true => String::new(),
+        false => format!(": {}", named.join(", ")),
     };
-    let folder = root.join(name);
-    let in_a_worktree = git_root.is_some_and(|git_root| !folder.starts_with(git_root));
-    // A single worktree's `.git` is a file; a repository made in the folder
-    // has a directory.
-    !in_a_worktree && !folder.join(".git").is_file() && holding(cwd).is_none()
+    Some(format!(
+        "{path} holds git worktrees rho added for this work, each on the new branch `{branch}`{named}. The original repositories are at the same places in {origin}: edit nothing in those. To change another one, add a worktree of it here first, with `git worktree add`.\n"
+    ))
 }
 
 #[cfg(test)]

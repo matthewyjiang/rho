@@ -12,7 +12,7 @@ use crate::{
             jobs::{JobId, JobRecord, JobRegistry, JobStore},
             sessions::{
                 open::Workspace,
-                worktree::{add_for_session, Restore, Restored},
+                worktree::{Restore, Restored},
                 Pass, Prune, Sessions,
             },
         },
@@ -197,7 +197,7 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
     .await
     .unwrap();
 
-    let folder = &added.worktree.path;
+    let folder = &added.made.worktree.path;
     let on = |name: &str| git(&folder.join(name), &["branch", "--show-current"]);
     assert_eq!(
         (
@@ -227,7 +227,10 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
             )),
             0,
             true,
-            [added.worktree.branch.clone(), added.worktree.branch.clone()],
+            [
+                added.made.worktree.branch.clone(),
+                added.made.worktree.branch.clone()
+            ],
             false,
         )
     );
@@ -303,7 +306,7 @@ async fn a_repository_inside_another_gets_no_worktree_of_its_own() {
     let refused = refused.err().and_then(|error| error.error_code());
     let outer = add_for_session(root, &opened_in, &found, &[], Start::Head, &stopping).await;
 
-    let folder = outer.unwrap().worktree.path;
+    let folder = outer.unwrap().made.worktree.path;
     assert_eq!(
         (
             refused,
@@ -332,10 +335,13 @@ async fn a_folder_made_for_a_session_is_removed_deleted_and_brought_back() {
     let root = &sessions.worktrees.root;
     let added = add_for_session(root, &opened_in, &found, &named, Start::Head, &stopping).await;
     let added = added.unwrap();
-    let (folder, branch) = (added.worktree.path.clone(), added.worktree.branch.clone());
+    let (folder, branch) = (
+        added.made.worktree.path.clone(),
+        added.made.worktree.branch.clone(),
+    );
     let session = rho_sdk::SessionId::new();
     let record = JobRecord {
-        worktree: Some(added.worktree),
+        worktree: Some(added.made.worktree),
         ..JobRecord::new_session(JobId::generate(), folder.clone(), session)
     };
     sessions.jobs.register(record).unwrap();

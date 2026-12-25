@@ -2,9 +2,9 @@
 //! another runtime (Claude Code, Antigravity, Devin, Kiro): its session
 //! definition's own text, then, for an agent of rho's, which tools stand in
 //! for those it names, then how to write for rho's clients, then how to use
-//! the tools rho serves it, if any, then the directories the session added,
-//! then the AGENTS.md files the agent does not read itself, then the skills
-//! it does not find itself.
+//! the tools rho serves it, if any, then the worktree of rho's it works in,
+//! then the directories the session added, then the AGENTS.md files the agent
+//! does not read itself, then the skills it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
 //! per-model prompt files and the guidance for tools rho does not serve it
@@ -213,6 +213,10 @@ pub(crate) fn agent_session_instructions(
                 .collect()
         }
     };
+    if let Some(worktree) = crate::worktree::prompt_lines(cwd) {
+        text.push('\n');
+        text.push_str(&worktree);
+    }
     push_added_dirs(&mut text, added_dirs);
     let files = read_existing_files(paths);
     if !files.is_empty() {

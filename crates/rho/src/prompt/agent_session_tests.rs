@@ -81,7 +81,10 @@ fn an_agent_in_a_folder_of_worktrees_is_given_the_original_folders_files() {
         path: folder.clone(),
         origin: origin.clone(),
     };
-    crate::worktree::remember(&worktree, &["api".into()]);
+    let repos = vec!["api".into()];
+    crate::worktree::Made::recorded(worktree, repos)
+        .unwrap()
+        .remember();
     let source = SkillSource::Filesystem {
         skill_file: origin.join(".agents/skills/build/SKILL.md"),
         owner: None,
