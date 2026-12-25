@@ -19,7 +19,9 @@ use super::{
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
     SteerResult,
 };
-use crate::app::{peer_sessions::Registration, session_commands::may_be_command};
+use crate::app::{
+    mesh::reach::MeshReach, peer_sessions::Registration, session_commands::may_be_command,
+};
 
 /// How long `prompt` waits before each further try while the session is busy
 /// and its turn takes no input: 30 s in all, `wait`'s default. A turn that
@@ -41,12 +43,14 @@ impl SessionControl {
     /// running one, and says what the caller hears of that turn.
     ///
     /// The holder's session cap counts turns it starts, so at the cap the
-    /// message may still join one. A session's own turn is the one it runs,
-    /// so a prompt of itself is refused as busy, not joined. A command, such
-    /// as `/compact`, joins none either: a turn under way reads any message
-    /// as text. At the cap the daemon is not asked to start a turn, so it
-    /// does not say whether the caller's permission mode reaches the
-    /// session: a caller held to one joins nothing then.
+    /// message may still join one. Not when the holder is held to a
+    /// permission mode and [another process](Self::checks_mode_cap) takes the
+    /// message: no daemon said then whether that mode reaches the session,
+    /// and an earlier one would take the message without checking.
+    ///
+    /// A session's own turn is the one it runs, so a prompt of itself is
+    /// refused as busy, not joined. A command, such as `/compact`, joins none
+    /// either: a turn under way reads any message as text.
     pub(super) async fn prompt(
         &self,
         caller: &Caller,
@@ -56,7 +60,8 @@ impl SessionControl {
         let content = prompt_content(&params.prompt)?;
         let own = at.address().is_none() && caller.session.as_ref() == Some(&at.session);
         let joins = !may_be_command(&params.prompt);
-        let held_to_mode = caller.child_context().scope.max_mode.is_some();
+        let mode_unchecked =
+            caller.child_context().scope.max_mode.is_some() && !Self::checks_mode_cap(at);
         let mut pauses = PAUSES.into_iter();
         loop {
             let started = async {
@@ -76,7 +81,7 @@ impl SessionControl {
             if !capped && error_code(&refused) != Some(ErrorCode::SessionBusy) {
                 return Err(refused);
             }
-            if joins && !(capped && held_to_mode) {
+            if joins && !(capped && mode_unchecked) {
                 match self.join(caller, at, &params.prompt).await {
                     Ok(news) => return Ok((PromptedTurn::Joined, news)),
                     Err(ControlError::NotSteerable(_)) => {}
@@ -105,6 +110,13 @@ impl SessionControl {
             );
             tokio::time::sleep(pause).await;
         }
+    }
+
+    /// Whether the daemon that takes a steer of the session `at` names is
+    /// this process, so surely one that holds the steer to its
+    /// [`SessionSteerQuery::max_permission_mode`].
+    fn checks_mode_cap(at: &Routed) -> bool {
+        at.address().is_none() && MeshReach::get().is_some()
     }
 
     /// Adds `text` to the running turn of the session `at` names, and says
@@ -143,7 +155,8 @@ impl SessionControl {
 
     /// Steers the session `at` names with `text`, under `key`. One to
     /// another machine's session is held to the calling session's
-    /// peer-conversation budget here, as a prompt is (see `start_turn`).
+    /// peer-conversation budget here, as a prompt is (see `start_turn`). The
+    /// daemon holds it to the permission mode the caller is held to.
     async fn send_steer(
         &self,
         caller: &Caller,
@@ -158,6 +171,9 @@ impl SessionControl {
             text,
         });
         query.idempotency_key = key;
+        if let Some(cap) = caller.child_context().scope.max_mode {
+            query = query.with_max_permission_mode(cap.0.into());
+        }
         match reached.sender(caller) {
             Sender::Here(from) => query.from = from,
             Sender::There(from) => query = query.sent_from(from),

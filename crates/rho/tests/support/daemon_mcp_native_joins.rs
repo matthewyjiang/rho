@@ -20,12 +20,12 @@ use crate::{
 
 /// A bash call that says it started, blocks until `go` exists, then says it
 /// ended.
-fn blocked() -> Value {
+pub(super) fn blocked() -> Value {
     bash_call("touch started; while [ ! -e go ]; do sleep 0.02; done; touch ended")
 }
 
 /// Waits until the turn [`blocked`] runs in `workspace` blocks.
-async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
+pub(super) async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
     sandbox
         .poll_until("the turn's command to start", async || {
             workspace.join("started").exists().then_some(())
@@ -375,6 +375,45 @@ async fn a_prompt_whose_answer_is_lost_says_the_message_may_have_arrived() {
             "whether session {worker} got the message is unknown: rho daemon closed the \
              connection; it may have arrived, so look with `read` or `wait` before sending it again"
         )),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an agent held to a permission mode sends a message to a session
+// whose turn runs in a more permissive one: it is refused, saying so, and
+// never arrives, whether by `steer`, by `prompt`, or by a `prompt` at the
+// limit on running sessions, which can only join. Kills: an agent held to
+// `plan` that steers a turn in `bypass`.
+// Owner: daemon steer, the sender's mode cap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_joins_no_turn_above_its_senders_permission_mode() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let worker = sandbox.new_session(&client).await;
+    sandbox.prompt_tool_call(&client, &worker, &blocked()).await;
+    blocks(&sandbox, &sandbox.workspace).await;
+    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "plan"}).to_string();
+    let held = [("RHO_SESSION_SCOPE", scope.as_str())];
+
+    let mut refused = Vec::new();
+    for (tool, limits) in [
+        ("steer", &[][..]),
+        ("prompt", &[][..]),
+        ("prompt", &["--max-sessions", "0"][..]),
+    ] {
+        let host = stdio_server(&sandbox, "tool-call", limits, &held).await;
+        let message = json!({"session": worker, "prompt": "use tabs"});
+        let error = call(&host, tool, message).await.unwrap_err();
+        refused.push(error.contains("more permissive than the plan"));
+    }
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    settled_job(&sandbox, &client, &worker).await;
+
+    assert_eq!(
+        (refused, times(&sandbox, &worker, "use tabs")),
+        (vec![true; 3], 0),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

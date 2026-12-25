@@ -6,7 +6,8 @@
 //! ([`Sessions::discard_opened`]), when it offers none, so nothing runs
 //! above the cap for a person here. A prompt of a session running above it
 //! is refused before its turn starts ([`refuse_above`]), as a person here
-//! may have raised it since. A mode a linked machine asks a session to open
+//! may have raised it since. So is a steer of
+//! its turn ([`refuse_running_above`]). A mode a linked machine asks a session to open
 //! in, within the cap, is held to the mode the session opens in
 //! ([`Sessions::hold_to_asked`]), as a linked machine changes no session's
 //! mode.
@@ -23,7 +24,7 @@ use crate::{caller_context::ModeCap, permission::PermissionMode};
 /// Whose cap a linked machine's limit is, as a refusal names it.
 pub(super) const THIS_MACHINE: &str = "this machine";
 
-/// Whose cap a prompt's grant carries, as a refusal names it.
+/// Whose cap a prompt or steer carries, as a refusal names it.
 const PROMPTERS_GRANT: &str = "its prompter's grant";
 
 impl Sessions {
@@ -218,10 +219,19 @@ pub(super) fn refuse_above(
     turn: &TurnSlot,
     cap: ModeCap,
 ) -> Result<(), RpcError> {
-    if let Some(why) = above_cap(session, cap, PROMPTERS_GRANT) {
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
-    }
+    refuse_running_above(session, cap)?;
     settled_mode(session, turn)
+}
+
+/// Refuses a message to `session` under a grant whose mode cap is `cap`
+/// while the session runs above it ([`above_cap`]). Enough for a steer
+/// staged under the same hold of the turn lock: a change queued on the
+/// session applies between turns.
+pub(super) fn refuse_running_above(session: &LoadedSession, cap: ModeCap) -> Result<(), RpcError> {
+    match above_cap(session, cap, PROMPTERS_GRANT) {
+        Some(why) => Err(RpcError::new(ErrorCode::InvalidParams, why)),
+        None => Ok(()),
+    }
 }
 
 /// Busy while a change queued on `session`, whose turn lock `turn` is, may

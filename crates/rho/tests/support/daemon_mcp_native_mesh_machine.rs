@@ -24,13 +24,17 @@ use rmcp::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    super::{job_of, native, started},
+    super::{
+        job_of,
+        joins::{blocked, blocks},
+        native, started,
+    },
     cut, on_b, outcome, restore,
     switch::followed,
     Caller, Linked,
 };
 use crate::mcp::{
-    bash, call, http_client, rotate,
+    bash, call, http_client, rotate, stdio_server,
     webhooks::{add_webhook, receiver},
     McpClient, Sandbox, BLOCKED, DEADLINE,
 };
@@ -469,6 +473,43 @@ async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
         .await
         .unwrap()
         .turn
+}
+
+// Covers: an agent on `a` held to a permission mode, at its limit on running
+// sessions, prompts a session on `b` whose turn runs: it is refused for the
+// limit and its message never sent, as `a` can't know that `b` checks the
+// mode. Kills: a prompt that joins there, unchecked by an earlier rho.
+// Owner: session-control prompt (the join at the limit), through two linked
+// daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_agent_at_its_limit_joins_no_turn_on_a_linked_machine() {
+    let linked = Linked::start(LinkGrant::default()).await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let worker = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": blocked().to_string()}))
+            .await,
+    );
+    blocks(&linked.b, &workspace).await;
+    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "plan"}).to_string();
+    let held = [("RHO_SESSION_SCOPE", scope.as_str())];
+    let host = stdio_server(&linked.a, "tool-call", &["--max-sessions", "0"], &held).await;
+
+    let refused = call(
+        &host,
+        "prompt",
+        json!({"session": worker, "prompt": "use tabs"}),
+    )
+    .await
+    .unwrap_err();
+    std::fs::write(workspace.join("go"), "").unwrap();
+    linked.done(&worker).await;
+
+    assert!(
+        refused.contains("concurrent sessions budget"),
+        "{refused}\nb's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
 }
 
 /// What `client`'s call of `tool` with `arguments` answered, marked as a

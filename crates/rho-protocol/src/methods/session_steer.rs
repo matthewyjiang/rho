@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::SessionId;
-use crate::methods::{ContentBlock, IdempotencyKey, SteerId, TurnId};
+use crate::methods::{ContentBlock, IdempotencyKey, PermissionMode, SteerId, TurnId};
 
 /// Params of [`SESSION_STEER`](super::SESSION_STEER).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -23,7 +23,7 @@ pub struct SessionSteerParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -81,6 +81,13 @@ pub struct SessionSteerQuery {
     /// ignore the guard and may steer a later turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_turn: Option<TurnId>,
+    /// The most permissive mode the session may run in for the steer to
+    /// join its turn, as [`crate::methods::SessionGrant::max_permission_mode`]
+    /// holds a prompt: above it, the steer is
+    /// [`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any
+    /// mode. An earlier daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_permission_mode: Option<PermissionMode>,
 }
 
 impl SessionSteerQuery {
@@ -102,6 +109,7 @@ impl SessionSteerQuery {
             from_address: None,
             idempotency_key: None,
             expected_turn: None,
+            max_permission_mode: None,
             role: None,
         }
     }
@@ -111,6 +119,16 @@ impl SessionSteerQuery {
     pub fn with_expected_turn(mut self, turn: TurnId) -> Self {
         self.expected_turn = Some(turn);
         self
+    }
+
+    /// Refuse the steer while the session runs above `mode`
+    /// ([`Self::max_permission_mode`]).
+    #[must_use]
+    pub fn with_max_permission_mode(self, mode: PermissionMode) -> Self {
+        Self {
+            max_permission_mode: Some(mode),
+            ..self
+        }
     }
 
     /// The steer, sent again safely under `key` ([`Self::idempotency_key`]).
@@ -142,13 +160,19 @@ impl SessionSteerQuery {
     }
 
     /// The steer as a service that takes text alone serves it: its params,
-    /// or [`crate::ErrorCode::InvalidParams`] for attachments or a turn
-    /// guard, which that service would otherwise drop.
+    /// or [`crate::ErrorCode::InvalidParams`] for attachments, a turn
+    /// guard or a mode cap, which that service would otherwise drop.
     pub(crate) fn text_alone(self) -> Result<SessionSteerParams, crate::RpcError> {
         if self.expected_turn.is_some() {
             return Err(crate::RpcError::new(
                 crate::ErrorCode::InvalidParams,
                 "this daemon cannot restrict a steer to a specific turn",
+            ));
+        }
+        if self.max_permission_mode.is_some() {
+            return Err(crate::RpcError::new(
+                crate::ErrorCode::InvalidParams,
+                "this daemon cannot hold a steer to a permission mode",
             ));
         }
         if self.attachments.is_empty() {

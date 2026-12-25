@@ -19,6 +19,7 @@
 //! has the turn owe the sender the notice of its end ([`super::peer_wake`]).
 //! One from a linked machine's session names none and is owed no such notice,
 //! but asks more of a session that reports to it.
+//! Either is held to the mode its sender's grant allows ([`super::mode_cap`]).
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, PromptedBy, RpcError,
@@ -34,6 +35,7 @@ use super::{
     },
     acp_steer::{AcpSteerError, STEER_SLOTS},
     marks::Sender,
+    mode_cap,
     reopen::parse_session,
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
@@ -46,6 +48,7 @@ use crate::{
         session_events::steer_to_wire,
         session_runtime::{stamp_origin, SteerError},
     },
+    caller_context::ModeCap,
     cli_runtime::CliPrompt,
 };
 
@@ -142,6 +145,7 @@ impl Sessions {
             .and_then(|prompter| self.written_by(prompter, limit));
         let staging = Staging {
             expected: query.expected_turn.as_ref(),
+            cap: query.max_permission_mode.map(ModeCap::from_wire),
             by_person,
         };
         let Staged {
@@ -321,6 +325,8 @@ struct Staged {
 struct Staging<'a> {
     /// The only turn it may join.
     expected: Option<&'a TurnId>,
+    /// The mode its sender's grant caps the turn's at.
+    cap: Option<ModeCap>,
     /// Whether a person sent it, which makes the turn theirs.
     by_person: bool,
 }
@@ -343,6 +349,9 @@ impl Staging<'_> {
                 ErrorCode::NotSteerable,
                 "the requested turn is no longer running",
             ));
+        }
+        if let Some(cap) = self.cap {
+            mode_cap::refuse_running_above(session, cap)?;
         }
         let staged = enqueue()?;
         if self.by_person && turn.active.is_some() {
