@@ -21,8 +21,12 @@ use super::{
     record::{Channel, Discord, Record},
     reminder::Tallies,
     shown::NAME_CHARS,
+    work::MOST_OPEN_APPROVALS,
 };
-use crate::{app::mesh::state_file, paths::BotPlace};
+use crate::{
+    app::{mesh::state_file, self_questions::QuestionId},
+    paths::BotPlace,
+};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "bot.json";
@@ -66,7 +70,7 @@ pub(crate) enum Refused {
     NoHistory,
     #[error("that channel is not added")]
     NotAdded,
-    #[error("the bot is yours, so you always have access")]
+    #[error("the bot is yours, so you can always start work")]
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
@@ -74,12 +78,30 @@ pub(crate) enum Refused {
     LevelChanged,
     #[error("that account can't start work there")]
     MayNotStart,
+    #[error(
+        "{MOST_OPEN_APPROVALS} requests of that account wait for an answer here already, \
+         the most there can be"
+    )]
+    TooManyOpen,
+    #[error("this question is not open any more")]
+    NotAsked,
+    #[error("this is being started already")]
+    Deciding,
     #[error("the bot can't read that folder anyway")]
     NotReadable,
     #[error("this Rho does not know that level")]
     UnknownLevel,
+    #[error("this Rho does not know that part of a bot")]
+    UnknownPart,
+    #[error("what was removed of the bot is still being deleted: {0}")]
+    Removing(String),
+    #[error("could not delete everything yet, which Rho tries again: {0}")]
+    NotRemoved(String),
     #[error("{0}")]
     Folder(String),
+    /// A folder that can't be read, by now or for now, and why.
+    #[error("{0}")]
+    FolderAway(String),
     #[error(transparent)]
     Discord(ApiError),
     #[error("could not read the bot's token: {0}")]
@@ -113,9 +135,10 @@ impl From<ApiError> for Refused {
 impl From<Refused> for RpcError {
     fn from(refused: Refused) -> Self {
         let code = match refused {
-            Refused::NotSaved(_) | Refused::TokenNotRead(_) | Refused::Unreadable(_) => {
-                ErrorCode::InternalError
-            }
+            Refused::NotSaved(_)
+            | Refused::NotRemoved(_)
+            | Refused::TokenNotRead(_)
+            | Refused::Unreadable(_) => ErrorCode::InternalError,
             Refused::Discord(_) | Refused::NotConnected => ErrorCode::HostCallFailed,
             _ => ErrorCode::InvalidParams,
         };
@@ -141,9 +164,9 @@ pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
         && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
 }
 
-/// The sessions of the bot of `rho_home`, its private chat's and each that
-/// answers in a channel, as its record names them now: none without one, so
-/// that a list which leaves them out hides none for good.
+/// The sessions of the bot of `rho_home`, its private chat's, each that
+/// answers in a channel and those being deleted, as its record names them now:
+/// none without one, so that a list which leaves them out hides none for good.
 pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
     let record = saved(rho_home);
     let channels = record.discord().ok().into_iter();
@@ -151,7 +174,9 @@ pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
     let talks = channels.filter_map(|channel| channel.talk.as_ref());
     let talks = talks.map(|talk| talk.session.clone());
     let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
-    talks.chain(chat).collect()
+    let removed = record.removal.iter();
+    let removed = removed.flat_map(|removal| removal.sessions().cloned());
+    talks.chain(chat).chain(removed).collect()
 }
 
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
@@ -168,8 +193,8 @@ pub(super) struct Shared {
     pub(super) credentials: Arc<dyn CredentialStore>,
     pub(super) lead_name: LeadName,
     state: Mutex<State>,
-    /// Held while the bot is added or removed, so its token and its record
-    /// are of one bot.
+    /// Held while the bot is added, and while what was removed is deleted, so
+    /// its token and its record are of one bot.
     pub(super) signing: tokio::sync::Mutex<()>,
     /// Held while a channel's history is read and while a level is raised,
     /// so no older @ gets the raised one.
@@ -182,6 +207,8 @@ pub(super) struct Shared {
     changed: Notify,
     /// Held while a channel's session is found or started.
     pub(super) opening: tokio::sync::Mutex<()>,
+    /// The questions a person answered, until the record has that.
+    pub(super) deciding: Mutex<HashSet<QuestionId>>,
     shown: watch::Sender<Arc<BotState>>,
     pub(super) reminded: Tallies,
 }
@@ -210,6 +237,8 @@ pub(super) struct Live {
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+    /// Why what was removed could not all be deleted at the last try.
+    pub(super) removal_failed: Option<String>,
 }
 
 /// Why the bot can't read a channel.
@@ -298,6 +327,7 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            removal_failed: None,
         }
     }
 }
@@ -351,6 +381,7 @@ impl Bots {
             behind: Notify::new(),
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
+            deciding: Mutex::default(),
             shown: watch::Sender::default(),
             reminded: Tallies::default(),
         }))
@@ -382,9 +413,11 @@ impl Bots {
         let before = record.clone();
         let changed = change(record, live).and_then(|answer| {
             if *record != before {
-                self.tell_changed();
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                // Told of a change that is taken back, one who retries it
+                // would do so without a pause.
+                self.tell_changed();
             }
             Ok(answer)
         });

@@ -76,6 +76,7 @@ mod prompt_gate;
 mod prompt_turn;
 mod providers;
 mod pump;
+mod ran_on;
 mod saved_settings;
 mod session_tools;
 mod settings;

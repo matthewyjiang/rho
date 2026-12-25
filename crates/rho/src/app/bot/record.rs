@@ -13,8 +13,10 @@ use super::{
     approvals::Approval,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
+    removal::Removal,
     service::{At, Refused},
     there::FolderThere,
+    work::Started,
 };
 
 impl Channel {
@@ -34,6 +36,7 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             approvals: Vec::new(),
+            works: Vec::new(),
         }
     }
 }
@@ -64,6 +67,9 @@ impl From<Level> for BotLevel {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub(super) bot: Option<Bot>,
+    /// What was removed and is still to be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) removal: Option<Removal>,
 }
 
 impl Record {
@@ -163,6 +169,9 @@ pub(super) struct Channel {
     /// The work asked for here that waits for a yes.
     #[serde(default)]
     pub(super) approvals: Vec<Approval>,
+    /// The work that was approved.
+    #[serde(default)]
+    pub(super) works: Vec<Started>,
 }
 
 /// An account someone gave a level.

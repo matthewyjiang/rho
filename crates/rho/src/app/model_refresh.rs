@@ -40,9 +40,22 @@ fn refreshable_providers(
         .collect()
 }
 
+/// The auth `descriptor`'s lists are fetched on: the account new
+/// conversations use, so they are offered what it serves.
+pub(crate) fn list_auth(
+    descriptor: &'static ProviderDescriptor,
+    config: &Config,
+    available_auths: &[String],
+) -> &'static str {
+    provider_auth_with_credentials(
+        descriptor,
+        config.named_auth(descriptor.name),
+        available_auths,
+    )
+}
+
 /// Fetches every list of every provider `available_auths` reach, each on
-/// the auth [`provider_auth_with_credentials`] picks with `config`'s own auth
-/// preferred, then the models.dev catalog.
+/// its [`list_auth`], then the models.dev catalog.
 pub(crate) async fn refresh_all(
     store: &dyn CredentialStore,
     config: &Config,
@@ -50,11 +63,7 @@ pub(crate) async fn refresh_all(
 ) -> wire::ModelRefreshResponse {
     let mut lists = Vec::new();
     for descriptor in refreshable_providers(available_auths, &config.providers) {
-        let preferred = config
-            .conversation_model
-            .as_ref()
-            .map(|chosen| chosen.auth.as_str());
-        let auth = provider_auth_with_credentials(descriptor, preferred, available_auths);
+        let auth = list_auth(descriptor, config, available_auths);
         lists.extend(refresh_provider(descriptor.name, auth, store, config).await);
     }
     let catalog = match force_refresh_models_dev_catalog().await {

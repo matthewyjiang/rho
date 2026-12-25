@@ -21,7 +21,7 @@ use super::{
     agent::loaded_agent,
     build::{bind_mcp_sources, build_session, session_config},
     credentials::SessionCredentials,
-    saved_model, OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
+    ran_on, saved_model, OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
 };
 use crate::{
     added_dirs::AddedDirs,
@@ -231,7 +231,18 @@ impl SessionRuntime {
         persistence: SessionPersistence,
     ) -> anyhow::Result<Self> {
         require_rho_turns(parent)?;
-        let process_config = opening.process_config;
+        let mut process_config = opening.process_config.clone();
+        ran_on::keep(
+            &mut process_config,
+            parent,
+            opening.build.host.environment.credentials(),
+        )
+        .await?;
+        let process_config = &process_config;
+        let opening = SessionOpening {
+            process_config,
+            ..opening
+        };
         let provenance = SessionProvenance {
             origin: SessionOrigin::Fork,
             parent: Some(SessionTarget::new(parent.id(), parent.cwd())),
@@ -340,7 +351,7 @@ impl SessionRuntime {
             cwd,
             added_dirs,
         } = opening;
-        let (agent, config) = loaded_agent(
+        let (agent, mut config) = loaded_agent(
             &build.launch.agent,
             &stored,
             session_config(process_config, &host_mcp),
@@ -352,6 +363,7 @@ impl SessionRuntime {
             },
             build.host.environment.credentials().as_ref(),
         )?;
+        ran_on::keep(&mut config, &stored, build.host.environment.credentials()).await?;
         let read = AppCredentialStore::generation();
         let (built, permission) = build_session(
             &build,

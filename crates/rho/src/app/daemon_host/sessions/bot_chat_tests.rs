@@ -71,6 +71,7 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 grant: CallerContext::ROOT,
                 timeout_ms: None,
                 answers: true,
+                unattended: false,
                 kept: false,
                 owed: false,
                 brought: None,

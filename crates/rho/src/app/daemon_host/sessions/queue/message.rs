@@ -35,8 +35,9 @@ pub(in crate::app::daemon_host) enum Owner {
     Machine(DaemonId),
     /// An agent that named no session, as one over `rho mcp serve`.
     Agent,
-    /// The machine's bot, for whoever wrote in its channel. It keeps what it
-    /// owes itself, so its messages never wait here.
+    /// The machine's bot, for whoever wrote in its channel, or for the work
+    /// its person approved. It keeps what it owes itself, so its messages
+    /// never wait here.
     Bot,
 }
 
@@ -72,6 +73,10 @@ pub(in crate::app::daemon_host) struct Message {
     pub(in crate::app::daemon_host::sessions) timeout_ms: Option<u64>,
     /// Whether its client may answer what the session asks.
     pub(in crate::app::daemon_host::sessions) answers: bool,
+    /// Whether its client said that no person is there
+    /// ([`rho_protocol::SessionPromptQuery::unattended`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::app::daemon_host::sessions) unattended: bool,
     /// Whether its client asked to keep it while the session is busy
     /// ([`rho_protocol::SessionPromptQuery::queue`]).
     pub(in crate::app::daemon_host::sessions) kept: bool,

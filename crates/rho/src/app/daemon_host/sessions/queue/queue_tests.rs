@@ -26,6 +26,7 @@ pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -
         grant: CallerContext::ROOT,
         timeout_ms: None,
         answers: false,
+        unattended: false,
         kept: true,
         owed: false,
         brought: None,

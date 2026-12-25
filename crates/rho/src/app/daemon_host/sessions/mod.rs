@@ -80,7 +80,10 @@ mod background_history;
 mod bot;
 mod bot_approvals;
 mod bot_chat;
+mod bot_hooks;
+mod bot_removal;
 mod bot_turns;
+mod bot_work;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -187,6 +190,7 @@ mod transcript;
 mod tree;
 mod triggers;
 mod turn;
+mod turn_slot;
 mod unattended;
 mod unload;
 mod unloaded;
@@ -218,7 +222,6 @@ use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
-use prompt_keys::PromptKeys;
 pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;
@@ -231,6 +234,7 @@ use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
+use turn_slot::{TurnKind, TurnSlot};
 pub(super) use unattended::{OpenedFor, SavedOpening};
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
@@ -457,58 +461,6 @@ struct LoadedSession {
     /// Where its waiting spells go to push, set once the
     /// daemon loads it; a test's session has none (see [`push`]).
     push: std::sync::OnceLock<push::SessionPush>,
-}
-
-/// The state a session's turn lock guards.
-struct TurnSlot {
-    guest: Option<CancellationToken>,
-    /// The turn a guarded steer can reach, from start through finish.
-    active: Option<rho_protocol::TurnId>,
-    /// The cancel of the session's current or last turn. A prompt replaces
-    /// it as its turn starts, and a cancel trips it and the session's
-    /// handle, so a cancel never reaches a turn it did not see start. A
-    /// turn that arms a T3 wake watcher replaces it once more as its run
-    /// ends, so a later cancel still reaches its host calls.
-    cancel: CancellationToken,
-    /// Whether a client stopped the session's current or last turn, which
-    /// held the queue as it was then (see [`queue`]).
-    stopped: bool,
-    /// What the session's current or last turn runs, which decides what a
-    /// prompt sent while it runs does. A prompt sets it as its turn starts.
-    kind: TurnKind,
-    /// The turns prompts naming a key started, which a prompt sent again
-    /// with the key answers as (see [`prompt_keys`]).
-    keys: PromptKeys,
-    /// Whether the session is in use, idle, or unloaded, as the idle unload
-    /// tracks it.
-    residency: Residency,
-    /// What keeps it loaded, as the idle unload's sweeps found it.
-    kept: kept_loaded::KeptLoaded,
-    /// What holds the session, if anything: neither a delete nor the idle
-    /// unload takes a held session. Set and freed by [`Held`].
-    hold: Option<Hold>,
-    /// How many approved plans have switched the session's permission mode.
-    /// The approval names the implementation turn's mode, so a mode change
-    /// still waiting for the runtime when one lands is dropped (see
-    /// `configure`).
-    plan_switches: u64,
-    /// How many turns prompts have started.
-    prompts: u64,
-    /// The prompted turn, as `prompts` counted it, whose `/compact` last
-    /// reduced the conversation, which a
-    /// [`rho_protocol::SessionChange::ModelAfterCompaction`] waits for.
-    compacted_prompt: Option<u64>,
-}
-
-/// What a session's turn runs, as far as a prompt sent meanwhile goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TurnKind {
-    /// A prompt: one sent meanwhile is refused as busy.
-    Prompt,
-    /// A T3 wake watcher's wait (see [`t3_wake`]), which the watch sets: one
-    /// sent meanwhile, as T3 Code sends once restarted after its `rho acp`
-    /// was killed, cancels the wait and runs once it ended, resuming it.
-    WakeWait,
 }
 
 /// Times out input request `id` of `session` after `after`, unless the

@@ -9,7 +9,7 @@ use rho_sdk::{
 use tempfile::TempDir;
 
 use super::{
-    super::{open::session_environment, reopen::FirstTurn},
+    super::{bot::NO_HOOKS, open::session_environment, queue::tests::message, reopen::FirstTurn},
     *,
 };
 use crate::app::{
@@ -127,6 +127,24 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     assert_eq!(answers.fake.said(), [""; 0]);
 }
 
+// Covers: what its owner sent while the channel's session was busy, passed
+// by an @ that came after it
+// Owner: daemon bot loop
+#[tokio::test]
+async fn the_bot_waits_behind_what_its_owner_sent_before() {
+    let answers = Answers::on(scripted([])).await;
+    let session = &answers.session;
+    let owners = message("owner's", Owner::Person);
+    session.queue_message(&owners).unwrap();
+
+    let started = answers
+        .sessions
+        .start_bot_turn(session, Asker::Other, || panic!("it took the @"));
+
+    let refused = started.err().and_then(|error| error.error_code());
+    assert_eq!(refused, Some(ErrorCode::SessionBusy));
+}
+
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in
 /// `folder`.
 fn saved_in(home: &std::path::Path, folder: &std::path::Path) -> wire::SessionId {
@@ -233,7 +251,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         cwd: work,
         environment: Default::default(),
         agent: None,
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         parent: None,
         grant: None,
         worktree: false,
@@ -250,6 +268,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "react",
         "read_file",
         "sessions",
+        "start_work",
         "str_replace",
         "write",
     ];
@@ -337,10 +356,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let person = person.unwrap();
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
-            // His own chat opens for him, and shows him the warning, but not
-            // for Rho alone, which asks him something there.
-            let alone = sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere);
-            assert!(alone.await.is_err());
+            // His own chat opens, and shows him the warning.
             let chat = sessions.open_bot_chat().await.unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();
@@ -371,6 +387,12 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
     assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
     assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
+    // One in it goes with the bot, and its session would stay.
+    let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
+    assert!(!may(
+        &home.join(crate::paths::BOT).join("project"),
+        Opener::Client
+    ));
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with
@@ -394,7 +416,7 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
 
     let with = OpenWith {
         environment: session_environment(&Default::default()).unwrap(),
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         hooks: NO_HOOKS,
         watch: Watch::new(Presence::NobodyThere),
         grant: CallerContext::ROOT,

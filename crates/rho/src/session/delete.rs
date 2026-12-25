@@ -22,7 +22,7 @@ use super::{
     index,
     lease::{self, LeasePurpose},
     persistence::{workspace_key, ResolvedSession, SessionStore, SessionUnit},
-    SessionSummary, SessionTarget,
+    SessionOrigin, SessionSummary, SessionTarget,
 };
 
 #[path = "delete_choices.rs"]
@@ -34,7 +34,8 @@ pub struct DeleteOptions {
     /// When true, delete even if a parent-linked run is still non-terminal.
     ///
     /// Only intended for stale `Running`/`Starting` artifacts left behind after a
-    /// crash. Live runs may still be writing; prefer waiting for completion.
+    /// crash, or once the caller stopped the runs. Live runs may still be
+    /// writing; prefer waiting for completion.
     pub force: bool,
 }
 
@@ -295,7 +296,8 @@ pub(super) fn delete_in_roots(
 /// it started that something holds. The leases of the sessions `open` names,
 /// `target` or sessions it started, are not checked, since the caller holds
 /// them open; it checks before it lets them go to delete them, as the
-/// daemon does (#1670).
+/// daemon does (#1670). With `options.force`, neither are those this process
+/// has open for the runs of such a session, which the caller stops.
 fn check_target_in_roots(
     session_root: &Path,
     subagents_root: &Path,
@@ -411,16 +413,19 @@ impl<'a> BatchDelete<'a> {
     /// deleted and is not deleting. Its workspace's index rows are synced
     /// first, once a batch, so a child the index has not seen yet is still
     /// found; a child saved in another workspace is found by the row its
-    /// creation recorded.
-    fn child_sessions(&mut self, resolved: &ResolvedSession) -> anyhow::Result<Vec<SessionTarget>> {
+    /// creation recorded. With what started each.
+    fn child_sessions(
+        &mut self,
+        resolved: &ResolvedSession,
+    ) -> anyhow::Result<Vec<(SessionTarget, Option<SessionOrigin>)>> {
         if self.synced_workspaces.insert(workspace_key(&resolved.cwd)) {
             index::sync_workspace(self.session_root, &resolved.cwd)?;
         }
         let parent = SessionTarget::new(resolved.id.clone(), resolved.cwd.clone());
         Ok(index::child_summaries(self.session_root, &parent)?
             .into_iter()
-            .map(|child| SessionTarget::new(child.id, child.cwd))
-            .filter(|child| {
+            .map(|child| (SessionTarget::new(child.id, child.cwd), child.origin))
+            .filter(|(child, _)| {
                 let key = (workspace_key(&child.cwd), child.id.clone());
                 !self.deleting.contains(&key) && !self.removed.contains(&key)
             })
@@ -513,11 +518,14 @@ impl<'a> BatchDelete<'a> {
         self.linked_runs(&unit, &resolved.id)?;
         self.choices
             .settle(self.session_root, resolved, choices::Phase::Check)?;
-        for child in self.child_sessions(resolved)? {
+        for (child, origin) in self.child_sessions(resolved)? {
             let checked =
                 match SessionStore::new(self.session_root, &child.cwd).resolve_local(&child.id) {
                     Ok(Some(found)) => {
-                        let lease = match open.contains(&found.id) {
+                        let is_let_go = open.contains(&found.id)
+                            || (own_lease == OwnLease::Skip
+                                && self.ends_with_its_parent(&child, origin));
+                        let lease = match is_let_go {
                             true => OwnLease::Skip,
                             false => OwnLease::Take,
                         };
@@ -530,6 +538,15 @@ impl<'a> BatchDelete<'a> {
             checked.map_err(|error| child_not_deleted(&child, resolved, error))?;
         }
         Ok(())
+    }
+
+    /// Whether this process holds `child` open for a run that the caller stops
+    /// as it lets go of the session that started it. The delete itself still
+    /// takes its lease.
+    fn ends_with_its_parent(&self, child: &SessionTarget, origin: Option<SessionOrigin>) -> bool {
+        self.options.force
+            && origin == Some(SessionOrigin::Subagent)
+            && lease::is_held_shared(self.session_root, &child.cwd, &child.id)
     }
 
     /// The lease that deletes `resolved`, refused with
@@ -563,7 +580,7 @@ impl<'a> BatchDelete<'a> {
         // run later blocks the delete, the starter is still authoritative.
         self.choices
             .settle(self.session_root, &resolved, choices::Phase::Stage)?;
-        for child in &children {
+        for (child, _) in &children {
             let deleted = self
                 .delete_child(child)
                 .map_err(|error| child_not_deleted(child, &resolved, error))?;
@@ -781,18 +798,22 @@ impl super::Session {
     /// name whole ids, and ids need not be UUIDs, so `id` is never read as a
     /// prefix; one id saved in two workspaces is refused as
     /// [`super::SavedInManyWorkspaces`].
-    pub(crate) fn delete_exact(id: &str) -> anyhow::Result<ExactDelete> {
+    pub(crate) fn delete_exact(id: &str, options: DeleteOptions) -> anyhow::Result<ExactDelete> {
         let Some(target) = saved_target(id)? else {
             return Ok(ExactDelete::NothingSaved);
         };
-        Self::delete_target(&target, DeleteOptions::default()).map(ExactDelete::Deleted)
+        Self::delete_target(&target, options).map(ExactDelete::Deleted)
     }
 
     /// Refuses as [`Self::delete_exact`] would, but deletes nothing and
     /// skips the leases of the sessions `open` names, the session or ones it
     /// started, which the caller holds open: see [`check_target_in_roots`].
     /// Nothing saved under `id` passes.
-    pub(crate) fn check_delete_exact(id: &str, open: &[String]) -> anyhow::Result<()> {
+    pub(crate) fn check_delete_exact(
+        id: &str,
+        options: &DeleteOptions,
+        open: &[String],
+    ) -> anyhow::Result<()> {
         let Some(target) = saved_target(id)? else {
             return Ok(());
         };
@@ -800,7 +821,7 @@ impl super::Session {
             &super::session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),
             &target,
-            &DeleteOptions::default(),
+            options,
             open,
         )
     }

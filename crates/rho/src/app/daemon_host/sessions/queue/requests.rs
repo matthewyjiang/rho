@@ -61,6 +61,8 @@ impl Sessions {
         if turn.hold == Some(Hold::Deleting) {
             return Err(being_deleted());
         }
+        // Again as it starts: what the chat misses may change by then.
+        session.check_chat_prompt(message.prompted_by(), message.unattended)?;
         let may_wait = message.kept && !session.lists_command(message);
         // One that may wait does so for a setting too, which holds it when it
         // does not apply.

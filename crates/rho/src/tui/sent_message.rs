@@ -23,14 +23,15 @@ struct Sender {
 }
 
 /// The view of a message `name`, whose account is `account`, wrote in
-/// `channel`, which ends `messages`: what they say in place of what the
-/// model gets.
+/// `channel`, which ends `messages`, or of the task of `approved` work they
+/// asked for: what those say in place of what the model gets.
 fn discord_view(
     account: &str,
     name: &str,
     channel: &str,
     messages: &[DiscordMessage],
     older_left_out: bool,
+    approved: bool,
 ) -> DaemonView {
     let asked = messages.last().map_or("", |asked| &asked.text);
     let lines = messages.iter().map(discord_line);
@@ -38,7 +39,10 @@ fn discord_view(
     let body: Vec<_> = left_out.into_iter().chain(lines).collect();
     let sender = Sender {
         name: format!("{name} in #{channel}"),
-        from: format!("from {name} on Discord ({account})"),
+        from: match approved {
+            true => format!("asked for by {name} on Discord ({account}), approved by you"),
+            false => format!("from {name} on Discord ({account})"),
+        },
     };
     card(Some(sender), asked, body.join("\n"))
 }
@@ -76,8 +80,11 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             channel,
             messages,
             older_left_out,
+            approved,
             ..
-        }) => return discord_view(account, name, channel, messages, *older_left_out),
+        }) => {
+            return discord_view(account, name, channel, messages, *older_left_out, *approved);
+        }
         // A notification, or a notice a newer daemon sends: rho's.
         Some(MessageOrigin::Rho { .. }) => Some(Sender {
             name: "rho".to_owned(),

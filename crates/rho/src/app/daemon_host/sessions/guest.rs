@@ -313,6 +313,7 @@ impl Grant {
                 grant: with.grant.clone(),
                 timeout_ms: None,
                 answers: false,
+                unattended: false,
                 kept: false,
                 owed: false,
                 brought: None,
