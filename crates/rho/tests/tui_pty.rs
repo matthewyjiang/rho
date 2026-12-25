@@ -1377,6 +1377,15 @@ fn surface_keeps_what_was_entered_and_not_sent() {
     assert_pass("surface_unsent");
 }
 
+// Covers: a choice the user sent must not change while the turn that took it
+// runs, or the board shows an answer the agent never got. A question left
+// open can still be answered, and the sent one again once the turn ends.
+// Owner: interactive TUI
+#[test]
+fn surface_choice_is_locked_from_send_until_the_turn_ends() {
+    assert_pass("surface_sent_choice");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
