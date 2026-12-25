@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     added_dirs::METADATA_KEY,
     app::row_locations,
-    session::{search, Session, SessionOrigin, SessionProvenance},
+    session::{search, Session, SessionOrigin, SessionProvenance, SessionTarget},
 };
 
 /// A session root, and folders whose sessions all say the same word.
@@ -84,6 +84,10 @@ impl Machine {
         let found = self
             .call(caller, json!({"action":"search","query":"scopeword"}))
             .unwrap();
+        assert_eq!(
+            found.get("searched").is_none(),
+            found["total_sessions"] != 0
+        );
         let mut ids = Vec::new();
         for group in found["sessions"].as_array().unwrap() {
             let read = json!({"action":"read","session":group["session"],
@@ -129,6 +133,13 @@ fn repo_scope_covers_the_repositories_a_session_works_in() {
     lead.save_snapshot(&snapshot, &history).unwrap();
     machine.session("orchestrator", "leads/one/job", Some("lead"));
     machine.session("helper", "leads/one/job", Some("orchestrator"));
+    let owner = SessionTarget::new("orchestrator", machine.folder("leads/one/job"));
+    let subagent = SessionProvenance {
+        parent: Some(owner.clone()),
+        ..SessionOrigin::Subagent.into()
+    };
+    let root = machine.root.path();
+    Session::create_with_id_in_root(root, &owner.cwd, "subagent", None, subagent).unwrap();
     machine.session("orphan", "leads/one/job", Some("deleted"));
     machine.session("ping", "leads/one/job", Some("pong"));
     machine.session("pong", "leads/one/job", Some("ping"));
@@ -143,6 +154,7 @@ fn repo_scope_covers_the_repositories_a_session_works_in() {
     let cases = [
         ("orchestrator", "leads/one/job", vec![], of_lead.clone()),
         ("helper", "leads/one/job", vec![], of_lead.clone()),
+        ("subagent", "leads/one/job", vec![], of_lead.clone()),
         ("orphan", "leads/one/job", vec![], nothing.clone()),
         ("ping", "leads/one/job", vec![], nothing),
         // Its own directories go before its starter's.
@@ -163,7 +175,7 @@ fn repo_scope_covers_the_repositories_a_session_works_in() {
             vec![machine.folder("plain"), gone],
             of_lead,
         ),
-        // So does the repository it is in.
+        // The repository it is in goes before its starter's too.
         ("worker", "gamma", vec![], (vec!["gamma"], vec!["gamma"])),
         (
             "worker",

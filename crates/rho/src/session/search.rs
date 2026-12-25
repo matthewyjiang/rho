@@ -192,7 +192,7 @@ fn scoped(scope: Scope, places: &Places) -> (&'static str, String) {
             serde_json::json!(places
                 .repos
                 .iter()
-                .map(|repo| repo.to_string_lossy())
+                .map(|place| place.repo.to_string_lossy())
                 .collect::<Vec<_>>())
             .to_string(),
         ),

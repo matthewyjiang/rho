@@ -39,9 +39,9 @@ pub(crate) struct Caller<'a> {
 pub(super) struct Places {
     /// The caller's own folder, which `Worktree` means.
     pub own: Workspace,
-    /// What `Repo` means, each as [`Workspace::repo`] names it: the caller's
-    /// own, then the `added` ones.
-    pub repos: Vec<PathBuf>,
+    /// What `Repo` means, one for each [`Workspace::repo`]: the caller's own,
+    /// then the `added` ones.
+    pub repos: Vec<Workspace>,
     added: Added,
 }
 
@@ -71,16 +71,18 @@ impl Places {
     pub fn resolve(root: &Path, caller: Caller<'_>, scope: Scope) -> anyhow::Result<Self> {
         let own = Workspace::resolve(caller.cwd);
         let mut added = Added::Own;
-        let mut repos = vec![own.repo.clone()];
+        let mut repos = vec![own.clone()];
         if scope == Scope::Repo {
             let mut found = repositories(caller.added_dirs);
             if found.is_empty() && !own.is_git() {
                 found = starters_repositories(root, caller.id)?;
-                added = Added::Starter;
+                if !found.is_empty() {
+                    added = Added::Starter;
+                }
             }
-            for repo in found {
-                if !repos.contains(&repo) {
-                    repos.push(repo);
+            for place in found {
+                if repos.iter().all(|known| known.repo != place.repo) {
+                    repos.push(place);
                 }
             }
         }
@@ -98,16 +100,18 @@ impl Places {
                 searched: self
                     .repos
                     .iter()
-                    .map(|repo| match repo.parent() {
-                        Some(checkout) if repo.ends_with(".git") => shown(checkout),
-                        _ => shown(repo),
+                    .map(|place| match place.repo.parent() {
+                        Some(checkout) if place.repo.ends_with(".git") => shown(checkout),
+                        // A submodule's or a bare repository's Git folder is
+                        // no folder a session works in.
+                        _ => shown(&place.worktree),
                     })
                     .collect(),
                 hint: match self.added {
-                    Added::Starter if self.repos.len() > 1 => {
+                    Added::Starter => {
                         "repositories of the session that started this one; scope `all` is wider"
                     }
-                    Added::Starter | Added::Own => "scope `all` is wider",
+                    Added::Own => "scope `all` is wider",
                 },
             }),
             Scope::Worktree => Some(Searched {
@@ -121,21 +125,20 @@ impl Places {
 
 /// The repositories `folders` are in. A folder that is gone, or whose disk
 /// doesn't answer, counts as in none.
-fn repositories(folders: &[PathBuf]) -> Vec<PathBuf> {
+fn repositories(folders: &[PathBuf]) -> Vec<Workspace> {
     let looked = folder_check::look(folders.iter().map(PathBuf::as_path));
     folders
         .iter()
         .filter(|folder| looked.presence(folder) == Presence::Here)
         .map(|folder| Workspace::resolve(folder))
         .filter(Workspace::is_git)
-        .map(|workspace| workspace.repo)
         .collect()
 }
 
 /// The repositories of the nearest session that started session `id`,
 /// directly or not, and works in one, going by its folder and additional
 /// directories as the index has them now.
-fn starters_repositories(root: &Path, id: &str) -> anyhow::Result<Vec<PathBuf>> {
+fn starters_repositories(root: &Path, id: &str) -> anyhow::Result<Vec<Workspace>> {
     let mut seen = HashSet::from([id.to_owned()]);
     let mut starter = index::workplace(root, id)?.and_then(|caller| caller.starter);
     // A session seen before means the starters run in a circle.
