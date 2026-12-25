@@ -106,10 +106,16 @@ impl Receipt {
             .map(|place| place.lines.clone())
             .filter(|lines| lines.len() > 1 && too_long_to_compare(&sent_lines, &saved_lines));
         let list = |places: &[Place]| {
-            let inside = places
-                .iter()
-                .any(|place| Some(&place.lines) == stretch.as_ref());
-            let within = if inside { "somewhere in " } else { "" };
+            let covers = |place: &Place| {
+                stretch.as_ref().is_some_and(|stretch| {
+                    place.lines.start <= stretch.start && stretch.end <= place.lines.end
+                })
+            };
+            let within = if places.iter().any(covers) {
+                "somewhere in "
+            } else {
+                ""
+            };
             format!("{within}{}", line_list(places))
         };
         let detail = format!(
@@ -325,10 +331,19 @@ fn moved(places: &[Place], changes: &[LineChange]) -> Vec<Place> {
     };
     let mut moved: Vec<Place> = Vec::with_capacity(places.len());
     for place in places {
-        let start = locate(place.lines.start).start;
-        let end = match place.lines.clone().last() {
-            Some(last) => locate(last).end,
-            None => start,
+        let Range { start, end } = place.lines;
+        let inside = |change: &LineChange| change.old.start < start && start < change.old.end;
+        let Range { start, end } = if start < end {
+            locate(start).start..locate(end - 1).end
+        } else if changes
+            .get(changes.partition_point(|change| change.old.end <= start))
+            .is_some_and(inside)
+        {
+            // Anywhere in what took the place of the lines around it.
+            locate(start)
+        } else {
+            let start = locate(start).start;
+            start..start
         };
         match moved.last_mut() {
             Some(last) if start < last.lines.end || last.lines == (start..end) => {

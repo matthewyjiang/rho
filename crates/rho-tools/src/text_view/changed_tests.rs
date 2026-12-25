@@ -358,3 +358,24 @@ fn names_edits_a_host_joined_once() {
         .into();
     assert_eq!(Receipt::new(&places, sent, "f(a, b)\n").changed, "line 1");
 }
+
+// Covers: in a file too long to compare line by line, an edit between two
+// lines a host changed is not given a position it may not have.
+// Owner: text view
+#[test]
+fn does_not_guess_where_an_edit_is_in_a_long_file() {
+    let sent = format!("first\n{}last\n", numbered(20_000, "\n"));
+    let saved = sent.replace("first", "FIRST").replace("last", "LAST");
+    let changed = |lines: Range<usize>| {
+        let place = Place {
+            lines,
+            removed: 1,
+            middle_sent: true,
+        };
+        Receipt::new(&[place], &sent, &saved).changed
+    };
+    assert_eq!(
+        [changed(700..701), changed(700..700)],
+        ["somewhere in lines 1-20002"; 2]
+    );
+}
