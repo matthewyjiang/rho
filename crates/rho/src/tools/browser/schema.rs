@@ -373,7 +373,7 @@ impl Action {
                         "enum": ["debug", "info", "warning", "error"],
                         "description": "Only this level and worse; all when omitted."
                     },
-                    "text": { "type": "string", "description": "Only entries containing this, in any case, not counting the address after \"in frame\"." },
+                    "text": { "type": "string", "description": "Only entries containing this, in any case, not counting \"in frame\" and the address after it." },
                     "after": { "type": "integer", "minimum": 0, "description": "Only what is new since an earlier read, which gave this number." },
                     "stacks": { "type": "boolean", "default": false },
                     "tab_id": tab_id,
@@ -385,7 +385,7 @@ impl Action {
                     "request_id": { "type": "integer", "description": "Read this one request in full. The other filters do not apply." },
                     "failed": { "type": "boolean", "default": false, "description": "Only requests that failed or got a status of 400 or more." },
                     "type": { "type": "string", "description": "Such as \"document\", \"script\", \"fetch\", \"xhr\" or \"websocket\"." },
-                    "text": { "type": "string", "description": "Only requests whose line contains this, in any case, not counting the address after \"in frame\"." },
+                    "text": { "type": "string", "description": "Only requests whose line contains this, in any case, not counting \"in frame\" and the address after it." },
                     "after": { "type": "integer", "minimum": 0, "description": "Only what is new or changed since an earlier read, which gave this number." },
                     "tab_id": tab_id,
                 }),
