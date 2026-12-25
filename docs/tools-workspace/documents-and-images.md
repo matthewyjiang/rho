@@ -138,6 +138,7 @@ placements are not cropped mid-scroll.
 | Kitty, Ghostty | Graphics protocol preview in the feed |
 | [Herdr](/integrations/herdr) 0.9.2+ launched from Kitty or Ghostty | Standard Kitty graphics, rendered natively by Herdr |
 | Persistent tmux | Text fallback (no graphics probe; env can describe a stale client) |
+| `NO_COLOR` set | Text fallback: Kitty graphics need a cell's color to name the picture |
 | Other terminals | Text tool result only; no graphics escape sequences |
 
 Capability detection stays conservative and does not probe terminal input.
