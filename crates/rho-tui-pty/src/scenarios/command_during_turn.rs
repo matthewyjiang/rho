@@ -62,6 +62,9 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
             (&["/Compact "][..], "then send /compact."),
             (&[" /compact"], "then send /compact."),
             (&["/compact keep", "the names"], "then send /compact."),
+            (&["/skill:rho-config", "hi"], "then send /skill:rho-config."),
+            (&["/workflow:run/one"], "then send /workflow:run/one."),
+            (&["/agents create one"], "then send /agents create."),
             (
                 &["/agent:read-only-fixture go"],
                 "/agent:read-only-fixture only works as a new session's first message.",
@@ -82,6 +85,15 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text_gone("saves automatically", SETTLE)?;
     }
+
+    harness.set_phase("a_pasted_command");
+    harness.paste("/compact 1\n2\n3\n4\n5\n6")?;
+    harness.wait_for_text("pasted: 6 lines", SETTLE)?;
+    harness.settle_plain_text_input();
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("then send /compact.", SETTLE)?;
+    harness.inject_key(&Key::Ctrl('c'))?;
+    harness.wait_for_text("esc abort", SETTLE)?;
 
     harness.set_phase("a_template_written_since_startup");
     harness.type_text("/prompt:rev")?;

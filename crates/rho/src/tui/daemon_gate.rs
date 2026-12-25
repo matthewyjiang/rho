@@ -2,7 +2,10 @@
 //! session. Keep this match exhaustive: every new builtin needs an
 //! intentional classification.
 
-use crate::commands::{self, CommandId, CommandInvocation, CommandParseError};
+use crate::{
+    app::workflow_cli::discover,
+    commands::{CommandId, CommandInvocation, CommandParseError},
+};
 
 use super::App;
 
@@ -91,7 +94,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
 /// What a message's leading `/word` is, when it names no built-in command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SlashWord {
-    /// A command the session lists, which its daemon runs.
+    /// A command the session lists, or a saved plan's or run's, which it
+    /// leaves out. Its daemon runs them.
     Command,
     /// `/skill:<name>`, for a skill the session may load.
     Skill(String),
@@ -149,7 +153,7 @@ impl App {
     /// A daemon sends one it does not know to the model, so only what is
     /// plainly meant as a command is refused.
     pub(super) fn slash_word(&mut self, name: &str) -> SlashWord {
-        if self.daemon_prompt_command_available(name) {
+        if self.daemon_prompt_command_available(name) || discover::names_saved_workflow(name) {
             return SlashWord::Command;
         }
         if let Some(skill) = name.strip_prefix("skill:") {
@@ -183,23 +187,6 @@ impl App {
     pub(super) fn sent_text(&mut self) -> SentText {
         if self.input_ui.shell_mode().is_some() {
             return SentText::Message;
-        }
-        let text = self.input_ui.text().trim_end();
-        let first_line = text.trim_start().lines().next().unwrap_or_default();
-        // With white space before it or lines below, a command is only the
-        // daemon's to run, as when no turn runs.
-        if first_line.len() < text.len() {
-            return match commands::parse_command(first_line) {
-                Ok(Some(invocation)) if command_route(invocation.id) == CommandRoute::Prompt => {
-                    SentText::BuiltIn(invocation)
-                }
-                Err(CommandParseError::Unknown(name)) => self
-                    .listed_command(&name)
-                    .map_or(SentText::Message, |listed| {
-                        SentText::Listed(listed.to_owned())
-                    }),
-                Ok(_) => SentText::Message,
-            };
         }
         let name = match self.parse_input_command() {
             Ok(Some(invocation)) => return SentText::BuiltIn(invocation),

@@ -233,7 +233,7 @@ impl App {
         let paste_segments = self.input_ui.paste_segments().to_vec();
         if prompt.is_empty()
             && self.input_ui.attachment_slots().is_empty()
-            && self.input_ui.shell_mode().is_none()
+            && (delivery == Delivery::AfterTurn || self.input_ui.shell_mode().is_none())
         {
             self.clear_submitted_input();
             return Ok(());
@@ -364,7 +364,11 @@ impl App {
             | CommandId::Handoff
             | CommandId::CreateAgent) => {
                 if self.daemon_offers_built_in(id) {
-                    self.warn_command_waits(&invocation.name);
+                    self.warn_command_waits(match invocation.name.as_str() {
+                        // `/agents` alone opens the list of agents.
+                        "agents" => "agents create",
+                        name => name,
+                    });
                 } else {
                     self.daemon_command_unavailable(&invocation.name);
                 }
