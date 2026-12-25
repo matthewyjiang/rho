@@ -65,7 +65,12 @@ impl BoundaryResults<'_> {
                     NoticeDelivery::NextTurn => AgentEvent::Update,
                     NoticeDelivery::ParentActionRequired => AgentEvent::ActionRequired,
                 };
-                let run = CardRun::known(manager, &notice.run_id, &notice.agent_id, None);
+                let run = CardRun::known(
+                    manager,
+                    &notice.run_id,
+                    &notice.agent_id,
+                    /*title*/ None,
+                );
                 rows.push(DisplayRow::Notification(Box::new(agent_row(
                     run,
                     event,
