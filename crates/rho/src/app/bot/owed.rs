@@ -200,11 +200,13 @@ impl Discord {
         if self.is_bot(channel, asker) && channel.limits.bot_turns >= BOT_TURNS {
             return Some(Sentence::BotTurns);
         }
-        match channel.limits.day.admit(now) {
-            Err(LimitReached::Runs { until }) if asker != self.owner.id => Some(Sentence::Day {
-                until,
-                another_day: day(until) != day(now),
-            }),
+        match channel.limits.day.admit(now, RUNS_A_DAY) {
+            Err(LimitReached::Runs { until, .. }) if asker != self.owner.id => {
+                Some(Sentence::Day {
+                    until,
+                    another_day: day(until) != day(now),
+                })
+            }
             Ok(()) | Err(_) => None,
         }
     }

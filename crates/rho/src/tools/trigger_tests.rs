@@ -74,9 +74,9 @@ async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
 
 // Covers: an agent running a command, reaching another session, or ending a
 // trigger that is none of its session's, without the approval or against the
-// rights that doing so itself has; one kept from ending its own, or one
-// whose folder is gone; an approved ending that covers a run too; and a run
-// in the daemon's folder for one named by `.`
+// rights that doing so itself has, or setting a daily limit; one kept from
+// ending its own, or one whose folder is gone; an approved ending that covers
+// a run too; and a run in the daemon's folder for one named by `.`
 // Owner: trigger tool
 #[tokio::test]
 async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
@@ -146,6 +146,12 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         (
             Rights::Full,
             add(json!({"workspace": "."})),
+            (Asks::Invalid, Asks::Invalid),
+        ),
+        // Only a person sets it.
+        (
+            Rights::Full,
+            add(json!({"daily_limit": 60})),
             (Asks::Invalid, Asks::Invalid),
         ),
     ] {

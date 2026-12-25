@@ -63,6 +63,20 @@ rho triggers add deploy "Read this deploy log and tell me if anything is wrong."
 
 A trigger without `--every` and `--at` runs only this way.
 
+## Let one run more often
+
+A trigger runs at most 50 times in 24 hours. For one that needs more, such as a watch on a busy repository's CI, set its own limit, from 1 to 1,440:
+
+```bash
+rho triggers add ci-main "CI failed on main. Find out why and tell me how to fix it." \
+  --every 5m --daily-limit 200 \
+  --check 'gh run list --branch main --status failure --limit 20 --json url --jq ".[].url"'
+```
+
+For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it. The runs of the last 24 hours still count. The list then shows `up to 200 a day`.
+
+Only a person can set it. Pausing and resuming keep it. A trigger that is added again without it, by you or an agent, is back at 50.
+
 ## Watch them
 
 `/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started, `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list. A trigger an agent added says so last, such as `added by session 3f2a91c0`. One that an agent added from its shell before Rho recorded this shows nothing, as yours do.
@@ -76,7 +90,7 @@ A trigger without `--every` and `--at` runs only this way.
 | `Check failed` | The check failed, so nothing was sent. It runs again when next due. |
 | `Not opened` | Its session couldn't be opened, or Rho stopped 3 times as the run started. |
 | `Turn failed` | The last turn in its session failed; the session says why. |
-| `Limit reached` | It ran 50 times in 24 hours. |
+| `Limit reached` | It reached its limit of runs in 24 hours: 50, or [its own limit](#let-one-run-more-often). |
 | `Paused` | It runs only when you run it. |
 
 Deleting a session deletes the triggers that run in it and those its agent added. A fork of a session has none.
@@ -95,4 +109,4 @@ This is a rule for agents, not a sandbox: a command runs as your user. What a se
 
 A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
 
-A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours; a check that finds nothing new doesn't count, unless a run that couldn't start is tried again. Triggers that are due together start 2 seconds apart.
+A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours unless [a person sets another limit](#let-one-run-more-often); a check that finds nothing new doesn't count, unless a run that couldn't start is tried again. Triggers that are due together start 2 seconds apart.
