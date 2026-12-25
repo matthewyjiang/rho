@@ -129,7 +129,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     opened.local_starter = Some(super::super::choices::LocalStarter::New(id.clone()));
     // An independent store caller takes no daemon locks.
     assert!(matches!(
-        super::StoredSession::delete_exact(id.as_str()).unwrap(),
+        super::StoredSession::delete_exact(id.as_str(), Default::default()).unwrap(),
         crate::session::ExactDelete::Deleted(_)
     ));
     let result = sessions

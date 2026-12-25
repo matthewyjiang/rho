@@ -80,6 +80,7 @@ mod background_history;
 mod bot;
 mod bot_approvals;
 mod bot_chat;
+mod bot_removal;
 mod bot_turns;
 mod browser;
 #[cfg(feature = "browser")]

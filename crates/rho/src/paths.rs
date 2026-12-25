@@ -301,8 +301,7 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 pub(crate) const LEADS: &str = "leads";
 
 /// The rho home's folder where the machine's bot works in its private chat.
-/// It holds one for each of its channels, named by the channel's id, so a
-/// channel added again finds its own.
+/// It holds one for each of its channels, named by the channel's id.
 pub(crate) const BOT: &str = "bot";
 
 /// Where a session of the machine's bot talks.
@@ -339,6 +338,12 @@ pub(crate) fn bot_folder(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
     // which may have moved and left a link.
     let real = |home: &Path| canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     same(&real(bot.parent()?), &real(rho_home)).then_some(place)
+}
+
+/// Whether `cwd` is below the bot's folder in `rho_home`. Both are resolved.
+pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
+    let bot = rho_home.join(BOT);
+    is_within(cwd, &bot) && !same(cwd, &bot)
 }
 
 /// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).

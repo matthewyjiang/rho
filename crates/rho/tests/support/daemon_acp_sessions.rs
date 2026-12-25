@@ -914,7 +914,7 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
 }
 
 /// Every file below `root`, none when it does not exist.
-fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
+pub(super) fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
