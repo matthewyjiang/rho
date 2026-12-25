@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Fork pull requests follow [CONTRIBUTING.md](CONTRIBUTING.md).
+Every pull request follows [CONTRIBUTING.md](CONTRIBUTING.md). Read its "What we check before merging" before you plan a change: it says what to ask first and what we don't take.
 
 ## Commits and pull requests
 
