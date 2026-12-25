@@ -10,6 +10,9 @@ use tokio::{
 
 use super::{super::pack::FILES, *};
 
+/// What the stand-in for GitHub serves, by path.
+type Answers = Vec<(String, Answer)>;
+
 /// How the stand-in for GitHub answers a request.
 enum Answer {
     File(Vec<u8>),
@@ -65,7 +68,7 @@ struct GitHub {
 }
 
 impl GitHub {
-    async fn serving(answers: Vec<(String, Answer)>) -> Self {
+    async fn serving(answers: Answers) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let answers = Arc::new(answers.into_iter().collect::<HashMap<_, _>>());
@@ -322,7 +325,7 @@ async fn a_failed_download_leaves_the_old_pack() {
         vec![(path("0.31.0", SUMS), sums), (path("0.31.0", NAME), pack)]
     };
     let good = || pack("0.31.0");
-    let cases: Vec<(&str, Vec<(String, Answer)>, Is)> = vec![
+    let cases: Vec<(&str, Answers, Is)> = vec![
         ("no such release", vec![], |error| {
             matches!(error, InstallError::Unreleased(_))
         }),
