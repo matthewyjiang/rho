@@ -139,7 +139,7 @@ It has the daemon listen if it doesn't yet, prints a pairing string with a [one-
 
 `rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
 
-It gives token `<name>` a new secret and prints a version-1 pairing string for this machine's bridge, once. Before it rotates anything, it checks the bridge as setup does. Where nothing listens for devices, it refuses and points you to `rho machines pair`. Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds.
+It gives token `<name>` a new secret and prints a version-1 pairing string for this machine's bridge, once. Before it rotates anything, it checks the bridge as setup does. For a bridge set up on loopback, as behind an ssh tunnel, the string holds the loopback address. Where no address serves the bridge, it refuses and points you to `rho machines pair`. Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds.
 
 ### Pairing from a connected client
 

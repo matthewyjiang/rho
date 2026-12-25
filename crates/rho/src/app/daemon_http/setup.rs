@@ -680,8 +680,13 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     }
     // The token goes whether or not that could be done.
     let stopped = setup_daemon::remove().await;
-    for address in stopped.iter().flatten() {
-        println!("removed the bridge on {address}");
+    for bridge in stopped.iter().flatten() {
+        let mcp = if bridge.mcp_stays {
+            "; MCP clients can still connect there"
+        } else {
+            ""
+        };
+        println!("removed the bridge on {}{mcp}", bridge.address);
         removed = true;
     }
     let revoked = stores.remove(|tokens: &mut DaemonTokenSet| tokens.revoke(token))?;

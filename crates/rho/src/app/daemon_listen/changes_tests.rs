@@ -174,3 +174,22 @@ fn the_store_of_the_tokens_is_kept() {
     let chosen = begun(&mut there, Some(Os)).credential_store;
     assert_eq!((again, chosen), (Some(File), Some(Os)));
 }
+
+// Covers: a person who removes the bridge is told which address stays open
+// for MCP clients, and which is gone.
+// Owner: daemon_listen::changes.
+#[test]
+fn a_removed_bridge_leaves_only_mcp_addresses() {
+    let bridge = entry(OVERLAY, Bridge, &[]);
+    let mut there = record(vec![bridge, entry(LOCAL, Both, &[])]);
+    let dropped = |address: &str, mcp_stays| DroppedBridge {
+        address: address.parse().unwrap(),
+        mcp_stays,
+    };
+
+    assert_eq!(
+        there.drop_bridge(),
+        [dropped(OVERLAY, false), dropped(LOCAL, true)]
+    );
+    assert_eq!(there.addresses, [entry(LOCAL, Mcp, &[])]);
+}

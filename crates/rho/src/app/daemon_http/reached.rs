@@ -52,6 +52,16 @@ pub(crate) fn reached(rho_home: &Path) -> anyhow::Result<Reached> {
     find(&record, &listening(rho_home)?, is_taken)
 }
 
+/// Where this machine's own programs reach the bridge of `rho_home`, as
+/// through an ssh tunnel to it: as [`reached`], but only one the record has,
+/// on loopback too. Blocking.
+pub(super) fn reached_from_here(rho_home: &Path) -> anyhow::Result<Reached> {
+    let record = record::read(&crate::daemon::state_dir(rho_home))?.unwrap_or_default();
+    recorded(&record, &listening(rho_home)?, |entry| {
+        entry.serves.bridge()
+    })
+}
+
 /// [`reached`], by the listen `record` and the addresses a bridge is
 /// `listening` on. `open` tells whether something does listen on an address.
 fn find(
@@ -59,20 +69,9 @@ fn find(
     listening: &[SocketAddr],
     open: impl Fn(SocketAddr) -> bool,
 ) -> anyhow::Result<Reached> {
-    let ours = || {
-        record
-            .addresses
-            .iter()
-            .filter(|entry| entry.bridges_others())
-    };
-    for entry in ours() {
-        if let Some(&listen) = listening.iter().find(|bound| entry.is_at(**bound)) {
-            // The socket outlives an address that went, as with Tailscale.
-            if has_address(listen.ip()) {
-                let url = entry.told(listen)?;
-                return Ok(Reached::At(PairWith { url, listen }));
-            }
-        }
+    let ours = recorded(record, listening, ListenAddress::bridges_others)?;
+    if matches!(ours, Reached::At(_)) {
+        return Ok(ours);
     }
     // By hand. One on loopback serves this machine alone, or a proxy nobody
     // named. One that ended stays recorded, and its pid may be another
@@ -85,6 +84,25 @@ fn find(
     if let Some(&listen) = by_hand {
         let url = ws_url(listen)?;
         return Ok(Reached::At(PairWith { url, listen }));
+    }
+    Ok(ours)
+}
+
+/// Where the bridge is, of the addresses `record` has that `count`.
+fn recorded(
+    record: &ListenRecord,
+    listening: &[SocketAddr],
+    count: impl Fn(&ListenAddress) -> bool,
+) -> anyhow::Result<Reached> {
+    let ours = || record.addresses.iter().filter(|entry| count(entry));
+    for entry in ours() {
+        if let Some(&listen) = listening.iter().find(|bound| entry.is_at(**bound)) {
+            // The socket outlives an address that went, as with Tailscale.
+            if has_address(listen.ip()) {
+                let url = entry.told(listen)?;
+                return Ok(Reached::At(PairWith { url, listen }));
+            }
+        }
     }
     Ok(ours()
         .next()

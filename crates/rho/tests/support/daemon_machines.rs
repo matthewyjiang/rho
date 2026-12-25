@@ -668,8 +668,8 @@ mod listening {
     use pretty_assertions::assert_eq;
     use rho_protocol::{
         methods::{MeshListen, StatusAnswered},
-        ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress, NetworkService,
-        StatusParams,
+        AnyPairing, ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress,
+        NetworkService, StatusParams,
     };
 
     use super::{super::auth::rpc_error, Machine};
@@ -889,6 +889,29 @@ mod listening {
                 ]),
                 Some(vec![at(local, vec![mcp]), at(overlay, vec![bridge, mcp])])
             )
+        );
+    }
+    // Covers: a bridge set up on loopback, as for an ssh tunnel, still pairs
+    // by the deprecated command, with the address it is at; no other machine
+    // is sent there.
+    // Owner: rho daemon bridge setup and pair, through the real binary.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bridge_on_loopback_still_pairs_by_the_old_command() {
+        let port = free_port().to_string();
+        let lab = Machine::start("lab", &[("RHO_TEST_LISTEN_PORT", &port)]).await;
+        let local = format!("127.0.0.1:{port}");
+        let setup = ["daemon", "bridge", "setup", "--http", &local];
+        run(&lab, &port, &setup).await;
+
+        let (paired, _) = run(&lab, &port, &["daemon", "bridge", "pair", "laptop"]).await;
+        let Ok(AnyPairing::Token(pairing)) = paired.trim_end().parse::<AnyPairing>() else {
+            panic!("a v1 pairing string, not {paired:?}");
+        };
+        let elsewhere = lab.rho(&["pair", "--name", "phone", "--json"]).await;
+
+        assert_eq!(
+            (pairing.url.as_str(), elsewhere.status.success()),
+            (format!("ws://{local}/ws").as_str(), false)
         );
     }
 }

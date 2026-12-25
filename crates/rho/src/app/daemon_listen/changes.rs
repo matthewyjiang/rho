@@ -138,6 +138,14 @@ impl ListenAddress {
     }
 }
 
+/// An address that no longer serves the bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct DroppedBridge {
+    pub(in crate::app) address: SocketAddr,
+    /// Whether it goes on serving MCP clients.
+    pub(in crate::app) mcp_stays: bool,
+}
+
 impl ListenRecord {
     /// Has the machine listen on `wanted`, by the names `hosts`, for whom it
     /// was `asked`: for everyone, unless MCP clients have an address or, with
@@ -207,9 +215,13 @@ impl ListenRecord {
     }
 
     /// Has it no longer serve the bridge; where it did.
-    pub(in crate::app) fn drop_bridge(&mut self) -> Vec<SocketAddr> {
+    pub(in crate::app) fn drop_bridge(&mut self) -> Vec<DroppedBridge> {
         let bridges = self.addresses.iter().filter(|entry| entry.serves.bridge());
-        let dropped = bridges.map(|entry| entry.address).collect();
+        let dropped = bridges.map(|entry| DroppedBridge {
+            address: entry.address,
+            mcp_stays: entry.serves.mcp(),
+        });
+        let dropped = dropped.collect();
         self.addresses.retain(|entry| entry.serves.mcp());
         for entry in &mut self.addresses {
             entry.serves = Serves::Mcp;

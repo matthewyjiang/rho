@@ -24,7 +24,7 @@ use crate::{
         config_repository::ConfigRepository,
         daemon_cli::{self, Reach},
         daemon_listen::{
-            changes::{self, opened, Undo, NOT_CHANGED},
+            changes::{self, opened, DroppedBridge, Undo, NOT_CHANGED},
             record::{self, ListenRecord},
         },
         daemon_service_cli::listens_here,
@@ -198,7 +198,12 @@ fn service_program(paths: &DaemonPaths) -> Option<PathBuf> {
 /// `rho daemon bridge pair`.
 pub(super) async fn pair(name: &str) -> anyhow::Result<()> {
     let home = DaemonPaths::of_this_process()?.home;
-    let target = match reached::reached(&home)? {
+    let bridge = match reached::reached(&home)? {
+        // One set up on loopback, as for an ssh tunnel.
+        Reached::Nowhere => reached::reached_from_here(&home)?,
+        for_others => for_others,
+    };
+    let target = match bridge {
         Reached::At(target) => target,
         Reached::NotNow(address) => {
             let this = super::device_pair::machine_name();
@@ -223,7 +228,7 @@ pub(super) async fn pair(name: &str) -> anyhow::Result<()> {
 }
 
 /// Has the daemon no longer serve the bridge; where it was to.
-pub(super) async fn remove() -> anyhow::Result<Vec<SocketAddr>> {
+pub(super) async fn remove() -> anyhow::Result<Vec<DroppedBridge>> {
     let paths = DaemonPaths::of_this_process()?;
     let client = match daemon::connect(&paths, ConnectAs::Frontend.hello()).await {
         Ok(connection) => Some(connection.client),
