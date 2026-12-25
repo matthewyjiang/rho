@@ -213,7 +213,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         )));
     }
     if let Some(Command::Sessions { command }) = &cli.command {
-        return Ok(EarlyDispatch::Handled(sessions_cli::run(command)));
+        return Ok(EarlyDispatch::Handled(sessions_cli::run(command).await));
     }
     if let Some(Command::Mcp { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(mcp_cli::run(command, cli).await));

@@ -379,9 +379,7 @@ async fn allowed_policy_writes_with_diff_metadata_and_progress() {
             RunEvent::ToolFinished { result, .. } => match result {
                 ToolCompletion::Completed(output) => {
                     write_metadata = Some(output.presentation().clone());
-                    assert!(output.content().contains("created"));
-                    assert!(output.content().contains("nested/out.txt\n1:created"));
-                    assert!(!output.content().contains("+created"));
+                    assert_eq!(output.content(), "created nested/out.txt (1 line)");
                 }
                 other => panic!("unexpected tool result: {other:?}"),
             },

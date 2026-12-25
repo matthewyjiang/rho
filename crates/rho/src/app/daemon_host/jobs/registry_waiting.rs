@@ -19,7 +19,7 @@
 use rho_protocol::JobWaiting;
 use serde::{Deserialize, Serialize};
 
-use super::{persist, seen::turns_of, JobRegistry};
+use super::{persist, JobRegistry};
 use crate::{
     app::{
         daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
@@ -345,18 +345,6 @@ impl JobRegistry {
             .filter(|record| matches!(record.waiting.push, ItemsPush::Due(_)))
             .map(|record| record.id.clone())
             .collect()
-    }
-
-    /// Forgets what waited in `session`, which was deleted.
-    pub(in crate::app::daemon_host) fn forget_waiting(&self, session: &rho_sdk::SessionId) {
-        let mut jobs = self.lock();
-        for record in jobs.values_mut() {
-            if turns_of(record) == Some(session) && !record.waiting.is_empty() {
-                record.waiting = WaitingOnSurfaces::default();
-                persist(&self.store, record);
-                self.changed.notify_waiters();
-            }
-        }
     }
 
     /// Changes job `id`'s record with `change`, which touches only what

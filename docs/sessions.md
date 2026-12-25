@@ -538,6 +538,8 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
 
+The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
+
 Delete refuses:
 
 - the current interactive session (switch or start a new session first)

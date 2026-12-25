@@ -14,7 +14,6 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::Event;
 use ratatui::style::Style;
 use rho_protocol::SessionId;
 
@@ -241,15 +240,6 @@ impl App {
         });
         if let Some(bytes) = self.window_title.show(title) {
             super::notifications::write_to_terminal(&bytes);
-        }
-    }
-
-    /// Tracks the terminal's focus. Both loops call it for every event.
-    pub(super) fn observe_focus(&mut self, event: &Event) {
-        self.notifier.observe_focus(event);
-        if *event == Event::FocusGained {
-            // The person may have deleted a session elsewhere meanwhile.
-            self.info.session.daemon.recheck_session_calls();
         }
     }
 

@@ -22,10 +22,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::{
-    calling_sessions::{CallingSessions, Wake},
-    on_attachment, Target, LOST,
-};
+use super::{calling_sessions::CallingSessions, on_attachment, Target, LOST};
 use crate::{
     app::daemon_client::{Daemon, Link},
     tui::{
@@ -46,8 +43,6 @@ pub(super) struct JobsFollow {
 /// sessions call, until the connection ends.
 struct Followed {
     list: Arc<Mutex<JobListResponse>>,
-    /// Wakes what says which sessions call.
-    wake: Arc<Wake>,
     applying: JoinHandle<()>,
 }
 
@@ -103,14 +98,6 @@ impl JobsFollow {
             None => Err(LOST.to_owned()),
         })
     }
-
-    /// Looks again whether the sessions that call are still saved, which
-    /// nothing says when one is deleted.
-    pub(super) async fn recheck_calls(&self) {
-        if let Some(followed) = &*self.followed.lock().await {
-            followed.wake.look_again.notify_one();
-        }
-    }
 }
 
 impl Followed {
@@ -147,48 +134,34 @@ async fn ask(
         .ask::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
-    let wake = Arc::new(Wake::default());
     // A daemon that does not say when a turn ended and who saw it since
     // leaves the TUI to notify of its own session as it did before.
-    let calling = link
+    let mut calling = link
         .names(DaemonFeature::SessionSeen)
-        .then(|| CallingSessions::new(Arc::clone(&list), target, views.clone()));
+        .then(|| CallingSessions::new(target, views.clone()));
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
-        let wake = Arc::clone(&wake);
         let views = views.clone();
         async move {
-            let apply = async {
-                while let Some(changed) = changes.recv().await {
-                    let parents = apply_job_change(&mut lock(&list), changed);
-                    for parent in parents {
-                        let _ = views.send(DaemonView::SubagentAdded(parent));
-                    }
-                    wake.changed.notify_one();
+            loop {
+                if let Some(calling) = &mut calling {
+                    calling.tell(&lock(&list).jobs);
                 }
-            };
-            let say_calls = async {
-                match calling {
-                    Some(calling) => calling.follow(&wake).await,
-                    None => std::future::pending().await,
+                let Some(changed) = changes.recv().await else {
+                    break;
+                };
+                let parents = apply_job_change(&mut lock(&list), changed);
+                for parent in parents {
+                    let _ = views.send(DaemonView::SubagentAdded(parent));
                 }
-            };
-            // The end of the changes ends both, so nothing calls after it.
-            tokio::select! {
-                () = apply => {}
-                () = say_calls => {}
             }
             let _ = views.send(DaemonView::SessionCalls(None));
         }
     });
-    Ok(Listed::Followed(Followed {
-        list,
-        wake,
-        applying,
-    }))
+    Ok(Listed::Followed(Followed { list, applying }))
 }
 
-pub(super) fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {
+fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {
     // `apply` only replaces, inserts and drops whole jobs, so a panic
     // cannot leave one half-written.
     list.lock().unwrap_or_else(PoisonError::into_inner)

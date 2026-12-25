@@ -102,12 +102,14 @@ impl TriggerHost for Host {
             };
         }
         match self.jobs.session_job(&id) {
-            SessionJob::Last(job) => match SavedOpening::of_job(&job) {
+            SessionJob::Last(job) if job.presence.is_there() => match SavedOpening::of_job(&job) {
                 Ok(_) => Ok(job.workspace.clone()),
                 Err(why) => Err(why.to_string()),
             },
             SessionJob::Busy(_) => Err("another program has this session open".to_owned()),
-            SessionJob::New => Err(format!("Rho has run no session {}", session.as_str())),
+            SessionJob::Last(_) | SessionJob::New => {
+                Err(format!("Rho has run no session {}", session.as_str()))
+            }
         }
     }
 

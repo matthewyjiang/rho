@@ -311,7 +311,8 @@ impl Sessions {
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at
     /// `deleted`, is gone, and has git forget it; then says where its files
-    /// are. When either fails it says why, and does with the folder what
+    /// are. The job of a deleted session goes with its folder. When either
+    /// step fails it says why, and does with the folder what
     /// `unforgotten` says, or leaves it waiting when what git forgot of it
     /// can't be put back.
     async fn forget_folder(
@@ -367,6 +368,9 @@ impl Sessions {
                 Ok(()) => error,
                 Err(kept) => format!("{error}; {kept}"),
             });
+        }
+        if let Some(job) = job {
+            self.jobs.forget_without_worktree(&job.id);
         }
         // Git may give the session's next worktree the name this file has,
         // and the folder must not read as that one.
@@ -604,7 +608,9 @@ impl Sessions {
                 Err(error) => return unknown(refusal(error.into())),
             };
         }
-        if let Some(waiting) = waiting_for(path).filter(|_| matches!(found, Folder::Leftover)) {
+        if let Some(waiting) =
+            Aside::waiting_for(path).filter(|_| matches!(found, Folder::Leftover))
+        {
             return unknown(WorktreeRefusal::Unreadable {
                 error: format!(
                     "the worktree that was here waits in {}, since it could not be put back; move this folder away and run `rho daemon restart`",
@@ -721,7 +727,8 @@ impl Sessions {
             Err(why) => WorktreeDeletion::Refused { why },
         };
         let mut folder = WorktreeFolder::new(name, path.to_owned(), contents, deletion);
-        folder.session = job.and_then(|job| match &job.subject {
+        let there = job.filter(|job| job.presence.is_there());
+        folder.session = there.and_then(|job| match &job.subject {
             JobSubject::Session { session } => Some(session_to_wire(session.clone())),
             _ => None,
         });
@@ -795,13 +802,6 @@ fn keep_undeleted(deleted: &Path, path: &Path) -> io::Result<()> {
     let checking = Aside::checking(root, name);
     std::fs::rename(deleted, &checking)?;
     put_back(&checking, path)
-}
-
-/// Where the worktree of `path` waits, if a delete set it aside and could
-/// not put it back.
-fn waiting_for(path: &Path) -> Option<PathBuf> {
-    let checking = Aside::checking(path.parent()?, path.file_name()?.to_str()?);
-    checking.exists().then_some(checking)
 }
 
 /// Puts the folder set aside at `from` back at `path`, unless something

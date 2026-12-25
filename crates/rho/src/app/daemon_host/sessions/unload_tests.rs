@@ -286,8 +286,8 @@ fn waiting_in(folder: &Path) -> std::process::Child {
 }
 
 // Covers: a session dropped unsaved, by the idle sweep or the daemon's stop,
-// takes the empty folder the daemon made for it in `leads` or `scratch`, and
-// no other: not one that was there before, one put in its place, one that
+// takes its job and the empty folder the daemon made for it in `leads` or
+// `scratch`, and no other: not one that was there before, one put in its place, one that
 // holds something, one made elsewhere or anew for another client, or one
 // another job, a saved or opening session, a session that added it, a client
 // or a process still uses (#2512, #2533).
@@ -381,9 +381,13 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
             let there = folders.iter().filter(|folder| folder.is_dir());
             there.cloned().collect()
         };
+        // Forgotten here, as no session is saved in this home, where the
+        // check for deleted ones finds nothing to go by.
+        let mut jobs = sessions.jobs.list();
+        jobs.retain(|job| gone.contains(&job.workspace) || job.workspace == filled);
         assert_eq!(
-            (there(&gone), there(&kept)),
-            (Vec::new(), kept.clone()),
+            (there(&gone), there(&kept), jobs.len()),
+            (Vec::new(), kept.clone(), 0),
             "{drops:?}"
         );
     }

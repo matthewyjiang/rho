@@ -5386,6 +5386,11 @@
           "type": "string"
         },
         {
+          "const": "repo_worktrees",
+          "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -21901,7 +21906,7 @@
       "type": "object"
     },
     "SessionDeleteResponse": {
-      "description": "Result of [`SESSION_DELETE`]: the session's files are gone, with those\nof the sessions it owns, its subagents' and forks',\nand the daemon has unloaded it, detaching its clients as\n[`super::DetachReason::Deleted`]. Its job stays in [`super::JOB_LIST`].\nThe sessions it started through session control\n([`super::SessionNewParams::parent`]) stay, still naming it as\n[`DetailedSessionSummary::parent`].\n\nA session whose turn is under way, a settings change waiting or\napplying, background work running, such as a subagent, or a run it started not yet\nfinished is refused as [`crate::ErrorCode::SessionBusy`], its turn and\nits background work only under [`DeleteWork::Refuse`]; one another\nprocess has open, or one a session it started is open in, as\n[`crate::ErrorCode::SessionInUse`]. Either refusal leaves a loaded\nsession loaded. A session the daemon loaded but that has saved nothing\nyet is unloaded all the same. An id the daemon has not loaded and nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
+      "description": "Result of [`SESSION_DELETE`]: the session's files are gone, with those\nof the sessions it owns, its subagents' and forks',\nand the daemon has unloaded it, detaching its clients as\n[`super::DetachReason::Deleted`]. Their jobs leave [`super::JOB_LIST`],\nwhich a client that follows it hears as [`super::JobChangedParams::removed`].\nThe sessions it started through session control\n([`super::SessionNewParams::parent`]) stay, still naming it as\n[`DetailedSessionSummary::parent`].\n\nA session whose turn is under way, a settings change waiting or\napplying, background work running, such as a subagent, or a run it started not yet\nfinished is refused as [`crate::ErrorCode::SessionBusy`], its turn and\nits background work only under [`DeleteWork::Refuse`]; one another\nprocess has open, or one a session it started is open in, as\n[`crate::ErrorCode::SessionInUse`]. Either refusal leaves a loaded\nsession loaded. A session the daemon loaded but that has saved nothing\nyet is unloaded all the same. An id the daemon has not loaded and nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
       "type": "object"
     },
     "SessionDetachParams": {
@@ -24107,8 +24112,15 @@
           "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine."
         },
         "worktree": {
-          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository, or\none git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
+          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
+        },
+        "worktree_repos": {
+          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

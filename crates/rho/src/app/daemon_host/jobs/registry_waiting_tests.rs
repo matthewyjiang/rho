@@ -331,9 +331,9 @@ fn what_it_remembers_is_bounded_and_keeps_what_waits() {
     assert_eq!(due.len(), REMEMBERED);
 }
 
-// Covers: what waits, and a push due for it, must outlive the daemon, of
-// two ends of one grace period only one may send, and a daemon that stops
-// while it sends must not leave the session silent
+// Covers: what waits, and a push due for it, must outlive the daemon, but
+// not the session, of two ends of one grace period only one may send, and a
+// daemon that stops while it sends must not leave the session silent
 // Owner: job registry
 #[test]
 fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
@@ -342,13 +342,16 @@ fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let session = rho_sdk::SessionId::new();
     let job = JobId::generate();
     let earlier = open();
-    earlier
-        .register(JobRecord::new_session(
-            job.clone(),
-            home.path().to_owned(),
-            session.clone(),
-        ))
-        .unwrap();
+    // Its worktree is on disk, so the job outlives a delete.
+    let record = JobRecord {
+        worktree: Some(rho_protocol::SessionWorktree {
+            branch: "own".to_owned(),
+            path: home.path().to_owned(),
+            origin: home.path().to_owned(),
+        }),
+        ..JobRecord::new_session(job.clone(), home.path().to_owned(), session.clone())
+    };
+    earlier.register(record).unwrap();
     let began = earlier.set_waiting(&job, &named(["a"]), Found::New, Pushes::On);
     let waiting = earlier.get(&job).unwrap().waiting.wire();
     drop(earlier);
@@ -371,7 +374,7 @@ fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let due = last.end_grace(&job, /*send*/ true);
     assert_eq!(due.map(|due| due.question), Some("b".to_owned()));
 
-    last.forget_waiting(&session);
+    last.forget_session(&session);
     assert_eq!(
         open().get(&job).unwrap().waiting,
         WaitingOnSurfaces::default()

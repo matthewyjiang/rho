@@ -282,7 +282,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.observe_focus(&event);
+        self.notifier.observe_focus(&event);
         self.give_up_wanted(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {

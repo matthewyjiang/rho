@@ -21,9 +21,10 @@
 //! session a client reconnects to after a restart keeps its worktree and
 //! the files git ignores there. `rho/worktree/prune` checks every worktree
 //! at once. An unsaved session's worktree is checked as the session is
-//! discarded, since nothing would remember it after. Every check and
-//! removal of a session's worktree holds its session's reopen lock, so the
-//! session cannot load meanwhile.
+//! discarded. A deleted session's stays its own, by the job the daemon keeps
+//! until it is gone (`jobs/registry_gone.rs`), and the passes check it as any
+//! other's. Every check and removal of a session's worktree holds its
+//! session's reopen lock, so the session cannot load meanwhile.
 //!
 //! A worktree that stays on disk unused for [`STALE_AFTER`] is stale:
 //! clients flag it, and only a person deletes it (see
@@ -51,8 +52,10 @@ use rho_protocol::{
     ErrorCode, RpcError, SessionWorktree, WorktreeHead, WorktreeInFolderRefusal,
     WorktreeInFolderVerdict, WorktreeRefusal, WorktreeReport, WorktreeVerdict,
 };
+use rho_sdk::CancellationToken;
 
 use super::{
+    super::machine_git::Found,
     keyed_locks::KeyedLocks,
     open::Workspace,
     worktree_delete::{Checked, NotTaken},
@@ -169,35 +172,117 @@ impl InUse {
     }
 }
 
+/// A worktree added for a session, and the workspace in it the session
+/// opens in.
+pub(super) struct ForSession {
+    pub(super) workspace: Workspace,
+    pub(super) worktree: SessionWorktree,
+    /// Keeps it from being deleted until the session's job names it.
+    pub(super) opening: Opening,
+}
+
 /// Adds a worktree under `root` for a session asked to open in
-/// `workspace`, from where `start` says: the workspace in it the session
-/// opens in, the worktree, and what keeps it from being deleted until the
-/// session's job names it.
+/// `workspace`, from where `start` says: of the repository `workspace` is
+/// in, or, for a workspace in none, as `found` found it, of the one
+/// repository it holds or of those `named` names (see
+/// [`crate::worktree::add_repos`], which takes `stopping`).
 pub(super) async fn add_for_session(
     root: &Path,
     workspace: &Workspace,
+    found: &Found,
+    named: &[String],
     start: Start,
-) -> Result<(Workspace, SessionWorktree, Opening), RpcError> {
-    let added = crate::worktree::add(root, workspace.path(), start)
+    stopping: &CancellationToken,
+) -> Result<ForSession, RpcError> {
+    let open_failed = |error: WorktreeError| {
+        RpcError::new(
+            ErrorCode::SessionOpenFailed,
+            format!("could not open session in a worktree: {error}"),
+        )
+    };
+    let held = super::worktree_repos::held(workspace.path(), found);
+    let repos = match (&held, named) {
+        (Some((held, cut_short)), named)
+            if !held.is_empty() || (*cut_short && !named.is_empty()) =>
+        {
+            super::worktree_repos::chosen(workspace.path(), held, *cut_short, named)?
+        }
+        (_, []) => Vec::new(),
+        (_, _) => {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "`worktree_repos` names repositories of a folder in no repository, \
+                     but {} is in one or holds none",
+                    workspace.path().display()
+                ),
+            ));
+        }
+    };
+    if repos.is_empty() {
+        let added = match crate::worktree::add(root, workspace.path(), start).await {
+            // A search cut short that found none can't say whether the
+            // folder is in a repository or holds some. Git said it is in none.
+            Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
+                return Err(super::worktree_repos::cut_short_unnamed(workspace.path()));
+            }
+            added => added.map_err(open_failed)?,
+        };
+        let (branch, path) = (&added.worktree.branch, added.worktree.path.display());
+        log_started(branch, &path.to_string(), &added.started);
+        let workspace = Workspace::parse("cwd", &added.cwd)
+            .map_err(|error| kept(error, Some(&added.worktree)))?;
+        return Ok(ForSession {
+            workspace,
+            worktree: added.worktree,
+            opening: added.opening,
+        });
+    }
+    let shared = crate::worktree::same_repository(workspace.path(), &repos)
         .await
-        .map_err(|error| {
-            RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("could not open session in a worktree: {error}"),
-            )
-        })?;
-    let (branch, path) = (&added.worktree.branch, added.worktree.path.display());
-    match &added.started {
+        .map_err(open_failed)?;
+    if let Some((one, other)) = shared {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "`{}` and `{}` in {} are checkouts of one repository, and a worktree of \
+                 each would make the same branch in it: name only one of them in \
+                 `worktree_repos`",
+                one.display(),
+                other.display(),
+                workspace.path().display()
+            ),
+        ));
+    }
+    let added = crate::worktree::add_repos(root, workspace.path(), &repos, start, stopping)
+        .await
+        .map_err(open_failed)?;
+    for repo in &added.repos {
+        let path = added.worktree.path.join(&repo.folder);
+        log_started(
+            &added.worktree.branch,
+            &path.display().to_string(),
+            &repo.started,
+        );
+    }
+    let workspace = Workspace::parse("cwd", &added.worktree.path)
+        .map_err(|error| kept(error, Some(&added.worktree)))?;
+    Ok(ForSession {
+        workspace,
+        worktree: added.worktree,
+        opening: added.opening,
+    })
+}
+
+fn log_started(branch: &str, path: &str, started: &Started) {
+    match started {
         Started::FellBack(_) => {
-            tracing::warn!(%branch, %path, from = %added.started, "added a session worktree");
+            tracing::warn!(%branch, %path, from = %started, "added a session worktree");
         }
         Started::Head | Started::Remote(_) => {
-            tracing::info!(%branch, %path, from = %added.started, "added a session worktree");
+            tracing::info!(%branch, %path, from = %started, "added a session worktree");
         }
     }
-    let workspace =
-        Workspace::parse("cwd", &added.cwd).map_err(|error| kept(error, Some(&added.worktree)))?;
-    Ok((workspace, added.worktree, added.opening))
 }
 
 /// `error`, of a session that failed to open, naming the worktree added for
@@ -523,7 +608,9 @@ impl Sessions {
                 if !prune.checks(record.updated_at, unix_now()) {
                     return None;
                 }
-                self.prune_worktree(&record, act).await
+                let report = self.prune_worktree(&record, act).await;
+                self.jobs.forget_without_worktree(job);
+                report
             }
             Target::Unowned(unowned) => {
                 let checking = self.worktrees.unowned.lock(&unowned.worktree.path);
@@ -561,7 +648,8 @@ impl Sessions {
         // A removed worktree is no longer on disk, so it is not stale.
         let stale = worktree_stale(record, &in_use, unix_now());
         Some(WorktreeReport {
-            job: Some((&record.id).into()),
+            // As clients know it: a job they are not shown owns nothing.
+            job: record.presence.is_there().then(|| (&record.id).into()),
             worktree: worktree.clone(),
             detached: false,
             verdict,

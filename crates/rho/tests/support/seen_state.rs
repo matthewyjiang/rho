@@ -13,10 +13,12 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// Another client of the sandbox's daemon, following its jobs.
 pub(super) struct OtherClient {
-    /// Kept open: dropping it ends the follow.
-    _client: Client,
+    /// For a test's own requests; dropping it ends the follow. Not every test
+    /// binary has some.
+    #[allow(dead_code)]
+    pub(super) client: Client,
     notifications: Notifications,
-    jobs: JobListResponse,
+    pub(super) jobs: JobListResponse,
 }
 
 impl OtherClient {
@@ -33,7 +35,7 @@ impl OtherClient {
             .await
             .unwrap();
         Self {
-            _client: client,
+            client,
             notifications,
             jobs,
         }

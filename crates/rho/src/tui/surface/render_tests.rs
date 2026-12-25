@@ -8,8 +8,8 @@ use crate::tui::{
     surface::{
         pictures::{Picture, ShownPictures},
         tree::{
-            Align, Failure, Focusable, Justify, MediaKind, PictureSize, RowItem, SurfaceTree,
-            Target,
+            Align, ChoiceOption, Failure, Focusable, Justify, MediaKind, PictureSize, RowItem,
+            SurfaceTree, Target,
         },
     },
 };
@@ -69,6 +69,23 @@ fn checkbox(label: &str) -> Node {
         focus: None,
         label: label.to_owned(),
         checked: false,
+        failures: Vec::new(),
+    }
+}
+
+/// Two options, drawn as chips.
+fn chips() -> Node {
+    Node::Choices {
+        label: String::new(),
+        options: [("File", true), ("Keyring", false)]
+            .map(|(label, selected)| ChoiceOption {
+                label: label.to_owned(),
+                selected,
+                focus: None,
+            })
+            .into(),
+        multiple: false,
+        chips: true,
         failures: Vec::new(),
     }
 }
@@ -352,6 +369,8 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 vec![text("**3** left"), button("Open")],
             ),
             item("Release", /*icon*/ None, vec![button("View")]),
+            item("Backend?", Some("help"), vec![chips()]),
+            item("Renew the key", /*icon*/ None, vec![checkbox("Done")]),
             item(
                 "Access?",
                 /*icon*/ None,
@@ -374,6 +393,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 scope: rho_a2ui::Scope::root(),
             },
             control,
+            locked: false,
         });
         framed(root, focusables.to_vec(), width)
     };
@@ -387,6 +407,8 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "▸ ? Changelog?                                 ✓ Yes         [ No      ]",
                 "▸ i Notes                                        3 left      [ Open    ]",
                 "▸   Release                                    [ View                  ]",
+                "▸ ? Backend?                                    ● File        ○ Keyring",
+                "▸   Renew the key                               □ Done",
                 "▸   Access?",
                 "    [ Only invited people           ]  [ All                           ]",
                 "▸   Nothing to decide",
@@ -412,6 +434,10 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "      3 left           [ Open          ]",
                 "▸   Release",
                 "    [ View                             ]",
+                "▸ ? Backend?",
+                "     ● File             ○ Keyring",
+                "▸   Renew the key",
+                "     □ Done",
                 "▸   Access?",
                 "    [ Only invited people              ]",
                 "    [ All                              ]",
@@ -564,6 +590,18 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
             ]))]),
             80,
             vec![(4..20, 4..60)],
+        ),
+        (
+            "in an item with choices beside its title",
+            column(vec![Node::Collapsible {
+                focus: 0,
+                title: "Which one?".into(),
+                icon: None,
+                actions: vec![chips()],
+                content: Some(Box::new(image(PictureSize::Large))),
+            }]),
+            80,
+            vec![(2..18, 4..60)],
         ),
         (
             "two share a row",
