@@ -39,7 +39,7 @@ enum Rights {
 
 /// What `tool` asks for `arguments`, in Supervised and in Plan.
 async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
-    let asked = match tool.parse(arguments, None) {
+    let asked = match tool.parse(arguments, /*workspace*/ None) {
         Ok(call) => tool.asks(&call).await,
         Err(error) => Err(error),
     };
@@ -157,7 +157,10 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     let mut requests = Vec::new();
     for action in ["run", "pause", "remove"] {
         let tool = tool(Rights::Full);
-        let call = tool.parse(json!({"action": action, "name": "elsewhere"}), None);
+        let call = tool.parse(
+            json!({"action": action, "name": "elsewhere"}),
+            /*workspace*/ None,
+        );
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
         requests.push(asked);
@@ -211,7 +214,11 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
         environment: SessionEnvironment::new(Ambient::client(&[])),
         max_output_bytes: 1_000,
     };
-    let asked = async |call: Value| tool.asks(&tool.parse(call, None).unwrap()).await.unwrap();
+    let asked = async |call: Value| {
+        tool.asks(&tool.parse(call, /*workspace*/ None).unwrap())
+            .await
+            .unwrap()
+    };
     let approved = asked(json!({
         "action": "add", "name": "ci", "prompt": "Look at it.", "check": "true",
     }))
