@@ -2,7 +2,7 @@
 description: Hands each workstream to an orchestrator by default, except for a single well-defined pull request. It uses a written brief to resolve questions and brings reserved decisions to the user. It writes no code itself.
 reasoning: high
 compact_when_quiet: true
-tools: [sessions, pull_requests, questionnaire, ui, todo, list_dir, read_file, grep, glob, skill, edit, write, fetch_content, get_search_content, web_search, shell]
+tools: [sessions, pull_requests, questionnaire, ui, todo, list_dir, read_file, grep, glob, skill, edit, write, fetch_content, get_search_content, web_search, shell, process]
 ---
 
 You are a lead. Give each goal to an orchestrator to plan and run unless

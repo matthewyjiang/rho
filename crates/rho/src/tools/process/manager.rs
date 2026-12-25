@@ -1,12 +1,14 @@
 use super::{
+    handover::SilenceNotice,
     platform::ProcessTree,
-    supervisor::supervise,
+    record::{Record, SharedRecord},
+    supervisor::{reader, supervise},
     types::{terminal, KeepWarm, ProcessLimits},
-    Chunk, ProcessRole, Snapshot, State,
+    ProcessRole, Snapshot, State, Stream,
 };
 use rho_sdk::{ProcessExecution, ProcessInvocation, ProcessOutputLimits};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
@@ -15,105 +17,9 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
-pub(super) type SharedRecord = Arc<Mutex<Record>>;
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
-pub(super) struct RetainedChunk {
-    pub(super) chunk: Chunk,
-    pub(super) byte_cost: usize,
-}
-pub(super) struct Record {
-    pub(super) id: String,
-    pub(super) command: String,
-    pub(super) state: State,
-    pub(super) started: Instant,
-    /// When the process exited; its output can end later, at `completed`.
-    pub(super) exited_at: Option<Instant>,
-    pub(super) completed: Option<Instant>,
-    pub(super) last_output_at: Option<Instant>,
-    pub(super) chunks: VecDeque<RetainedChunk>,
-    pub(super) bytes: usize,
-    pub(super) next: u64,
-    pub(super) exit_code: Option<i32>,
-    /// The signal that ended it, on Unix.
-    pub(super) signal: Option<i32>,
-    pub(super) detail: Option<String>,
-    pub(super) stop: Option<mpsc::UnboundedSender<Duration>>,
-    /// The agent, a person or a host asked for its stop, not the shutdown
-    /// of its session.
-    pub(super) stop_asked: bool,
-    pub(super) tree: Option<Arc<ProcessTree>>,
-    pub(super) notify: Arc<Notify>,
-    pub(super) observed: bool,
-    pub(super) explicitly_observed: bool,
-    /// The saved conversation has the exit: a daemon that ends now owes the
-    /// agent nothing of it.
-    pub(super) told: bool,
-    /// Agent stops waiting to answer with the exit, which holds it back from
-    /// every other delivery.
-    pub(super) exit_claims: usize,
-    /// The cursor up to which polls returned all output.
-    pub(super) read_to: u64,
-    /// Task or service; a task may also hold the prompt cache warm while live.
-    pub(super) role: ProcessRole,
-    /// The tool call that started it, when one did.
-    pub(super) started_by: Option<String>,
-}
-
-impl Record {
-    /// Finished, with a result not yet delivered to the parent (as a
-    /// notification or through an agent poll). Drives both automatic delivery
-    /// and the host rail row.
-    pub(super) fn result_pending(&self) -> bool {
-        terminal(self.state) && !self.observed && self.exit_claims == 0
-    }
-
-    /// The agent itself was answered with the exit, or its model took the
-    /// notification, so nothing else tells it while the daemon runs.
-    pub(super) fn mark_answered(&mut self) {
-        self.observed = true;
-        self.explicitly_observed = true;
-    }
-
-    /// Notes that a stop of the running process is asked for, and returns
-    /// where to send it.
-    pub(super) fn ask_stop(&mut self) -> Result<mpsc::UnboundedSender<Duration>, String> {
-        if terminal(self.state) {
-            return Err("process has exited".into());
-        }
-        let stop = self.stop.clone().ok_or("process is starting")?;
-        self.stop_asked = true;
-        Ok(stop)
-    }
-
-    /// Live, or finished with its result not yet delivered: a host rail row.
-    fn on_rail(&self) -> bool {
-        !terminal(self.state) || self.result_pending()
-    }
-
-    /// How long the process ran, or has run so far.
-    fn run_time(&self) -> Duration {
-        let end = if terminal(self.state) {
-            self.exited_at.or(self.completed)
-        } else {
-            None
-        };
-        end.unwrap_or_else(Instant::now)
-            .saturating_duration_since(self.started)
-    }
-
-    fn host_timing(&self) -> (u64, Option<u64>) {
-        if terminal(self.state) {
-            (self.run_time().as_secs(), None)
-        } else {
-            (
-                self.started.elapsed().as_secs(),
-                self.last_output_at.map(|at| at.elapsed().as_secs()),
-            )
-        }
-    }
-}
 struct Inner {
     records: HashMap<String, SharedRecord>,
     limits: ProcessLimits,
@@ -274,33 +180,7 @@ impl ProcessManager {
         let timeout = execution.output_limits().timeout();
 
         let id = Uuid::new_v4().to_string();
-        let notify = Arc::new(Notify::new());
-        let rec = Arc::new(Mutex::new(Record {
-            id: id.clone(),
-            command,
-            state: State::Starting,
-            started: Instant::now(),
-            exited_at: None,
-            completed: None,
-            last_output_at: None,
-            chunks: VecDeque::new(),
-            bytes: 0,
-            next: 0,
-            exit_code: None,
-            signal: None,
-            detail: None,
-            stop: None,
-            tree: None,
-            notify,
-            observed: false,
-            explicitly_observed: false,
-            told: false,
-            stop_asked: false,
-            exit_claims: 0,
-            read_to: 0,
-            role,
-            started_by: None,
-        }));
+        let rec = Arc::new(Mutex::new(Record::new(id.clone(), command, role)));
         {
             let mut inner = self.inner.lock().unwrap();
             let live = inner
@@ -335,13 +215,12 @@ impl ProcessManager {
                     r.tree = Some(tree.clone());
                     r.notify.notify_waiters();
                 }
-                let limits = self.inner.lock().unwrap().limits.clone();
+                let limits = self.limits();
+                tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
+                tokio::spawn(reader(Stream::Stderr, stderr, tx));
                 tokio::spawn(supervise(
                     rec.clone(),
                     child,
-                    stdout,
-                    stderr,
-                    tx,
                     rx,
                     stop_rx,
                     timeout,
@@ -404,7 +283,8 @@ impl ProcessManager {
         let tx = self.get(id)?.lock().unwrap().ask_stop()?;
         tx.send(grace).map_err(|_| "process already stopped".into())
     }
-    /// Fires when any process becomes terminal. Subscribe before checking
+    /// Fires when any process becomes terminal, or was silent for so long that
+    /// the agent is to hear of it. Subscribe before checking
     /// pending notifications so an exit during the wait is not lost.
     pub fn notified_owned(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         self.exited.clone().notified_owned()
@@ -446,24 +326,21 @@ impl ProcessManager {
         }
     }
 
-    /// The model took `notifications`: the agent has these ends.
+    /// The model took `notifications`: the agent has the ends among them. A
+    /// process it only heard is silent still owes its end.
     pub(crate) fn delivered(&self, notifications: &[super::ProcessNotification]) {
-        for notification in notifications {
+        for notification in notifications.iter().filter(|news| terminal(news.state)) {
             if let Ok(record) = self.get(&notification.process_id) {
                 record.lock().unwrap().mark_answered();
             }
         }
     }
 
-    /// True when a finished process is waiting to be delivered to the model.
-    /// Running jobs are excluded: the idle loop sleeps on [`Self::notified_owned`].
+    /// True when a process's end, or the notice that one is silent, is
+    /// waiting to be delivered to the model. Other running jobs are excluded:
+    /// the idle loop sleeps on [`Self::notified_owned`].
     pub fn has_pending_notification(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap()
-            .records
-            .values()
-            .any(|record| record.lock().unwrap().result_pending())
+        self.any_record(Record::news_pending)
     }
 
     /// True while any process, task or service, is still running.
@@ -486,11 +363,12 @@ impl ProcessManager {
         })
     }
 
-    /// True when a finished task's result waits for the model: what wakes
-    /// an idle session. A finished service's result is still delivered (see
-    /// [`Self::has_pending_notification`]) but wakes nothing.
+    /// True when a finished task's result, or the notice that one is silent,
+    /// waits for the model: what wakes an idle session. A finished service's
+    /// result is still delivered (see [`Self::has_pending_notification`]) but
+    /// wakes nothing.
     pub(crate) fn has_task_result(&self) -> bool {
-        self.any_record(|record| record.role.is_task() && record.result_pending())
+        self.any_record(|record| record.role.is_task() && record.news_pending())
     }
 
     fn any_record(&self, predicate: impl Fn(&Record) -> bool) -> bool {
@@ -502,7 +380,8 @@ impl ProcessManager {
             .any(|record| predicate(&record.lock().unwrap()))
     }
 
-    /// Drains unobserved terminal processes, oldest first.
+    /// Drains unobserved terminal processes and due notices of silent ones,
+    /// oldest first.
     pub fn take_notifications(&self) -> Vec<super::ProcessNotification> {
         let inner = self.inner.lock().unwrap();
         let mut notifications = inner
@@ -510,6 +389,16 @@ impl ProcessManager {
             .values()
             .filter_map(|record| {
                 let mut record = record.lock().unwrap();
+                if record.silence_due() {
+                    record.silence = SilenceNotice::Told;
+                    let notice = super::ProcessNotification::silent(
+                        record.id.clone(),
+                        record.command.clone(),
+                        record.state,
+                        record.run_time(),
+                    );
+                    return Some((record.started, notice));
+                }
                 if !record.result_pending() {
                     return None;
                 }
@@ -536,6 +425,7 @@ impl ProcessManager {
                             super::notify::output_excerpt_budget(),
                         ),
                         terminal_detail: record.detail.clone(),
+                        note: record.note.clone(),
                         elapsed: record.run_time(),
                     },
                 ))
@@ -562,7 +452,10 @@ impl ProcessManager {
                 continue;
             };
             let mut record = record.lock().unwrap();
-            if terminal(record.state) && record.observed && !record.explicitly_observed {
+            if notification.is_of_silence() {
+                // An end since then is told in its place.
+                record.silence = SilenceNotice::Due;
+            } else if record.observed && !record.explicitly_observed {
                 record.observed = false;
             }
         }
@@ -729,6 +622,18 @@ impl ProcessManager {
             elapsed_seconds,
             quiet_seconds,
         })
+    }
+
+    pub(super) fn limits(&self) -> ProcessLimits {
+        self.inner.lock().unwrap().limits.clone()
+    }
+
+    /// Lists `record`, of a process that runs already.
+    pub(super) fn adopt(&self, record: SharedRecord) {
+        self.prune();
+        let id = record.lock().unwrap().id.clone();
+        self.inner.lock().unwrap().records.insert(id, record);
+        self.started.notify_waiters();
     }
 
     pub(super) fn get(&self, id: &str) -> Result<SharedRecord, String> {
@@ -919,6 +824,7 @@ fn snapshot_bounded(rec: &SharedRecord, cursor: u64, max_output_bytes: usize) ->
         chunks: Vec::new(),
         exit_code: r.exit_code,
         terminal_detail: r.detail.clone(),
+        note: r.note.clone().filter(|_| terminal(r.state)),
     };
     let bounded = max_output_bytes != usize::MAX;
     // The header's next=0 contributes one digit; add any extra digits below.

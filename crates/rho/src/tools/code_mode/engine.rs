@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use self::json::{json_api, to_json};
-use super::{bridge::ToolHostBridge, script_output};
+use super::{bridge::ToolHostBridge, call_log::Unsaid, script_output};
 use rho_sdk::tool::ToolOutput;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -343,14 +343,27 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
     }
 }
 
-/// What the model reads of `output`. A script that gave it nothing to read
-/// says which nested calls failed, as `failures` has them: the script may
-/// not have looked.
-pub(super) fn format_engine_output(
-    output: &EngineOutput,
-    failures: Option<&str>,
-    limit: usize,
-) -> String {
+/// What the model reads of `output`. On top are the nested commands that still
+/// run, unless the script says so itself: a script that takes one for failed
+/// must not have the model start it again. A script that gave it nothing to
+/// read says which calls failed, as it may not have looked.
+pub(super) fn format_engine_output(output: &EngineOutput, unsaid: &Unsaid, limit: usize) -> String {
+    let failures = unsaid.failures.as_deref();
+    let text = format_script_output(output, failures, limit);
+    let running: String = unsaid
+        .running
+        .iter()
+        .filter(|running| !text.contains(&running.line))
+        .map(|running| format!("in the background: {}\n{}\n\n", running.call, running.line))
+        .collect();
+    if running.is_empty() {
+        return text;
+    }
+    let room = limit.saturating_sub(running.len());
+    running + &format_script_output(output, failures, room)
+}
+
+fn format_script_output(output: &EngineOutput, failures: Option<&str>, limit: usize) -> String {
     let mut parts = Vec::new();
     if !output.prints.is_empty() {
         parts.push(output.prints.join("\n"));

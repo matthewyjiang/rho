@@ -358,25 +358,26 @@ impl AppToolSet {
         // delegated agents share through `environment`.
         let process_environment = environment.process();
 
-        tool_set.add_bundle(super::coding::sdk_bundle(
-            &capabilities,
-            config.max_output_bytes,
-            process_environment.clone(),
-            tool_set.checkpoint_tracker.clone(),
-            config.resolved_edit_tool(),
-            config.rtk,
-            tool_set.seen_files.clone(),
-        ));
-        if capabilities.contains(&ToolCapability::Process) {
-            let bundle = super::process::sdk_bundle(
+        let processes = capabilities.contains(&ToolCapability::Process).then(|| {
+            super::process::sdk_bundle(
                 config.max_output_bytes,
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
                 caller,
                 Arc::new(tool_set.secrets.filter()),
-            );
-            tool_set.processes = Some(bundle.manager_handle());
+            )
+        });
+        tool_set.processes = processes.as_ref().map(|bundle| bundle.manager_handle());
+        tool_set.add_bundle(super::coding::sdk_bundle(
+            config,
+            &capabilities,
+            process_environment.clone(),
+            tool_set.checkpoint_tracker.clone(),
+            tool_set.seen_files.clone(),
+            tool_set.processes.clone(),
+        ));
+        if let Some(bundle) = processes {
             tool_set.add_bundle(bundle);
         }
         if capabilities.contains(&ToolCapability::Skill) {

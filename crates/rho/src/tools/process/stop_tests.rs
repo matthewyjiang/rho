@@ -260,25 +260,37 @@ async fn a_stop_gives_up_on_output_left_open() {
     assert!(end.snapshot.terminal_detail.is_some());
 }
 
-// Covers: a timeout too ends a process whose output is left open.
+// Covers: a timeout too ends a process whose output is left open, also when
+// the process has exited by itself before.
 // Owner: process supervisor
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_timeout_gives_up_on_output_left_open() {
-    let manager = ProcessManager::new(ProcessLimits::default());
-    let timeout = Some(4 * TRIPWIRE);
-    let here = std::path::Path::new(".");
-    let started = manager.start(LEAVES_OUTPUT_OPEN.into(), here, timeout);
-    let id = started.await.unwrap().process_id;
-    let read = manager.poll(&id, /*cursor*/ None, TRIPWIRE).await.unwrap();
-    assert!(output(&read).starts_with("ready\n"));
-    let exited = manager.notified_owned();
-    // The clock jumps to each timer once the runtime idles.
-    tokio::time::pause();
-    exited.await;
-    let told = manager.take_notifications();
-    assert_eq!(told[0].state, State::TimedOut);
-    assert!(told[0].terminal_detail.is_some());
+    const EXITS: &str = "setsid sh -c 'touch in; while echo ready; do sleep 0.05; done' & until [ -e in ]; do sleep 0.01; done";
+    for (command, state) in [
+        (LEAVES_OUTPUT_OPEN, State::TimedOut),
+        (EXITS, State::Exited),
+    ] {
+        let manager = ProcessManager::new(ProcessLimits::default());
+        let dir = tempfile::tempdir().unwrap();
+        let timeout = Some(4 * TRIPWIRE);
+        let started = manager.start(command.into(), dir.path(), timeout);
+        let id = started.await.unwrap().process_id;
+        let read = manager.poll(&id, /*cursor*/ None, TRIPWIRE).await.unwrap();
+        assert!(output(&read).starts_with("ready\n"));
+        let record = manager.get(&id).unwrap();
+        while state == State::Exited && record.lock().unwrap().exited_at.is_none() {
+            tokio::task::yield_now().await;
+        }
+        let ended = manager.notified_owned();
+        // The clock jumps to each timer once the runtime idles.
+        tokio::time::pause();
+        ended.await;
+        tokio::time::resume();
+        let told = manager.take_notifications();
+        assert_eq!(told[0].state, state);
+        assert!(told[0].terminal_detail.is_some());
+    }
 }
 
 // Covers: output over the budget keeps the end of each stream, cut at a
