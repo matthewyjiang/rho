@@ -174,6 +174,12 @@ impl App {
             self.ctrl_c_streak = 0;
             return Ok(true);
         }
+        if self.info.runtime.keybindings.jump_to_bottom.matches(key) {
+            self.scroll_history_to_bottom();
+            self.input_ui.clear_paste_burst();
+            self.ctrl_c_streak = 0;
+            return Ok(true);
+        }
         match ReservedComposerKey::from_key(key) {
             Some(
                 direction @ (ReservedComposerKey::HistoryPageUp
@@ -191,12 +197,6 @@ impl App {
                     page
                 };
                 self.scroll_history_lines(&ctx.layout, ctx.settings, delta);
-                self.input_ui.clear_paste_burst();
-                self.ctrl_c_streak = 0;
-                Ok(true)
-            }
-            _ if self.info.runtime.keybindings.jump_to_bottom.matches(key) => {
-                self.scroll_history_to_bottom();
                 self.input_ui.clear_paste_burst();
                 self.ctrl_c_streak = 0;
                 Ok(true)

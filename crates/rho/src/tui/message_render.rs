@@ -7,7 +7,7 @@ use super::{
     bot_talk::{Said, Speaker},
     markdown::{render_markdown_linked, CodeFenceState},
     path_links::PathLinker,
-    render::{padded_content_width, truncate_one_line, wrap_text_lines},
+    render::{display_width, padded_content_width, truncate_one_line, wrap_text_lines},
     rendered_entry::RenderedEntry,
     theme::Theme,
 };
@@ -34,7 +34,8 @@ pub(super) fn render_assistant_content_linked(
     }
 }
 
-/// The name of who said it over what they said, two columns in.
+/// The name of who said it over what they said, two columns in. A reaction is
+/// one line, the emoji before the name.
 pub(super) fn render_said(
     Said { name, text, by }: &Said,
     width: usize,
@@ -48,6 +49,15 @@ pub(super) fn render_said(
     };
     let mut rendered = match by {
         Speaker::Other => plain(text, Style::default()),
+        Speaker::Reaction => {
+            let emoji = truncate_one_line(text, inner);
+            let name = truncate_one_line(name, inner.saturating_sub(display_width(&emoji) + 1));
+            let emoji = Span::raw(format!("{INDENT}{emoji} "));
+            return RenderedEntry {
+                lines: vec![Line::from(vec![emoji, Span::styled(name, Theme::brand())])],
+                ..RenderedEntry::default()
+            };
+        }
         Speaker::Bot | Speaker::Unsent if text.is_empty() => RenderedEntry::default(),
         Speaker::Bot | Speaker::Unsent => {
             render_assistant_content_linked(text, width.saturating_sub(INDENT.len()), linker)
@@ -63,7 +73,7 @@ pub(super) fn render_said(
     let name = truncate_one_line(name, padded_content_width(width));
     let style = match by {
         Speaker::Other => Style::default().add_modifier(Modifier::BOLD),
-        Speaker::Bot | Speaker::Unsent => Theme::brand(),
+        Speaker::Bot | Speaker::Unsent | Speaker::Reaction => Theme::brand(),
     };
     let name = Line::from(Span::styled(name, style));
     rendered.lines.insert(0, name);

@@ -63,7 +63,7 @@ fn a_message_shows_once_it_is_sent() {
 }
 
 // Covers: a turn that sent nothing and says nothing of it, or shows an earlier
-// step's or turn's text; a sent answer, a command or a failed turn noted as silent; and
+// step's or turn's text; a sent answer, a reaction, a command or a failed turn noted as silent; and
 // a channel's text shown as if someone there had read it
 // Owner: tui bot talk
 #[test]
@@ -95,6 +95,14 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     );
     assert_eq!(talk.unsent(&command), None);
     talk.call(&call("1", Some("hi"), ToolStatus::Completed));
+    assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    let react = ToolCallUpdate {
+        title: Some(REACT.to_owned()),
+        raw_input: Some(json!({ "emoji": "👍" })),
+        ..call("2", None, ToolStatus::Completed)
+    };
+    let shown = Some(vec![message("👍", Speaker::Reaction)]);
+    assert_eq!(talk.call(&react), shown);
     assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
 
     let whole = SessionEvent::TurnEnded {
@@ -131,6 +139,7 @@ fn only_the_details_show_the_work() {
         Entry::Reasoning(ReasoningEntry::new("hmm")),
         Entry::Assistant(AssistantEntry::new("The docs again")),
         Entry::Said(said("john", "in **bold**", Speaker::Other)),
+        Entry::Said(said("Pip", "👍", Speaker::Reaction)),
         Entry::Said(said("Pip", "Only the **docs**.", Speaker::Bot)),
         Entry::Said(said("Pip", "The docs again", Speaker::Unsent)),
         Entry::Error("no network".into()),
@@ -155,6 +164,8 @@ fn only_the_details_show_the_work() {
             "",
             " john",
             "   in **bold**",
+            "",
+            "   👍 Pip",
             "",
             " Pip",
             "   Only the docs.",

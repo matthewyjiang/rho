@@ -462,6 +462,8 @@ async fn jumps_leave_the_approval_and_its_own_keys_alone() {
         let (reply, mut decision) = tokio::sync::oneshot::channel();
         let composer = ApprovalComposer::new(bot_asks(), reply);
         app.input_ui.set_composer(ComposerMode::Approval(composer));
+        // More than a page, so that paging doesn't reach the end.
+        app.insert_entry(&crate::tui::Entry::Notice("line\n".repeat(100)));
         app.history.scroll_chrome_mut().restore(HistoryScroll::Top);
         let chip = app.jump_to_bottom_text(80, app.jump_chip_state());
 

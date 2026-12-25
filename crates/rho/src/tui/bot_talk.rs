@@ -12,12 +12,13 @@ use rho_protocol::{
     AnswerStop, MessageId, MessageOrigin, PastEnd, SessionEvent, SessionId, ToolCallId,
     ToolCallUpdate, ToolStatus, TurnOutcome,
 };
+use serde_json::Value;
 
 use super::{daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, RuntimeModelView};
 use crate::{
     app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
-    tools::message_channel::TOOL_NAME,
+    tools::message_channel::{REACT, TOOL_NAME},
 };
 
 /// Something said in a talk by another than the person here.
@@ -34,6 +35,8 @@ pub(super) enum Speaker {
     Bot,
     /// The model wrote it in a turn that sent nothing.
     Unsent,
+    /// The bot put this emoji on the message before it.
+    Reaction,
     /// Someone on Discord, whose text is shown as it is.
     Other,
 }
@@ -82,8 +85,9 @@ impl SavedTalk {
 /// Reads a talk's events for what its person sees of them.
 pub(super) struct BotTalk {
     shown: SavedTalk,
-    /// The `message_channel` calls under way, with what each says.
-    calls: HashMap<ToolCallId, String>,
+    /// The `message_channel` and `react` calls under way, with what each says.
+    calls: HashMap<ToolCallId, Said>,
+    /// Whether the turn under way sent a message or a reaction.
     sent: bool,
     /// The last message the model wrote in the turn under way.
     wrote: Option<(MessageId, String)>,
@@ -113,28 +117,33 @@ impl BotTalk {
         Self::with(self.shown.clone())
     }
 
-    /// What `update` shows, if it is of a call that sends a message: nothing
+    /// What `update` shows, if it is of a call that sends a message or a
+    /// reaction: nothing
     /// until it is sent. One that failed is a call like any other.
     pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
-        if update.title.as_deref() == Some(TOOL_NAME) {
-            self.calls.entry(update.id.clone()).or_default();
+        let by = match update.title.as_deref() {
+            Some(TOOL_NAME) => Some(Speaker::Bot),
+            Some(REACT) => Some(Speaker::Reaction),
+            _ => None,
+        };
+        if let Some(by) = by {
+            let said = self.said(String::new(), by);
+            self.calls.entry(update.id.clone()).or_insert(said);
         }
         let said = self.calls.get_mut(&update.id)?;
-        let input = update.raw_input.as_ref();
-        if let Some(text) = input.and_then(|input| input.get("text")?.as_str()) {
-            let mention = input.and_then(|input| input.get("mention")?.as_array());
-            let names = mention
-                .into_iter()
-                .flatten()
-                .filter_map(|name| name.as_str());
+        let input = |field| update.raw_input.as_ref()?.get(field);
+        let text = input("text").or_else(|| input("emoji"));
+        if let Some(text) = text.and_then(Value::as_str) {
+            let mention = input("mention").and_then(Value::as_array);
+            let names = mention.into_iter().flatten().filter_map(Value::as_str);
             let names = names.map(|name| format!("@{} ", name.trim_start_matches('@')));
-            *said = names.chain([text.to_owned()]).collect();
+            said.text = names.chain([text.to_owned()]).collect();
         }
         match update.status {
             Some(ToolStatus::Completed) => {
-                let text = self.calls.remove(&update.id)?;
+                let said = self.calls.remove(&update.id)?;
                 self.sent = true;
-                Some(vec![self.message(text, Speaker::Bot)])
+                Some(vec![DaemonView::Said(said)])
             }
             Some(ToolStatus::Failed | ToolStatus::Cancelled) => {
                 self.calls.remove(&update.id);
@@ -177,12 +186,12 @@ impl BotTalk {
         let wrote = whole.or(turn.wrote.map(|(_, text)| text));
         let wrote = wrote.filter(|_| turn.shown.channel.is_none());
         let wrote = wrote.unwrap_or_default();
-        (answered && !turn.sent).then(|| self.message(wrote, Speaker::Unsent))
+        (answered && !turn.sent).then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
     }
 
-    fn message(&self, text: String, by: Speaker) -> DaemonView {
+    fn said(&self, text: String, by: Speaker) -> Said {
         let name = self.shown.bot.clone();
-        DaemonView::Said(Said { name, text, by })
+        Said { name, text, by }
     }
 }
 

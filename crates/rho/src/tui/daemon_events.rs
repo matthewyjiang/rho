@@ -686,8 +686,11 @@ impl DaemonEvents {
                 views
             }
             // A replayed rename only sets the title, which the attach
-            // already showed; a live one says so too.
-            SessionEvent::TitleChanged { title } if self.inputs.replaying() => {
+            // already showed; a live one says so too, but not in a bot's talk,
+            // where Rho names the session.
+            SessionEvent::TitleChanged { title }
+                if self.inputs.replaying() || self.talk.is_some() =>
+            {
                 // A notice held since before the replay says this title,
                 // not the one it replaced.
                 if let Some(held) = &mut self.held_title {
