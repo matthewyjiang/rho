@@ -182,6 +182,9 @@ impl InUse {
 pub(super) struct ForSession {
     pub(super) workspace: Workspace,
     pub(super) worktree: SessionWorktree,
+    /// The repositories it holds a worktree of, by their place in it; none
+    /// for a worktree itself.
+    pub(super) repos: Vec<PathBuf>,
     /// Keeps it from being deleted until the session's job names it.
     pub(super) opening: Opening,
 }
@@ -240,6 +243,7 @@ pub(super) async fn add_for_session(
         return Ok(ForSession {
             workspace,
             worktree: added.worktree,
+            repos,
             opening: added.opening,
         });
     }
@@ -275,6 +279,7 @@ pub(super) async fn add_for_session(
     Ok(ForSession {
         workspace,
         worktree: added.worktree,
+        repos,
         opening: added.opening,
     })
 }

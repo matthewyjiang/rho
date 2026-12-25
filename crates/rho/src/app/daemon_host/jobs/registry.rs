@@ -194,6 +194,11 @@ impl JobRegistry {
         };
         {
             let mut jobs = registry.lock();
+            for record in jobs.values() {
+                if let Some(worktree) = &record.worktree {
+                    crate::worktree::remember(worktree, &record.worktree_repos);
+                }
+            }
             registry.interrupt_unfinished(&mut jobs);
             registry.forget_ended_runs(&mut jobs);
             for record in jobs.values_mut() {

@@ -23,7 +23,7 @@ use rho_protocol::SessionWorktree;
 use rho_sdk::CancellationToken;
 
 use super::{
-    branch_safe, canonical, folder::Linked, git_dir_of, opening, present, remove_tree,
+    branch_safe, canonical, folder::Linked, git_dir_of, opening, present, remember, remove_tree,
     repository::toplevel, start_by, succeeded, tip_of, Opening, Start, Started, WorktreeError,
     FETCH_TIMEOUT,
 };
@@ -128,6 +128,7 @@ pub(crate) async fn add_repos(
         Some(error) => error,
         None if each_tried.len() < repos.len() => WorktreeError::Stopping,
         None => {
+            remember(&worktree, repos);
             let repos = repos.iter().zip(starts);
             return Ok(AddedRepos {
                 repos: repos

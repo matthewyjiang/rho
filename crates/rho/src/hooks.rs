@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 use crate::{
     session_environment::{Ambient, SessionEnvironment},
-    workspace::{ProjectTrust, ProjectTrusts},
+    workspace::{hooks_root, ProjectTrust, ProjectTrusts},
 };
 
 pub(crate) use catalog::{
@@ -396,9 +396,9 @@ pub fn discover_for_cwd(
     trust: ProjectTrusts,
     report: &mut dyn FnMut(String),
 ) -> Result<HookCatalog, HookConfigError> {
-    let project_root = project_root(cwd);
+    let project_root = hooks_root(cwd);
     let rho_home = crate::paths::rho_dir().ok();
-    let catalog = HookCatalog::discover(rho_home.as_deref(), Some(&project_root), trust.hooks)?;
+    let catalog = HookCatalog::discover(rho_home.as_deref(), project_root.as_deref(), trust.hooks)?;
     if let Some(skipped) = catalog.skipped_untrusted() {
         report(format!(
             "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
@@ -411,7 +411,10 @@ pub fn discover_for_cwd(
 /// Whether the project containing `cwd` has a hooks file that reads and
 /// defines a hook, for telling a person that it does not run.
 pub(crate) fn project_defines_hooks(cwd: &std::path::Path) -> bool {
-    let read = catalog::HooksFileRead::project(&project_root(cwd), ProjectTrust::Untrusted);
+    let Some(root) = hooks_root(cwd) else {
+        return false;
+    };
+    let read = catalog::HooksFileRead::project(&root, ProjectTrust::Untrusted);
     matches!(
         read.outcome,
         catalog::HooksFileOutcome::Untrusted { definitions, .. }
@@ -427,17 +430,8 @@ pub(crate) fn configured_for_cwd(
     trust: ProjectTrusts,
 ) -> Vec<rho_protocol::HooksFile> {
     let rho_home = crate::paths::rho_dir().ok();
-    let project_root = cwd.map(project_root);
+    let project_root = cwd.and_then(hooks_root);
     configured::configured_files(rho_home.as_deref(), project_root.as_deref(), trust.hooks)
-}
-
-/// The project whose `.rho/hooks.toml` applies to `cwd`: its repository's
-/// root, else `cwd` itself.
-pub(crate) fn project_root(cwd: &std::path::Path) -> std::path::PathBuf {
-    crate::workspace::project_ancestor_dirs(cwd)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| cwd.to_path_buf())
 }
 
 #[cfg(test)]

@@ -439,8 +439,8 @@ impl Sessions {
         };
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
-        let (workspace, worktree, opening_worktree) = match worktree {
-            false => (workspace, None, None),
+        let (workspace, worktree, worktree_repos, opening_worktree) = match worktree {
+            false => (workspace, None, Vec::new(), None),
             true => {
                 if engine != AgentRuntime::Rho {
                     let agent = agent.as_deref();
@@ -468,7 +468,12 @@ impl Sessions {
                 let added =
                     worktree::add_for_session(root, &workspace, &found, named, start, stopping)
                         .await?;
-                (added.workspace, Some(added.worktree), Some(added.opening))
+                (
+                    added.workspace,
+                    Some(added.worktree),
+                    added.repos,
+                    Some(added.opening),
+                )
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -592,6 +597,7 @@ impl Sessions {
             grant_limit: (!with.grant.is_root()).then(|| with.grant.clone()),
             grant: with.grant,
             worktree: worktree.clone(),
+            worktree_repos,
             ..JobRecord::new_session(
                 job.clone(),
                 opened.engine.workspace_root().to_path_buf(),

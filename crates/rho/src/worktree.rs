@@ -42,6 +42,7 @@ mod bring_back;
 mod folder;
 mod forget;
 mod left;
+mod made;
 mod mounts;
 mod opening;
 mod repos;
@@ -56,6 +57,7 @@ pub(crate) use bring_back::ToBringBack;
 pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
 pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use left::left_of;
+pub(crate) use made::{is_of_unknown_origin, original_of, remember};
 pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use repos::{add_repos, same_repository};
 pub(crate) use repository::{

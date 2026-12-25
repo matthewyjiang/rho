@@ -200,8 +200,12 @@ pub(crate) fn agent_session_instructions(
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),
         ProjectInstructionFiles::ReadByAgent => {
-            // It reads its own directory's files, not the added ones'.
-            let read = agent_instruction_paths(cwd, &[], /*home*/ None);
+            // It reads its own directory's files, not the added ones', nor
+            // those of the folder a folder of worktrees stands for.
+            let read: Vec<_> = crate::workspace::own_ancestor_dirs(cwd)
+                .into_iter()
+                .map(|dir| dir.join("AGENTS.md"))
+                .collect();
             let added = agent_instruction_paths(cwd, added_dirs, /*home*/ None);
             home.map(crate::paths::user_agents_md)
                 .into_iter()
@@ -219,7 +223,7 @@ pub(crate) fn agent_session_instructions(
     }
     let listed: Vec<Skill> = served
         .filter(|served| served.serves("skill"))
-        .map(|served| listed_skills(&served.skills, skills))
+        .map(|served| listed_skills(&served.skills, skills, cwd))
         .unwrap_or_default();
     if !listed.is_empty() {
         text.push_str(&skill_listing(&listed));
@@ -236,17 +240,24 @@ pub(crate) fn in_prompt(instructions: &str) -> String {
     )
 }
 
-/// Those of `skills` the agent may load that rho lists for a runtime that
-/// reads `files` as it says.
-fn listed_skills(skills: &[Skill], files: SkillFiles) -> Vec<Skill> {
+/// Those of `skills` the agent in `cwd` may load that rho lists for a
+/// runtime that reads `files` as it says.
+fn listed_skills(skills: &[Skill], files: SkillFiles, cwd: &Path) -> Vec<Skill> {
+    let own = crate::workspace::own_ancestor_dirs(cwd);
+    // Of the folder a folder of worktrees stands for.
+    let unread: Vec<PathBuf> = crate::workspace::project_ancestor_dirs(cwd)
+        .into_iter()
+        .filter(|dir| !own.contains(dir))
+        .map(|dir| dir.join(".agents/skills"))
+        .collect();
     skills
         .iter()
         .filter(|skill| !skill.disable_model_invocation)
         .filter(|skill| match (files, &skill.source) {
             (SkillFiles::FromRho, _) => true,
             (SkillFiles::LooseReadByAgent, SkillSource::BuiltIn) => true,
-            (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, .. }) => {
-                owner.is_some()
+            (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, skill_file }) => {
+                owner.is_some() || unread.iter().any(|folder| skill_file.starts_with(folder))
             }
         })
         .cloned()

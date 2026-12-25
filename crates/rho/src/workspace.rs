@@ -184,13 +184,48 @@ impl ProjectTrusts {
     }
 }
 
+/// The folders whose project files (`AGENTS.md`, agents, skills, hooks,
+/// prompt templates, plugins) apply to work in `cwd`, outermost first: from
+/// its repository's root down to it, or `cwd` alone in no repository.
+///
+/// In a folder of worktrees rho made, they are those of the folder it was
+/// asked for ([`crate::worktree::original_of`]), so a session there finds
+/// what one in that folder does, and nothing an agent wrote in the new one.
 pub fn project_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let ancestors: Vec<_> = cwd.ancestors().map(Path::to_path_buf).collect();
-    let Some(root_index) = ancestors.iter().position(|path| path.join(".git").exists()) else {
-        return vec![cwd.to_path_buf()];
-    };
+    match crate::worktree::original_of(cwd, git_root(cwd)) {
+        // It may be in such a folder itself.
+        Some(original) => project_ancestor_dirs(&original),
+        None => own_ancestor_dirs(cwd),
+    }
+}
 
-    ancestors[..=root_index].iter().rev().cloned().collect()
+/// The project whose hooks may run in `cwd`: the first of
+/// [`project_ancestor_dirs`]. `None` in a folder of worktrees rho made whose
+/// origin this process does not know
+/// ([`crate::worktree::is_of_unknown_origin`]): its own hooks are not the
+/// ones that apply, and which do nobody can say.
+pub(crate) fn hooks_root(cwd: &Path) -> Option<PathBuf> {
+    if crate::worktree::is_of_unknown_origin(cwd, git_root(cwd)) {
+        return None;
+    }
+    project_ancestor_dirs(cwd).into_iter().next()
+}
+
+/// [`project_ancestor_dirs`] as a program that knows nothing of rho's
+/// worktrees, such as another agent's, finds them from `cwd`.
+pub(crate) fn own_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let root = git_root(cwd).unwrap_or(cwd);
+    let mut dirs: Vec<_> = cwd
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.reverse();
+    dirs
+}
+
+fn git_root(cwd: &Path) -> Option<&Path> {
+    cwd.ancestors().find(|dir| dir.join(".git").exists())
 }
 
 #[cfg(test)]
