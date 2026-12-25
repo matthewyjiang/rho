@@ -112,6 +112,7 @@
 //! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
 //! | [`BOT_CHANNEL_ADD`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
 //! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
@@ -853,6 +854,7 @@ protocol! {
         BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
         BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
         BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
+        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
         BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,

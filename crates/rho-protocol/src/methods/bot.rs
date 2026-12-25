@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SecretValue;
+use super::{SecretValue, SessionId};
 
 /// Read the bot, and follow it: from then on the connection hears
 /// [`BOT_CHANGED`].
@@ -41,6 +41,10 @@ pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
+
+/// Open the session that answers in an added channel, started if there is
+/// none yet. Attach to it to read it, or to prompt it.
+pub const BOT_CHANNEL_OPEN: &str = "rho/bot/channel/open";
 
 /// The bot changed: sent, whole, to each connection that read it with
 /// [`BOT_GET`].
@@ -175,6 +179,11 @@ pub struct BotChannel {
     /// lost its access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// The session that answers here now; absent until someone first @s the
+    /// bot or it is opened. Another takes its place once an account that had
+    /// no access gets a level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl BotChannel {
@@ -194,6 +203,7 @@ impl BotChannel {
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,
+            session: None,
         }
     }
 }
@@ -333,8 +343,8 @@ impl BotVisibleChannel {
     }
 }
 
-/// Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and
-/// [`BOT_CHANNEL_WRITERS`].
+/// Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],
+/// [`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelParams {
@@ -348,6 +358,20 @@ impl BotChannelParams {
         Self {
             channel: channel.into(),
         }
+    }
+}
+
+/// Result of [`BOT_CHANNEL_OPEN`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelOpenResponse {
+    pub session: SessionId,
+}
+
+impl BotChannelOpenResponse {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
     }
 }
 

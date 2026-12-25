@@ -3,6 +3,7 @@ use std::io::Write;
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{DiscordMessage, MessageOrigin};
 use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
@@ -175,6 +176,41 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
             row("second", &[&second_start, &second_end], &first_end, false),
             row("other", &[&branch], &first_end, true),
         ]
+    );
+    Ok(())
+}
+
+// Covers: a turn from Discord listed by the notes its prompt starts with, the
+// same for each, rather than by what its asker wrote.
+// Owner: session tree projection.
+#[test]
+fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let said = |name: &str, text: &str| DiscordMessage::new(name, text, /*bot*/ false);
+    let origin = MessageOrigin::discord(
+        "1",
+        "john",
+        "agents",
+        vec![said("matt", "it broke"), said("john", "@rho why?")],
+        /*older_left_out*/ false,
+    );
+    let marks = DisplayMarks {
+        origins: vec![(0, origin)],
+        ..DisplayMarks::default()
+    };
+    let snapshot = snapshot(&session, 1, vec![Message::user_text("[Rho] notes")]);
+    let node =
+        session.save_snapshot_node(&snapshot, snapshot.history(), marks, UserRow::Context)?;
+
+    let tree = SessionTree::load(session.path())?;
+    let listed = tree.turn_items()?.into_iter().map(|row| match row.content {
+        SessionTreeItemContent::Turn { prompt, .. } => prompt.and_then(|prompt| prompt.text),
+        other => panic!("not a turn: {other:?}"),
+    });
+    let asked = Some("@rho why?".to_owned());
+    assert_eq!(
+        (listed.collect::<Vec<_>>(), tree.turn_prompt(&node)),
+        (vec![asked.clone()], asked)
     );
     Ok(())
 }

@@ -230,6 +230,7 @@ pub(super) fn job_summary(
         agent,
         engine,
         title,
+        bot_channel: None,
     }
 }
 
