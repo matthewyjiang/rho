@@ -37,6 +37,7 @@ pub(crate) mod own_service;
 mod paths;
 mod pipe;
 mod platform;
+pub(crate) mod replaced_services;
 pub(crate) mod reverse;
 mod served_here;
 mod server;

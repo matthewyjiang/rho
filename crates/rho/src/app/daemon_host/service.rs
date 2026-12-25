@@ -84,7 +84,7 @@ impl HostedService {
         _: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
         log_call(caller, DAEMON_SERVICE_OFF, []);
-        self.change(daemon_service::turn_off).await?;
+        self.change(daemon_service::decline).await?;
         Ok(DaemonServiceOffResponse::default())
     }
 

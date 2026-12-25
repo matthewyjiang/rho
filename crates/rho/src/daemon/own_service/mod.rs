@@ -43,7 +43,8 @@ use super::{
     executable_copy,
     lock::{self, DaemonLock, LockError},
     platform,
-    service::{ServiceFiles, ServiceManager},
+    replaced_services::{self, ReplacedServices},
+    service::{find_services, ServiceFiles, ServiceManager},
     DaemonPaths, RunFrom,
 };
 use text::Saved;
@@ -85,6 +86,18 @@ impl Daemon {
             Self::Elsewhere
         }
     }
+}
+
+/// What a person had the service be, for a rho that would turn it on by
+/// itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// It is on, or nobody ever decided about it.
+    Open,
+    /// They turned it off, or disabled it.
+    Off,
+    /// They wrote a file of its name.
+    ByHand { unit: String },
 }
 
 /// The definition rho wrote, whether or not a person disabled the service.
@@ -154,6 +167,47 @@ impl OwnService {
             }
             Saved::Ours { .. } | Saved::ByHand | Saved::Absent => ServiceState::Off,
         })
+    }
+
+    /// What a person had it be. Asks the manager where the files don't tell.
+    pub(crate) fn standing(&self) -> anyhow::Result<Standing> {
+        if replaced_services::read(&self.paths)?.declined {
+            return Ok(Standing::Off);
+        }
+        let files = self.files();
+        Ok(match Saved::of(&files)? {
+            Saved::Absent => Standing::Open,
+            Saved::Ours { record, .. } if !record.off && platform::own_service_enabled(&files)? => {
+                Standing::Open
+            }
+            Saved::Ours { .. } => Standing::Off,
+            Saved::ByHand => Standing::ByHand { unit: files.unit },
+        })
+    }
+
+    /// The services saved for this account's bridge and MCP server of their
+    /// own, which its manager here runs or could.
+    pub(crate) fn old_services(&self) -> Vec<ServiceFiles> {
+        let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let mut services = find_services(&self.account_home, xdg_config_home);
+        services.retain(|service| service.manager == self.manager);
+        services
+    }
+
+    /// Has `edit` change what rho knows of the services this one takes the
+    /// place of ([`replaced_services`]). Blocking.
+    pub(crate) fn note_replaced(
+        &self,
+        edit: impl FnOnce(&mut ReplacedServices),
+    ) -> anyhow::Result<()> {
+        let _changing = self.lock()?;
+        let before = replaced_services::read(&self.paths)?;
+        let mut replaced = before.clone();
+        edit(&mut replaced);
+        if replaced == before {
+            return Ok(());
+        }
+        replaced_services::write(&self.paths, &replaced)
     }
 
     /// Installs it to run `program` with what an auto-started daemon keeps

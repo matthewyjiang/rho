@@ -65,7 +65,7 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                 None => None,
             };
             if answered.is_none() {
-                here(paths, daemon_service::turn_off).await?;
+                here(paths, daemon_service::decline).await?;
             }
             println!("service off");
         }

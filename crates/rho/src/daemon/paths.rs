@@ -139,6 +139,12 @@ impl DaemonPaths {
         self.state_dir.join("service.lock")
     }
 
+    /// `<state dir>/replaced-services`: what rho knows of the services its
+    /// own takes the place of (`super::replaced_services`).
+    pub(super) fn replaced_services(&self) -> PathBuf {
+        self.state_dir.join("replaced-services")
+    }
+
     /// Creates the runtime directory, or verifies that an existing one is
     /// private to this user. Clients and the daemon both call this before
     /// touching the socket.

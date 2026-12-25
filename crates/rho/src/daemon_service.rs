@@ -102,7 +102,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// has it run on after a logout where it can. `daemon` is where the running
 /// one is. Blocking.
 pub(crate) fn turn_on(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<AfterLogout> {
-    Ok(turn_on_as_is(paths, daemon)?.keep_running_after_logout())
+    let service = turn_on_as_is(paths, daemon)?;
+    // A person wants it now, so rho may move their older services into it.
+    let noted = service.note_replaced(|replaced| replaced.declined = false);
+    let after_logout = service.keep_running_after_logout();
+    noted.context("the service is on, but rho could not forget that you turned it off before")?;
+    Ok(after_logout)
 }
 
 /// [`turn_on`], leaving whether it runs on after a logout as it is
@@ -131,6 +136,18 @@ pub(crate) fn turn_on_as_is(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Resu
 /// The unit of a person's own that runs the daemon now. Blocking.
 pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
     OwnService::of(paths).ok()?.other_unit()
+}
+
+/// Turns the service off as a person asked, leaving `daemon` running: rho
+/// moves no older service into it from then on. Blocking.
+pub(crate) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
+    let noted = match OwnService::of(paths) {
+        Ok(service) => service.note_replaced(|replaced| replaced.declined = true),
+        Err(_) => Ok(()),
+    };
+    // Also where that failed: it is what the person asked for.
+    turn_off(paths, daemon)?;
+    noted.context("the service is off, but rho could not note that you turned it off")
 }
 
 /// Turns the service off, leaving `daemon` running. Blocking.
