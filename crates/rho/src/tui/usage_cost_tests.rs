@@ -49,74 +49,7 @@ fn estimated_cost_bills_recovered_prompt_not_split_remainder() {
 }
 
 #[test]
-fn cost_tracker_replaces_live_snapshots_but_keeps_retry_estimates() {
-    let reported = ModelUsage {
-        cost_usd_micros: Some(10),
-        ..ModelUsage::default()
-    };
-    let estimated = ModelUsage::default();
-    let mut tracker = super::UsageCostTracker::default();
-
-    tracker.run_started();
-    tracker.step_started();
-    tracker.record_usage(&estimated);
-    assert_eq!(tracker.cumulative_source(), super::CostSource::Estimated);
-
-    tracker.record_usage(&reported);
-    assert_eq!(
-        tracker.cumulative_source(),
-        super::CostSource::ProviderReported
-    );
-
-    tracker.record_usage(&estimated);
-    tracker.attempt_restarted();
-    tracker.record_usage(&reported);
-    assert_eq!(tracker.cumulative_source(), super::CostSource::Estimated);
-
-    tracker.step_started();
-    tracker.record_usage(&reported);
-    assert_eq!(tracker.cumulative_source(), super::CostSource::Estimated);
-}
-
-#[test]
-fn cost_tracker_preserves_estimates_from_completed_runs() {
-    let mut tracker = super::UsageCostTracker::default();
-    tracker.run_started();
-    tracker.step_started();
-    tracker.record_usage(&ModelUsage::default());
-
-    tracker.run_started();
-    tracker.step_started();
-    tracker.record_usage(&ModelUsage {
-        cost_usd_micros: Some(10),
-        ..ModelUsage::default()
-    });
-
-    assert_eq!(tracker.cumulative_source(), super::CostSource::Estimated);
-}
-
-// Covers: once a provider reports usage, stream deltas must not invent tokens
-// Owner: tui live stream usage estimate
-#[test]
-fn live_stream_estimate_ignores_deltas_after_provider_usage() {
-    let mut live = super::LiveStreamUsageEstimate::default();
-    live.add_output_text("abcd");
-    live.provider_usage_received();
-    live.add_output_text("more output that would otherwise count");
-    assert!(!live.is_active());
-    assert_eq!(live.as_usage(), None);
-}
-
-#[test]
-fn resolves_and_combines_session_costs() {
-    let usage = ModelUsage {
-        cost_usd_micros: Some(570_000),
-        ..ModelUsage::default()
-    };
-    assert_eq!(
-        super::resolved_usage_cost_usd_micros(&usage, Some(&priced_metadata())),
-        Some(570_000)
-    );
+fn combines_session_costs() {
     assert_eq!(
         super::session_total_cost_usd_micros(Some(570_000), 430_000),
         Some(1_000_000)

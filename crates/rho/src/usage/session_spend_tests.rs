@@ -69,6 +69,7 @@ impl Ledger {
                 ModelUsage {
                     input_tokens: Some(1_001 * n + if n.is_multiple_of(3) { 200_000 } else { 0 }),
                     output_tokens: Some(n),
+                    cache_read_tokens: n.is_multiple_of(2).then_some(7 * n),
                     cost_usd_micros: n.is_multiple_of(5).then_some(n),
                     ..ModelUsage::default()
                 },
@@ -223,7 +224,7 @@ fn a_step_reads_only_what_was_recorded_since() {
     ledger.record(&requests[..1]);
     let after = spends.read(&path, "main", pricing).unwrap();
     assert_eq!(
-        (after.requests, after.tokens),
-        (3, before.tokens + 200_000 + 3 * 1_001 + 3)
+        (after.spend.requests, after.spend.tokens),
+        (3, before.spend.tokens + 200_000 + 3 * 1_001 + 3)
     );
 }

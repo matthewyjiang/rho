@@ -547,6 +547,20 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<super::TurnError>,
     },
+    /// The tokens the session has used so far, over the same requests as
+    /// [`Self::Usage`]'s cost: every purpose (turns, compaction, titles,
+    /// advisor, permission classifier) and the sessions it started directly,
+    /// such as subagents, turns before a daemon restart included. Sent after
+    /// each [`Self::Usage`], live and in a replay, once a request reported
+    /// tokens. Daemons before 3.34 never send it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SessionEvent::TokenUsage into a tokens field of SessionEvent::Usage and JobUsage.
+    ///
+    /// Neither is `#[non_exhaustive]`, so a field is a major change; until
+    /// then read both events.
+    TokenUsage(super::TokenUsage),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

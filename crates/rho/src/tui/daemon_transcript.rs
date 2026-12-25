@@ -237,6 +237,7 @@ impl App {
                     self.usage.daemon_spend = Some(cost_usd_micros);
                     self.sync_daemon_main_cost();
                 }
+                DaemonView::Tokens(tokens) => self.usage.tokens = Some(tokens),
                 DaemonView::CacheWarm {
                     warming,
                     cost_usd_micros,

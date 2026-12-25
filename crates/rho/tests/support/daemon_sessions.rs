@@ -2901,6 +2901,7 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
                 SessionEvent::State { .. }
                     | SessionEvent::ProviderRequest
                     | SessionEvent::Usage { .. }
+                    | SessionEvent::TokenUsage(_)
                     | SessionEvent::TitleChanged { .. }
                     | SessionEvent::OptionsChanged { .. }
                     | SessionEvent::Background { .. }
