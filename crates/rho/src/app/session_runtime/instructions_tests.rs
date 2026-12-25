@@ -14,6 +14,7 @@ use crate::{
     app::{
         active_prompt::ActivePrompt,
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
+        bot::test_support::{Fake, CHANNEL},
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
         session_assembly::{BuiltSession, ProviderCredentials},
@@ -166,6 +167,7 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
                 config.permission_mode,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: prompt.system.clone(),
@@ -681,5 +683,24 @@ async fn instructions_that_replace_rhos_prompt_move_whole() {
         runtime.built.prompt.system,
         SystemPrompt::Custom(_)
     ));
+    runtime.shutdown().await;
+}
+
+// Covers: a channel's session, which leaves out rho's prompt, never taking up
+// the edits of an agent written to extend it
+// Owner: session runtime (instructions).
+#[tokio::test]
+async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
+    let root = tempfile::tempdir().unwrap();
+    define(root.path(), "prompt: replace\n", "old");
+    let provider = scripted("model", [says("summary")]);
+    let mut runtime = session(root.path(), &provider, Shape::default()).await;
+    let bots = Fake::start().await.in_channel().await;
+    runtime.build.host.channel = bots.channel_session(&bots.folder(CHANNEL), runtime.session_id());
+    define(root.path(), "prompt: extend\n", "new");
+
+    assert!(compact(&mut runtime).await.unwrap());
+
+    assert_eq!(system_prompt(&runtime.built.session.history()), "new");
     runtime.shutdown().await;
 }

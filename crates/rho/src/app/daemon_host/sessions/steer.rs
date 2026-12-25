@@ -13,9 +13,9 @@
 //! that one did ([`super::steer_keys`]).
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, RpcError, SessionCapability,
-    SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, TurnId,
-    UnsteerOutcome,
+    ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, PromptedBy, RpcError,
+    SessionCapability, SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams,
+    SessionUnsteerResponse, TurnId, UnsteerOutcome,
 };
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
@@ -64,6 +64,11 @@ impl Sessions {
             .attachments
             .iter()
             .any(|block| matches!(block, ContentBlock::Image { .. }));
+        let sender = match by_person {
+            true => PromptedBy::Person,
+            false => PromptedBy::Agent,
+        };
+        self.check_channel_sender(&query.params.session, sender)?;
         let input = steer_input(query.params.text, &query.attachments).map_err(|error| {
             RpcError::new(
                 ErrorCode::InvalidParams,

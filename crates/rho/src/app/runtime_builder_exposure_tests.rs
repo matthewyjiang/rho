@@ -64,6 +64,7 @@ fn runtime_for(
                 PermissionMode::Bypass,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: SystemPrompt::None,

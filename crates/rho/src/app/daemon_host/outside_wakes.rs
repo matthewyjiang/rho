@@ -19,7 +19,8 @@ impl super::DaemonHost {
         self.sessions.run_triggers(reconnect).await;
     }
 
-    /// Keeps the machine's bot connected until the daemon starts stopping.
+    /// Keeps the machine's bot connected, and has its channels' sessions
+    /// answer, until the daemon starts stopping.
     pub(in crate::app) async fn run_bot(&self) {
         self.sessions.run_bot().await;
     }

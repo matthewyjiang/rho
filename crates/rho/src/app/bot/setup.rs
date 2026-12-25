@@ -188,16 +188,13 @@ impl Bots {
             .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            discord.channels.entry(channel).or_insert_with(|| Channel {
-                name: cleaned(found.name.as_deref().unwrap_or_default()),
-                server: Server {
+            discord.channels.entry(channel).or_insert_with(|| {
+                let server = Server {
                     id: server,
                     name: cleaned(&server_name),
-                },
-                accounts: BTreeMap::new(),
-                can_read: Default::default(),
-                noticed,
-                waiting: Vec::new(),
+                };
+                let name = cleaned(found.name.as_deref().unwrap_or_default());
+                Channel::new(name, server, noticed)
             });
             Ok(())
         })?;
@@ -322,9 +319,17 @@ impl Bots {
                 .get_mut(&channel)
                 .ok_or(Refused::NotAdded)?;
             match level {
-                Level::None => channel.accounts.remove(&account),
-                _ => channel.accounts.insert(account, user),
-            };
+                Level::None => {
+                    channel.accounts.remove(&account);
+                    channel.owes_nobody(account);
+                }
+                Level::Ask | Level::Work => {
+                    channel.accounts.insert(account, user);
+                    if now == Level::None {
+                        channel.renew();
+                    }
+                }
+            }
             Ok(())
         })
     }

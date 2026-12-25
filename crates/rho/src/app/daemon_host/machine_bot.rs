@@ -1,9 +1,9 @@
 //! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
 
 use rho_protocol::{
-    BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams, BotChannelParams,
-    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
-    BotGetParams, BotRemoveParams, BotService, BotState, BotWatch, RpcError,
+    BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams, BotChannelOpenResponse,
+    BotChannelParams, BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse,
+    BotDiscordAddParams, BotGetParams, BotRemoveParams, BotService, BotState, BotWatch, RpcError,
 };
 
 use super::machine::Machine;
@@ -44,6 +44,15 @@ impl BotService for Machine {
             .bot()?
             .remove_channel(id(&params.channel)?)?;
         Ok(BotChangeResponse::default())
+    }
+
+    async fn open_channel(
+        &self,
+        params: BotChannelParams,
+    ) -> Result<BotChannelOpenResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let session = sessions.open_bot_channel(id(&params.channel)?).await?;
+        Ok(BotChannelOpenResponse::new(session))
     }
 
     async fn writers(

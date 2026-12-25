@@ -9,6 +9,11 @@ use super::{
 /// notices, as of a pin or a new thread.
 const WRITTEN: [u8; 2] = [0, 19];
 
+/// Whether a person wrote `message`, by a hand and not a webhook.
+pub(super) fn by_person(message: &Message) -> bool {
+    !message.author.bot && message.webhook_id.is_none() && WRITTEN.contains(&message.kind)
+}
+
 /// Whether `message` @s the bot `me`, whose own role on its server is
 /// `role`. An @ counts when it is typed and Discord delivers it as one: a
 /// reply's ping is only delivered, and one a bot was not allowed only typed.

@@ -26,7 +26,7 @@ async fn what_comes_before_the_history_is_read_counts_once_and_after_it() {
     fake.read(&bots).await;
     // The history had this one too.
     bots.hear(late);
-    let asked = bots.asked();
+    let asked = bots.changed();
     bots.hear(fake.at(204, JOHN, CHANNEL));
     timeout(TRIPWIRE, asked).await.unwrap();
     let asks = [
@@ -55,7 +55,8 @@ async fn threads_count_with_their_channel_and_other_channels_not() {
 }
 
 // Covers: a former owner of the app keeping his level, also for what he
-// wrote before, and a bot signed in on for a team or an unknown owner
+// wrote before, the new one in a session that knows what he did, and a bot
+// signed in on for a team or an unknown owner
 // Owner: runtime contract
 #[tokio::test]
 async fn a_new_sign_in_goes_by_who_owns_the_app_now() {
@@ -63,14 +64,16 @@ async fn a_new_sign_in_goes_by_who_owns_the_app_now() {
     let bots = fake.in_channel().await;
     bots.hear(fake.at(201, OWNER, CHANNEL));
     bots.hear(fake.at(202, JOHN, CHANNEL));
+    bots.set_session(CHANNEL, "the former owner's").unwrap();
 
     // Rho starts again, and the app is John's by now.
     let bots = fake.bots();
     fake.world().app["owner"] = json!({ "id": JOHN, "username": "john" });
     assert_eq!(take_all(&bots), []);
-    let asked = bots.asked();
+    let asked = bots.changed();
     let api = bots.api().await.unwrap();
     bots.read_app(&api).await.unwrap();
+    assert_eq!(bots.session_of(CHANNEL), Ok(None));
     fake.connect(&bots);
     timeout(TRIPWIRE, asked).await.unwrap();
     assert_eq!(take_all(&bots), [ask(202, None, JOHN, Level::Ask)]);
@@ -80,10 +83,10 @@ async fn a_new_sign_in_goes_by_who_owns_the_app_now() {
     assert_eq!(take_all(&bots), [ask(204, None, JOHN, Level::Work)]);
 
     let saved = std::fs::read(fake.file()).unwrap();
-    fake.world().down = true;
+    fake.world().down = Some(500);
     let ended = bots.connect(&api, &mut None).await;
     assert!(matches!(ended, Ended::Lost(_)), "{ended:?}");
-    fake.world().down = false;
+    fake.world().down = None;
     fake.world().app["team"] = json!({ "id": "4" });
     let ended = bots.connect(&api, &mut None).await;
     assert_eq!(ended, Ended::Refused(Refused::Team.to_string()));

@@ -183,6 +183,8 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
+    /// The machine's bot, for one of its channels.
+    Bot,
 }
 
 impl Opener {
@@ -193,7 +195,7 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger | Self::Bot => Admission::SharedBudget,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -283,9 +285,10 @@ impl Sessions {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
-            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client | Opener::Trigger => {
-                (None, None)
-            }
+            Opener::LinkedMachine(RemoteStarter::Unnamed)
+            | Opener::Client
+            | Opener::Trigger
+            | Opener::Bot => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -314,7 +317,9 @@ impl Sessions {
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot) => {
+                AskedMode::OpensIn(mode)
+            }
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -323,6 +328,7 @@ impl Sessions {
         };
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
+        self.check_bot_channel(workspace.path(), &opener)?;
         // Before the open resolves them, so one gone already fails it.
         self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
@@ -541,7 +547,7 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger, _) => Ok(()),
+                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot, _) => Ok(()),
                     }
                 })
             }

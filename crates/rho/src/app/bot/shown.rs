@@ -1,7 +1,7 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
 };
 
 use super::{
@@ -96,6 +96,8 @@ impl Bots {
                     .map(|path| self.shown_folder(path))
                     .collect();
                 shown.missing = live.missing.contains(id);
+                let talk = channel.talk.as_ref();
+                shown.session = talk.map(|talk| SessionId::new(talk.session.clone()));
                 shown
             })
             .collect();

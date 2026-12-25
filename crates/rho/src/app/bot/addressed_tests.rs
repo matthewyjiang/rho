@@ -8,7 +8,7 @@ const ME: AccountId = AccountId(2);
 // Owner: pure unit
 #[test]
 fn only_a_typed_and_delivered_at_counts() {
-    let me = json!([{ "id": "2" }]);
+    let me = json!([{ "id": "2", "username": "me" }]);
     let none = json!([]);
     let person = json!({ "author": { "id": "1", "username": "john" } });
     let bot = json!({ "author": { "id": "3", "username": "john-rho", "bot": true } });
@@ -28,7 +28,7 @@ fn only_a_typed_and_delivered_at_counts() {
         (
             "someone else",
             "<@22> hi",
-            &json!([{ "id": "22" }]),
+            &json!([{ "id": "22", "username": "sam" }]),
             0,
             &person,
             false,

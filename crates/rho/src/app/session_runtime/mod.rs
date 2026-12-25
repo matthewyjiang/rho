@@ -507,6 +507,12 @@ impl SessionRuntime {
         }
     }
 
+    /// What the session may do as one that answers in a channel of the
+    /// machine's bot, if it is one.
+    pub(crate) fn channel(&self) -> Option<&crate::app::bot::ChannelSession> {
+        self.build.host.channel.as_ref()
+    }
+
     /// Whether running background work holds a prompt open, or the host
     /// wakes the idle session once it finishes, as the session's host says
     /// (see [`BackgroundWait::of`]).

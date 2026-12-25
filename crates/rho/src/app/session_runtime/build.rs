@@ -129,6 +129,9 @@ pub(crate) struct HostCapabilities {
     /// sent; `None` sends them at once. Every runtime the session builds
     /// keeps it.
     pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
+    /// What the session may do as one that answers in a channel of the
+    /// machine's bot; `None` for any other.
+    pub(crate) channel: Option<crate::app::bot::ChannelSession>,
 }
 
 /// Whether a host runs a session or only reads what it saved.
@@ -170,6 +173,7 @@ impl HostCapabilities {
             tool_sources: ToolSourceLoad::Inline,
             cache_warming: CacheWarming::None,
             model_requests: None,
+            channel: None,
         }
     }
 }
@@ -450,9 +454,12 @@ pub(super) async fn build_session(
             SessionUse::Read => ToolSourceAttach::None,
         },
         tool_source_load: build.host.tool_sources,
-        hook_start: match build.host.session_use {
-            SessionUse::Run(_) => HookStart::Start,
-            SessionUse::Read => HookStart::Skip,
+        hook_start: match (build.host.session_use, &build.host.channel) {
+            (SessionUse::Run(_), None) => HookStart::Start,
+            // Other people's text starts no command of the user's, but what
+            // his hooks forbid stays forbidden.
+            (SessionUse::Run(_), Some(_)) => HookStart::Gate,
+            (SessionUse::Read, _) => HookStart::Skip,
         },
         sign_in: match build.host.session_use {
             SessionUse::Run(sign_in) => sign_in,
@@ -471,7 +478,12 @@ pub(super) async fn build_session(
         subagent_pool: build.host.subagent_pool.clone(),
         process_keep_warm: build.host.cache_warming.offer(),
         model_requests: build.host.model_requests.clone(),
+        channel: build.host.channel.clone(),
         extend_tools: |mut tools: AppToolSet| {
+            if let Some(channel) = &build.host.channel {
+                tools.add_channel_tools(channel, config.max_output_bytes);
+                return tools;
+            }
             if let Some(inbox) = &build.host.peer_sessions {
                 tools.bind_peer_sessions(inbox.for_agent(agent));
             }

@@ -23,7 +23,7 @@ mod book;
 mod check;
 mod delivery;
 mod due;
-mod limits;
+pub(crate) mod limits;
 mod record;
 mod run;
 mod seen;

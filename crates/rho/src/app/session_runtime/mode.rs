@@ -265,6 +265,7 @@ impl SessionRuntime {
                     mode,
                     writes,
                     self.build.host.environment.current().path(),
+                    self.build.host.channel.as_ref(),
                 ),
                 approval_session: approval.session,
                 system_prompt: self.built.prompt.system.clone(),

@@ -45,7 +45,7 @@ pub use icons::IconMode;
 
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
-pub(crate) use internal_agent::AuthSource;
+pub(crate) use internal_agent::{searches_x, AuthSource};
 pub use internal_agent::{
     InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
 };

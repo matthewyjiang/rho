@@ -106,9 +106,9 @@ async fn a_raise_that_is_crossed_changes_nothing() {
     // It goes on hearing the channel by reading its history again.
     let behind = &bots.0.behind;
     let _ = behind.notified().now_or_never();
-    fake.world().down = true;
+    fake.world().down = Some(500);
     assert!(matches!(raise().await, Err(Refused::Discord(_))));
-    fake.world().down = false;
+    fake.world().down = None;
     timeout(TRIPWIRE, behind.notified()).await.unwrap();
     fake.read(&bots).await;
 

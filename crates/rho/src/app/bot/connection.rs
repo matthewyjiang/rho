@@ -6,7 +6,7 @@ use rho_protocol::BotConnection;
 use serde_json::Value;
 
 use super::{
-    addressed::addresses,
+    addressed::{addresses, by_person},
     discord::{
         api::{Api, ApiError},
         gateway::{self, Ended, Event, Session},
@@ -119,7 +119,7 @@ impl Bots {
                 if state.hear_message(channel, message) {
                     self.save_or_warn(&state.record);
                     drop(state);
-                    self.tell_asked();
+                    self.tell_changed();
                 }
                 return;
             }
@@ -130,14 +130,14 @@ impl Bots {
                 live.threads.clear();
                 live.reading.clear();
                 live.changed = with_channels.collect();
-                self.tell_asked();
+                self.tell_changed();
             }
             Event::Resumed => {
                 tracing::info!("the bot is connected to Discord again");
                 live.connection = BotConnection::Connected;
                 // One may have been looked at as the connection was lost.
                 live.changed.extend(with_channels);
-                self.tell_asked();
+                self.tell_changed();
             }
             Event::Server(server) => {
                 let Guild {
@@ -223,7 +223,7 @@ impl Bots {
         let state = self.state();
         let discord = state.record.discord().ok()?;
         let live = &state.live;
-        if live.connection != BotConnection::Connected {
+        if !live.is_connected() {
             return None;
         }
         // The bot's role is known with its server, and may be what is @ed.
@@ -282,7 +282,8 @@ impl Bots {
 
 impl State {
     /// A message came in `at`, a channel or a thread. Of one nobody added,
-    /// nothing else is read. Returns whether it is an @ that now waits.
+    /// nothing else is read. Returns whether it changed what a turn goes by,
+    /// as an @ that now waits.
     fn hear_message(&mut self, at: ChannelId, message: Value) -> bool {
         let (channel, thread) = match self.live.threads.get(&at) {
             Some(of) => (*of, Some(at)),
@@ -301,19 +302,20 @@ impl State {
         let Ok(discord) = record.discord_mut() else {
             return false;
         };
+        let changed = by_person(&message) && discord.person_wrote(channel);
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
-            return false;
+            return changed;
         };
         match (&mut reading.heard, at) {
             (Some(heard), Some(at)) => heard.push(at),
             (Some(_), None) => {}
             (None, Some(at)) if !reading.read.contains(&at.message) => {
-                return discord.notice(channel, &at)
+                return discord.notice(channel, &at) || changed
             }
             (None, _) => discord.noticed(channel, message.id),
         }
-        false
+        changed
     }
 
     /// The @ that `message`, in `channel` or its `thread`, is; `None` if it
