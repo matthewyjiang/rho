@@ -170,11 +170,19 @@ available through another tool call. Tool failures stay visible when collapsed.
 {"action":"search","query":"cancellation session index"}
 ```
 
-Search defaults to the same Git repository, including linked worktrees. Matches
-from the current worktree come first, then BM25 relevance with stable tie breaks.
-Use `"scope":"worktree"` for just this worktree or `"scope":"all"` to search
-across projects. Outside Git, the default scope is the exact working directory.
+Search defaults to `"scope":"repo"`: the Git repository of the working directory
+and those of the session's [additional directories](/tools-workspace), including
+linked worktrees. A session with neither, such as an orchestrator in a folder of
+its own, searches the repositories of the session that started it, or of the
+nearest one further up that has any. Outside Git, the exact working directory is
+searched too. Matches from the current worktree come first, then BM25 relevance
+with stable tie breaks. Use `"scope":"worktree"` for just this worktree (outside
+Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
+
+A `repo` or `worktree` search that finds nothing lists the folders whose
+sessions it covered in `searched`. That doesn't mean the topic never came up:
+`all` is wider.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
