@@ -293,7 +293,7 @@ fn a_prompt_shows_what_it_asks() {
 #[test]
 fn a_row_a_line_goes_on_in_keeps_its_indent() {
     let rows = indented_rows("Task:\n    ab漢字c Folder", 9);
-    assert_eq!(rows, "Task:\n    ab漢\n    字c Fo\n    lder");
+    assert_eq!(rows, "Task:\n    ab漢\n    字c F\n    older");
     let rows = indented_rows("    \t\tx\tFolder", 9);
     assert!(rows.lines().all(|row| row.starts_with("    ")), "{rows:?}");
     assert!(!rows.contains('\t'));
