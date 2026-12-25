@@ -494,7 +494,14 @@ async fn a_worktree_whose_hook_fails_as_it_is_added_back_leaves_no_lock() {
         let sessions = &fixture.sessions;
         let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
 
-        assert!(opened.is_err(), "{case}");
+        let refused = opened.unwrap_err().message;
+        if stays {
+            // It says at once what the next try would.
+            let next = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+            let next = next.unwrap_err().message;
+            let (_, why) = next.split_once(": ").unwrap();
+            assert!(refused.contains(why), "{case}: {refused}\n{next}");
+        }
         let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
         assert_eq!(
             (fixture.path.exists(), listed.contains("locked")),

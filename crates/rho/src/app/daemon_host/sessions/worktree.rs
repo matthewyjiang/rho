@@ -271,13 +271,17 @@ impl Sessions {
         let workspace = &record.workspace;
         let restore = async |checkout| {
             let restored = crate::worktree::restore(worktree, commit, workspace, checkout).await;
-            if restored.is_err() {
-                // Git keeps one whose hook failed.
-                if let Err(error) = take_half_added().await {
-                    tracing::warn!(path = %worktree.path.display(), %error, "kept a worktree git did not finish");
-                }
-            }
-            restored
+            let Err(error) = restored else {
+                return Ok(());
+            };
+            // Git keeps one whose hook failed.
+            Err(match take_half_added().await {
+                Ok(()) => error,
+                Err(stays) => WorktreeError::Kept {
+                    left: stays.to_string(),
+                    error: Box::new(error),
+                },
+            })
         };
         let restored = match (restore(Checkout::Branch).await, purpose) {
             (Ok(()), _) => Ok(Checkout::Branch),
