@@ -255,6 +255,9 @@ branch, when all of these are true:
   checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
+- For the daemon's own pass, no session that still exists worked in it, or in
+  a folder in it, for a day: the worktree's own, a fork, or any other. If the
+  daemon can't tell, the worktree stays.
 - `git worktree lock` hasn't locked it.
 - The worktree has no uncommitted or untracked changes, those `git status`
   doesn't show included: edits to files marked `assume-unchanged` or
