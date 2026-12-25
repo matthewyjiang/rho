@@ -20,8 +20,6 @@ fn only_event(events: Vec<ViewEvent>) -> ViewEvent {
 
 #[test]
 fn provider_stream_reset_carries_reason_into_view_model() {
-    use crate::tui::activity::ProviderRetryHint;
-
     let mut adapter = SdkEventAdapter::default();
 
     for (case, reason) in [
@@ -51,8 +49,7 @@ fn provider_stream_reset_carries_reason_into_view_model() {
         assert!(
             matches!(
                 event,
-                ViewEvent::Update(ViewModelEvent::ProviderStreamReset(hint))
-                    if hint == ProviderRetryHint { reason, wait: None }
+                ViewEvent::Update(ViewModelEvent::ProviderStreamReset(reset)) if reset == reason
             ),
             "{case}"
         );
@@ -305,8 +302,8 @@ fn compaction_failure_closes_open_tool_block_before_run_failed() {
             message_count: 3,
         })),
         ViewEvent::Update(ViewModelEvent::ToolStarted { call_id, card, .. })
-            if call_id == crate::tui::compaction_display::compaction_call_id()
-                && card == crate::tui::compaction_display::running_card()
+            if call_id == crate::presentation::compaction::compaction_call_id()
+                && card == crate::presentation::compaction::running_card()
     ));
 
     let events = adapter.translate(RunEvent::Failed {
@@ -321,7 +318,7 @@ fn compaction_failure_closes_open_tool_block_before_run_failed() {
             call_id,
             presentation: rho_protocol::display::Presentation::Card(card),
             ..
-        }) if call_id == &crate::tui::compaction_display::compaction_call_id()
+        }) if call_id == &crate::presentation::compaction::compaction_call_id()
             && card.status == ToolCardStatus::Error
             && card.facts.iter().any(|fact| matches!(
                 fact,
@@ -351,7 +348,7 @@ fn compaction_cancel_closes_open_tool_block_before_run_cancelled() {
             call_id,
             presentation: rho_protocol::display::Presentation::Card(card),
             ..
-        }) if call_id == &crate::tui::compaction_display::compaction_call_id()
+        }) if call_id == &crate::presentation::compaction::compaction_call_id()
             && card.status == ToolCardStatus::Interrupted
     ));
     assert!(matches!(&events[1], ViewEvent::Cancelled));
