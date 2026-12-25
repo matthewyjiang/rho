@@ -1,140 +1,151 @@
 #!/usr/bin/env bash
-# Publish built Arch or Fedora packages into a checked-out mjiang-extras tree
-# and push to its main branch.
+# Publishes one built Arch or Fedora package to mjiang-extras, and waits until
+# its users can install it.
 #
-# Usage:
-#   scripts/publish_to_extras.sh --kind arch|fedora --extras-dir DIR [--source-repo OWNER/NAME] PACKAGE...
+# Usage: scripts/publish_to_extras.sh PACKAGE
+#
+# Uploads PACKAGE to a draft release of mjiang-extras, whose workflow
+# publish-release-package.yml signs it and commits the index that names it.
+# Fails when that run fails, or when the public repository doesn't have the
+# package in time. It can run again: it continues with the same PACKAGE.
+#
+# Environment: EXTRAS_TOKEN with `contents: write` on mjiang-extras,
+# GITHUB_TOKEN to read its public workflow runs, and GITHUB_RUN_ID,
+# GITHUB_RUN_ATTEMPT and GITHUB_API_URL as Actions sets them. EXTRAS_SITE and
+# POLL_SECONDS are for trying this against a local copy.
 set -euo pipefail
+shopt -s inherit_errexit
 
-usage() {
-  cat <<'EOF'
-Usage: scripts/publish_to_extras.sh --kind arch|fedora --extras-dir DIR [--source-repo OWNER/NAME] PACKAGE...
+extras=matthewyjiang/mjiang-extras
+site="${EXTRAS_SITE:-https://repo.matthewyjiang.com}"
+# A run that fails ends the wait at once, so this only ends one that hangs. The
+# first two packages were live after 36 s and 120 s, 70 s of it waiting for a
+# runner; the rest is room for a longer wait.
+limit_seconds=1200
 
-arch:   runs mjiang-extras/scripts/publish-packages.sh, commits the refreshed
-        pacman repo database, and pushes, rebasing over concurrent pushes.
-fedora: hands the RPMs to mjiang-extras/scripts/push-rpms.sh, which owns the
-        publish, commit, and push retry loop. It hard-resets DIR to origin/main
-        on every attempt, so local changes in DIR are discarded.
-
-DIR must already be a checkout of mjiang-extras with push credentials
-configured for git. PACKAGE files must live outside DIR.
-EOF
+die() {
+  echo "::error::$*" >&2
+  exit 1
 }
 
-kind=""
-extras_dir=""
-source_repo=""
-packages=()
+# curl that gives up on a connection where nothing arrives for a minute.
+fetch() {
+  curl -fsSL --connect-timeout 60 --speed-limit 1 --speed-time 60 "$@"
+}
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --kind)
-      kind="${2:?missing value for --kind}"
-      shift 2
-      ;;
-    --extras-dir)
-      extras_dir="${2:?missing value for --extras-dir}"
-      shift 2
-      ;;
-    --source-repo)
-      source_repo="${2:?missing value for --source-repo}"
-      shift 2
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      shift
-      packages+=("$@")
-      break
-      ;;
-    -*)
-      echo "error: unknown option: $1" >&2
-      usage >&2
-      exit 2
-      ;;
-    *)
-      packages+=("$1")
-      shift
-      ;;
-  esac
-done
+# api TOKEN METHOD PATH_OR_URL [curl args...]
+api() {
+  local token="$1" method="$2" url="$3"
+  shift 3
+  [[ "$url" == http* ]] || url="$GITHUB_API_URL/repos/$extras/$url"
+  fetch -X "$method" -H "Authorization: Bearer $token" "$@" "$url"
+}
 
-if [[ -z "$kind" || -z "$extras_dir" || ${#packages[@]} -eq 0 ]]; then
-  usage >&2
-  exit 2
-fi
+# Prints the id of the release that holds this build, uploading it if none does.
+# Drafts of other builds stay: a run may be publishing one right now. Drafts can
+# share a tag, but only one of them can be published.
+release_with_package() {
+  local found id release
+  found="$(api "$EXTRAS_TOKEN" GET "releases?per_page=100" |
+    jq -c --arg tag "$file" '[.[] | select(.tag_name == $tag)]')"
+  if jq -e --arg sha "$sha256" 'any(.[]; (.draft | not) and .body != $sha)' <<<"$found" >/dev/null; then
+    die "$file is already published with other contents: raise pkgrel (Arch) or Release (Fedora)"
+  fi
+  # Signing replaces the unsigned upload, so either name will do.
+  id="$(jq -r --arg sha "$sha256" --arg file "$file" --arg upload "$upload_name" '
+    [.[] | select(.body == $sha and any(.assets[]; .state == "uploaded" and (.name == $file or .name == $upload)))]
+    | sort_by(.draft)[0].id // empty' <<<"$found")"
+  if [[ -n "$id" ]]; then
+    echo "$id"
+    return
+  fi
 
-case "$kind" in
-  arch) publish_script="scripts/publish-packages.sh" ;;
-  fedora) publish_script="scripts/push-rpms.sh" ;;
-  *)
-    echo "error: --kind must be arch or fedora, got: $kind" >&2
-    exit 2
+  release="$(jq -n --arg tag "$file" --arg sha "$sha256" \
+    '{tag_name: $tag, name: $tag, body: $sha, draft: true}' |
+    api "$EXTRAS_TOKEN" POST releases -d @-)"
+  api "$EXTRAS_TOKEN" POST "$(jq -r '.upload_url | sub("{.*"; "")' <<<"$release")?name=$upload_name" \
+    -H "Content-Type: application/octet-stream" --data-binary "@$package" >/dev/null
+  jq -r .id <<<"$release"
+}
+
+# Prints the checksum that the public index has for the package, if it names it.
+indexed_sha256() {
+  local primary
+  if [[ "$file" == *.rpm ]]; then
+    primary="$(fetch "$site/$dir/repodata/repomd.xml" | grep -o 'repodata/[^"]*-primary.xml.gz')"
+    fetch "$site/$dir/$primary" | gzip -dc | awk -F'[<>]' -v href="href=\"$file\"" '
+      /<checksum type="sha256" pkgid="YES">/ { sum = $3 }
+      index($0, href) { print sum }'
+  else
+    fetch "$site/$dir/mjiang-extras.db" | tar -xzO "${file%-x86_64.pkg.tar.*}/desc" |
+      sed -n '/^%SHA256SUM%$/{n;p}'
+  fi
+}
+
+# Succeeds when the public index and the package behind it are the released ones.
+# Otherwise says on stderr what is missing.
+is_live() {
+  local released indexed served
+  released="$(api "$EXTRAS_TOKEN" GET "releases/$release_id" | jq -r --arg name "$file" \
+    'select(.draft | not) | .assets[] | select(.name == $name) | .digest | ltrimstr("sha256:")')"
+  if [[ -z "$released" ]]; then
+    echo "release $release_id isn't published" >&2
+    return 1
+  fi
+  indexed="$(indexed_sha256)"
+  if [[ "$indexed" != "$released" ]]; then
+    echo "the index has checksum '$indexed' for $file, not $released" >&2
+    return 1
+  fi
+  served="$(fetch "$site/$dir/$file" | sha256sum | cut -d' ' -f1)"
+  if [[ "$served" != "$released" ]]; then
+    echo "$site/$dir/$file has checksum $served, not $released" >&2
+    return 1
+  fi
+}
+
+wait_until_live() {
+  local run="" url="no run seen yet" missing=""
+  while ((SECONDS < limit_seconds)); do
+    if missing="$(is_live 2>&1)"; then
+      echo "$file is live at $site/$dir/$file after $SECONDS s ($url)"
+      return
+    fi
+    run="$(api "$GITHUB_TOKEN" GET \
+      "actions/workflows/publish-release-package.yml/runs?event=repository_dispatch&per_page=20" |
+      jq -c --arg title "Publish $file for $request" \
+        '[.workflow_runs[] | select(.display_title == $title)][0] // empty')" || run=""
+    if [[ -n "$run" ]]; then
+      url="$(jq -r .html_url <<<"$run")"
+      if [[ "$(jq -r '.status == "completed" and .conclusion != "success"' <<<"$run")" == true ]]; then
+        die "mjiang-extras could not publish $file: $url"
+      fi
+    fi
+    sleep "${POLL_SECONDS:-10}"
+  done
+  echo "$missing" >&2
+  die "$file isn't live after $limit_seconds s: $url"
+}
+
+[[ $# -eq 1 && -f "$1" ]] || die "usage: scripts/publish_to_extras.sh PACKAGE"
+package="$1"
+file="$(basename -- "$package")"
+upload_name="$file"
+case "$file" in
+  *.rpm)
+    dir=fedora/x86_64
+    # Signing changes an RPM, and the signed one takes the plain name.
+    upload_name="unsigned-$file"
     ;;
+  *.pkg.tar.*) dir=x86_64 ;;
+  *) die "not an Arch or Fedora package: $file" ;;
 esac
+sha256="$(sha256sum < "$package" | cut -d' ' -f1)"
+request="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
-if [[ ! -d "$extras_dir" ]]; then
-  echo "error: extras dir not found: $extras_dir" >&2
-  exit 1
-fi
-
-extras_dir="$(cd "$extras_dir" && pwd)"
-if [[ ! -f "$extras_dir/$publish_script" ]]; then
-  echo "error: missing $extras_dir/$publish_script" >&2
-  exit 1
-fi
-
-resolved_packages=()
-for pkg in "${packages[@]}"; do
-  if [[ ! -f "$pkg" ]]; then
-    echo "error: package not found: $pkg" >&2
-    exit 1
-  fi
-  resolved="$(cd "$(dirname -- "$pkg")" && pwd)/$(basename -- "$pkg")"
-  # push-rpms.sh hard-resets the checkout, which would delete a package
-  # inside it before publish-rpms.sh copies it.
-  if [[ "$resolved" == "$extras_dir"/* ]]; then
-    echo "error: package must live outside the extras checkout: $pkg" >&2
-    exit 1
-  fi
-  resolved_packages+=("$resolved")
-done
-
-commit_message="chore($kind): update packages"
-if [[ -n "$source_repo" ]]; then
-  commit_message="chore($kind): update packages from $source_repo"
-fi
-
-cd "$extras_dir"
-git config user.name "github-actions[bot]"
-git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-if [[ "$kind" == "fedora" ]]; then
-  # Every Fedora writer rewrites fedora/x86_64/repodata, so a rebase would
-  # conflict; push-rpms.sh republishes onto a fresh origin/main instead.
-  exec bash "$publish_script" --repo-dir . --message "$commit_message" "${resolved_packages[@]}"
-fi
-
-bash "$publish_script" --repo-dir . "${resolved_packages[@]}"
-git add x86_64/
-if git diff --cached --quiet; then
-  echo "No Arch package repo changes to commit"
-  exit 0
-fi
-git commit -m "$commit_message"
-# The Fedora publish job pushes to the same main. Its commits touch only
-# fedora/, so rebasing over them is clean; a real conflict in x86_64/ fails
-# loudly. Five attempts with linear backoff, matching mjiang-extras' own
-# writers, which each finish in seconds.
-for attempt in 1 2 3 4 5; do
-  git pull --rebase origin main || { git rebase --abort; exit 1; }
-  if git push origin HEAD:main; then
-    exit 0
-  fi
-  echo "Push attempt $attempt lost a race; retrying"
-  sleep $((attempt * 5))
-done
-echo "error: could not push after 5 attempts" >&2
-exit 1
+release_id="$(release_with_package)"
+jq -n --arg file "$file" --arg sha256 "$sha256" --arg release_id "$release_id" --arg request "$request" \
+  '{event_type: "publish-release-package", client_payload: $ARGS.named}' |
+  api "$EXTRAS_TOKEN" POST dispatches -d @-
+echo "Asked mjiang-extras to publish $file from release $release_id"
+wait_until_live
