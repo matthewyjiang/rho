@@ -63,19 +63,12 @@ pub(crate) fn list(
     list_in_root(&root, cwd, cursor, limit)
 }
 
-/// The id of the newest session [`list`] lists for workspace `cwd`. Unlike
-/// a listing, it creates neither the session index nor the workspace's
-/// directory when nothing was ever saved there, so it can run before the
-/// first prompt and under `--no-save`. Blocking, as [`list`] is.
+/// The id of the newest session [`list`] lists for workspace `cwd`. It
+/// creates neither the session index nor the workspace's directory when
+/// nothing was ever saved there, so it can run before the first prompt and
+/// under `--no-save`. Blocking, as [`list`] is.
 pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
-    let root = session_root().map_err(CatalogError::Store)?;
-    let Ok(cwd) = crate::paths::canonicalize(cwd) else {
-        return Ok(None);
-    };
-    if !session_dir_in_root(&root, &cwd).is_dir() {
-        return Ok(None);
-    }
-    let page = list_in_root(&root, Some(&cwd), None, NonZeroUsize::MIN)?;
+    let page = list(Some(cwd), None, NonZeroUsize::MIN)?;
     Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 
@@ -107,8 +100,11 @@ fn owned_in_root(
         return Ok(None);
     };
     index::sync_workspace(root, &cwd).map_err(CatalogError::Store)?;
-    let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
+    let mut children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
         .map_err(CatalogError::Store)?;
+    let added = children.iter().flat_map(|child| &child.added_dirs);
+    let folders = folder_check::look(added.map(PathBuf::as_path));
+    drop_gone_dirs(&mut children, &folders);
     // Every child, an empty one too: deleting the owner deletes them all.
     Ok(Some(page(children, after.as_ref(), limit)))
 }
@@ -153,33 +149,53 @@ pub(crate) fn listable_in_root(
 /// workspace without one, listable or not.
 fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>, CatalogError> {
     match cwd {
-        // Looked at before listing, which creates the workspace's session
-        // directory; a session in a missing workspace cannot load anyway.
-        Some(cwd) => match folder_check::look([cwd]).presence(cwd) {
-            // In the form a session's workspace is saved under.
-            Presence::Here => match crate::paths::canonicalize(cwd) {
-                Ok(cwd) => Session::list_in_root(root, &cwd),
-                Err(_) => Ok(Vec::new()),
-            },
-            Presence::Unknown if session_dir_in_root(root, cwd).is_dir() => {
-                Session::list_in_root(root, cwd)
+        Some(cwd) => match saved_as(cwd) {
+            // Listing would create the directory.
+            Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => {
+                Session::list_in_root(root, &cwd)
             }
-            Presence::Unknown | Presence::Gone => Ok(Vec::new()),
+            Some(_) | None => Ok(Vec::new()),
         },
         None => Session::list_all_in_root(root),
     }
     .map_err(CatalogError::Store)
 }
 
+/// The form a session's workspace is saved under for `cwd`: resolved, or as
+/// spelled when its disk doesn't answer; `None` when it is gone.
+fn saved_as(cwd: &Path) -> Option<PathBuf> {
+    match folder_check::look([cwd]).presence(cwd) {
+        Presence::Here => crate::paths::canonicalize(cwd).ok(),
+        Presence::Unknown => Some(cwd.to_path_buf()),
+        Presence::Gone => None,
+    }
+}
+
 /// Keeps the `summaries` the catalog lists: sessions `/resume` hides, those
 /// with nothing saved yet, are left out, as are sessions whose workspace
 /// directory is gone, which neither ACP's `session/load` nor the daemon's
 /// attach reopens. One whose disk doesn't answer is not known to be gone,
-/// so its sessions stay.
+/// so its sessions stay. Their added directories are held to the same.
 fn retain_listable(summaries: &mut Vec<SessionSummary>) {
     summaries.retain(SessionSummary::has_messages);
-    let folders = folder_check::look(summaries.iter().map(|summary| summary.cwd.as_path()));
+    let folders = folder_check::look(summaries.iter().flat_map(|summary| {
+        std::iter::once(&summary.cwd)
+            .chain(&summary.added_dirs)
+            .map(PathBuf::as_path)
+    }));
     summaries.retain(|summary| folders.presence(&summary.cwd) != Presence::Gone);
+    drop_gone_dirs(summaries, &folders);
+}
+
+/// Drops the added directories of `summaries` that `folders`, a look at
+/// them, found gone: an attach restores the others, and ACP's
+/// `session/load` refuses one that is gone.
+fn drop_gone_dirs(summaries: &mut [SessionSummary], folders: &folder_check::Looked) {
+    for summary in summaries {
+        summary
+            .added_dirs
+            .retain(|dir| folders.presence(dir) != Presence::Gone);
+    }
 }
 
 /// The page of at most `limit` of the `summaries` after `after`, newest
@@ -196,15 +212,6 @@ fn page(
         .get(limit)
         .map(|_| Cursor::at(&summaries[limit - 1]).encode());
     summaries.truncate(limit);
-    // Like the workspace, only the added directories not gone: an attach
-    // restores them, and ACP's `session/load` refuses one that is gone.
-    let added = summaries.iter().flat_map(|summary| &summary.added_dirs);
-    let folders = folder_check::look(added.map(PathBuf::as_path));
-    for summary in &mut summaries {
-        summary
-            .added_dirs
-            .retain(|dir| folders.presence(dir) != Presence::Gone);
-    }
     CatalogPage {
         sessions: summaries,
         next_cursor,

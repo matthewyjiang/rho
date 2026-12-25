@@ -200,10 +200,11 @@ fn a_session_whose_folder_cannot_be_looked_at_stays_listed() {
         listed.sessions.into_iter().map(|row| row.id).collect()
     };
     let (all, alone): (Vec<_>, Vec<_>) = (ids(None), ids(Some(cwd.as_path())));
-    let paged = page(vec![with_added], None, DEFAULT_PAGE_SIZE);
+    let mut with_added = vec![with_added];
+    retain_listable(&mut with_added);
 
     assert_eq!(
-        (all, alone, &paged.sessions[0].added_dirs),
+        (all, alone, &with_added[0].added_dirs),
         (vec![id.clone()], vec![id], &vec![failing.join("added")])
     );
 }

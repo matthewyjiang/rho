@@ -1,63 +1,104 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 
 use pretty_assertions::assert_eq;
 
-use super::{lock, FolderChecks, Presence};
+use super::{lock, Disk, FolderChecks, Presence, ASKS_PER_DISK};
 
 /// Longer than any look here takes: one that waited for the dead disk would
 /// run into the test runner's own limit.
 const TRIPWIRE: Duration = Duration::from_secs(600);
 
+/// Which folders of the dead disk, `dead`, don't answer.
+#[derive(Clone, Copy, Debug)]
+enum Hangs {
+    /// All of it.
+    Disk,
+    /// Those in it: the system remembers the top one.
+    Inside,
+}
+
+#[cfg(unix)]
+fn disks() -> (Disk, Disk) {
+    (Disk(1), Disk(2))
+}
+
+#[cfg(not(unix))]
+fn disks() -> (Disk, Disk) {
+    (Disk("near".into()), Disk("dead".into()))
+}
+
 // Covers: a disk that never answers must leave the folders on other disks
-// answered, its own unknown rather than gone, and hold one thread however
-// many folders are on it and however often they are looked for; once it
-// answers, so do its folders.
+// answered, its own unknown rather than gone, and hold a bounded number of
+// threads however many folders are on it and however often they are looked
+// for, also when its top folder still answers; once it answers, so do its
+// folders.
 // Owner: session folder check
 #[test]
-fn a_dead_disk_holds_one_thread_and_no_other_answer() {
-    let (revive, dead) = mpsc::channel::<()>();
-    let (tell_asked, asked) = mpsc::channel();
-    let (dead, tell_asked) = (Mutex::new(dead), Mutex::new(tell_asked));
-    let mut checks = FolderChecks::new(
-        // Over at once: only the disk itself is asked about by then.
-        Duration::ZERO,
-        Arc::new(move |at: &Path| {
-            if at.starts_with("dead") {
-                lock(&tell_asked).send(at.to_path_buf()).unwrap();
-                // Answers from when `revive` is dropped.
-                let _ = lock(&dead).recv();
+fn a_dead_disk_holds_few_threads_and_no_other_answer() {
+    for (hangs, held) in [(Hangs::Disk, 1), (Hangs::Inside, ASKS_PER_DISK)] {
+        let (revive, dead) = mpsc::channel::<()>();
+        let (tell_asked, asked) = mpsc::channel();
+        let (dead, tell_asked) = (Mutex::new(dead), Mutex::new(tell_asked));
+        let checks = FolderChecks::new(
+            TRIPWIRE,
+            Arc::new(move |at: &Path| {
+                let (near, far) = disks();
+                let on_dead = at.starts_with("dead");
+                if on_dead && (matches!(hangs, Hangs::Disk) || at != Path::new("dead")) {
+                    lock(&tell_asked).send(at.to_path_buf()).unwrap();
+                    // Answers from when `revive` is dropped.
+                    let _ = lock(&dead).recv();
+                }
+                let presence = if at.ends_with("gone") {
+                    Presence::Gone
+                } else {
+                    Presence::Here
+                };
+                (presence, Some(if on_dead { far } else { near }))
+            }),
+        );
+        let on_dead: Vec<PathBuf> = (0..ASKS_PER_DISK * 3)
+            .map(|n| format!("dead/{n}").into())
+            .collect();
+        let near = ["near/here", "near/gone/deeper", "near"].map(PathBuf::from);
+        let folders: Vec<&Path> = on_dead.iter().chain(&near).map(PathBuf::as_path).collect();
+        let expected = |of_dead| {
+            let near = [Presence::Here, Presence::Gone, Presence::Here];
+            [vec![of_dead; on_dead.len()], near.to_vec()].concat()
+        };
+        let look = |checks: &FolderChecks| {
+            let looked = checks.look(folders.iter().copied());
+            folders
+                .iter()
+                .map(|folder| looked.presence(folder))
+                .collect::<Vec<_>>()
+        };
+
+        std::thread::scope(|scope| {
+            // This one waits for the disk until it answers.
+            let waits = scope.spawn(|| {
+                let looked = checks.look(on_dead.iter().map(PathBuf::as_path));
+                on_dead
+                    .iter()
+                    .all(|at| looked.presence(at) == Presence::Here)
+            });
+            for _ in 0..held {
+                asked.recv_timeout(TRIPWIRE).unwrap();
             }
-            if at.ends_with("gone") {
-                Presence::Gone
-            } else {
-                Presence::Here
+            // As once it gave up.
+            *lock(&checks.looking) = false;
+            for _ in 0..3 {
+                assert_eq!(look(&checks), expected(Presence::Unknown), "{hangs:?}");
             }
-        }),
-    );
-    let folders = ["dead/a", "dead/b", "near/here", "near/gone/deeper", "near"].map(Path::new);
-    let look = |checks: &FolderChecks| {
-        let looked = checks.look(folders);
-        folders.map(|folder| looked.presence(folder))
-    };
+            assert_eq!(asked.try_recv().ok(), None, "{hangs:?}");
 
-    let first = checks.look([Path::new("dead/a")]);
-    assert_eq!(first.presence(Path::new("dead/a")), Presence::Unknown);
-    assert_eq!(asked.recv_timeout(TRIPWIRE).unwrap(), Path::new("dead"));
-
-    checks.limit = TRIPWIRE;
-    let (here, gone, unknown) = (Presence::Here, Presence::Gone, Presence::Unknown);
-    for _ in 0..3 {
-        assert_eq!(look(&checks), [unknown, unknown, here, gone, here]);
+            drop(revive);
+            assert!(waits.join().unwrap(), "{hangs:?}");
+        });
+        assert_eq!(look(&checks), expected(Presence::Here), "{hangs:?}");
     }
-    assert_eq!(asked.try_recv().ok(), None);
-
-    drop(revive);
-    while !lock(&checks.asking).is_empty() {
-        std::thread::yield_now();
-    }
-    assert_eq!(look(&checks), [here, here, here, gone, here]);
 }

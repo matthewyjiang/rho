@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 use super::{
+    folder_check,
     index::RootSpelling,
     layout::{self, SessionUnit},
     loaded_history::active_display_from_tree,
@@ -181,12 +182,22 @@ struct IndexedFile {
 
 /// Retain known scope when the original cwd cannot be resolved. Walking its
 /// surviving ancestors could otherwise assign a deleted worktree to another repo.
+/// One on a disk known to hang is left alone, as a refresh holds the index's
+/// write lock here; with no known scope it is its own until resolved.
 fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
-    if let Some(existing) = cwd.canonicalize().ok().filter(|path| path.is_dir()) {
+    let hangs = folder_check::is_unanswered(cwd);
+    let existing = || cwd.canonicalize().ok().filter(|path| path.is_dir());
+    if let Some(existing) = (!hangs).then(existing).flatten() {
         return Workspace::resolve(&existing);
     }
     if let Some(indexed) = indexed.filter(|indexed| indexed.cwd == cwd) {
         return indexed.workspace.clone();
+    }
+    if hangs {
+        return Workspace {
+            worktree: cwd.to_path_buf(),
+            repo: cwd.to_path_buf(),
+        };
     }
     Workspace::resolve(cwd)
 }

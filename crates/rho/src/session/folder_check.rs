@@ -7,14 +7,17 @@
 //! neither the caller nor the daemon's stop waits for, and gives them
 //! [`LOOK_LIMIT`]. It asks from the root down, each folder once and only
 //! after the one above it answered: a mount that hangs is asked about
-//! itself, never about what is in it. Until it answers, later looks don't
-//! ask again, so it holds one thread however many sessions are on it and
-//! however often they are listed.
+//! itself, never about what is in it. Later looks don't ask again until it
+//! answers, so it holds one thread however many sessions are on it and
+//! however often they are listed. A disk that still answers for its top
+//! folder, as one the system remembers, but not for those in it holds
+//! [`ASKS_PER_DISK`] at most.
 
 use std::{
     collections::{HashMap, HashSet},
+    fs::Metadata,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{mpsc, Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -27,11 +30,12 @@ use std::{
 // then only the first list does.
 const LOOK_LIMIT: Duration = Duration::from_secs(2);
 
-/// The most folders a look asks about at once.
+/// The most folders asked about at once on one disk, those that never
+/// answered included.
 //
 // The list above, with 20 ms a call, took 3.1 s one at a time and 0.44 s at
 // 8. Chosen; more would only help a slower disk.
-const ASKS_AT_ONCE: usize = 8;
+const ASKS_PER_DISK: usize = 8;
 
 /// Whether a folder is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +48,19 @@ pub(super) enum Presence {
     Unknown,
 }
 
+static CHECKS: LazyLock<FolderChecks> =
+    LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
+
 /// Whether each of `folders` is there, within [`LOOK_LIMIT`]. Blocking.
 pub(super) fn look<'a>(folders: impl IntoIterator<Item = &'a Path>) -> Looked {
-    static CHECKS: LazyLock<FolderChecks> =
-        LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
     CHECKS.look(folders)
+}
+
+/// Whether `folder`, or one above it, was asked about and has not answered
+/// yet, so anything that touches it may hang. Asks the disk nothing.
+pub(super) fn is_unanswered(folder: &Path) -> bool {
+    let asking = lock(&CHECKS.asking);
+    folder.ancestors().any(|at| asking.contains_key(at))
 }
 
 /// What a look found.
@@ -71,18 +83,39 @@ impl Looked {
     }
 }
 
-/// Asks about one folder, for as long as its disk takes.
-type Ask = Arc<dyn Fn(&Path) -> Presence + Send + Sync>;
+/// What tells a disk's folders from another's: its device on Unix, the
+/// drive or share the path starts with elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Disk(#[cfg(unix)] u64, #[cfg(not(unix))] PathBuf);
+
+/// Asks about one folder, for as long as its disk takes: whether it is
+/// there and, when something is, the disk it is on.
+type Ask = Arc<dyn Fn(&Path) -> (Presence, Option<Disk>) + Send + Sync>;
+
+/// A folder's answer, as its thread tells it.
+type Answer = (PathBuf, Presence, Option<Disk>);
 
 struct FolderChecks {
     limit: Duration,
     ask: Ask,
     /// The folders asked about that have not answered, each holding a
-    /// thread.
-    asking: Arc<Mutex<HashSet<PathBuf>>>,
-    /// Held by the one look at a time, so what `asking` has as a look
-    /// starts is what an earlier one gave up on.
-    looking: Mutex<()>,
+    /// thread, by the disk the folder above is on: a mount that hangs
+    /// can't say its own.
+    asking: Arc<Mutex<HashMap<PathBuf, Option<Disk>>>>,
+    /// Whether a look is under way. There is one at a time, so what `asking`
+    /// has as it starts is what an earlier one gave up on.
+    looking: Mutex<bool>,
+    looked: Condvar,
+}
+
+/// The one look under way; the next may start once it is dropped.
+struct Turn<'a>(&'a FolderChecks);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.looking) = false;
+        self.0.looked.notify_one();
+    }
 }
 
 impl FolderChecks {
@@ -92,16 +125,35 @@ impl FolderChecks {
             ask,
             asking: Arc::default(),
             looking: Mutex::default(),
+            looked: Condvar::new(),
         }
     }
 
+    /// Waits for the look under way, if any; `None` past `deadline`.
+    fn turn(&self, deadline: Instant) -> Option<Turn<'_>> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (mut looking, _) = self
+            .looked
+            .wait_timeout_while(lock(&self.looking), left, |looking| *looking)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *looking {
+            return None;
+        }
+        *looking = true;
+        Some(Turn(self))
+    }
+
     fn look<'a>(&self, folders: impl IntoIterator<Item = &'a Path>) -> Looked {
-        let _one = lock(&self.looking);
         let deadline = Instant::now() + self.limit;
+        let mut looked = Looked::default();
+        let Some(_turn) = self.turn(deadline) else {
+            tracing::warn!(limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
+            return looked;
+        };
         // What to ask about once the folder above has answered, and what to
-        // ask about now.
+        // ask about now, by the disk of the folder above.
         let mut below: HashMap<&Path, Vec<&Path>> = HashMap::new();
-        let mut ready: Vec<&Path> = Vec::new();
+        let mut ready: HashMap<Option<Disk>, Vec<&Path>> = HashMap::new();
         let mut seen = HashSet::new();
         for folder in folders {
             for at in folder.ancestors() {
@@ -112,55 +164,64 @@ impl FolderChecks {
                 match at.parent().filter(|above| !above.as_os_str().is_empty()) {
                     Some(above) => below.entry(above).or_default().push(at),
                     None => {
-                        ready.push(at);
+                        ready.entry(None).or_default().push(at);
                         break;
                     }
                 }
             }
         }
-        let mut looked = Looked::default();
         let (questions, taken) = mpsc::channel();
         let taken = Arc::new(Mutex::new(taken));
         let (tell, answers) = mpsc::channel();
         let mut threads = 0;
-        let mut waiting: HashSet<PathBuf> = HashSet::new();
+        // Those this look waits for, each with the disk of the one above.
+        let mut waiting: HashMap<PathBuf, Option<Disk>> = HashMap::new();
         loop {
-            while waiting.len() < ASKS_AT_ONCE {
-                let Some(at) = ready.pop() else { break };
-                if lock(&self.asking).contains(at) {
-                    continue;
-                }
-                waiting.insert(at.to_path_buf());
-                // `taken` is held here too, so this can't fail.
-                let _ = questions.send(at.to_path_buf());
-                if threads < waiting.len() {
-                    match self.start(&taken, &tell) {
-                        Ok(()) => threads += 1,
-                        Err(error) => {
-                            tracing::warn!(%error, "could not start looking for the sessions' folders");
-                        }
+            for (disk, ready) in &mut ready {
+                while !ready.is_empty() && self.asked_on(disk) < ASKS_PER_DISK {
+                    let Some(at) = ready.pop() else { break };
+                    if lock(&self.asking).contains_key(at) {
+                        continue;
                     }
+                    if threads <= waiting.len() {
+                        if let Err(error) = self.start(&taken, &tell) {
+                            tracing::warn!(%error, "could not start looking for the sessions' folders");
+                            break;
+                        }
+                        threads += 1;
+                    }
+                    lock(&self.asking).insert(at.to_path_buf(), disk.clone());
+                    waiting.insert(at.to_path_buf(), disk.clone());
+                    // `taken` is held here too, so this can't fail.
+                    let _ = questions.send(at.to_path_buf());
                 }
             }
             if waiting.is_empty() {
                 return looked;
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            let Ok((at, presence)) = answers.recv_timeout(left) else {
+            let Ok((at, presence, disk)) = answers.recv_timeout(left) else {
                 break;
             };
-            waiting.remove(&at);
+            let above = waiting.remove(&at).flatten();
             if presence != Presence::Gone {
-                ready.extend(below.remove(at.as_path()).unwrap_or_default());
+                let below = below.remove(at.as_path()).unwrap_or_default();
+                ready.entry(disk.or(above)).or_default().extend(below);
             }
             looked.0.insert(at, presence);
         }
         tracing::warn!(
-            unanswered = ?waiting,
+            unanswered = ?waiting.keys(),
             limit = ?self.limit,
             "folders did not answer in time (LOOK_LIMIT); the sessions in them stay listed"
         );
         looked
+    }
+
+    /// How many folders are being asked about below those on `disk`.
+    fn asked_on(&self, disk: &Option<Disk>) -> usize {
+        let asking = lock(&self.asking);
+        asking.values().filter(|on| *on == disk).count()
     }
 
     /// Starts a thread that answers `questions` through `tell` until the
@@ -168,7 +229,7 @@ impl FolderChecks {
     fn start(
         &self,
         questions: &Arc<Mutex<mpsc::Receiver<PathBuf>>>,
-        tell: &mpsc::Sender<(PathBuf, Presence)>,
+        tell: &mpsc::Sender<Answer>,
     ) -> std::io::Result<()> {
         let (questions, tell) = (Arc::clone(questions), tell.clone());
         let (ask, asking) = (Arc::clone(&self.ask), Arc::clone(&self.asking));
@@ -179,23 +240,48 @@ impl FolderChecks {
                 // Let go of before it asks, so another thread takes the next.
                 let next = lock(&questions).recv();
                 let Ok(at) = next else { return };
-                lock(&asking).insert(at.clone());
-                let presence = ask(&at);
+                let (presence, disk) = ask(&at);
                 lock(&asking).remove(&at);
                 // Nobody waits any more when this fails.
-                let _ = tell.send((at, presence));
+                let _ = tell.send((at, presence, disk));
             })
             .map(drop)
     }
 }
 
-fn ask(folder: &Path) -> Presence {
+fn ask(folder: &Path) -> (Presence, Option<Disk>) {
     match std::fs::metadata(folder) {
-        Ok(metadata) if metadata.is_dir() => Presence::Here,
-        Ok(_) => Presence::Gone,
-        Err(error) if crate::git::is_missing(&error) => Presence::Gone,
-        Err(_) => Presence::Unknown,
+        Ok(metadata) if metadata.is_dir() => (Presence::Here, Some(disk_of(folder, &metadata))),
+        Ok(_) => (Presence::Gone, None),
+        Err(error) if crate::git::is_missing(&error) && !is_unreachable(&error) => {
+            (Presence::Gone, None)
+        }
+        Err(_) => (Presence::Unknown, None),
     }
+}
+
+#[cfg(unix)]
+fn disk_of(_folder: &Path, metadata: &Metadata) -> Disk {
+    Disk(std::os::unix::fs::MetadataExt::dev(metadata))
+}
+
+#[cfg(not(unix))]
+fn disk_of(folder: &Path, _metadata: &Metadata) -> Disk {
+    Disk(folder.ancestors().last().unwrap_or(folder).to_path_buf())
+}
+
+/// Whether `error`, which reads as nothing being at the path, says that the
+/// server it names can't be reached.
+#[cfg(windows)]
+fn is_unreachable(error: &std::io::Error) -> bool {
+    // ERROR_BAD_NETPATH and ERROR_BAD_NET_NAME, which std takes for
+    // `NotFound`.
+    matches!(error.raw_os_error(), Some(53 | 67))
+}
+
+#[cfg(not(windows))]
+fn is_unreachable(_error: &std::io::Error) -> bool {
+    false
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
