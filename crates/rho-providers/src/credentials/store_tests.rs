@@ -136,7 +136,8 @@ fn a_damaged_sign_in_is_said_without_quoting_it() {
     ];
     for (login, account, load, text, text_for_other) in sign_ins {
         assert!(
-            crate::model::catalog::login_target_for_provider(login).is_some(),
+            provider::resolve_auth_mode(login).is_some()
+                || provider::provider_descriptor(login).is_some(),
             "{login}"
         );
         for damaged in [
