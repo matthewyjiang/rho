@@ -402,9 +402,11 @@ impl DaemonEvents {
         match replay {
             Replay::Reset => {
                 // The launch's switch outlives a reset before the first
-                // replay ended, which a reattach brings.
+                // replay ended, which a reattach brings. The turn still
+                // shows until the replay says what became of it.
                 *self = Self {
                     reset: true,
+                    turn: self.turn.take(),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };

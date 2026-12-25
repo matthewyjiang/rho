@@ -31,8 +31,7 @@ impl DaemonSession {
         };
         let params = SessionCancelParams { session };
         let shown = self
-            .attachment
-            .as_ref()
+            .attachment()
             .and_then(|attachment| attachment.events.turn_shown());
         link.ask::<SessionCancelQueried>(&match shown {
             Some(turn) => SessionCancelQuery::of_turn(params, turn.clone()),
