@@ -136,7 +136,7 @@ impl Painter<'_> {
                     role: TextRole::Body,
                 } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
                     let title = self.text(text, TextRole::Heading, self.inset(width));
-                    Block::plain(self.lead(title, None, 0))
+                    Block::plain(self.lead(title, /*focus*/ None, /*at*/ 0))
                 }
                 Node::Collapsible { .. } => self.collapsible(child, needed, &list),
                 child => self.block(child, width),
@@ -255,7 +255,11 @@ impl Painter<'_> {
         for ((_, block), item) in cells.iter_mut().zip(items) {
             if matches!(item.node, Node::VerticalRule) {
                 let rule = Line::from(Span::styled("│", Theme::dim()));
-                block.lines = self.lead(vec![rule; height.unwrap_or(1)], None, 0);
+                block.lines = self.lead(
+                    vec![rule; height.unwrap_or(1)],
+                    /*focus*/ None,
+                    /*at*/ 0,
+                );
             }
         }
         Block::beside(cells, align)

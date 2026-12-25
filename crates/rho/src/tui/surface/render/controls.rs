@@ -29,7 +29,11 @@ impl Painter<'_> {
                 lines.push(std::mem::take(&mut tags));
             }
             if display_width(&text) > width {
-                lines.extend(self.lead(hanging(mark, &o.label, width, style), o.focus, 0));
+                lines.extend(self.lead(
+                    hanging(mark, &o.label, width, style),
+                    o.focus,
+                    /*at*/ 0,
+                ));
             } else {
                 if !tags.spans.is_empty() {
                     tags.spans.push(Span::raw(" "));
@@ -56,7 +60,7 @@ impl Painter<'_> {
                 width,
                 self.label(o.focus, Theme::text()),
             );
-            list.append(self.control(self.lead(lines, o.focus, 0), o.focus));
+            list.append(self.control(self.lead(lines, o.focus, /*at*/ 0), o.focus));
         }
         list
     }

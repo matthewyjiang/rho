@@ -208,7 +208,7 @@ impl Painter<'_> {
     fn block(&self, node: &Node, outer: usize) -> Block {
         let mut block = self.unchecked(node, outer);
         let checks = self.checks(node, self.inset(outer));
-        block.append_checks(self.lead(checks, None, 0));
+        block.append_checks(self.lead(checks, /*focus*/ None, /*at*/ 0));
         block
     }
 
@@ -306,7 +306,8 @@ impl Painter<'_> {
                     width,
                     self.label(Some(*focus), Theme::text()),
                 );
-                let mut modal = self.control(self.lead(trigger, Some(*focus), 0), Some(*focus));
+                let mut modal =
+                    self.control(self.lead(trigger, Some(*focus), /*at*/ 0), Some(*focus));
                 if let Some(content) = content {
                     let inside = Painter { margin: 0, ..*self };
                     modal.append(inside.card(content, width).indented(self.gutter()));
@@ -324,7 +325,7 @@ impl Painter<'_> {
             } => {
                 // Its fill shows the keyboard, so it has no marker.
                 let lines = self.button(*focus, label, *variant, /*least*/ 0, width);
-                return self.control(self.lead(lines, None, 0), Some(*focus));
+                return self.control(self.lead(lines, /*focus*/ None, /*at*/ 0), Some(*focus));
             }
             Node::CheckBox {
                 focus,
@@ -366,7 +367,7 @@ impl Painter<'_> {
                 let mut picker = Block::default();
                 if !label.is_empty() {
                     let label = wrapped(label, width, Theme::text_strong());
-                    picker.lines = self.lead(label, None, 0);
+                    picker.lines = self.lead(label, /*focus*/ None, /*at*/ 0);
                 }
                 picker.append(if *chips {
                     self.chips(options, *multiple, outer)
