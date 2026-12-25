@@ -845,6 +845,25 @@ async fn work_only_gits_record_of_a_half_added_checkout_has_is_not_lost() {
             true,
         ),
         (
+            "a submodule staged at another commit, which its settings hide",
+            |shop, _| {
+                let at = shop.at("web");
+                let stage = || {
+                    let submodule = format!("160000,{},vendor", git(&at, &["rev-parse", "HEAD"]));
+                    git(&at, &["update-index", "--add", "--cacheinfo", &submodule]);
+                };
+                let settings = "[submodule \"vendor\"]\n\tpath = vendor\n\tignore = all\n";
+                std::fs::write(at.join(".gitmodules"), settings).unwrap();
+                git(&at, &["add", ".gitmodules"]);
+                stage();
+                git(&at, &["commit", "--quiet", "-m", "submodule"]);
+                // What is checked out again, so nothing else is in the way.
+                git(&at, &["branch", "--force", BRANCH]);
+                stage();
+            },
+            true,
+        ),
+        (
             "a head that is no branch",
             |shop, _| {
                 let at = shop.at("web");

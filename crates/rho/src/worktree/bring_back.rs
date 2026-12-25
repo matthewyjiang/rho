@@ -335,7 +335,13 @@ async fn refuse_staged(linked: &Linked) -> Result<(), Unfit> {
     if !present(&linked.admin.join("index"))? {
         return Ok(());
     }
-    let staged = ["diff-index", "--cached", "--quiet", "HEAD"];
+    let staged = [
+        "diff-index",
+        "--cached",
+        "--quiet",
+        "--ignore-submodules=none",
+        "HEAD",
+    ];
     let staged = in_git_dir(&linked.admin, staged);
     match answered(&linked.admin, "diff-index", staged).await? {
         Some(_) => Ok(()),
