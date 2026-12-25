@@ -9,13 +9,18 @@ use rho_sdk::tool::{
 };
 use serde::{de::DeserializeOwned, Deserialize};
 
-use crate::app::bot::ChannelSession;
+use super::{
+    code_mode::ContextExposure,
+    sdk_registry::{StaticToolBundle, ToolBundle},
+};
+use crate::app::bot::{ChannelSession, ChatSession};
 
-const MESSAGE_CHANNEL: &str = "message_channel";
+pub(crate) const TOOL_NAME: &str = "message_channel";
 const REACT: &str = "react";
 
-pub(super) fn bundle(channel: ChannelSession) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![
+/// The tools of a session that answers in a channel.
+pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
+    StaticToolBundle::new(vec![
         Arc::new(MessageChannel {
             channel: channel.clone(),
         }),
@@ -62,7 +67,7 @@ fn output(tool: &str, said: Result<String, String>) -> Result<ToolOutput, ToolEr
 impl Tool for MessageChannel {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
-            name: MESSAGE_CHANNEL.into(),
+            name: TOOL_NAME.into(),
             description:
                 "Send a message to where you were asked. Nobody there sees anything else you write."
                     .into(),
@@ -90,7 +95,7 @@ impl Tool for MessageChannel {
         Box::pin(async move {
             let Arguments { text, mention } = arguments(invocation)?;
             let mention = mention.unwrap_or_default();
-            output(MESSAGE_CHANNEL, self.channel.post(&text, &mention).await)
+            output(TOOL_NAME, self.channel.post(&text, &mention).await)
         })
     }
 }
@@ -120,6 +125,64 @@ impl Tool for React {
         Box::pin(async move {
             let Reaction { emoji } = arguments(invocation)?;
             output(REACT, self.channel.react(&emoji).await)
+        })
+    }
+}
+
+/// The tool of the bot's private chat. A bundle of its own, as no script
+/// may call it.
+pub(crate) struct ChatBundle([Arc<dyn Tool>; 1]);
+
+pub(crate) fn chat_bundle(chat: ChatSession) -> ChatBundle {
+    ChatBundle([Arc::new(MessageChat { chat })])
+}
+
+impl ToolBundle for ChatBundle {
+    fn tools(&self) -> &[Arc<dyn Tool>] {
+        &self.0
+    }
+
+    fn context_exposure(&self) -> ContextExposure {
+        ContextExposure::Alone
+    }
+}
+
+struct MessageChat {
+    chat: ChatSession,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChatArguments {
+    text: String,
+}
+
+impl Tool for MessageChat {
+    fn spec(&self) -> rho_sdk::model::ToolSpec {
+        rho_sdk::model::ToolSpec {
+            name: TOOL_NAME.into(),
+            description:
+                "Send your owner a message in this chat. It is all they see of what you write."
+                    .into(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "What to say, in Markdown"}
+                },
+                "required": ["text"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn security(&self) -> ToolSecurity {
+        ToolSecurity::built_in([])
+    }
+
+    fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let ChatArguments { text } = arguments(invocation)?;
+            output(TOOL_NAME, self.chat.say(&text).map(|_| "Sent.".into()))
         })
     }
 }

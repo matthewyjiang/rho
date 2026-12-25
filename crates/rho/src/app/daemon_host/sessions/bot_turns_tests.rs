@@ -1,5 +1,6 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotLevel, SessionCapability};
+use rho_protocol::{SessionNewParams, SessionNewQuery};
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
@@ -7,7 +8,10 @@ use rho_sdk::{
 };
 use tempfile::TempDir;
 
-use super::*;
+use super::{
+    super::{open::session_environment, reopen::FirstTurn},
+    *,
+};
 use crate::app::{
     bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
     daemon_host::{
@@ -18,6 +22,7 @@ use crate::app::{
     session_runtime::HangUntilCancel,
 };
 use crate::session::Session as StoredSession;
+use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
 
 /// A daemon whose bot is in the fake's channel, where a session on
 /// `provider` answers.
@@ -243,7 +248,10 @@ async fn a_channels_session_never_has_an_mcp_tool() {
             bots.set_session(CHANNEL, saved.as_str()).unwrap();
         }
         let named = bots.session_of(CHANNEL).unwrap();
-        let session = sessions.channel_session(CHANNEL).await.unwrap();
+        let session = sessions
+            .bot_session(sessions.bot().unwrap(), CHANNEL.place())
+            .await
+            .unwrap();
         assert!(named.is_none_or(|named| named == session.id.as_str()));
         assert_eq!(tools(&session).await, own, "{opened}");
         let answer = reload(&session).await;
@@ -262,18 +270,24 @@ async fn a_channels_session_never_has_an_mcp_tool() {
 // Owner: daemon session opening
 #[tokio::test]
 async fn only_the_bot_opens_a_channels_folder_and_no_other() {
+    if !has_bot() {
+        return;
+    }
     let answers = Answers::on(Arc::new(HangUntilCancel)).await;
     let (folder, other) = (answers.bots.folder(CHANNEL), TempDir::new().unwrap());
+    let chat = answers.bots.chat_folder();
     let may = |folder: &std::path::Path, opener| {
-        let checked = answers.sessions.check_bot_channel(folder, &opener);
+        let checked = answers.sessions.check_bot_folder(folder, &opener);
         checked.is_ok()
     };
-    assert!(may(&folder, Opener::Bot) && may(other.path(), Opener::Client));
-    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot));
+    assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
+    assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
+    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with
-// all its tools, in a daemon whose bot is off, or marked as done there
+// all its tools, in a daemon whose bot is off, or marked as done there; or a
+// folder of the person's own, named as the chat's, that opens nothing there
 // Owner: daemon session opening
 #[tokio::test]
 async fn with_the_bot_off_nothing_opens_a_channels_folder() {
@@ -285,8 +299,10 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
     std::fs::create_dir_all(&folder).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
     let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), /*bot*/ None);
-    let new = sessions.check_bot_channel(&folder, &Opener::Client);
+    let new = sessions.check_bot_folder(&folder, &Opener::Client);
     assert!(new.is_err());
+    let own = sessions.check_bot_folder(folder.parent().unwrap(), &Opener::Client);
+    assert!(own.is_ok());
 
     let with = OpenWith {
         environment: session_environment(&Default::default()).unwrap(),

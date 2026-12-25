@@ -374,6 +374,9 @@ impl Sessions {
         gone.dedup();
         for gone in &gone {
             self.forget_session(gone);
+            if let Some(bot) = &self.bot {
+                bot.forget_chat(gone);
+            }
         }
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
@@ -482,9 +485,9 @@ impl Sessions {
         })
     }
 
-    /// Waits until `session`'s turn, which a delete cancelled, has ended:
+    /// Waits until `session`'s turn, which the caller cancelled, has ended:
     /// its job no longer runs one.
-    async fn turn_ended(&self, session: &LoadedSession) {
+    pub(super) async fn turn_ended(&self, session: &LoadedSession) {
         loop {
             // Enabled before the look, so an end after it wakes this.
             let changed = self.jobs.changed();

@@ -44,6 +44,7 @@ fn read_windows_page_by_characters() {
                 end: 5,
                 total_chars: 11,
                 next_start: Some(5),
+                note: None,
             },
             ReadResult {
                 session: session.clone(),
@@ -52,6 +53,7 @@ fn read_windows_page_by_characters() {
                 end: 11,
                 total_chars: 11,
                 next_start: None,
+                note: None,
             },
             ReadResult {
                 session,
@@ -60,6 +62,7 @@ fn read_windows_page_by_characters() {
                 end: 11,
                 total_chars: 11,
                 next_start: None,
+                note: None,
             },
         ]
     );

@@ -390,7 +390,16 @@ impl SessionControl {
         let window = params.window()?;
         let reached = self.reached(&at.target)?;
         let text = follow::transcript(Via::of(&reached), &at.session).await?;
-        Ok(ReadResult::window(at.shown(), &text, window))
+        let may_be_channels = !matches!(reached, Reached::Local(_)) || crate::app::bot::is_on();
+        let is_channels = may_be_channels
+            && jobs_of(&reached)
+                .await?
+                .iter()
+                .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
+        Ok(ReadResult {
+            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
+            ..ReadResult::window(at.shown(), &text, window)
+        })
     }
 
     /// Starts a turn on a session that has none in progress.

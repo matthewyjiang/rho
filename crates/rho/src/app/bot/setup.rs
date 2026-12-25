@@ -1,9 +1,11 @@
-//! Signing in as a bot, and choosing its channels, who may ask in them and
+//! Adding a bot, signing in as one on Discord, and choosing its channels, who may ask in them and
 //! what it may read for them.
 
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
-use rho_protocol::{BotAccount, BotLevel, BotServer, BotState, BotVisibleChannel, SecretValue};
+use rho_protocol::{
+    BotAccount, BotFace, BotLevel, BotServer, BotState, BotVisibleChannel, SecretValue,
+};
 
 use super::{
     discord::{
@@ -14,7 +16,7 @@ use super::{
     ids::{AccountId, ChannelId},
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
-    shown::{cleaned, shown_account},
+    shown::{cleaned, shown_account, NAME_CHARS},
 };
 use crate::credential_store::read_off_workers;
 
@@ -37,10 +39,57 @@ fn of_one_person(app: &Application) -> Result<(&User, Owner), Refused> {
     }
 }
 
+/// `name` as a bot can have it.
+fn name_of_bot(name: &str) -> Result<String, Refused> {
+    match name.trim().chars().count() {
+        0 => Err(Refused::NoName),
+        1..=NAME_CHARS => Ok(cleaned(name)),
+        chars => Err(Refused::LongName(chars)),
+    }
+}
+
+/// `face`, unless it is one this Rho can't draw.
+fn known(face: BotFace) -> Result<BotFace, Refused> {
+    match face {
+        BotFace::Unknown => Err(Refused::UnknownFace),
+        face => Ok(face),
+    }
+}
+
 impl Bots {
+    /// Adds a bot that lives in Rho alone.
+    pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
+        let bot = Bot::new(name_of_bot(name)?, known(face)?);
+        self.change(|record, _| match &record.bot {
+            Some(bot) => Err(Refused::AnotherBot(bot.name.clone())),
+            None => {
+                record.bot = Some(bot);
+                Ok(())
+            }
+        })?;
+        Ok(self.shown())
+    }
+
+    /// Gives the bot `name`, `face` or both.
+    pub(crate) fn set(&self, name: Option<&str>, face: Option<BotFace>) -> Result<(), Refused> {
+        let name = name.map(name_of_bot).transpose()?;
+        let face = face.map(known).transpose()?;
+        self.change(|record, _| {
+            let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
+            if let Some(name) = name {
+                bot.name = name;
+            }
+            if let Some(face) = face {
+                bot.face = face;
+            }
+            Ok(())
+        })
+    }
+
     /// Signs in as the bot of `token`. That of the bot this machine has
-    /// replaces its token, and keeps its channels.
-    pub(crate) async fn add(&self, token: &SecretValue) -> Result<BotState, Refused> {
+    /// replaces its token, and keeps its channels. A machine without a bot
+    /// gets one, called what it is on Discord.
+    pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
         let _signing = self.0.signing.lock().await;
         self.readable()?;
         let token = token.expose().trim();
@@ -54,6 +103,7 @@ impl Bots {
         if let Some(Bot {
             name,
             discord: Some(discord),
+            ..
         }) = &self.state().record.bot
         {
             if discord.application != app.id {
@@ -67,8 +117,9 @@ impl Bots {
             .and_then(|saved| saved)
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
         let saved = self.change(|record, _| {
-            let bot = record.bot.get_or_insert_default();
-            bot.name = cleaned(&account.username);
+            let bot = record
+                .bot
+                .get_or_insert_with(|| Bot::new(cleaned(&account.username), BotFace::default()));
             let discord = bot.discord.get_or_insert_with(|| Discord {
                 application: app.id,
                 account: account.id,
@@ -93,14 +144,12 @@ impl Bots {
         Ok(self.shown())
     }
 
-    /// Reads who owns the bot's app now, and what the bot is called. What a
-    /// new owner wrote and Rho hasn't read yet counts as the owner's.
+    /// Reads who owns the bot's app now. What a new owner wrote and Rho hasn't read yet counts as the owner's.
     pub(super) async fn read_app(&self, api: &Api) -> Result<(), Refused> {
         let app = api.application().await?;
-        let (account, owner) = of_one_person(&app)?;
+        let (_, owner) = of_one_person(&app)?;
         self.change(|record, _| {
             let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
-            bot.name = cleaned(&account.username);
             let discord = bot.discord.as_mut();
             let discord = discord.filter(|discord| discord.application == app.id);
             discord.ok_or(Refused::NotOnDiscord)?.is_of(owner);
@@ -108,19 +157,24 @@ impl Bots {
         })
     }
 
-    /// Removes the bot. Its token goes first, so none outlives it.
-    pub(crate) async fn remove(&self) -> Result<(), Refused> {
+    /// Removes the bot, and returns the session its private chat had. Its
+    /// token goes first, so none outlives it.
+    pub(crate) async fn remove(&self) -> Result<Option<String>, Refused> {
         let _signing = self.0.signing.lock().await;
         self.readable()?;
+        let on_discord = self.state().record.discord().is_ok();
         let credentials = Arc::clone(&self.0.credentials);
-        read_off_workers(move || credentials.delete_secret(TOKEN))
-            .await
-            .and_then(|deleted| deleted)
-            .map_err(|error| Refused::NotSaved(error.to_string()))?;
-        self.change(|record, _| record.bot.take().map(drop).ok_or(Refused::NoBot))?;
+        let deleted = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
+        // One that isn't on Discord has none, and goes without the store.
+        if let Err(error) = deleted.and_then(|deleted| deleted).map(drop) {
+            if on_discord {
+                return Err(Refused::NotSaved(error.to_string()));
+            }
+        }
+        let removed = self.change(|record, _| record.bot.take().ok_or(Refused::NoBot))?;
         self.state().live = Live::default();
         self.0.signed_in.notify_one();
-        Ok(())
+        Ok(removed.chat)
     }
 
     /// Asks Discord as the bot, with the token read from the credential

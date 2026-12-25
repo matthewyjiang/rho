@@ -280,7 +280,7 @@ fn asking_for_recurring_work_finds_triggers_first() {
         ),
         entry(
             "todo",
-            "Track a short task checklist shown to the user. Replace the whole list on every call.",
+            "Track a short task checklist shown to the user. `todos` replaces the whole list; `update` and `add` change single items and keep the rest.",
         ),
     ];
     let asked = [

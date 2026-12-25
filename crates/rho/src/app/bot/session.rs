@@ -13,15 +13,20 @@ use rho_sdk::SessionId;
 use rho_tools::{workspace_walk, ReadLimit};
 
 use super::{
+    chat::BotSession,
     discord::api::{Api, ApiError},
     folders,
     ids::{AccountId, ChannelId},
     post::{Place, Post, LONGEST},
     record::Ask,
+    reminder::Reminder,
     service::Bots,
     shown::cleaned,
 };
-use crate::prompt::{HostPrompt, HostPromptMode};
+use crate::{
+    paths::BotPlace,
+    prompt::{HostPrompt, HostPromptMode},
+};
 
 /// The most messages of one turn.
 //
@@ -94,7 +99,9 @@ struct Turn {
     called: BTreeSet<AccountId>,
     /// It reacted to its @.
     reacted: bool,
-    reminded: bool,
+    /// Its reaction is all it meant to say: no message failed after it.
+    reaction_answers: bool,
+    reminder: Reminder,
 }
 
 /// An account the bot may @.
@@ -104,20 +111,28 @@ struct Someone {
 }
 
 impl Bots {
-    /// What `session`, which works in `cwd`, may do as a channel's; `None`
-    /// for any other session.
-    pub(crate) fn channel_session(
+    /// `session` as the bot's in `place`.
+    pub(crate) fn session_in(&self, place: BotPlace, session: &SessionId) -> BotSession {
+        match place {
+            BotPlace::Chat => BotSession::Chat(self.chat_session(session)),
+            BotPlace::Channel(channel) => {
+                BotSession::Channel(self.channel_session(ChannelId(channel), session))
+            }
+        }
+    }
+
+    /// What `session` may do as `channel`'s.
+    pub(super) fn channel_session(
         &self,
-        cwd: &Path,
+        channel: ChannelId,
         session: &SessionId,
-    ) -> Option<ChannelSession> {
-        let channel = ChannelId(crate::paths::bot_channel(cwd, &self.0.rho_home)?);
-        Some(ChannelSession(Arc::new(Inner {
+    ) -> ChannelSession {
+        ChannelSession(Arc::new(Inner {
             bots: self.clone(),
             channel,
             session: session.clone(),
             turn: Mutex::default(),
-        })))
+        }))
     }
 
     /// The folders `channel` may read now, its own first.
@@ -204,7 +219,12 @@ impl ChannelSession {
             let answering = discord.channels.get(&self.0.channel)?.answering.as_ref()?;
             answering.owed && answering.ask == ask
         };
-        (owed && !turn.reacted && !std::mem::replace(&mut turn.reminded, true)).then(|| {
+        let due = owed
+            && !turn.reaction_answers
+            && turn
+                .reminder
+                .due(&self.0.bots.0.reminded.channels, "channel");
+        due.then(|| {
             "[Rho] The person who @ed you has no answer yet, and nobody in the channel sees what you write here. Answer with message_channel, or react if no words are needed.".to_owned()
         })
     }
@@ -213,7 +233,7 @@ impl ChannelSession {
     /// the answer. One that ends otherwise owes words.
     pub(crate) fn finished(&self) {
         let turn = self.turn();
-        let ask = turn.asker.ask().filter(|_| turn.reacted).cloned();
+        let ask = turn.asker.ask().filter(|_| turn.reaction_answers).cloned();
         drop(turn);
         if let Some(ask) = ask {
             self.0.bots.answered(self.0.channel, &ask);
@@ -257,6 +277,14 @@ impl ChannelSession {
     /// Posts `text`, @ing the accounts `mention` names, where the turn's @
     /// was written. Says what came of it, for the model.
     pub(crate) async fn post(&self, text: &str, mention: &[String]) -> Result<String, String> {
+        let posted = self.try_post(text, mention).await;
+        if posted.is_err() {
+            self.turn().reaction_answers = false;
+        }
+        posted
+    }
+
+    async fn try_post(&self, text: &str, mention: &[String]) -> Result<String, String> {
         let text = text.trim();
         if text.is_empty() {
             return Err("There is no text to post.".to_owned());
@@ -340,6 +368,7 @@ impl ChannelSession {
             self.turn().reacted = false;
             return Err(format!("{why} Answer with message_channel."));
         }
+        self.turn().reaction_answers = true;
         Ok("Reacted.".to_owned())
     }
 

@@ -59,8 +59,7 @@ pub(super) struct PersonTurn {
 impl PersonTurn {
     /// `turn`, starting with `input`, if the person started it in a session
     /// that keeps a file. One in memory alone, as a side chat, whose client
-    /// shows no suggestion, gets none to pay for; nor does one that answers
-    /// in a channel, where others' words would be read as the person's.
+    /// shows no suggestion, gets none to pay for, nor does one of the bot.
     pub(super) fn started(
         session: &LoadedSession,
         turn: &wire::TurnId,
@@ -77,7 +76,7 @@ impl PersonTurn {
         };
         let saves = session.persistence == SessionPersistence::Saved;
         if !saves
-            || session.channel.is_some()
+            || session.bot.is_some()
             || session.jobs.prompted_by(&session.job) != Some(wire::PromptedBy::Person)
         {
             return None;

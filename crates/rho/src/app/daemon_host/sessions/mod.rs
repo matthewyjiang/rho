@@ -78,6 +78,7 @@ mod awaited;
 mod background;
 mod background_history;
 mod bot;
+mod bot_chat;
 mod bot_turns;
 mod browser;
 #[cfg(feature = "browser")]
@@ -130,6 +131,7 @@ mod new;
 mod next_turn;
 mod observe;
 mod open;
+mod open_agent;
 mod open_failed;
 mod opening;
 mod options;
@@ -403,9 +405,9 @@ struct LoadedSession {
     /// Whether a prompt reopened it, rather than a client or the daemon: a
     /// client whose setup it has may be gone (see [`restart_resume`]).
     reopened_by_prompt: bool,
-    /// What it may do as a session that answers in a channel of the
-    /// machine's bot; `None` for any other (see [`bot_turns`]).
-    channel: Option<crate::app::bot::ChannelSession>,
+    /// It as a session of the machine's bot; `None` for any other (see
+    /// [`bot_turns`] and [`bot_chat`]).
+    bot: Option<crate::app::bot::BotSession>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -554,7 +556,7 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
-        let channel = bot::channel_of(&engine);
+        let bot = bot::session_of(&engine);
         let (turn_started, claude_model) = match &engine {
             Engine::Rho(_) => (false, None),
             Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
@@ -576,7 +578,7 @@ impl LoadedSession {
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
-            channel,
+            bot,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,

@@ -9,10 +9,11 @@ use anyhow::Context as _;
 use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
-    methods, Bot, BotAccount, BotChannel, BotChannelCanReadParams, BotChannelLevelParams,
-    BotChannelParams, BotChannelsParams, BotConnection, BotDiscord, BotDiscordAddParams, BotFolder,
-    BotGetParams, BotLevel, BotRemoveParams, BotState, BotVisibleChannel, Client, ClientError,
-    DaemonFeature, DaemonNotification, SecretValue,
+    methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
+    BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
+    BotDiscordAddParams, BotFace, BotFolder, BotGetParams, BotLevel, BotOpenParams,
+    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
+    DaemonNotification, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
@@ -26,7 +27,7 @@ use super::{
     secret_input,
 };
 use crate::{
-    cli::{BotChannelCommand, BotCommand, BotLevelName, BotServiceName},
+    cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
     daemon::{ConnectAs, Connection},
     stdio::stdin_is_terminal,
 };
@@ -47,20 +48,19 @@ fn in_terminal() -> bool {
 
 /// Runs `command`; without one, shows the bot, as JSON when `json`.
 pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
-    if !bot::is_on() {
-        anyhow::bail!("this Rho has no bot");
-    }
     let mut rho = connect().await?;
     ask(&mut rho, command, json)
         .await
         .map_err(|error| match error.downcast::<ClientError>() {
-            Ok(ClientError::Rpc { error, .. }) => anyhow::Error::msg(error.message),
-            Ok(error) => error.into(),
+            Ok(error) => plain(error),
             Err(error) => error,
         })
 }
 
 async fn connect() -> anyhow::Result<Connection> {
+    if !bot::is_on() {
+        anyhow::bail!("this Rho has no bot");
+    }
     // A frontend's connection, which alone may change what others can ask.
     let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {
@@ -83,8 +83,35 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
     let client = &rho.client;
     match command {
         BotCommand::Add {
-            service: BotServiceName::Discord,
-        } => add(rho).await?,
+            service: Some(BotServiceName::Discord),
+            ..
+        } => add_discord(rho).await?,
+        BotCommand::Add {
+            service: None,
+            looks,
+        } => {
+            let name = match looks.name {
+                Some(name) => name,
+                None if in_terminal() => typed("Name: ").await?,
+                None => anyhow::bail!("name the bot with `--name`"),
+            };
+            let params = BotAddParams::new(name, looks.face.map(face).unwrap_or_default());
+            let added = client.request::<methods::BotAdd>(&params).await?;
+            println!("Added {}", added.bot.context(REMOVED)?.name);
+            println!("Talk to it with {}", "rho bot chat".cyan());
+        }
+        BotCommand::Chat => unreachable!("`Cli::opens_terminal` sends it to `interactive`"),
+        BotCommand::Set { looks } => {
+            let params = BotSetParams::new(looks.name, looks.face.map(face));
+            if params == BotSetParams::default() {
+                anyhow::bail!("say what to change, with `--name` or `--face`");
+            }
+            let set = client.request::<methods::BotSet>(&params).await?;
+            println!("Changed {}", bot(client).await?.name);
+            if let Some(why) = set.discord_picture_failed {
+                println!("Discord didn't take the picture: {why}");
+            }
+        }
         BotCommand::Rm => {
             let bot = bot(client).await?;
             client
@@ -151,8 +178,48 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
     Ok(())
 }
 
+/// The session of the bot's private chat, started if there is none yet.
+pub(super) async fn open_chat() -> anyhow::Result<SessionId> {
+    let rho = connect().await?;
+    let params = BotOpenParams::default();
+    let opened = rho.client.request::<methods::BotOpen>(&params).await;
+    Ok(opened.map_err(plain)?.session)
+}
+
+/// `error` as a person reads it.
+fn plain(error: ClientError) -> anyhow::Error {
+    match error {
+        ClientError::Rpc { error, .. } => anyhow::Error::msg(error.message),
+        error => error.into(),
+    }
+}
+
+fn face(named: BotFaceName) -> BotFace {
+    match named {
+        BotFaceName::Chat => BotFace::Chat,
+        BotFaceName::Cat => BotFace::Cat,
+        BotFaceName::Bunny => BotFace::Bunny,
+        BotFaceName::Cloud => BotFace::Cloud,
+        BotFaceName::Shield => BotFace::Shield,
+        BotFaceName::Sprout => BotFace::Sprout,
+    }
+}
+
+/// The line someone types after `label`.
+async fn typed(label: &str) -> anyhow::Result<String> {
+    let label = label.to_owned();
+    let line = tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
+        print!("{label}");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map(|_| line)
+    });
+    Ok(line.await??.trim().to_owned())
+}
+
 /// Signs in, and in a terminal goes on to the bot's first channel.
-async fn add(rho: &mut Connection) -> anyhow::Result<()> {
+async fn add_discord(rho: &mut Connection) -> anyhow::Result<()> {
     let in_terminal = in_terminal();
     let token = if in_terminal {
         println!("Opening {}", APPS.cyan());
@@ -316,19 +383,12 @@ fn turned(level: BotLevel, turn: Turn) -> BotLevel {
 /// Asks for folders, one a line, until an empty one.
 async fn choose_folders(client: &Client, channel: &str) -> anyhow::Result<()> {
     loop {
-        let typed = tokio::task::spawn_blocking(|| {
-            use std::io::Write as _;
-            print!("Can read  {}: ", "(a folder, or Enter)".dim());
-            std::io::stdout().flush()?;
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).map(|_| line)
-        })
-        .await??;
-        let typed = typed.trim();
+        let label = format!("Can read  {}: ", "(a folder, or Enter)".dim());
+        let typed = typed(&label).await?;
         if typed.is_empty() {
             return Ok(());
         }
-        match can_read(client, channel, Path::new(typed), /*allowed*/ true).await {
+        match can_read(client, channel, Path::new(&typed), /*allowed*/ true).await {
             Ok(()) => println!("{}", can_read_line(&added(client, channel).await?)),
             Err(error) => println!("{}", error.to_string().red()),
         }
@@ -342,11 +402,8 @@ async fn can_read(
     allowed: bool,
 ) -> anyhow::Result<()> {
     let params = BotChannelCanReadParams::new(channel, full(folder)?, allowed);
-    match client.request::<methods::BotChannelCanRead>(&params).await {
-        Ok(_) => Ok(()),
-        Err(ClientError::Rpc { error, .. }) => Err(anyhow::Error::msg(error.message)),
-        Err(error) => Err(error.into()),
-    }
+    let read = client.request::<methods::BotChannelCanRead>(&params);
+    read.await.map(drop).map_err(plain)
 }
 
 /// `folder` from the root: a `~` no shell expanded is the home folder.

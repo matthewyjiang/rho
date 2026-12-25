@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 
-use rho_protocol::BotLevel;
+use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -83,11 +83,27 @@ impl Record {
 }
 
 /// The machine's bot.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Bot {
     pub(super) name: String,
+    pub(super) face: BotFace,
+    /// The session of its private chat, once it was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) chat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) discord: Option<Discord>,
+}
+
+impl Bot {
+    /// One that lives in Rho alone.
+    pub(super) fn new(name: String, face: BotFace) -> Self {
+        Self {
+            name,
+            face,
+            chat: None,
+            discord: None,
+        }
+    }
 }
 
 /// The bot on Discord.

@@ -736,7 +736,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Triggers,
-    /// It keeps the bot people can @ in Discord and serves `rho/bot/*`.
+    /// It keeps the machine's bot and serves `rho/bot/*`.
     ///
     /// # Next major
     ///

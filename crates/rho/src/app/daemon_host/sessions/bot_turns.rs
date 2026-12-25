@@ -15,10 +15,7 @@
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use rho_protocol::{
-    self as wire, ErrorCode, IdleWake, PermissionMode, PromptedBy, RpcError, SessionNewParams,
-    SessionNewQuery, SessionRenameParams, SessionSetup,
-};
+use rho_protocol::{self as wire, ErrorCode, PromptedBy, RpcError, SessionSetup};
 use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
@@ -27,29 +24,27 @@ use super::{
         jobs::{SessionJob, TurnEnd},
         wire::session_to_wire,
     },
+    bot::NO_HOOKS,
     errors::stopping,
     hold::Hold,
     marks,
     new::Opener,
-    open::{session_environment, OpenWith},
+    open::OpenWith,
     prompt_keys::PromptMessage,
-    reopen::{parse_session, FirstTurn},
+    reopen::parse_session,
     start::Entered,
     turn::DAEMON_COMMANDS,
     unattended::cannot_open,
     LoadedSession, Sessions, TurnTask,
 };
 use crate::{
-    agent::BOT_AGENT_ID,
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, Refused, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, TurnWas},
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
-        session_runtime::SessionRuntime,
     },
-    caller_context::CallerContext,
     config::searches_x,
-    workspace::{HooksSaid, ProjectTrust},
+    paths::BotPlace,
 };
 
 /// The first wait before a channel is tried again, doubled each time.
@@ -61,9 +56,6 @@ const MAX_PAUSE: Duration = Duration::from_secs(2 * 60);
 /// How often Discord is told that the bot is writing, which it shows for
 /// ten seconds.
 const TYPING: Duration = Duration::from_secs(8);
-
-/// A channel's folder is no project: its session trusts no hooks there.
-const NO_HOOKS: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
 
 /// The commands of a session that answers in a channel, for the person who
 /// prompts it in Rho: those that start nothing with more rights.
@@ -77,7 +69,7 @@ const CHANNEL_COMMANDS: CommandSet = CommandSet {
 impl LoadedSession {
     /// The commands the person's prompts may be.
     pub(super) fn commands(&self) -> CommandSet {
-        match &self.channel {
+        match self.channel() {
             Some(_) => CHANNEL_COMMANDS,
             None => DAEMON_COMMANDS,
         }
@@ -88,31 +80,15 @@ impl LoadedSession {
     /// conversation, and before each turn, as a config or an agent can name
     /// one too.
     pub(super) fn check_channel_model(&self, provider: &str) -> Result<(), String> {
-        if self.channel.is_some() && searches_x(provider) {
+        if self.channel().is_some() && searches_x(provider) {
             return Err("A session that answers in a Discord channel can't run on xAI, whose models search X by themselves.".to_owned());
         }
         Ok(())
     }
 
-    /// Has a turn on `runtime` that `asker` asked for hold to the channel
-    /// as it is now, if the session answers in one.
-    pub(super) fn enter_channel(
-        &self,
-        runtime: &mut SessionRuntime,
-        asker: Asker,
-    ) -> anyhow::Result<()> {
-        let Some(channel) = &self.channel else {
-            return Ok(());
-        };
-        self.check_channel_model(&runtime.current_model().provider)
-            .map_err(anyhow::Error::msg)?;
-        channel.turn_began(asker);
-        runtime.set_host_prompt(channel.host_prompt())
-    }
-
     /// The turn's model stopped for `reason`, before another turn can begin.
     pub(super) fn channel_turn_stopped(&self, reason: StopReason) {
-        if let (Some(channel), StopReason::EndTurn) = (&self.channel, reason) {
+        if let (Some(channel), StopReason::EndTurn) = (self.channel(), reason) {
             channel.finished();
         }
     }
@@ -132,7 +108,7 @@ impl Sessions {
         let id = parse_session(id)?;
         let loaded = || self.loaded().get(&id).cloned();
         let is_channels = self.bot.as_ref().is_some_and(named)
-            || loaded().is_some_and(|session| session.channel.is_some());
+            || loaded().is_some_and(|session| session.channel().is_some());
         if sender == PromptedBy::Person || !is_channels {
             return Ok(());
         }
@@ -142,20 +118,26 @@ impl Sessions {
         ))
     }
 
-    /// Refuses a channel's `folder` to all but the bot, and any other to the
+    /// Refuses a `folder` of the bot to all but the bot, and any other to the
     /// bot, as where a link leads: only in the folder itself is a session
-    /// held to what its channel may.
-    pub(super) fn check_bot_channel(
+    /// held to what its place may.
+    pub(super) fn check_bot_folder(
         &self,
         folder: &std::path::Path,
         opener: &Opener,
     ) -> Result<(), RpcError> {
         // By where it is, so that a daemon with the bot off refuses it too.
-        let is_channel = crate::paths::bot_channel(folder, &self.rho_home).is_some();
-        let refused = match (is_channel, opener == &Opener::Bot) {
-            (true, true) | (false, false) => return Ok(()),
-            (true, false) => "That folder is a Discord channel's. `rho bot` opens its one session.",
-            (false, true) => "The channel's folder is a link to another.",
+        let place = crate::paths::bot_place(folder, &self.rho_home);
+        let refused = match (place, opener) {
+            (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
+            (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            (None, _) => return Ok(()),
+            (Some(BotPlace::Channel(_)), _) => {
+                "That folder is a Discord channel's. `rho bot` opens its one session."
+            }
+            (Some(BotPlace::Chat), _) => {
+                "That folder is the bot's. `rho bot chat` opens its one session."
+            }
         };
         Err(RpcError::new(ErrorCode::InvalidParams, refused))
     }
@@ -166,57 +148,9 @@ impl Sessions {
         &self,
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
-        let session = self.channel_session(channel).await?;
+        let place = channel.place();
+        let session = self.bot_session(self.bot()?, place).await?;
         Ok(session_to_wire(session.id.clone()))
-    }
-
-    /// The session that answers in `channel`, loaded: the one that did, or a
-    /// new one, if that is gone.
-    async fn channel_session(&self, channel: ChannelId) -> Result<Arc<LoadedSession>, RpcError> {
-        self.refuse_when_stopping()?;
-        let bot = self.bot()?;
-        // Before the lock: a login shell may be slow.
-        let environment = self.login.environment().await;
-        let setup = SessionSetup {
-            idle_wake: IdleWake::Turn,
-            ..SessionSetup::default()
-        };
-        let _opening = bot.opening().await;
-        if let Some(session) = bot.session_of(channel)? {
-            let with = OpenWith {
-                environment: session_environment(&environment)?,
-                setup: setup.clone(),
-                hooks: NO_HOOKS,
-                grant: CallerContext::ROOT,
-            };
-            let session = wire::SessionId::new(session);
-            match self.session(&session, &with, FirstTurn::Daemon).await {
-                // It was deleted, or had saved nothing as Rho stopped.
-                Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}
-                opened => return opened,
-            }
-        }
-        let folder = bot.folder(channel);
-        std::fs::create_dir_all(&folder)
-            .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: folder,
-            environment,
-            agent: Some(BOT_AGENT_ID.to_owned()),
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        });
-        // What it may do is less than any mode; this one says so.
-        query.permission_mode = Some(PermissionMode::Plan);
-        // Boxed, as `open_new` is: opening keeps much on the stack.
-        let opened = Box::pin(self.open_new_for(query, Opener::Bot)).await?;
-        let id = parse_session(&opened.session)?;
-        let session = self.loaded().get(&id).cloned().ok_or_else(stopping)?;
-        session.retitle(format!("#{}", bot.name_of(channel)?));
-        bot.set_session(channel, id.as_str())?;
-        Ok(session)
     }
 
     /// Has each channel's session answer its @s, until the daemon starts
@@ -265,13 +199,14 @@ impl Sessions {
     /// Says what is owed in `channel` and runs the turn of the next @, if
     /// one waits. Returns whether to look again.
     async fn answer_next(&self, bot: &Bots, channel: ChannelId) -> Result<bool, RpcError> {
+        let place = channel.place();
         // First, as an @ over a limit gives Rho something to say.
         let next = bot.next_ask(channel)?;
         bot.say_owed(channel).await?;
         let Some(ask) = next else {
             return Ok(false);
         };
-        let session = match self.channel_session(channel).await {
+        let session = match self.bot_session(bot, place).await {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
@@ -310,7 +245,8 @@ impl Sessions {
             }
         };
         bot.turn_was(channel, was);
-        self.name_after_channel(bot, channel, &session).await;
+        self.name_bot_session(bot, place, session_to_wire(session.id.clone()))
+            .await;
         Ok(true)
     }
 
@@ -415,21 +351,6 @@ impl Sessions {
                 () = &mut typing => {}
                 () = changed => {}
             }
-        }
-    }
-
-    /// Saves `channel`'s name as `session`'s, unless it has it.
-    async fn name_after_channel(&self, bot: &Bots, channel: ChannelId, session: &LoadedSession) {
-        let Ok(name) = bot.name_of(channel) else {
-            return;
-        };
-        let title = format!("#{name}");
-        let params = SessionRenameParams {
-            session: session_to_wire(session.id.clone()),
-            title,
-        };
-        if let Err(error) = self.rename(params).await {
-            tracing::debug!(%channel, %error, "could not name a channel's session");
         }
     }
 }

@@ -1405,6 +1405,17 @@
     "Bot": {
       "description": "The machine's bot.",
       "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session of its private chat; absent until it is first opened, and\nonce that session was deleted."
+        },
         "discord": {
           "anyOf": [
             {
@@ -1416,12 +1427,16 @@
           ],
           "description": "The bot on Discord; absent for one that isn't there."
         },
+        "face": {
+          "$ref": "#/$defs/BotFace"
+        },
         "name": {
           "type": "string"
         }
       },
       "required": [
-        "name"
+        "name",
+        "face"
       ],
       "type": "object"
     },
@@ -1454,8 +1469,24 @@
       ],
       "type": "object"
     },
+    "BotAddParams": {
+      "description": "Params of [`BOT_ADD`].",
+      "properties": {
+        "face": {
+          "$ref": "#/$defs/BotFace"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "face"
+      ],
+      "type": "object"
+    },
     "BotChangeResponse": {
-      "description": "Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "description": "Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
       "type": "object"
     },
     "BotChannel": {
@@ -1760,6 +1791,31 @@
       ],
       "type": "object"
     },
+    "BotDiscordRemoveParams": {
+      "description": "Params of [`BOT_DISCORD_REMOVE`].",
+      "type": "object"
+    },
+    "BotFace": {
+      "anyOf": [
+        {
+          "enum": [
+            "chat",
+            "cat",
+            "bunny",
+            "cloud",
+            "shield",
+            "sprout"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The drawing a client shows as the bot. Protocol minors may add faces."
+    },
     "BotFolder": {
       "description": "A folder the bot may read.",
       "properties": {
@@ -1808,6 +1864,27 @@
       ],
       "description": "What an account may do in a channel. Protocol minors may add levels."
     },
+    "BotOpenParams": {
+      "description": "Params of [`BOT_OPEN`].",
+      "type": "object"
+    },
+    "BotOpenResponse": {
+      "description": "Result of [`BOT_OPEN`].",
+      "properties": {
+        "folder": {
+          "description": "The folder the session works in, an absolute path. A session that has\nsaved nothing yet is in no list that would tell it.",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "folder"
+      ],
+      "type": "object"
+    },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
       "type": "object"
@@ -1828,8 +1905,43 @@
       ],
       "type": "object"
     },
+    "BotSetParams": {
+      "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
+      "properties": {
+        "face": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotFace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BotSetResponse": {
+      "description": "Result of [`BOT_SET`], once the bot has what was set.",
+      "properties": {
+        "discord_picture_failed": {
+          "description": "Why Discord didn't take the new face as the bot's picture there, for\nthe person. Only this answer tells of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "BotState": {
-      "description": "The machine's bot, if it has one: the result of [`BOT_GET`] and\n[`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "description": "The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]\nand [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
       "properties": {
         "bot": {
           "anyOf": [
@@ -5412,7 +5524,7 @@
         },
         {
           "const": "bot",
-          "description": "It keeps the bot people can @ in Discord and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -32695,6 +32807,14 @@
         "$ref": "#/$defs/AuthLogoutResponse"
       }
     },
+    "rho/bot/add": {
+      "params": {
+        "$ref": "#/$defs/BotAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
     "rho/bot/channel/add": {
       "params": {
         "$ref": "#/$defs/BotChannelParams"
@@ -32759,6 +32879,14 @@
         "$ref": "#/$defs/BotState"
       }
     },
+    "rho/bot/discord/remove": {
+      "params": {
+        "$ref": "#/$defs/BotDiscordRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
     "rho/bot/get": {
       "params": {
         "$ref": "#/$defs/BotGetParams"
@@ -32767,12 +32895,28 @@
         "$ref": "#/$defs/BotState"
       }
     },
+    "rho/bot/open": {
+      "params": {
+        "$ref": "#/$defs/BotOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
     "rho/bot/remove": {
       "params": {
         "$ref": "#/$defs/BotRemoveParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/set": {
+      "params": {
+        "$ref": "#/$defs/BotSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotSetResponse"
       }
     },
     "rho/browser/close": {
