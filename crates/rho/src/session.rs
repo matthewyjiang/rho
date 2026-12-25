@@ -36,6 +36,7 @@ mod persistence;
 mod person_facing;
 pub(crate) mod recall;
 pub(crate) mod search;
+mod search_dates;
 mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;

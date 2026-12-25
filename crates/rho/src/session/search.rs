@@ -2,14 +2,16 @@
 
 use std::path::Path;
 
+use chrono::Local;
 use rho_sdk::CancellationToken;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 
 pub(crate) use super::search_scope::{Caller, Scope};
 use super::{
+    search_dates::{show_time, Date, Period},
     search_index::{self, Locate},
-    search_scope::Places,
+    search_scope::{Places, Searched},
     search_window::window,
 };
 
@@ -29,6 +31,8 @@ pub(crate) enum Request {
         query: String,
         #[serde(default)]
         scope: Scope,
+        since: Option<Date>,
+        until: Option<Date>,
         #[serde(default = "default_limit")]
         limit: usize,
         #[serde(default)]
@@ -63,10 +67,13 @@ impl Request {
         match self {
             Self::Search {
                 query,
+                since,
+                until,
                 limit,
                 offset,
                 ..
             } => {
+                Period::new(*since, *until, &Local)?;
                 anyhow::ensure!(
                     !query.trim().is_empty(),
                     "sessions search query must not be empty"
@@ -128,6 +135,8 @@ pub(crate) fn execute(
         Request::Search {
             query,
             scope,
+            since,
+            until,
             limit,
             offset,
             ..
@@ -135,6 +144,7 @@ pub(crate) fn execute(
             let target = SearchTarget {
                 query: &query,
                 scope,
+                period: Period::new(since, until, &Local)?,
                 limit,
                 offset,
             };
@@ -236,7 +246,7 @@ pub(super) fn fts_query(query: &str, last: LastTerm) -> String {
 }
 
 const EXCERPT_SQL: &str =
-    "select e.anchor,e.role,e.text,highlight(evidence_fts,0,char(30),char(31)),e.omitted
+    "select e.anchor,e.role,e.text,highlight(evidence_fts,0,char(30),char(31)),e.omitted,e.saved_at
      from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
      where evidence_fts.rowid=?1 and evidence_fts match ?2";
 
@@ -254,12 +264,17 @@ fn excerpt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Excerpt> {
         total_chars: shown.total_chars,
         text: shown.text,
         omitted_blocks: row.get(4)?,
+        saved: row
+            .get::<_, Option<i64>>(5)?
+            .and_then(|saved_at| show_time(saved_at, &Local)),
     })
 }
 
 struct SearchTarget<'a> {
     query: &'a str,
     scope: Scope,
+    /// When the messages were saved; `None` for any time.
+    period: Option<Period>,
     limit: usize,
     offset: usize,
 }
@@ -276,11 +291,18 @@ fn search(
     let SearchTarget {
         query,
         scope,
+        period,
         limit,
         offset,
     } = target;
     let query = fts_query(query, LastTerm::Whole);
     let (predicate, scope_value) = scoped(scope, places);
+    let predicate = match period {
+        // Within `case`, so that it's asked last: `saved_at` is behind a
+        // message's text, which SQLite has to page through to reach it.
+        Some(period) => format!("case when {predicate} then {} end", period.sql()),
+        None => predicate.to_owned(),
+    };
     let sql = format!(
         "with matches as materialized (
             select e.rowid, e.session, bm25(evidence_fts) as score, f.worktree=?4 as local
@@ -294,7 +316,7 @@ fn search(
             order by local desc, best, session limit ?5 offset ?6
          ), ranked as (
             select m.rowid, m.session, l.local, l.best, l.matching_messages, l.total_sessions,
-                   row_number() over(partition by m.session order by m.score,m.rowid) as n
+                   row_number() over(partition by m.session order by m.score,m.rowid desc) as n
             from matches m join leaders l on m.session=l.session
          ) select r.session,f.id,f.cwd,r.matching_messages,r.total_sessions,
                   max(case when n=1 then r.rowid end),max(case when n=2 then r.rowid end)
@@ -328,7 +350,7 @@ fn search(
     };
     let mut page = Page::new(Sessions, context, scope, offset, total, limit, budget);
     if total == 0 {
-        page.found_nothing_in(places.searched(scope));
+        page.found_nothing_in(places.searched(scope, period));
     }
     let mut excerpts = connection.prepare(EXCERPT_SQL)?;
     while let Some(current_row) = row {
@@ -341,6 +363,8 @@ fn search(
             excerpts: Vec::new(),
             omitted_matches: 0,
         };
+        // Of a text said twice, which scores the same, the later comes first
+        // and stays, so that what was said again doesn't look old.
         for rowid in [current_row.get::<_, Option<i64>>(5)?, current_row.get(6)?]
             .into_iter()
             .flatten()
@@ -377,6 +401,7 @@ fn search_current(
     let SearchTarget {
         query,
         scope,
+        period,
         limit,
         offset,
     } = target;
@@ -389,12 +414,15 @@ fn search_current(
             |row| row.get(0),
         )
         .optional()?;
+    let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
     // Materialized so SQLite cannot flatten bm25() into the window query.
-    let matches = "with matches as materialized (
+    let matches = format!(
+        "with matches as materialized (
             select e.rowid, bm25(evidence_fts) as score
             from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
-            where evidence_fts match ?1 and e.session=?2
-        )";
+            where evidence_fts match ?1 and e.session=?2 and {period_sql}
+        )"
+    );
     let mut statement = connection.prepare(&format!(
         "{matches} select rowid, count(*) over() from matches
          order by score, rowid limit ?3 offset ?4"
@@ -424,6 +452,9 @@ fn search_current(
         limit,
         budget,
     );
+    if total == 0 {
+        page.found_nothing_in(Searched::in_period(period));
+    }
     let mut excerpts = connection.prepare(EXCERPT_SQL)?;
     while let Some(match_row) = row {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");

@@ -30,6 +30,9 @@ pub(super) struct Excerpt {
     pub total_chars: usize,
     pub text: String,
     pub omitted_blocks: usize,
+    /// When the message was saved, in the machine's time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
 }
 
 #[derive(Serialize)]
