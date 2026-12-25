@@ -2,14 +2,22 @@ use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ConfigChangedParams, ConfigRevision, SettingEntry, SettingKey, SettingValue, ValueSource,
+    methods::{SharedItem, SharedLocal, SharedSetup, SharedStatus, SharedWriter},
+    ConfigChangedParams, ConfigRevision, DaemonId, DaemonIdentity, SettingChange, SettingEntry,
+    SettingKey, SettingValue, ValueSource,
 };
 
 use super::{ConfigPage, SettingsUpdate};
+use crate::app::machines_sync::View;
 use crate::tui::{
-    advisor_status::AdvisorStatus, daemon_settings::tests::settings,
-    model_names::tests::with_catalog_names, streaming_mode::StreamingMode,
-    sync_config::ConfigScope, tests::test_app, text_input::TextInput,
+    advisor_status::AdvisorStatus,
+    daemon_settings::{tests::settings, DaemonSettings, ListedModels, NamespaceValues},
+    model_names::tests::with_catalog_names,
+    streaming_mode::StreamingMode,
+    sync_config::ConfigScope,
+    sync_state::SyncUpdate,
+    tests::test_app,
+    text_input::TextInput,
 };
 use crate::tui::{daemon_settings::SettingsNamespace, App, ComposerMode, UiPicker};
 
@@ -208,4 +216,114 @@ fn a_change_from_elsewhere_selects_no_other_row() {
     app.input_ui.set_composer(ComposerMode::Picker(waiting));
     app.refresh_open_config_page();
     assert_eq!(enter_runs(&mut app), (String::new(), Some("Bash".into())));
+}
+
+const MODE: &str = "behavior.permission_mode";
+/// Shared together with the permission mode.
+const CLASSIFIER_REASONING: &str = "internal_agents.permission-classifier.reasoning";
+
+/// What a machine in `mode` tells of its settings, which no machine shared yet.
+fn unshared(mode: &str, syncs: bool) -> SyncUpdate {
+    let this = DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+    let writer = syncs.then(|| SharedWriter::new(this.clone(), "generation".into()));
+    let value = vec![
+        SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(mode.into()),
+        },
+        SettingChange::Reset {
+            key: SettingKey::new(CLASSIFIER_REASONING),
+        },
+    ];
+    let here = SharedLocal::new(value, Some(mode.into()));
+    let item = SharedItem::new(
+        SettingKey::new(MODE),
+        Some(here),
+        Vec::new(),
+        SharedStatus::Separate,
+    );
+    let view = View::new(
+        SharedSetup::new(writer, vec![item]),
+        crate::config::agent_schema(),
+        DaemonIdentity::new(this, "workstation"),
+        Ok(Vec::new()),
+    );
+    SyncUpdate::Read(Ok(Box::new(view)))
+}
+
+/// `page` of `/config`, for all machines once this one syncs.
+fn open_for_all_machines(page: &ConfigPage, reading: SyncUpdate) -> App {
+    let mut app = test_app();
+    app.config_scope = Some(ConfigScope::AllMachines);
+    let no_values = || NamespaceValues {
+        revision: ConfigRevision::new("1"),
+        values: Default::default(),
+        errors: Vec::new(),
+    };
+    app.daemon_settings = Some(DaemonSettings::new(
+        crate::config::agent_schema(),
+        Vec::new(),
+        no_values(),
+        no_values(),
+        ListedModels::Unlisted(String::new()),
+    ));
+    app.show_sync_update(reading);
+    let page = app.config_page_picker(page).unwrap();
+    app.input_ui.set_composer(ComposerMode::Picker(page));
+    app
+}
+
+// Covers: a change from elsewhere deselects a row that shares this machine's
+// permission mode along, when the row now names another mode or only now
+// shares. An unchanged reading and the person's own Tab keep it selected.
+// Owner: interactive TUI settings screen (pure state).
+#[test]
+fn enter_shares_no_mode_the_row_did_not_show() {
+    let rest = (ConfigPage::SyncSetup, "Sync the other 1 setting");
+    let reasoning = ConfigPage::Setting {
+        namespace: SettingsNamespace::Agent,
+        key: SettingKey::new(CLASSIFIER_REASONING),
+    };
+    let along = (reasoning, "High");
+    let syncs = |mode| unshared(mode, /*syncs*/ true);
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
+    for ((page, row), before, after, kept) in [
+        (&rest, syncs("plan"), Some(syncs("auto")), false),
+        (&rest, syncs("supervised"), Some(syncs("supervised")), true),
+        (&along, syncs("supervised"), Some(syncs("bypass")), false),
+        (&along, syncs("plan"), Some(syncs("auto")), false),
+        (
+            &along,
+            unshared("bypass", /*syncs*/ false),
+            Some(syncs("bypass")),
+            false,
+        ),
+        // Tab to this machine only, and back.
+        (&along, syncs("bypass"), None, true),
+    ] {
+        let mut app = open_for_all_machines(page, before);
+        let picker = open_picker(&mut app);
+        picker.selected = (picker.items.iter())
+            .position(|item| item.label == *row)
+            .expect("a row of the page");
+        match after {
+            Some(reading) => app.show_sync_update(reading),
+            None => {
+                app.switch_config_scope();
+                app.switch_config_scope();
+            }
+        }
+        found.push(enter_runs(&mut app).1);
+        expected.push(kept.then(|| row.to_string()));
+    }
+    // A page that had no rows told of no mode.
+    let (page, _) = along;
+    let mut app = open_for_all_machines(&page, syncs("bypass"));
+    let empty = UiPicker::config("Classifier", Vec::new()).with_config_page(page);
+    app.input_ui.set_composer(ComposerMode::Picker(empty));
+    app.refresh_open_config_page();
+    found.push(enter_runs(&mut app).1);
+    expected.push(None);
+    assert_eq!(found, expected);
 }

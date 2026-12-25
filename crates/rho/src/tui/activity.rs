@@ -12,6 +12,7 @@ use super::{
     running_calls::RunningCalls,
     theme::Theme,
 };
+use crate::presentation::{compaction::compaction_call_id, view_model_event::ViewModelEvent};
 use crate::title::{THINKING, WRITING};
 
 /// Rows occupied by the spinner/jump activity rail.
@@ -209,6 +210,39 @@ pub(super) enum ActivityPhase {
 }
 
 impl ActivityPhase {
+    /// The phase `event` puts the turn in, or `None` when it stays in its own.
+    pub(super) fn after(event: &ViewModelEvent) -> Option<Self> {
+        match event {
+            ViewModelEvent::RunStarted => Some(Self::Starting),
+            // Compaction is tool-shaped; keep the dedicated activity phase via call id.
+            ViewModelEvent::ToolFinished { call_id, .. } if call_id == &compaction_call_id() => {
+                Some(Self::Starting)
+            }
+            ViewModelEvent::ToolFinished { .. } => None,
+            ViewModelEvent::StepStarted(_) => Some(Self::WaitingForProvider),
+            ViewModelEvent::ToolStarted { call_id, .. } if call_id == &compaction_call_id() => {
+                Some(Self::Compacting)
+            }
+            ViewModelEvent::ToolStarted { .. }
+            | ViewModelEvent::ToolUpdated { .. }
+            | ViewModelEvent::ToolDetached { .. } => Some(Self::RunningTool),
+            ViewModelEvent::ToolCallUpdated { .. } | ViewModelEvent::ToolCallProposed { .. } => {
+                Some(Self::PreparingTool)
+            }
+            ViewModelEvent::ProviderStreamReset(_) | ViewModelEvent::ProviderRetry => {
+                Some(Self::RetryingProvider)
+            }
+            ViewModelEvent::OutputDelta(_) => Some(Self::Responding),
+            ViewModelEvent::ReasoningDelta(_) => Some(Self::Thinking),
+            ViewModelEvent::LiveOutputText(_)
+            | ViewModelEvent::SteeringApplied(_)
+            | ViewModelEvent::SteeringDelivered(_)
+            | ViewModelEvent::ContextUsage(_)
+            | ViewModelEvent::Usage(_)
+            | ViewModelEvent::ModelCallCompleted { .. } => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Starting => "starting",

@@ -26,7 +26,9 @@ use super::{
 use crate::config::Config;
 
 mod child;
+mod event_adapter;
 mod reporter;
+mod sdk_writer;
 mod view;
 
 pub(super) use child::{run_child, ChildRun, ChildSession};

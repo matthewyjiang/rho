@@ -120,27 +120,28 @@ pub(super) fn next_markdown_image(
 }
 
 /// Resolves an image path from markdown against the session working
-/// directory. Absolute paths are used as-is and `~` expands to the home
-/// directory; anything else is relative to `cwd`.
+/// directory. Absolute paths are used as-is and `~/` expands to the home
+/// directory; anything else is relative to `cwd`. A picture is a file on this
+/// machine, so a path that names another computer resolves to nothing. That
+/// is asked of the path as written: `cwd` and home may be on a share.
 pub(super) fn resolve_markdown_image_path(path: &str, cwd: &Path) -> Option<PathBuf> {
-    if path.starts_with("file://") {
-        return url::Url::parse(path).ok()?.to_file_path().ok();
-    }
-    if path.contains("://") {
+    let (base, named) = if let Some(rest) = path.strip_prefix("file://") {
+        // Asked here too, as the URL parser folds the slashes after the host.
+        let after_host = &rest[rest.find(['/', '\\'])?..];
+        if crate::paths::names_another_computer(Path::new(after_host)) {
+            return None;
+        }
+        let named = url::Url::parse(path).ok()?.to_file_path().ok()?;
+        (cwd.to_path_buf(), named)
+    } else if path.contains("://") {
         return None;
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return crate::paths::home_dir().map(|home| home.join(rest));
-    }
-    if path == "~" {
-        return crate::paths::home_dir();
-    }
-    let path = PathBuf::from(path);
-    if path.is_absolute() {
-        Some(path)
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        (crate::paths::home_dir()?, PathBuf::from(rest))
     } else {
-        Some(cwd.join(path))
-    }
+        (cwd.to_path_buf(), PathBuf::from(path))
+    };
+    // An absolute path replaces the base.
+    (!crate::paths::names_another_computer(&named)).then(|| base.join(named))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

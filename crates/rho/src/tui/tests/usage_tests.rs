@@ -22,10 +22,7 @@ fn provider_retry_preserves_usage_from_failed_attempt() {
         ..Default::default()
     }));
     app.record_agent_event(ViewModelEvent::ProviderStreamReset(
-        crate::tui::activity::ProviderRetryHint {
-            reason: rho_sdk::ProviderStreamResetReason::InvalidResponse,
-            wait: None,
-        },
+        rho_sdk::ProviderStreamResetReason::InvalidResponse,
     ));
     app.record_agent_event(ViewModelEvent::Usage(ModelUsage {
         input_tokens: Some(40),
@@ -75,10 +72,7 @@ fn provider_retry_after_prior_step_does_not_double_count_completed_usage() {
         ..Default::default()
     }));
     app.record_agent_event(ViewModelEvent::ProviderStreamReset(
-        crate::tui::activity::ProviderRetryHint {
-            reason: rho_sdk::ProviderStreamResetReason::InvalidResponse,
-            wait: None,
-        },
+        rho_sdk::ProviderStreamResetReason::InvalidResponse,
     ));
     app.record_agent_event(ViewModelEvent::Usage(ModelUsage {
         input_tokens: Some(160),

@@ -25,7 +25,7 @@ use super::{
     config_row::ConfigRow,
     daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
-    sync_config::ConfigScope,
+    sync_config::{shares_unseen, ConfigScope},
     sync_state::{SyncRead, SyncReading},
     text_input::TextInput,
     App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
@@ -218,10 +218,11 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// Filter, selected row, and parent carry over. Where that row is gone, or
-    /// nothing matched, nothing is selected, so that no key or click meant for
-    /// what the page showed runs another row. Pickers without a
-    /// [`ConfigPage`], or whose page is gone, return unchanged.
+    /// Filter, selected row, and parent carry over. Nothing is selected where
+    /// that row is gone, nothing matched, or it would share what the page
+    /// didn't show, so that no key or click does what the person didn't choose.
+    /// Pickers without a [`ConfigPage`], or whose page is gone, return
+    /// unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
@@ -235,6 +236,9 @@ impl App {
                 .selected_item()
                 .and_then(|row| fresh.items.iter().position(|item| item.value == row.value))
                 .unwrap_or(fresh.items.len());
+        }
+        if shares_unseen(&stale, &fresh) {
+            fresh.selected = fresh.items.len();
         }
         fresh.filter = std::mem::take(&mut stale.filter);
         fresh.keep_error_of(&mut stale);

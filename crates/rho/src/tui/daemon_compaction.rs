@@ -12,11 +12,11 @@
 use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff};
 
 use super::{
-    compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
     daemon_events::DaemonView,
     handoff_display::{HandoffUiEnd, HandoffUiOutcome},
 };
 use crate::commands::{parse_command, CommandId};
+use crate::presentation::compaction::{CompactionDisplayFacts, CompactionUiOutcome};
 
 /// The compactions of the session the TUI follows.
 #[derive(Default)]
