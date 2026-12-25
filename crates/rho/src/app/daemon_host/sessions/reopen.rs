@@ -137,6 +137,9 @@ impl Sessions {
             SessionJob::New => None,
         };
         if let Some(record) = &mut last {
+            // Its job may outlive it, and a worktree is added back for a
+            // session that is there only.
+            saved_workspace(id).await?;
             // Turns never get a checkout for reading.
             let _: Restored = self.restore_worktree(record, Restore::Turns).await?;
         }

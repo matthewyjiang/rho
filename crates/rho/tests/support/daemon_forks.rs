@@ -5,9 +5,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionConfigure, SessionDelete, SessionFork, SessionList},
-    Client, ClientError, DaemonNotification, DetachReason, ErrorCode, Notifications, Operation,
-    PermissionMode, SessionAttachParams, SessionAttachResponse, SessionChange,
+    methods::{JobList, SessionAttach, SessionConfigure, SessionDelete, SessionFork, SessionList},
+    Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobListParams, Notifications,
+    Operation, PermissionMode, SessionAttachParams, SessionAttachResponse, SessionChange,
     SessionConfigureParams, SessionDeleteParams, SessionDetachedParams, SessionForkParams,
     SessionId, SessionListParams, SessionSetup, TurnOutcome,
 };
@@ -186,7 +186,7 @@ async fn fork_asks_before_it_edits() {
 
 // Covers: a delete of a session that refuses leaves its loaded forks as
 // they were, even one that saved nothing yet; one that passes deletes them
-// and detaches their clients as deleted.
+// with their jobs, and detaches their clients as deleted.
 // Owner: daemon session delete (forks).
 #[tokio::test]
 async fn deleting_a_session_deletes_its_forks_only_when_it_deletes() {
@@ -236,6 +236,8 @@ async fn deleting_a_session_deletes_its_forks_only_when_it_deletes() {
         follow(&sandbox, &forked).await.map(|_| ()),
         Err(Some(ErrorCode::SessionNotFound))
     );
+    let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    assert_eq!(listed.jobs, [], "both jobs go with the sessions");
 }
 
 // Covers: a fork the daemon unloaded reopens supervised and still as its

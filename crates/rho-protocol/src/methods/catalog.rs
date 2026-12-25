@@ -697,7 +697,8 @@ fn refuses(work: &DeleteWork) -> bool {
 /// Result of [`SESSION_DELETE`]: the session's files are gone, with those
 /// of the sessions it owns, its subagents' and forks',
 /// and the daemon has unloaded it, detaching its clients as
-/// [`super::DetachReason::Deleted`]. Its job stays in [`super::JOB_LIST`].
+/// [`super::DetachReason::Deleted`]. Their jobs leave [`super::JOB_LIST`],
+/// which a client that follows it hears as [`super::JobChangedParams::removed`].
 /// The sessions it started through session control
 /// ([`super::SessionNewParams::parent`]) stay, still naming it as
 /// [`DetailedSessionSummary::parent`].
