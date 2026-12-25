@@ -54,6 +54,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::GetCliProxyApi(_)
@@ -174,9 +175,14 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
-            Self::DiscordAdd(_)
+            Self::Add(_)
+            | Self::Set(_)
+            | Self::Open(_)
+            | Self::DiscordAdd(_)
+            | Self::DiscordRemove(_)
             | Self::Remove(_)
             | Self::ChannelAdd(_)
+            | Self::ChannelOpen(_)
             | Self::ChannelRemove(_)
             | Self::ChannelLevel(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
@@ -282,6 +288,7 @@ impl HostCall {
             | Self::GuestCreate(_)
             | Self::GuestStatus(_)
             | Self::GuestRevoke(_)
+            | Self::GuestInstall(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::InstallRuntime(_)

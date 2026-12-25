@@ -10,6 +10,8 @@ pub(crate) enum ChecklistStatus {
     Pending,
     InProgress,
     Completed,
+    /// Taken off the list, by a change that names the item.
+    Removed,
 }
 
 /// Keep every item available for expansion; the generic card renderer owns
@@ -26,6 +28,7 @@ pub(crate) fn push_checklist_facts<'a>(
             ChecklistStatus::Completed => "✓",
             ChecklistStatus::InProgress => "▸",
             ChecklistStatus::Pending => "○",
+            ChecklistStatus::Removed => "−",
         };
         card.push_fact(ToolFact::Text {
             text: format!("{marker} {text}"),

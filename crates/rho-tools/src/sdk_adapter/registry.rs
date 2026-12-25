@@ -19,6 +19,7 @@ pub struct CodingToolOptions {
     edit_tool: EditFormat,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
     seen_files: crate::SeenFiles,
+    read_limit: Option<Arc<dyn crate::ReadLimit>>,
 }
 
 impl Default for CodingToolOptions {
@@ -29,6 +30,7 @@ impl Default for CodingToolOptions {
             edit_tool: EditFormat::default(),
             host_files: None,
             seen_files: crate::SeenFiles::default(),
+            read_limit: None,
         }
     }
 }
@@ -72,6 +74,13 @@ impl CodingToolOptions {
         self
     }
 
+    /// What [`CodingToolKind::ReadFile`], [`CodingToolKind::Grep`] and
+    /// [`CodingToolKind::Glob`] may reach. The other kinds take no notice.
+    pub fn read_limit(mut self, limit: Arc<dyn crate::ReadLimit>) -> Self {
+        self.read_limit = Some(limit);
+        self
+    }
+
     #[cfg(test)]
     pub fn output_budget(&self) -> usize {
         self.max_output_bytes
@@ -99,6 +108,7 @@ pub fn coding_tool(kind: CodingToolKind, options: CodingToolOptions) -> Arc<dyn 
             max_output_bytes: options.max_output_bytes,
             host_files: options.host_files.clone(),
             seen_files: options.seen_files.clone(),
+            limit: options.read_limit,
         }),
         CodingToolKind::WriteFile => Arc::new(WriteFileTool {
             max_output_bytes: options.max_output_bytes,
@@ -113,8 +123,12 @@ pub fn coding_tool(kind: CodingToolKind, options: CodingToolOptions) -> Arc<dyn 
             options.host_files.clone(),
             options.seen_files.clone(),
         ),
-        CodingToolKind::Grep => Arc::new(GrepTool::grep(options.max_output_bytes)),
-        CodingToolKind::Glob => Arc::new(GlobTool::new(options.max_output_bytes)),
+        CodingToolKind::Grep => {
+            Arc::new(GrepTool::grep(options.max_output_bytes, options.read_limit))
+        }
+        CodingToolKind::Glob => {
+            Arc::new(GlobTool::new(options.max_output_bytes, options.read_limit))
+        }
     }
 }
 

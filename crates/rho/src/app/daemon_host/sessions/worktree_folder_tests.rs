@@ -20,7 +20,7 @@ use super::*;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobId, JobRegistry, JobStore, RemovedWorktree},
+            jobs::{unix_now, JobId, JobRegistry, JobStore, RemovedWorktree},
             sessions::{
                 open::OpenWith,
                 reopen::FirstTurn,
@@ -176,6 +176,8 @@ fn unused_for_days(at: &Path) {
 }
 
 fn daemon(home: &TempDir) -> Arc<Sessions> {
+    // Else the daemon can't tell what is saved, and keeps every worktree.
+    std::fs::create_dir_all(home.path().join("sessions/elsewhere")).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     Sessions::new(jobs, home.path(), ScriptedForge::new())
 }
@@ -962,7 +964,7 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
         .await
         .unwrap();
     let during = files(&shop.folder);
-    Sessions::end_read_checkout(&record).await;
+    shop.sessions.end_read_checkout(&record).await;
 
     assert_eq!(
         (read, during, shop.folder.exists()),
@@ -1184,4 +1186,41 @@ fn an_older_daemon_finds_only_the_removal_of_a_single_worktree() {
             ),
         ]
     );
+}
+
+// Covers: a folder of worktrees stays whole while another session worked in
+// one of them within a day, though its own session is long unused.
+// Owner: daemon worktree cleanup (folders of worktrees).
+#[tokio::test]
+async fn another_sessions_work_in_one_keeps_the_whole_folder() {
+    for (ago, stays) in [(60 * 60, true), (48 * 60 * 60, false)] {
+        let shop = Shop::unowned();
+        let jobs = &shop.sessions.jobs;
+        let job = |workspace: PathBuf, updated_at| JobRecord {
+            updated_at,
+            ..JobRecord::new_session(JobId::generate(), workspace, rho_sdk::SessionId::new())
+        };
+        let worktree = SessionWorktree {
+            branch: BRANCH.to_owned(),
+            path: shop.folder.clone(),
+            origin: shop.shop.clone(),
+        };
+        let owner = JobRecord {
+            worktree: Some(worktree),
+            ..job(shop.folder.clone(), 1)
+        };
+        jobs.register(owner).unwrap();
+        jobs.register(job(shop.at(PLACES[0]), unix_now() - ago))
+            .unwrap();
+        let before = files(&shop.folder);
+
+        let pass = Pass {
+            prune: Prune::Unasked,
+            measure: false,
+        };
+        shop.sessions.prune_worktrees(pass).await.unwrap();
+
+        let after = shop.folder.exists().then(|| files(&shop.folder));
+        assert_eq!(after, stays.then_some(before), "{ago}");
+    }
 }

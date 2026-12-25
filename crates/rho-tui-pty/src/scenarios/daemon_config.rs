@@ -56,7 +56,17 @@ fn zen_condenses_the_tool_card(harness: &mut PtyHarness) -> Result<()> {
         "zen is off, so the tool card shows in full:\n{}",
         harness.screen().contents()
     );
-    toggle_display_setting(harness, "zen", "zen mode: on")?;
+    open_category(harness, "display", "Zen mode")?;
+    harness.type_into_field("zen")?;
+    // Its own flips leave the row selected.
+    for state in ["on", "off", "on"] {
+        harness.inject_key(&Key::Enter)?;
+        harness.wait_for_screen("the zen row shows the flip", SETTLE, |screen| {
+            (screen.rows_text().iter())
+                .any(|row| row.contains("Zen mode") && row.trim_end().ends_with(state))
+        })?;
+    }
+    close_config(harness)?;
     // Only the daemon's change notification applies the setting, so this
     // fails unless the write round-trips and re-renders the transcript.
     harness.wait_for_text(ZEN_SUMMARY, SETTLE)

@@ -49,3 +49,17 @@ pub(super) fn sdk_bundle(
     }
     super::sdk_registry::StaticToolBundle::new(tools)
 }
+
+/// The tools that only read, and only what `limit` allows.
+pub(super) fn limited_bundle(
+    limit: Arc<dyn rho_tools::ReadLimit>,
+    max_output_bytes: usize,
+) -> super::sdk_registry::StaticToolBundle {
+    use rho_tools::CodingToolKind::{Glob, Grep, ReadFile};
+
+    let options = rho_tools::CodingToolOptions::new()
+        .max_output_bytes(max_output_bytes)
+        .read_limit(limit);
+    let tools = [ReadFile, Grep, Glob].map(|kind| rho_tools::coding_tool(kind, options.clone()));
+    super::sdk_registry::StaticToolBundle::new(tools.into())
+}

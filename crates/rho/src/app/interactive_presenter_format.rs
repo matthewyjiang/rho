@@ -493,7 +493,7 @@ pub(super) fn finished_card(
         ToolKind::WebSearch => web_search_card(&view.arguments, content, status),
         ToolKind::FetchContent => fetch_content_card(&view.arguments, content, status),
         ToolKind::GetSearchContent => get_search_content_card(content, status),
-        ToolKind::Todo => todo_format::finished_card(&view.arguments, content, ok),
+        ToolKind::Todo => todo_format::finished_card(&view.arguments, content, ok, data),
         ToolKind::ExitPlanMode => {
             let mut card = plan_exit_format::card(&view.arguments, status);
             if !ok {

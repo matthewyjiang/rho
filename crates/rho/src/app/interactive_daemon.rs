@@ -61,7 +61,7 @@ pub(super) async fn open(
         prompt: _,
         // Where the TUI draws; the session never sees it.
         minimal: _,
-        // `None`: interactive launches have no subcommand.
+        // `None`, or `rho bot chat`, whose session `startup` names.
         command: _,
     } = cli;
     if config_path.is_some() {
@@ -194,6 +194,7 @@ pub(super) async fn open(
         StartupSession::ById(prefix) => {
             resumed(Session::resolve_target(cwd, prefix)?, agent, bound)?
         }
+        StartupSession::BotChat => super::super::bot_cli::open_chat().await?,
         StartupSession::Latest(target) => resumed(target.clone(), agent, bound)?,
     };
     tui::DaemonSession::open(launch, id, tui::InitialSettings::Required(changes)).await

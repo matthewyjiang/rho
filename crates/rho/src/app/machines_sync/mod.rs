@@ -18,14 +18,16 @@
 mod decision;
 mod keys;
 mod labels;
+mod restore;
 mod steps;
+mod unchecked;
 mod view;
 
 pub(crate) use decision::Decision;
 pub(crate) use labels::mode_allows;
+pub(crate) use restore::{stop, NoRestore, Stop};
 pub(crate) use steps::{
-    decide, follow_the_same, keep_all, read_until, set_up, share, stop, Outcome, Started, Stop,
-    SyncError,
+    decide, follow_the_same, keep_all, read_until, set_up, share, Outcome, Started, SyncError,
 };
 pub(crate) use view::{
     is_near, restricted_here, restricted_there, Allows, Counts, Setting, Side, Standing, Syncs,
@@ -35,3 +37,7 @@ pub(crate) use view::{
 #[cfg(test)]
 #[path = "machines_sync_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unchecked_tests.rs"]
+mod unchecked_tests;

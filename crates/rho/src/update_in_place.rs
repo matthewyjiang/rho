@@ -110,7 +110,7 @@ async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> 
 
 /// Checks `archive` against `checksum`, a `.sha256` file's text: the hex
 /// digest, then optionally whitespace and the file name.
-fn verify_checksum(archive: &[u8], checksum: &str) -> anyhow::Result<()> {
+pub(crate) fn verify_checksum(archive: &[u8], checksum: &str) -> anyhow::Result<()> {
     let Some(expected) = checksum.split_whitespace().next() else {
         anyhow::bail!("the published checksum is empty");
     };

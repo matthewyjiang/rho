@@ -18,7 +18,6 @@ use super::{
     stream::AppendOnlyStream,
     stream_pace::StreamPacer,
     theme::Theme,
-    usage_cost::{AttemptAwareRunUsage, UsageCostTracker},
 };
 use ratatui::{
     style::{Modifier, Style},
@@ -28,7 +27,7 @@ use rho_providers::{
     auth::{login_dispatch::UnconfirmedAuthentication, login_prompt::LoginPrompt},
     model::{
         catalog::{LoginTarget, ModelSelection},
-        ContextUsage, ModelUsage,
+        ContextUsage,
     },
 };
 
@@ -171,19 +170,12 @@ impl StreamUi {
 /// Cumulative and in-flight usage snapshots shown by the TUI.
 #[derive(Default)]
 pub(super) struct UsageUi {
-    pub(in crate::tui) cumulative_usage: Option<ModelUsage>,
-    pub(in crate::tui) usage_cost_tracker: UsageCostTracker,
-    // SDK usage updates are cumulative within a run. These snapshots let the TUI
-    // replace active usage while preserving totals from prior runs and steps.
-    pub(in crate::tui) usage_before_current_run: Option<ModelUsage>,
-    pub(in crate::tui) run_usage: AttemptAwareRunUsage,
-    pub(in crate::tui) latest_usage: Option<ModelUsage>,
-    pub(in crate::tui) model_performance: super::model_performance::ModelPerformanceTracker,
+    /// What the session has cost, its keep-warm pings aside; the numbers in
+    /// `extra` come on top.
+    pub(in crate::tui) main_cost_usd_micros: Option<u64>,
     pub(in crate::tui) current_context: Option<ContextUsage>,
     /// In-flight stream estimate while the provider has not reported usage yet.
     pub(in crate::tui) live_stream: super::usage_cost::LiveStreamUsageEstimate,
-    /// Main-agent prompt-cache miss detector and session re-bill totals.
-    pub(in crate::tui) cache_stats: super::cache_stats::CacheStatsTracker,
     /// Non-main spend, claimed once per completed subagent/advisor/ping.
     pub(in crate::tui) extra: ExtraCosts,
     /// The keep-warm counter the followed daemon session's host last
@@ -193,6 +185,10 @@ pub(super) struct UsageUi {
     /// it, pings included: `None` before any report, `Some(None)` while
     /// nothing had a price. The main cost is this less `extra.cache_warm`.
     pub(in crate::tui) daemon_spend: Option<Option<u64>>,
+    /// The tokens the followed daemon session has used, as its host last
+    /// reported them, over the same requests as `daemon_spend`. `None`
+    /// before any report, which a daemon before 3.35 never sends.
+    pub(in crate::tui) tokens: Option<rho_protocol::TokenUsage>,
 }
 
 impl UsageUi {

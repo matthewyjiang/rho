@@ -181,8 +181,44 @@ Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
 
 A `repo` or `worktree` search that finds nothing lists the folders whose
-sessions it covered in `searched`. That doesn't mean the topic never came up:
+sessions it covered in `searched`. With dates, `hint` says that a search without
+them is wider. An empty result doesn't mean the topic never came up:
 `all` is wider.
+
+Limit a search to messages saved from a date on with `since`, up to one with
+`until`, or both:
+
+```json
+{"action":"search","query":"cancellation","since":"2026-12-14","until":"2026-12-20"}
+```
+
+A day such as `2026-12-20` means the whole day in the time zone of the machine
+Rho runs on, so `until` includes it. A time works too: `2026-12-20 17:22`, or
+RFC 3339 with a zone of its own. The limit goes by when each message was saved,
+not by the session's last change. Every excerpt shows that time as `saved`; a
+message saved without a readable time has none, and no date limit leaves it out.
+
+`machine` searches a [linked machine](/mesh) instead, by its name, and `"*"`
+searches this machine and every linked one at once, always in scope `all`:
+
+```json
+{"action":"search","query":"cancellation session index","machine":"*"}
+```
+
+A hit on another machine has the machine's name before its `session` and `id`,
+as `mac:<handle>`, and a read takes that `session` as it is. How well a hit
+matches can't be compared between machines, so the list takes each machine's
+own order in turn: the best hit of every machine, then every second best.
+`limit`, `offset` and the total count over that one list. If a machine comes or
+goes between two pages, the second may repeat a hit or miss one.
+
+Each machine decides what may be found on it: what a session of its own would
+find in scope `all`. Days in `since` and `until` are this machine's.
+`not_searched` names each machine that wasn't searched and why: it's off, its
+Rho is older than 3.35, or it didn't answer within 10 seconds. A machine that was
+too slow finishes its search anyway, so searching again is usually quick.
+`still_indexing` names each that hasn't read all its sessions yet, whose hits
+may be incomplete.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
@@ -259,7 +295,9 @@ queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
 from an older Rho that does not update the catalog require `"refresh":true` to
 reconcile the filesystem. The response reports reconciliation, files checked,
-bytes read, skipped files and incomplete/malformed records.
+bytes read, skipped files and incomplete/malformed records. When another search
+keeps the index busy for more than 5 seconds, the call answers from what the
+index holds and reports `may_miss_recent`.
 
 Older caches with position-only anchors rebuild automatically on first use.
 

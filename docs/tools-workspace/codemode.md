@@ -98,8 +98,9 @@ unknown tool.
 
 ## Script API
 
-Scripts use standard Starlark: `def`, `for`, `if`, comprehensions, and f-strings.
-There is no `while`, `try`, `import`, or exception handling. To loop until a
+Scripts use standard Starlark: `def`, `for`, `if`, comprehensions, and f-strings,
+with `json` and `sum` added. There is no `while`, `try`, `import`, or exception
+handling. To loop until a
 condition holds, iterate over `range(N)` and `break`; the cap bounds the loop
 like the script's tick and nested-call limits already do:
 
@@ -121,6 +122,9 @@ for _ in range(20):
 | `list_tools(limit=50)` | `[{name, description}]` rows |
 | `describe_tool(name)` | Full catalog entry: the `parameters` schema and the `returns` schema of a successful result's `data` (`None` for text-only tools) |
 | `print(...)` | Captures a line of output |
+| `json.decode(text)` | The value in a JSON text, such as the `content` of a tool that returns JSON as text. Text that is not JSON stops the script |
+| `json.encode(value)` | Compact JSON text |
+| `sum(iterable, start=0)` | The total, as in Python: `True` counts as 1 |
 
 Pass a tool name and an argument dictionary to `call_tool`, or batch
 independent calls with `call_tools`. There is no `tools.<name>` namespace.
@@ -229,6 +233,7 @@ without a cursor.
 | Interpreter steps | 100,000 |
 | Heap | 8 MiB |
 | Call stack depth | 64 frames |
+| Nesting of JSON: `json`, call arguments, and `result` | 127 levels |
 | Output (prints plus `result`) | Native tool output limit |
 
 A `call_tools` batch counts toward the 64-call limit before any call in it starts.

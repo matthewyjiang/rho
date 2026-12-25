@@ -389,6 +389,11 @@ pub struct DetailedSessionSummary {
     /// name [`super::DaemonFeature::SessionSeen`].
     #[serde(flatten)]
     pub seen: super::SessionSeen,
+    /// The Discord channel this session answers in as the machine's bot, by
+    /// id ([`super::BotChannel::id`]), also once another session has taken
+    /// its place; absent for any other session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
 impl DetailedSessionSummary {
@@ -409,6 +414,17 @@ impl DetailedSessionSummary {
             mark,
             engine: None,
             seen: super::SessionSeen::default(),
+            bot_channel: None,
+        }
+    }
+
+    /// It, answering in the Discord channel `channel`
+    /// ([`Self::bot_channel`]).
+    #[must_use]
+    pub fn with_bot_channel(self, channel: Option<String>) -> Self {
+        Self {
+            bot_channel: channel,
+            ..self
         }
     }
 

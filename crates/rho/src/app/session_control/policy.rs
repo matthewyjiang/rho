@@ -207,6 +207,9 @@ pub(crate) struct Caller {
     /// and `prompt` start, when it has an inbox (see `app::peer_sessions`):
     /// only a daemon session's native tool does.
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
+    /// The workspace the calling session's tools resolve paths in, whose
+    /// rules a folder it names follows; `None` for any other caller.
+    pub(crate) tool_workspace: Option<rho_sdk::Workspace>,
     pub(crate) limits: Limits,
 }
 
@@ -236,6 +239,7 @@ impl Caller {
             session: None,
             environment,
             told: None,
+            tool_workspace: None,
             limits,
         }
     }
@@ -258,6 +262,20 @@ impl Caller {
             session: Some(session),
             ..Self::new(grant, context, environment, limits)
         }
+    }
+
+    /// Refuses a start deeper than the caller's [`Limits::max_depth`]. A
+    /// prompt runs its target at the target's own depth, so only a start is
+    /// counted.
+    pub(crate) fn check_depth(&self) -> Result<(), Refusal> {
+        let asked = self.depth.saturating_add(1);
+        if asked > self.limits.max_depth {
+            return Err(Refusal::Depth {
+                limit: self.limits.max_depth,
+                asked,
+            });
+        }
+        Ok(())
     }
 
     /// The grant a session this caller starts or prompts runs under: one

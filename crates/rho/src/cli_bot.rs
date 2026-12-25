@@ -6,14 +6,24 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum BotCommand {
-    /// Sign in as a bot, then choose a channel and who has access there.
+    /// Add a bot, which you talk to with `rho bot chat`.
     ///
-    /// Without a terminal, reads the token from stdin, signs in and prints
-    /// the link that adds the bot to a server; the other commands do the
-    /// rest. The token of the bot this machine has replaces its token.
+    /// With `discord`, sign in as the bot there, then choose a channel and who
+    /// has access. Without a terminal, that reads the token from stdin, signs
+    /// in and prints the link that adds the bot to a server; the other
+    /// commands do the rest. The token of the bot this machine has replaces its token.
     Add {
-        #[arg(value_enum)]
-        service: BotServiceName,
+        #[arg(value_enum, conflicts_with_all = ["name", "face"])]
+        service: Option<BotServiceName>,
+        #[command(flatten)]
+        looks: BotLooks,
+    },
+    /// Open your private chat with the bot.
+    Chat,
+    /// Change the bot's name or face.
+    Set {
+        #[command(flatten)]
+        looks: BotLooks,
     },
     /// Remove the bot, its token and its channels.
     Rm,
@@ -55,6 +65,25 @@ pub enum BotChannelCommand {
     Rm { channel: String },
 }
 
+/// What the bot is called and how it is drawn.
+#[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
+pub struct BotLooks {
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long, value_enum)]
+    pub face: Option<BotFaceName>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BotFaceName {
+    Chat,
+    Cat,
+    Bunny,
+    Cloud,
+    Shield,
+    Sprout,
+}
+
 /// Where the bot is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum BotServiceName {
@@ -68,6 +97,4 @@ pub enum BotLevelName {
     None,
     /// Can ask.
     Ask,
-    /// Can start work, once you approve it.
-    Work,
 }

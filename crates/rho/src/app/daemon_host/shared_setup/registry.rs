@@ -46,6 +46,17 @@ fn endpoint(key: &str) -> bool {
     key.starts_with("web_search.") && key.ends_with("_url")
 }
 
+/// The address the value of an [`endpoint`] sets.
+fn address(value: &[SettingChange]) -> Option<String> {
+    match value.first() {
+        Some(SettingChange::Set {
+            value: SettingValue::Text(url),
+            ..
+        }) => Some(url.clone()),
+        _ => None,
+    }
+}
+
 /// Check even values that will only be forwarded. A URL can carry a saved key.
 fn safe_to_store(value: &SharedValue) -> bool {
     value.iter().all(|change| match change {
@@ -491,30 +502,37 @@ impl Snapshot {
         Ok(())
     }
 
+    /// What `value` of `item` allows here that isn't allowed now.
     pub(super) fn allows(
         &self,
         item: &SettingKey,
         value: &SharedValue,
     ) -> Result<Vec<SharedEffect>, SharedStatus> {
         let current = self.values.get(item).ok_or(SharedStatus::UpdateRequired)?;
-        let mut effects = Vec::new();
         if current == value {
-            return Ok(effects);
+            return Ok(Vec::new());
         }
-        let (_, after) = self.preview(item, value)?;
-        if endpoint(item.as_str()) {
-            let url = |group: &SharedValue| match group.first() {
-                Some(SettingChange::Set {
-                    value: SettingValue::Text(url),
-                    ..
-                }) => Some(url.clone()),
-                _ => None,
-            };
-            effects.push(SharedEffect::Endpoint {
-                key: item.clone(),
-                from: url(current),
-                to: url(value),
-            });
+        // It holds exactly `value`, or there is no preview.
+        let next = self.preview(item, value)?;
+        Ok(self.setup_allows(&next, std::slice::from_ref(item)))
+    }
+
+    /// What `next`, which changes `items` of the setup here at once, allows
+    /// that isn't allowed now.
+    pub(super) fn setup_allows(&self, next: &Setup, items: &[SettingKey]) -> Vec<SharedEffect> {
+        let (doc, after) = next;
+        let mut effects = Vec::new();
+        if items.iter().any(|key| endpoint(key.as_str())) {
+            let mut entries = agent_values(doc, after);
+            for key in items.iter().filter(|key| endpoint(key.as_str())) {
+                effects.push(SharedEffect::Endpoint {
+                    key: key.clone(),
+                    from: self.values.get(key).and_then(|value| address(value)),
+                    to: (entries.remove(key))
+                        .and_then(|entry| change(key.clone(), entry))
+                        .and_then(|change| address(&[change])),
+                });
+            }
         }
         if after.permission_mode.restrictiveness_rank()
             > self.config.permission_mode.restrictiveness_rank()
@@ -538,7 +556,7 @@ impl Snapshot {
                 });
             }
         }
-        Ok(effects)
+        effects
     }
 
     /// Replaces the document this was read from with `next`.

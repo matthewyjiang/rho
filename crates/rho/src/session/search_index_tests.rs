@@ -1,6 +1,7 @@
 use std::{cell::RefCell, sync::mpsc, time::Duration};
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{MessageId, ToolCallId};
 use rho_providers::model::Message;
 use tempfile::TempDir;
 
@@ -433,4 +434,512 @@ fn only_failed_reads_and_changes_are_retried() {
         .map(|(name, _, retried)| (*name, *retried))
         .collect();
     assert_eq!(actual, expected);
+}
+
+fn refreshed(connection: &mut Connection, root: &Path, locate: Locate) -> anyhow::Result<Refresh> {
+    refresh(
+        connection,
+        root,
+        /*reconcile*/ false,
+        locate,
+        &CancellationToken::new(),
+    )
+}
+
+/// Logs the text of each evidence row `connection` deletes (`-`) or inserts
+/// (`+`) from now on, for [`writes`].
+fn log_writes(connection: &Connection) {
+    connection
+        .execute_batch(
+            "create temp table log (entry text);
+             create temp trigger log_insert after insert on main.evidence begin
+                 insert into log values('+' || new.text);
+             end;
+             create temp trigger log_delete after delete on main.evidence begin
+                 insert into log values('-' || old.text);
+             end;",
+        )
+        .unwrap();
+}
+
+/// The writes logged since the last call.
+fn writes(connection: &Connection) -> Vec<String> {
+    connection
+        .prepare("delete from log returning entry")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn matching(connection: &Connection, word: &str) -> usize {
+    connection
+        .query_row(
+            "select count(*) from evidence_fts where evidence_fts match ?1",
+            [word],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+// Covers: a refresh of a transcript that gained a message must write that
+// message only, not every row of the transcript again. Owner: search index
+// refresh.
+#[test]
+fn an_append_writes_only_the_new_message() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    for text in ["one", "two"] {
+        session.append_message(&Message::user_text(text)).unwrap();
+    }
+    let mut connection = open(root.path()).unwrap();
+    log_writes(&connection);
+
+    refreshed(&mut connection, root.path(), row_locations).unwrap();
+    let built = writes(&connection);
+    session
+        .append_message(&Message::user_text("three"))
+        .unwrap();
+    refreshed(&mut connection, root.path(), row_locations).unwrap();
+    let appended = writes(&connection);
+
+    assert_eq!(
+        (built, appended),
+        (strings(&["+one", "+two"]), strings(&["+three"]))
+    );
+}
+
+fn strings(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|text| (*text).to_owned()).collect()
+}
+
+type Columns = (
+    String,
+    String,
+    String,
+    usize,
+    Option<(String, String)>,
+    Option<u64>,
+);
+
+fn columns(evidence: &Evidence) -> Columns {
+    let at = evidence.at.as_ref().map(|at| match at {
+        SearchLocation::Message { id } => ("message".to_owned(), id.to_string()),
+        SearchLocation::ToolCall { id } => ("tool_call".to_owned(), id.to_string()),
+        other => panic!("no column for {other:?}"),
+    });
+    (
+        evidence.anchor.clone(),
+        evidence.role.to_owned(),
+        evidence.text.clone(),
+        evidence.omitted_blocks,
+        at,
+        evidence.saved_at,
+    )
+}
+
+fn stored_rows(connection: &Connection) -> Vec<Columns> {
+    connection
+        .prepare(
+            "select anchor,role,text,omitted,at_kind,at_id,saved_at from evidence order by rowid",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            let at = row.get::<_, Option<String>>(4)?.zip(row.get(5)?);
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                at,
+                row.get(6)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+// Covers: the rows an update keeps must equal the new evidence in every
+// column, and rowids must stay in transcript order, which a read's next and
+// previous anchors follow. Owner: search index evidence rows.
+#[test]
+fn an_update_rewrites_evidence_from_the_first_difference() {
+    let root = TempDir::new().unwrap();
+    let row = |text: &str| Evidence {
+        anchor: format!("anchor {text}"),
+        role: "user",
+        text: text.to_owned(),
+        omitted_blocks: 0,
+        at: Some(SearchLocation::Message {
+            id: MessageId::new("m"),
+        }),
+        saved_at: Some(1),
+    };
+    let before = [row("a"), row("b"), row("c")];
+    let with_b = |change: fn(&mut Evidence)| {
+        let mut after = before.clone();
+        change(&mut after[1]);
+        after.to_vec()
+    };
+    let tail = &["-b", "-c", "+b", "+c"][..];
+    let cases = [
+        ("unchanged", before.to_vec(), &[][..]),
+        ("shorter", before[..2].to_vec(), &["-c"][..]),
+        (
+            "inserted",
+            vec![row("a"), row("x"), row("b"), row("c")],
+            &["-b", "-c", "+x", "+b", "+c"][..],
+        ),
+        ("anchor", with_b(|b| b.anchor = "other".into()), tail),
+        ("role", with_b(|b| b.role = "assistant"), tail),
+        (
+            "text",
+            with_b(|b| b.text = "y".into()),
+            &["-b", "-c", "+y", "+c"][..],
+        ),
+        ("omitted", with_b(|b| b.omitted_blocks = 1), tail),
+        ("saved_at", with_b(|b| b.saved_at = None), tail),
+        (
+            "at_id",
+            with_b(|b| {
+                b.at = Some(SearchLocation::Message {
+                    id: MessageId::new("other"),
+                });
+            }),
+            tail,
+        ),
+        (
+            "at_kind",
+            with_b(|b| {
+                b.at = Some(SearchLocation::ToolCall {
+                    id: ToolCallId::new("m"),
+                });
+            }),
+            tail,
+        ),
+    ];
+    let mut connection = open(root.path()).unwrap();
+    log_writes(&connection);
+    for (name, after, expected) in cases {
+        let transaction = begin(&mut connection).unwrap();
+        transaction
+            .execute(
+                "insert into files values('key','','','','','',0,'',0,1,null)",
+                [],
+            )
+            .unwrap();
+        search_evidence::write(&transaction, "key", &before).unwrap();
+        writes(&transaction);
+
+        search_evidence::write(&transaction, "key", &after).unwrap();
+
+        assert_eq!(writes(&transaction), strings(expected), "{name}");
+        assert_eq!(
+            stored_rows(&transaction),
+            after.iter().map(columns).collect::<Vec<_>>(),
+            "{name}"
+        );
+        transaction.rollback().unwrap();
+    }
+}
+
+thread_local! {
+    /// What [`locate_meanwhile`] runs, once, while a refresh holds a transcript
+    /// it has loaded and not yet written.
+    static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+fn locate_meanwhile(rows: &[ProjectedMessage]) -> Vec<Option<SearchLocation>> {
+    if let Some(meanwhile) = MEANWHILE.with(|meanwhile| meanwhile.borrow_mut().take()) {
+        meanwhile();
+    }
+    row_locations(rows)
+}
+
+// Covers: a refresh reading a transcript must not hold the write lock, or
+// other refreshes fail on their busy timeout; and what others do meanwhile
+// must not lose evidence. A newer read another refresh finished stands, and
+// a transcript that changed under the read keeps its earlier evidence until
+// it is read again. A transcript another refresh left to have its scope
+// resolved stays due for that. Refreshes in this process wait their turn
+// instead, or each search at once would hold its own parsed copy in memory.
+// Owner: search index refresh.
+#[test]
+fn others_write_while_a_transcript_is_read() {
+    enum Meanwhile {
+        TakesTheLock,
+        SavesAndRefreshes,
+        SavesAndRefreshesWithoutScope,
+        Saves,
+    }
+    let cases = [
+        (Meanwhile::TakesTheLock, (None, [1, 1, 0])),
+        (Meanwhile::SavesAndRefreshes, (None, [1, 1, 1])),
+        (
+            Meanwhile::SavesAndRefreshesWithoutScope,
+            (Some(MAX_COUNTED_ATTEMPTS), [1, 1, 1]),
+        ),
+        (Meanwhile::Saves, (Some(1), [1, 0, 0])),
+    ];
+    for (meanwhile, expected) in cases {
+        let root = TempDir::new().unwrap();
+        let cwd = TempDir::new().unwrap();
+        let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+        let save = |text| session.append_message(&Message::user_text(text)).unwrap();
+        let mut connection = open(root.path()).unwrap();
+        save("firstneedle");
+        refreshed(&mut connection, root.path(), row_locations).unwrap();
+        save("secondneedle");
+        // It waits for its scope alone, which is no failed read to count on from.
+        connection
+            .execute(
+                "insert into pending select path,?1 from files",
+                [MAX_COUNTED_ATTEMPTS],
+            )
+            .unwrap();
+
+        let (done, ran) = mpsc::channel();
+        let (path, other) = (root.path().to_owned(), session.clone());
+        MEANWHILE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                assert!(TURN.try_lock().is_err(), "others here could read it too");
+                let mut peer = open(&path).unwrap();
+                // Fail at once on a held lock.
+                peer.busy_timeout(Duration::ZERO).unwrap();
+                let save = || {
+                    other
+                        .append_message(&Message::user_text("thirdneedle"))
+                        .unwrap();
+                };
+                match meanwhile {
+                    Meanwhile::TakesTheLock => {
+                        begin(&mut peer).unwrap();
+                    }
+                    Meanwhile::SavesAndRefreshes | Meanwhile::SavesAndRefreshesWithoutScope => {
+                        save();
+                        // As another process does: this one's wait their turn.
+                        let spelling = RootSpelling::of(&path);
+                        refresh_file(
+                            &mut peer,
+                            spelling.stored_root(),
+                            &spelling.to_stored(other.path()),
+                            row_locations,
+                            &CancellationToken::new(),
+                            &mut Refresh::default(),
+                        )
+                        .unwrap();
+                        if matches!(meanwhile, Meanwhile::SavesAndRefreshesWithoutScope) {
+                            peer.execute(
+                                "insert into pending select path,?1 from files",
+                                [MAX_COUNTED_ATTEMPTS],
+                            )
+                            .unwrap();
+                        }
+                    }
+                    Meanwhile::Saves => save(),
+                }
+                done.send(()).unwrap();
+            }));
+        });
+        refreshed(&mut connection, root.path(), locate_meanwhile).unwrap();
+        ran.try_recv().expect("the refresh read no transcript");
+
+        let attempts: Option<u32> = connection
+            .query_row("select max(attempts) from pending", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            (
+                attempts,
+                ["firstneedle", "secondneedle", "thirdneedle"]
+                    .map(|word| matching(&connection, word))
+            ),
+            expected
+        );
+    }
+}
+
+// Covers: what every search asks of the session table must not read a row for
+// each session, on a store with many. Owner: search index SQLite schema.
+#[test]
+fn a_search_looks_sessions_up_instead_of_reading_them_all() {
+    let root = TempDir::new().unwrap();
+    let mut connection = open(root.path()).unwrap();
+    refreshed(&mut connection, root.path(), row_locations).unwrap();
+    connection
+        .execute_batch(
+            "with recursive n(i) as (select 1 union all select i+1 from n where i<2000)
+             insert into files select i,i,i,'','','',0,'',0,1,null from n",
+        )
+        .unwrap();
+
+    for (sql, parameters) in [
+        (PATH_ENDS_SQL, &[][..]),
+        (OMITTED_SQL, &[]),
+        (crate::session::search::CURRENT_KEY_SQL, &["7"]),
+    ] {
+        let plan: Vec<String> = connection
+            .prepare(&format!("explain query plan {sql}"))
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(parameters), |row| {
+                row.get("detail")
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let reads: Vec<_> = plan.iter().filter(|step| step.contains(" files")).collect();
+        assert!(
+            !reads.is_empty() && reads.iter().all(|step| step.starts_with("SEARCH")),
+            "{sql}: {plan:?}"
+        );
+    }
+}
+
+thread_local! {
+    /// What a refresh's wait for the write lock runs, once.
+    static BEFORE_LOCK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// Has another process hold the write lock until `connection` waits for it,
+/// then make `change` and let go.
+fn change_before_lock(
+    connection: &mut Connection,
+    root: &Path,
+    change: impl FnOnce(&Connection) + 'static,
+) {
+    let peer = open(root).unwrap();
+    peer.execute_batch("begin immediate").unwrap();
+    BEFORE_LOCK.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            change(&peer);
+            peer.execute_batch("commit").unwrap();
+        }));
+    });
+    connection
+        .busy_handler(Some(|_| {
+            BEFORE_LOCK
+                .with(|slot| slot.borrow_mut().take())
+                .map(|change| change())
+                .is_some()
+        }))
+        .unwrap();
+}
+
+// Covers: a transcript that changes after a refresh looked at it, and before
+// that refresh has the write lock, must stay due for another read, which
+// another process may have left to it. Owner: search index refresh.
+#[test]
+fn what_was_seen_before_the_lock_is_checked_under_it() {
+    let outcomes = ["unchanged", "new", "missing"].map(|seen| {
+        let root = TempDir::new().unwrap();
+        let cwd = TempDir::new().unwrap();
+        let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+        session
+            .append_message(&Message::user_text("firstneedle"))
+            .unwrap();
+        let mut connection = open(root.path()).unwrap();
+        if seen != "new" {
+            refreshed(&mut connection, root.path(), row_locations).unwrap();
+        }
+        let spelling = RootSpelling::of(root.path());
+        let path = spelling.to_stored(session.path()).into_owned();
+        let mut grown = fs::read(&path).unwrap();
+        grown.push(b'\n');
+        if seen == "missing" {
+            fs::remove_file(&path).unwrap();
+        }
+
+        // The transcript grows, and the other process fails to read it.
+        let changed = path.clone();
+        change_before_lock(&mut connection, root.path(), move |peer| {
+            fs::write(&changed, grown).unwrap();
+            peer.execute(
+                "insert into pending values(?1,1)",
+                [changed.to_string_lossy()],
+            )
+            .unwrap();
+        });
+        refresh_file(
+            &mut connection,
+            spelling.stored_root(),
+            &path,
+            row_locations,
+            &CancellationToken::new(),
+            &mut Refresh::default(),
+        )
+        .unwrap();
+
+        BEFORE_LOCK.with(|slot| assert!(slot.borrow().is_none(), "it never waited for the lock"));
+        let due: bool = connection
+            .query_row("select exists(select 1 from pending)", [], |row| row.get(0))
+            .unwrap();
+        (seen, due, matching(&connection, "firstneedle"))
+    });
+
+    assert_eq!(
+        outcomes,
+        [
+            ("unchanged", true, 1),
+            ("new", true, 0),
+            ("missing", true, 1)
+        ]
+    );
+}
+
+// Covers: a session's folder must be looked at before the write lock is
+// taken, as its disk may take seconds, and one whose disk didn't answer stays
+// due for another look without counting as missing, whether its transcript was
+// written or unchanged. Owner: search index refresh.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_looked_at_before_the_lock() {
+    let root = TempDir::new().unwrap();
+    let disk = TempDir::new().unwrap();
+    let folder = disk.path().canonicalize().unwrap().join("project");
+    // A link to itself fails every look, but not as something missing does.
+    std::os::unix::fs::symlink(&folder, &folder).unwrap();
+    let session = Session::create_in_root(root.path(), &folder).unwrap();
+    session
+        .append_message(&Message::user_text("firstneedle"))
+        .unwrap();
+    let mut connection = open(root.path()).unwrap();
+    let due = |connection: &mut Connection| {
+        refreshed(connection, root.path(), row_locations).unwrap();
+        let due: i64 = connection
+            .query_row("select count(*) from pending", [], |row| row.get(0))
+            .unwrap();
+        (due, complete(connection).unwrap())
+    };
+
+    let written = due(&mut connection);
+    change_before_lock(&mut connection, root.path(), move |_| {
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+    });
+    let unchanged = due(&mut connection);
+    BEFORE_LOCK.with(|slot| assert!(slot.borrow().is_none(), "it never waited for the lock"));
+
+    assert_eq!(
+        (written, unchanged, due(&mut connection)),
+        ((1, true), (1, true), (0, true))
+    );
+}
+
+// Covers: a search must not wait without end for another one's refresh, which
+// a transcript on a hung mount can hold, and must see a cancel meanwhile.
+// Owner: search index refresh.
+#[test]
+fn waiting_for_a_turn_ends() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+
+    let mut patience = Duration::ZERO;
+    let gave_up = take_turn(&mut patience, &CancellationToken::new()).unwrap_err();
+    let stopped = take_turn(&mut patience, &cancelled).unwrap_err();
+
+    let busy = |error: &anyhow::Error| crate::sqlite_support::is_lock_contention(error.as_ref());
+    assert_eq!((busy(&gave_up), busy(&stopped)), (true, false));
 }

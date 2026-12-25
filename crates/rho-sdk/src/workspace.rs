@@ -3,6 +3,7 @@ use std::{collections::BTreeSet, fmt};
 mod approval;
 mod authorization;
 mod capability;
+mod network;
 mod path;
 
 pub use approval::{

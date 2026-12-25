@@ -40,6 +40,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

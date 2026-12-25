@@ -9,6 +9,8 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::app::session_control::Refusal;
+
 use super::{
     due::{Look, Schedule, Since},
     limits::{LimitReached, RecentRuns, SHORTEST_EVERY},
@@ -40,6 +42,13 @@ pub(crate) enum Refused {
         "a trigger started this work, so it can't add or change one until a person writes here"
     )]
     Triggered,
+    /// A session no job of the daemon's is of, as one of another Rho's.
+    #[error("this Rho runs no session {}, whose agent asks", .0.as_str())]
+    UnknownSession(SessionId),
+    #[error("this session's rights over others are limited, so its triggers run in it or in new sessions")]
+    OwnSessionOnly,
+    #[error(transparent)]
+    Rights(#[from] Refusal),
     #[error("{0}")]
     Session(String),
     #[error("the check failed: {0}")]
@@ -59,6 +68,16 @@ pub(crate) enum By<'a> {
     Person,
     /// The agent of this session.
     Agent(&'a SessionId),
+}
+
+impl<'a> By<'a> {
+    /// The session whose agent it is; `None` for a person.
+    pub(super) fn agent(self) -> Option<&'a SessionId> {
+        match self {
+            Self::Person => None,
+            Self::Agent(session) => Some(session),
+        }
+    }
 }
 
 /// One trigger as the state file holds it.
@@ -96,6 +115,8 @@ pub(crate) struct Check {
     pub(super) folder: PathBuf,
     /// When it was due; `None` for one started by hand.
     pub(super) due: Option<u64>,
+    /// The session whose agent added its trigger, whose command it is.
+    pub(super) added_by: Option<SessionId>,
 }
 
 /// `trigger`'s schedule, once everything about it holds.
@@ -216,6 +237,7 @@ impl Record {
             command: command.clone(),
             folder: self.folder.clone(),
             due,
+            added_by: self.added_by.clone(),
         })
     }
 
@@ -278,6 +300,7 @@ impl Record {
             ))
         });
         ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
+            .added_by(self.added_by.clone())
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {

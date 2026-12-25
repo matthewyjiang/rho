@@ -1,0 +1,194 @@
+//! Whether a session worked in a folder lately, which keeps the folder from
+//! every removal nobody asked for: the files git ignores go with it, and a
+//! session other than its owner can't open there again.
+//!
+//! Asked of the jobs, and of what is saved, which alone has a session run
+//! outside the daemon. Sessions open in a folder and processes in it keep it
+//! by the check of [`Sessions::take_folder`], which every removal makes.
+
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use rho_protocol::{ErrorCode, RpcError, SessionWorktree, WorktreeVerdict};
+
+use super::{
+    store::store_blocking,
+    worktree::{failed, kept_by, kept_by_failing, QUIET_BEFORE_DAILY},
+    worktree_folder::kept_by_changes,
+    Sessions,
+};
+use crate::{
+    app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
+    session::Session as StoredSession,
+    worktree::Folder,
+};
+
+/// From when on work in a folder keeps it, in Unix seconds.
+pub(super) fn quiet_since() -> u64 {
+    unix_now().saturating_sub(QUIET_BEFORE_DAILY.as_secs())
+}
+
+impl Sessions {
+    /// The verdict that keeps the folder at `path` from a removal nobody asked
+    /// for: a session worked in it or below it at `since` or later, in Unix
+    /// seconds, or that can't be told. A deleted session doesn't count, nor
+    /// does `but`'s, for which the folder is about to go.
+    pub(super) async fn keeps_used(
+        &self,
+        path: &Path,
+        since: u64,
+        but: Option<&JobRecord>,
+    ) -> Option<WorktreeVerdict> {
+        let worked = self.jobs.list().iter().any(|record| {
+            record.updated_at >= since
+                && record.presence != Presence::Deleted
+                && but.is_none_or(|but| but.id != record.id)
+                && record.workspace.starts_with(path)
+        });
+        if worked {
+            return Some(WorktreeVerdict::Recent);
+        }
+        let but = but.and_then(|but| match &but.subject {
+            JobSubject::Session { session } => Some(session.as_str().to_owned()),
+            JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
+        });
+        let (rho_home, folder) = (self.rho_home.clone(), path.to_owned());
+        let saved = store_blocking("tell when sessions last worked in a worktree", move || {
+            let folder = crate::paths::canonicalize(&folder)?;
+            let changed = StoredSession::changed_since(&rho_home, since)?;
+            Ok(changed
+                .into_iter()
+                .filter(|(id, _)| Some(id) != but.as_ref())
+                .any(|(_, workspace)| {
+                    // As saved too: what it worked in may be gone since.
+                    workspace.starts_with(&folder)
+                        || crate::paths::canonicalize(&workspace)
+                            .is_ok_and(|workspace| workspace.starts_with(&folder))
+                }))
+        });
+        match saved.await {
+            Ok(true) => Some(WorktreeVerdict::Recent),
+            Ok(false) => None,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), error = %error.message, "kept a worktree");
+                Some(failed(error.message))
+            }
+        }
+    }
+
+    /// Removes the checkout a read of `record`'s session had added
+    /// ([`Restored::ForReading`]) once the read is done, so a later reopen
+    /// adds the worktree back on its branch or fails, never running turns
+    /// on the bare commit. It stays when something uses it, or another
+    /// session worked in it. The caller still holds the
+    /// reopen lock.
+    pub(super) async fn end_read_checkout(&self, record: &JobRecord) {
+        let Some(worktree) = &record.worktree else {
+            return;
+        };
+        if let Some(Removed::Folder(_)) = record.removed_worktree() {
+            Self::end_folder_read(&record.workspace, &worktree.path);
+            return;
+        }
+        if let Err(kept) = self.remove_checkout(record, worktree).await {
+            tracing::warn!(
+                path = %worktree.path.display(),
+                ?kept,
+                "kept the checkout a read of a session added"
+            );
+        }
+    }
+
+    /// Removes the checkout in the place of `record`'s worktree, which the
+    /// job has as removed already, by a delete's steps. It stays when it has
+    /// changes, when something uses it, or when another session worked in it
+    /// lately. The caller holds the session's reopen lock.
+    pub(super) async fn remove_checkout(
+        &self,
+        record: &JobRecord,
+        worktree: &SessionWorktree,
+    ) -> Result<(), WorktreeVerdict> {
+        let path = &worktree.path;
+        // Without the job, which keeps what it says of the worktree.
+        let checked = self.check_folder(path, /*job*/ None).await;
+        let survey = checked.deletion.map_err(|why| kept_by(&why))?;
+        if let Some(kept) = kept_by_changes(&survey.loss) {
+            return Err(kept);
+        }
+        let folder = checked
+            .folder
+            .filter(|folder| matches!(folder, Folder::Worktree(..)))
+            .ok_or_else(|| failed("it is not the session's checkout"))?;
+        // What was in this place before is gone, with the work in it.
+        let since = added_at(path).unwrap_or(0).max(quiet_since());
+        if let Some(kept) = self.keeps_used(path, since, Some(record)).await {
+            return Err(kept);
+        }
+        let taken = self.take_folder(path, &folder, &survey.seen, /*job*/ None);
+        let files = taken
+            .await
+            .map_err(|not_taken| kept_by_failing(path, not_taken))?;
+        // Logged there, and tried again later.
+        let _ = self.delete_or_sweep_later(files).await;
+        Ok(())
+    }
+}
+
+/// When the folder at `path`, whose checkout moved at `moved_at`, was last
+/// used, in Unix seconds, as far as rho can tell: when that was, or when one
+/// of `records`' jobs in it last changed.
+pub(super) fn used_at(
+    records: &[JobRecord],
+    path: &Path,
+    moved_at: Option<SystemTime>,
+) -> Option<u64> {
+    let moved_at = moved_at
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map(|since| since.as_secs());
+    records
+        .iter()
+        .filter(|record| record.workspace.starts_with(path))
+        .map(|record| record.updated_at)
+        .chain(moved_at)
+        .max()
+}
+
+/// When git added the worktree at `path`, in Unix seconds: it writes the
+/// `.git` file there only then.
+fn added_at(path: &Path) -> Option<u64> {
+    let written = std::fs::metadata(path.join(".git"))
+        .and_then(|file| file.modified())
+        .ok()?;
+    let since = written.duration_since(UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
+}
+
+/// Why a session's worktree can't be added back at `path` while the checkout
+/// there is `kept`.
+pub(super) fn in_the_way(path: &Path, kept: WorktreeVerdict) -> RpcError {
+    let why = match kept {
+        WorktreeVerdict::Failed { error } => error,
+        WorktreeVerdict::Recent => {
+            "another session worked there within the last day; open that one, or try again later"
+                .to_owned()
+        }
+        WorktreeVerdict::InUse => "another session is open there".to_owned(),
+        WorktreeVerdict::Occupied => "a process works there".to_owned(),
+        WorktreeVerdict::Locked => "`git worktree lock` locked the checkout there".to_owned(),
+        WorktreeVerdict::Dirty => "the checkout there has changes".to_owned(),
+        _ => "rho can't tell what removing the checkout there would lose".to_owned(),
+    };
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!(
+            "could not add back the session's worktree at {}: {why}",
+            path.display()
+        ),
+    )
+}
+
+#[cfg(test)]
+#[path = "worktree_used_tests.rs"]
+mod tests;

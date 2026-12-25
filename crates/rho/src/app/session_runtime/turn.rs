@@ -183,7 +183,8 @@ impl SessionRuntime {
             self.storage.persistence(),
             &mut self.held_notices,
         )?
-        .ends_on(self.build.host.starter_report.clone());
+        .ends_on(self.build.host.starter_report.clone())
+        .answering(self.build.host.bot.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each
@@ -240,8 +241,10 @@ impl SessionRuntime {
             io.emit(SessionEvent::MessageInserted(inserted));
             // Named from the prompt as the user sent it, beside the run, so
             // a long first turn does not hold the title up.
-            if let Some(job) =
-                prompted.and_then(|prompt| self.request_title(process_config, &prompt))
+            if let Some(job) = prompted
+                // A session of the bot has its place's name.
+                .filter(|_| self.build.host.bot.is_none())
+                .and_then(|prompt| self.request_title(process_config, &prompt))
             {
                 io.emit(SessionEvent::TitleRequested(Box::new(job)));
             }

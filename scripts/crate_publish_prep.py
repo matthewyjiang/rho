@@ -23,6 +23,7 @@ scripts/publish_workspace_crates.sh.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import subprocess
 import sys
@@ -31,7 +32,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO_UA = "rho-crate-publish-prep/1.0 (https://github.com/matthewyjiang/rho)"
@@ -174,6 +174,16 @@ def internal_dependencies_for(
     return tuple(deps)
 
 
+def sparse_index_url(package_name: str) -> str:
+    """Where crates.io's sparse index lists the versions of package_name."""
+    name = package_name.lower()
+    if len(name) < 4:
+        raise ValueError(
+            f"{package_name!r}: the index files names under 4 letters differently"
+        )
+    return f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}"
+
+
 def crates_io_version_available(
     package_name: str,
     version: str,
@@ -181,49 +191,42 @@ def crates_io_version_available(
     opener: Callable[..., object] = urllib.request.urlopen,
     timeout_seconds: float = 20.0,
 ) -> bool:
-    """Return True when crates.io has the exact version document.
+    """Return True when crates.io's index lists the exact version.
+
+    This is the index cargo itself reads, so both see the same registry. Unlike
+    the crates.io API, it is made of static files: the API answered a release
+    check with HTTP 429 (run 51738599828).
 
     Yanked releases still count as present: publish verification should see the
     registry boundary rather than silently path-patching over it. 404 means the
-    version is absent. Any other HTTP or transport failure raises RegistryError
-    so callers fail closed.
+    crate is absent. Any other HTTP status, a transport failure or an answer
+    that is no index file raises RegistryError so callers fail closed.
     """
-    url = (
-        "https://crates.io/api/v1/crates/"
-        f"{quote(package_name, safe='')}/{quote(version, safe='')}"
-    )
+    url = sparse_index_url(package_name)
     request = urllib.request.Request(url, headers={"User-Agent": CRATES_IO_UA})
     try:
         with opener(request, timeout=timeout_seconds) as response:
-            status = getattr(response, "status", None)
-            if status is None:
-                status = response.getcode()
-            if status != 200:
-                raise RegistryError(
-                    f"crates.io returned HTTP {status} for {package_name}@{version}"
-                )
-            # Consume the body so keep-alive connections close cleanly.
-            response.read()
+            if response.status != 200:
+                raise RegistryError(f"{url} returned HTTP {response.status}")
+            body = response.read()
     except urllib.error.HTTPError as error:
-        try:
-            if error.code == 404:
-                return False
-            raise RegistryError(
-                f"crates.io HTTP {error.code} for {package_name}@{version}: "
-                f"{error.reason}"
-            ) from error
-        finally:
-            error.close()
-    except urllib.error.URLError as error:
+        error.close()
+        if error.code == 404:
+            return False
         raise RegistryError(
-            f"crates.io request failed for {package_name}@{version}: {error.reason}"
+            f"{url} returned HTTP {error.code}: {error.reason}"
         ) from error
-    except TimeoutError as error:
-        raise RegistryError(
-            f"crates.io request timed out for {package_name}@{version}"
-        ) from error
+    except (OSError, http.client.HTTPException) as error:
+        raise RegistryError(f"{url} request failed: {error!r}") from error
 
-    return True
+    try:
+        # One JSON object per version. A crate in the index has at least one.
+        versions = {json.loads(line)["vers"] for line in body.splitlines()}
+    except (ValueError, KeyError, TypeError) as error:
+        raise RegistryError(f"{url} is no index file: {error!r}") from error
+    if not versions:
+        raise RegistryError(f"{url} is empty")
+    return version in versions
 
 
 def path_patches_for_dependencies(

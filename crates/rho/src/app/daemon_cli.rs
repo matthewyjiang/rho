@@ -477,6 +477,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.sweep_sync_journal().await }
     });
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.sweep_guest_installs().await }
+    });
     let pull_request_polls = {
         let host = Arc::clone(&host);
         // The same grace: both leave a client time to come back.
