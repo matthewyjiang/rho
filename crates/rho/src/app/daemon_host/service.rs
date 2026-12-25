@@ -42,6 +42,14 @@ const STATUS_AGE: Duration = Duration::from_secs(5);
 /// under 10 ms, and only a process that failed needs a second.
 const START_SUCCESSOR_EVERY: Duration = Duration::from_secs(60);
 
+/// How long a daemon serves before it makes way for the service's process.
+/// The clients a restart in place cut off wait for this daemon, `rho daemon
+/// restart` among them, and one that ends as they connect fails them.
+//
+// Ten times the slowest answer measured after a restart, 306 ms with every
+// core busy (`DAEMON_RESTART_TIMEOUT`). Moving in can wait: the daemon runs.
+const SERVES_FIRST: Duration = Duration::from_secs(3);
+
 /// The daemon's hold on rho's own service.
 pub(in crate::app) struct HostedService {
     paths: DaemonPaths,
@@ -141,8 +149,9 @@ impl HostedService {
 }
 
 /// What a daemon outside the service knows between its checks.
-#[derive(Default)]
 pub(super) struct MovingIn {
+    /// When this daemon began to serve.
+    serving_since: Instant,
     /// When the manager was last asked to start the service's process, or
     /// that process turned out to run another rho.
     asked: Option<Instant>,
@@ -151,6 +160,15 @@ pub(super) struct MovingIn {
 }
 
 impl MovingIn {
+    /// Of a daemon that serves from now on.
+    pub(super) fn from_now() -> Self {
+        Self {
+            serving_since: Instant::now(),
+            asked: None,
+            waits_for_another: false,
+        }
+    }
+
     /// Whether the service's process waits for this daemon to end, having
     /// it started where the service is on. Once it waits, a daemon that is
     /// not `idle` asks no manager about it.
@@ -212,7 +230,9 @@ impl DaemonHost {
             return false;
         };
         let idle = self.work.in_progress() == 0 && service.pairing.is_over();
-        if !moving.successor_waits(service, idle).await || !service.pairing.is_over() {
+        let waits = moving.successor_waits(service, idle).await;
+        let stays = moving.serving_since.elapsed() < SERVES_FIRST || !service.pairing.is_over();
+        if !waits || stays {
             return false;
         }
         // Not while an update of rho runs or waits to be settled, which the

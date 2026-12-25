@@ -16,13 +16,12 @@ use crate::{
     app::{
         mcp_server::{
             remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
-            token_store::{self, Accounts},
+            token_store::Accounts,
         },
         session_control::Action,
     },
     caller_context::CallerContext,
     cli::{Cli, McpRemoteCommand},
-    credential_store::UntrackedCredentialStore,
 };
 
 /// What `rho mcp remote` and a `rho mcp serve` that has remotes print on

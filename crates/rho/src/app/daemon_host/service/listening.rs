@@ -42,7 +42,7 @@ use crate::{
         token_stores::mcp_served_apart,
     },
     credential_store,
-    daemon::{own_service::Daemon, DaemonPaths},
+    daemon::DaemonPaths,
     daemon_service::{self, KeptRunning},
 };
 
@@ -58,12 +58,11 @@ pub(in crate::app::daemon_host) struct Listening {
 
 impl Listening {
     pub(in crate::app::daemon_host) fn new(
-        paths: DaemonPaths,
         network: NetworkHandle,
         service: Arc<HostedService>,
     ) -> Self {
         Self {
-            paths,
+            paths: service.paths.clone(),
             network,
             service,
             turning_on: tokio::sync::Mutex::default(),

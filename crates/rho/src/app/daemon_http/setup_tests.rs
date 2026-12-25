@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use clap::Parser as _;
 
-use super::{plan, serve_args, Listen, Plan};
+use super::{plan_on, serve_args, Listen, Plan};
 use crate::{
     app::daemon_http::setup_overlay::Overlay,
     cli::{BridgeSetupArgs, Cli, Command, DaemonCommand},

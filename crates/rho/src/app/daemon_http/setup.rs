@@ -247,7 +247,7 @@ pub(super) fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
 
 /// The bridge an earlier `rho daemon bridge setup`, or a person, gave a
 /// service of its own under the name setup uses.
-pub(super) struct SetUp {
+pub(crate) struct SetUp {
     pub(super) service: ServiceFiles,
     /// The home the service is in.
     pub(super) home: PathBuf,
@@ -256,19 +256,17 @@ pub(super) struct SetUp {
 
 /// The bridge with a service of its own; `None` where there is none, as on
 /// an OS without a service manager.
-pub(super) fn set_up() -> anyhow::Result<Option<SetUp>> {
+pub(crate) fn set_up() -> anyhow::Result<Option<SetUp>> {
     if this_manager().is_err() {
         return Ok(None);
     }
     let (service, home) = bridge_service()?;
-    Ok(match Installed::of(&service)? {
-        Installed::Absent => None,
-        installed @ (Installed::ByHand | Installed::BySetup(_)) => Some(SetUp {
-            service,
-            home,
-            installed,
-        }),
-    })
+    let installed = Installed::of(&service)?;
+    Ok(installed.map(|installed| SetUp {
+        service,
+        home,
+        installed,
+    }))
 }
 
 /// What runs the bridge as `plan` says, reading `config`, the `--config`
@@ -537,15 +535,15 @@ pub(super) fn install(
     listen: SocketAddr,
 ) -> Result<(), InstallFailed> {
     let replaced = match Installed::of(service).map_err(InstallFailed::Unreadable)? {
-        Installed::ByHand => return Err(InstallFailed::ByHand(service.definition.clone())),
-        Installed::BySetup(installed) if installed == text => {
+        Some(Installed::ByHand) => return Err(InstallFailed::ByHand(service.definition.clone())),
+        Some(Installed::BySetup(installed)) if installed == text => {
             return service
                 .start()
                 .with_context(|| format!("could not start {}", service.unit))
                 .map_err(InstallFailed::NotStarted)
         }
-        Installed::BySetup(installed) => Some(installed),
-        Installed::Absent => None,
+        Some(Installed::BySetup(installed)) => Some(installed),
+        None => None,
     };
     if let Some(installed) = &replaced {
         if let Err(error) = stop_bridge(service, Some(installed)) {
@@ -655,8 +653,8 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
 pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
     let installed = Installed::of(service);
     let by_setup = match &installed {
-        Ok(Installed::BySetup(text)) => Some(text.as_str()),
-        Ok(Installed::Absent | Installed::ByHand) | Err(_) => None,
+        Ok(Some(Installed::BySetup(text))) => Some(text.as_str()),
+        Ok(Some(Installed::ByHand) | None) | Err(_) => None,
     };
     stop_bridge(service, by_setup)?;
     match service.manager {
@@ -717,7 +715,6 @@ fn remove_service(set_up: &SetUp) -> anyhow::Result<bool> {
             return Ok(false);
         }
         Installed::BySetup(installed) => installed,
-        Installed::Absent => return Ok(false),
     };
     if let Err(error) = stop_bridge(service, Some(installed)) {
         eprintln!("{error:#}; stop it yourself");

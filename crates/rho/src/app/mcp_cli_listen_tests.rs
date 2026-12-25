@@ -16,10 +16,7 @@ fn clients_are_sent_where_they_can_connect() {
         )
     };
     let bridge = NetworkAddress::new("100.64.0.9:8766", vec![NetworkService::Bridge], true);
-    let failing = NetworkAddress {
-        problem: Some("the port is taken".to_owned()),
-        ..mcp("127.0.0.1:8766", false)
-    };
+    let failing = mcp("127.0.0.1:8766", false).with_problem(Some("the port is taken".to_owned()));
     let sent = |addresses| address(&NetworkStatus::new(addresses)).map_err(|why| why.to_string());
     assert_eq!(
         [

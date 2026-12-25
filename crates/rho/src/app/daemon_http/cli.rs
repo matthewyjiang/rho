@@ -12,11 +12,10 @@ use super::{
 };
 use crate::{
     app::{
-        config_repository::ConfigRepository, http_upgrade, mcp_server::token_store,
-        shutdown_signal::ShutdownSignals,
+        config_repository::ConfigRepository, http_upgrade, shutdown_signal::ShutdownSignals,
+        token_stores::TokenStores,
     },
     cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
-    credential_store::UntrackedCredentialStore,
     daemon::{started_path, DaemonPaths, Executable, RunFrom},
 };
 

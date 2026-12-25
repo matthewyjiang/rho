@@ -8,7 +8,7 @@ use rho_protocol::{methods::MeshListen, MeshListenParams, NetworkService, Networ
 use crate::{
     app::{
         daemon_cli::{self, Reach},
-        daemon_http::{self, setup::SetUp, setup_daemon::apply},
+        daemon_http::{setup::set_up, setup_daemon::apply},
         daemon_listen::record::{self, Serves},
         machines_cli,
         token_stores::mcp_served_apart,
@@ -48,7 +48,7 @@ async fn served_at() -> anyhow::Result<Option<String>> {
         if serve_beside_bridge(&paths)? {
             status = apply(&client).await?;
         } else {
-            let params = MeshListenParams::default().allowing_loopback_only();
+            let params = MeshListenParams::allowing_loopback_only();
             let listening =
                 client
                     .request::<MeshListen>(&params)
@@ -73,8 +73,7 @@ async fn served_at() -> anyhow::Result<Option<String>> {
 /// which the daemon does not listen beside.
 fn served_elsewhere(paths: &DaemonPaths) -> anyhow::Result<bool> {
     let daemon = daemon::lock_holder(paths).record().map(|record| record.pid);
-    let bridge: Option<SetUp> = daemon_http::setup::set_up()?;
-    Ok(bridge.is_some() || mcp_served_apart(&paths.home, daemon)?)
+    Ok(set_up()?.is_some() || mcp_served_apart(&paths.home, daemon)?)
 }
 
 /// Has each address that serves the bridge serve MCP clients too; whether

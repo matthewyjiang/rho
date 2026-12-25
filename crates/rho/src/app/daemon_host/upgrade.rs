@@ -171,7 +171,7 @@ impl DaemonHost {
         let mut checks = tokio::time::interval(UPGRADE_CHECK_INTERVAL);
         checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut watch = Watch::default();
-        let mut moving_in = MovingIn::default();
+        let mut moving_in = MovingIn::from_now();
         loop {
             tokio::select! {
                 () = self.upgrades.next_check(&mut checks) => {}

@@ -106,7 +106,7 @@ impl Machine {
         self.mesh.pairing_noted(pairing);
         self.listening = network.map(|network| {
             let service = std::sync::Arc::clone(&service);
-            std::sync::Arc::new(Listening::new(service.paths.clone(), network, service))
+            std::sync::Arc::new(Listening::new(network, service))
         });
         self.mesh.listen_with(self.listening.clone());
         self.service = Some(service);
