@@ -23,7 +23,10 @@
 //! call's last card, which a call cut off shows as interrupted, and why a
 //! turn failed, which its job state leaves out.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use rho_protocol::{
     display::{Presentation, ToolCard},
@@ -48,6 +51,7 @@ use super::{
     model_switch::LaunchSwitch,
     sent_message::user_view,
     turn_end::{PastTurn, TurnEnd, TurnEnds},
+    unsent_answer::UnsentAnswer,
     StreamKind,
 };
 use crate::presentation::compaction::CompactionUiOutcome;
@@ -372,6 +376,8 @@ pub(super) struct DaemonEvents {
     held_title: Option<String>,
     inputs: OpenInputs,
     handoff_need: HandoffNeed,
+    /// What the turn sent, in the bot's private chat.
+    unsent: Option<UnsentAnswer>,
     /// The model the launch asked for, which waits for the replay to say
     /// whether switching to it hands conversation off.
     launch_switch: Option<LaunchSwitch>,
@@ -392,6 +398,14 @@ enum CompactTurn {
 }
 
 impl DaemonEvents {
+    /// Those of a session that works in `workspace`.
+    pub(super) fn of(workspace: &Path) -> Self {
+        Self {
+            unsent: UnsentAnswer::of(workspace),
+            ..Self::default()
+        }
+    }
+
     /// A reset starts over; a tail preserves rows and open cards, but
     /// rebuilds input prompts from the attachment and its replay.
     pub(super) fn replay(&mut self, replay: Replay) -> DaemonView {
@@ -401,6 +415,7 @@ impl DaemonEvents {
                 // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
+                    unsent: self.unsent.is_some().then(UnsentAnswer::default),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
@@ -514,7 +529,17 @@ impl DaemonEvents {
             .flatten()
             .into_iter()
             .collect();
+        let unsent = self.unsent.as_mut();
+        let unsent = unsent.is_some_and(|turn| turn.ends_unsent(&event));
+        // As with how a turn ended: its saved end told it already.
+        let told = matches!(event, SessionEvent::TurnEnded { .. })
+            && self.reset
+            && self.replay_end.is_some()
+            && self.ends.told();
         views.extend(self.map_event(event, origin));
+        if unsent && !told {
+            views.push(DaemonView::Notice("not sent to you as a message".into()));
+        }
         views
     }
 

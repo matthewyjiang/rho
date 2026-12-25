@@ -143,7 +143,7 @@ impl DaemonSession {
         }
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
-        let mut events = DaemonEvents::default();
+        let mut events = DaemonEvents::of(&response.workspace);
         let views = begin_replay(&mut events, &response, launch);
         let attachment = Attachment {
             position: StreamPosition::attached(&response),
