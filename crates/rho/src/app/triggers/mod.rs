@@ -19,7 +19,7 @@
 //! person writes in its session, so what a check brings from outside can't
 //! multiply. Neither can a session it prompts, steers or answers meanwhile,
 //! nor its `rho triggers add`, which names its session ([`By::Agent`]). It is
-//! no sandbox: a command can drop that name, or reach the daemon's socket.
+//! no sandbox: a command runs as the user.
 
 mod book;
 mod check;
