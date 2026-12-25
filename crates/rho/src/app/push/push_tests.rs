@@ -237,6 +237,7 @@ async fn a_waiting_spell_sends_one_sealed_push() {
     let sending = push.schedule(
         due(&session, &approval(7)),
         context as _,
+        Arc::default(),
         std::future::ready(grace),
         || true,
         title,
@@ -340,6 +341,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let waiting = push.schedule(
         due(&session, &approval(1)),
         context.clone(),
+        Arc::default(),
         grace,
         still_waiting,
         title,
@@ -354,6 +356,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let turned_off = push.schedule(
         due(&session, &approval(2)),
         context.clone(),
+        Arc::default(),
         grace,
         || true,
         title,
@@ -364,6 +367,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
         .schedule(
             due(&session, &approval(3)),
             context.clone(),
+            Arc::default(),
             std::future::ready(Duration::ZERO),
             || true,
             title
@@ -377,6 +381,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let back_on = push.schedule(
         due(&session, &approval(4)),
         context,
+        Arc::default(),
         std::future::ready(Duration::ZERO),
         || true,
         title,
@@ -404,6 +409,7 @@ async fn a_dead_token_drops_its_registration_and_5xx_retries() {
     let sending = push.schedule(
         due(&session, &approval(1)),
         context.clone() as _,
+        Arc::default(),
         std::future::ready(grace),
         || true,
         title,

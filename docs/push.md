@@ -39,6 +39,8 @@ All three use the daemon's credential store, the one its config selects, even wh
 
 A session's **waiting spell** starts when it opens a request a person must answer, while none was open, the same moment the `input_requested` [hook](/hooks) fires. It ends once every such request is answered or withdrawn. The daemon sends at most one notification per spell, to every registered device. A question the daemon gave the session that started the asking one, which may answer it, starts no spell.
 
+A notification that reaches no device ends its spell too: when the daemon can't read the registered devices, none is registered, or every one failed after the retries. The oldest other request that waits for you then starts a new spell, with a grace period and one notification of its own; if there is none, the next one to open does. The lost notification isn't sent again while requests keep waiting for you. A session sends one notification about its requests at a time.
+
 The notification waits out a **grace period** first and goes only if the request that started the spell is still open, so one you answer at your desk doesn't buzz your phone. The period is the `push.grace_secs` setting, 10 seconds by default; a change applies from the next spell.
 
 **Delivery** is HTTP/2 to Apple's endpoint for the device's environment, with an ES256 provider token signed by your key and renewed every 40 minutes. A `429` or `5xx`, or no answer, is retried 5 times with a doubling gap from 1 second; anything else is not. When APNs answers `410 Unregistered` or `400 BadDeviceToken`, the device's token is dead and its registration is dropped; the app registers again when it next runs. The daemon logs failures by device name, never with a token or the payload.

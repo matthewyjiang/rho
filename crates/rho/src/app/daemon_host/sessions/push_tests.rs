@@ -1,17 +1,22 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::PushEnvironment;
+use rho_protocol::{self as wire, InputRequestId, PushEnvironment};
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tempfile::TempDir;
 
 use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
-        sessions::Sessions,
+        sessions::{
+            test_push::{recording, OneDevice, Recording},
+            test_sessions::{load, Load},
+            LoadedSession, Sessions,
+        },
     },
     daemon_http::devices,
     pull_requests::ScriptedForge,
+    push::{Push, Sent},
 };
 
 /// The device names the daemon's pushes would go to now.
@@ -74,4 +79,100 @@ fn pushes_go_to_the_devices_registered_in_the_bridges_store() {
         (before, pushed_to(&sessions)),
         (Vec::<String>::new(), vec!["phone".to_owned()])
     );
+}
+
+/// Approval `id` opens, which the person must answer.
+fn opened(id: u64) -> wire::SessionEvent {
+    wire::SessionEvent::InputRequested {
+        request: Box::new(wire::InputRequest {
+            id: InputRequestId(id),
+            ask: wire::Ask::Approval(wire::ApprovalAsk {
+                source: wire::ApprovalSource::Rho,
+                operation: wire::Operation::Network { url: None },
+                reason: String::new(),
+            }),
+            tool_call: None,
+            timeout: None,
+            asker: wire::InputAsker::Turn,
+            subagent: None,
+            told_starter: false,
+            held_by: None,
+        }),
+    }
+}
+
+/// A loaded session whose pushes go to a recording sender at once.
+async fn pushing() -> (Arc<LoadedSession>, Arc<Recording>, [TempDir; 2]) {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Busy).await;
+    let (push, sender) = (Arc::new(Push::default()), recording());
+    push.set(Some(Arc::clone(&sender) as _));
+    session.link_push(push, Arc::new(OneDevice), Duration::ZERO);
+    (session, sender, [root, home])
+}
+
+/// Waits for `sender`'s next push, and gives the requests pushed so far.
+async fn pushed_after_next(sender: &Recording) -> Vec<InputRequestId> {
+    tokio::time::timeout(Duration::from_secs(10), sender.notify.notified())
+        .await
+        .expect("another push goes");
+    let bodies = sender.sent.lock().unwrap().clone();
+    let request = |body: &String| {
+        let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
+        let sealed = serde_json::from_value(body["rho"].take()).unwrap();
+        // The private half of `OneDevice`'s key.
+        let key = "gFeZHu-PHxrxj0qUkdFqHOMz9pXU24442nWXXER44Ps";
+        wire::open_push(key, &sealed).unwrap().request
+    };
+    bodies.iter().map(request).collect()
+}
+
+// Covers: a push no device got must not silence the requests that open
+// while its own still waits: the next one is pushed, and the lost one not
+// again
+// Owner: daemon input requests -> push
+#[tokio::test]
+async fn a_push_that_reached_no_device_lets_the_next_request_try() {
+    let (session, sender, _dirs) = pushing().await;
+    *sender.next.lock().unwrap() = Some(Sent::Failed("no network".to_owned()));
+
+    session.publish_inputs(vec![opened(1)]);
+    let lost = pushed_after_next(&sender).await;
+    session.publish_inputs(vec![opened(2)]);
+    let next = pushed_after_next(&sender).await;
+
+    assert_eq!(
+        (lost, next),
+        (
+            vec![InputRequestId(1)],
+            vec![InputRequestId(1), InputRequestId(2)]
+        )
+    );
+}
+
+// Covers: a session sends one push at a time, so an old one still retrying
+// never replaces a newer; and a request answered while its push waits for
+// that must not silence one that still waits
+// Owner: daemon input requests -> push
+#[tokio::test]
+async fn a_push_waits_for_the_one_before_it() {
+    let (session, sender, _dirs) = pushing().await;
+    let sending = Arc::clone(&session.push.get().unwrap().sending);
+    let earlier = sending.lock_owned().await;
+    tokio::time::pause();
+    session.publish_inputs(vec![opened(1)]);
+    session.publish_inputs(vec![opened(2)]);
+    // The clock is paused, so this ends only once 1's push is held up.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(*sender.sent.lock().unwrap(), Vec::<String>::new());
+
+    session.publish_inputs(vec![wire::SessionEvent::InputResolved {
+        id: InputRequestId(1),
+        resolution: wire::Resolution::Answered,
+    }]);
+    drop(earlier);
+    tokio::time::resume();
+    assert_eq!(pushed_after_next(&sender).await, [InputRequestId(2)]);
 }

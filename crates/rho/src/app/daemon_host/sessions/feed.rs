@@ -51,7 +51,7 @@
 //! activity an attach's replay ends with, carry none.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -134,6 +134,12 @@ struct FeedState {
     /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
     /// push can tell its spell is still the one under way.
     spells: u64,
+    /// Whether the push of the last spell reached no device, which ended it
+    /// though requests may still wait.
+    last_push_missed: bool,
+    /// The requests whose push reached no device, since the person last had
+    /// none waiting: none of them starts a spell again.
+    missed: BTreeSet<wire::InputRequestId>,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -312,6 +318,8 @@ impl Feed {
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
                 spells: 0,
+                last_push_missed: false,
+                missed: BTreeSet::new(),
                 title,
                 first_message: None,
                 options,

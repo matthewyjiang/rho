@@ -7,9 +7,12 @@
 //! (`held_by`). The spell starts when the first such request opens, the
 //! moment the `input_requested` hook fires, or when a question a session
 //! held comes back to the person as the holder's turn ends unanswered or
-//! the holder goes, and ends once none is left. The feed,
+//! the holder goes, and ends once none is left, or once its push reached no
+//! device: then the next request the person has not been told of starts
+//! another, and the one that was lost never does again. The feed,
 //! which keeps the session's open requests, decides each change under its
-//! own lock from the requests open before and after, and names the request
+//! own lock from the requests open before and after and from whether the last
+//! push reached a device, and names the request
 //! that started the spell, so nothing here can drift from it, as while push
 //! is off. Only once push is on does [`due_for`] make it a push.
 //!
@@ -17,7 +20,8 @@
 //! still the one under way and the request that started it is still open
 //! and the person's: answered meanwhile, as at the desk, it never goes, and
 //! a later spell, even on the same request, sends its own push instead. A
-//! request opened later in the same spell sends nothing.
+//! request opened later in the same spell sends nothing, unless that spell's
+//! push reaches no device.
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 

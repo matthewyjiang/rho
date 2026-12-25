@@ -8,13 +8,16 @@ use std::{sync::Arc, time::Duration};
 
 use crate::app::{
     daemon_host::settings::ConfigStore,
-    push::{trigger::due_for, BridgeContext, Push, PushContext},
+    push::{trigger::due_for, BridgeContext, Push, PushContext, Reach},
 };
 
 /// Where a session's spells go to push.
 pub(super) struct SessionPush {
     push: Arc<Push>,
     context: Arc<dyn PushContext>,
+    /// Held while one of its pushes is sent, so an old one still retrying
+    /// never replaces a newer.
+    sending: Arc<tokio::sync::Mutex<()>>,
     /// The grace period in place of the settings', for a test.
     grace: Option<Duration>,
 }
@@ -24,6 +27,7 @@ impl SessionPush {
         Self {
             push,
             context,
+            sending: Arc::default(),
             grace: None,
         }
     }
@@ -84,7 +88,8 @@ impl super::LoadedSession {
 
     /// Schedules the push of spell `started`: after the grace period it goes
     /// if push is still on, the spell is still under way and its request
-    /// still waits on the person. Builds nothing while push is off.
+    /// still waits on the person. If it reaches no device, the spell that
+    /// starts then is scheduled in turn. Builds nothing while push is off.
     pub(super) fn schedule_push(self: &Arc<Self>, started: super::feed::Spell) {
         let Some(session_push) = self.push.get() else {
             return;
@@ -93,7 +98,9 @@ impl super::LoadedSession {
             return;
         }
         let due = due_for(&self.wire_id(), &started.request);
+        let started = Arc::new(started);
         let (waiting, titled) = (Arc::downgrade(self), Arc::downgrade(self));
+        let (session, spell) = (Arc::downgrade(self), Arc::clone(&started));
         // Read as the spell starts, so a change applies to the next one.
         let settings = Arc::clone(&self.settings);
         let fixed = session_push.grace;
@@ -103,9 +110,10 @@ impl super::LoadedSession {
                 None => grace_period(&settings).await,
             }
         };
-        session_push.push.schedule(
+        let push_task = session_push.push.schedule(
             due,
             Arc::clone(&session_push.context),
+            Arc::clone(&session_push.sending),
             grace,
             move || {
                 waiting
@@ -114,6 +122,19 @@ impl super::LoadedSession {
             },
             move || titled.upgrade().and_then(|session| session.feed.name()),
         );
+        let Some(push_task) = push_task else {
+            return;
+        };
+        tokio::spawn(async move {
+            let Ok(Some(Reach::Nobody)) = push_task.await else {
+                return;
+            };
+            if let Some(session) = session.upgrade() {
+                if let Some(next) = session.feed.push_missed(&spell) {
+                    session.schedule_push(next);
+                }
+            }
+        });
     }
 }
 

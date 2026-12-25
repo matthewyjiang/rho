@@ -92,6 +92,42 @@ fn giving_a_held_question_back_starts_a_spell_only_if_none_is_under_way() {
     }
 }
 
+// Covers: a push that reached no device ends its spell, so a request that
+// opened meanwhile, or else the next one, starts another; one whose push
+// was lost never does again, and only the last spell's push counts. A miss
+// leaves the person unaware of later requests, or tells them twice of one.
+// Owner: feed waiting spells.
+#[test]
+fn a_push_that_reached_no_device_ends_its_spell() {
+    let feed = idle_feed();
+    let begun_by = |spell: &Option<super::Spell>| spell.as_ref().map(|spell| spell.request.id.0);
+    let open = |id| feed.publish_inputs([opened(id, None)]);
+    let resolve = |id| {
+        feed.publish_inputs([wire::SessionEvent::InputResolved {
+            id: InputRequestId(id),
+            resolution: wire::Resolution::Withdrawn,
+        }])
+    };
+
+    let first = open(1).expect("the person begins to wait");
+    let held_back = open(2);
+    let second = feed.push_missed(&first);
+    let again = feed.push_missed(&first);
+    assert_eq!(
+        [&held_back, &second, &again].map(begun_by),
+        [None, Some(2), None]
+    );
+
+    // 2 is answered while its push is sent; 1, lost, still waits.
+    let answered = resolve(2);
+    let only_lost_left = feed.push_missed(&second.unwrap());
+    let third = open(3);
+    assert_eq!(
+        [&answered, &only_lost_left, &third].map(begun_by),
+        [None, None, Some(3)]
+    );
+}
+
 // Covers: a spell's push is due only while that spell is under way. A
 // question the person waits on (as one reopened after a restart is, for a
 // moment) that goes to its holder and comes back within the grace period
