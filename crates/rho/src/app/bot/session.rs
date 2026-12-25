@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::DaemonId;
-use rho_sdk::SessionId;
+use rho_sdk::{SessionId, Workspace};
 use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 
 use super::{
@@ -88,7 +88,7 @@ struct Turn {
     reaction_answers: bool,
     /// The linked machines that let a call of it wait in vain. It asks them
     /// no more, so that one that is off holds an answer up once.
-    silent: BTreeSet<String>,
+    silent: BTreeSet<DaemonId>,
     reminder: Reminder,
 }
 
@@ -213,11 +213,31 @@ impl ChannelSession {
 
     /// Whether `machine` left a call of this turn without an answer.
     pub(super) fn is_silent(&self, machine: &DaemonId) -> bool {
-        self.turn().silent.contains(machine.as_str())
+        self.turn().silent.contains(machine)
     }
 
     pub(super) fn went_silent(&self, machine: &DaemonId) {
-        self.turn().silent.insert(machine.as_str().to_owned());
+        self.turn().silent.insert(machine.clone());
+    }
+
+    /// Where its tools look for a path, relative ones from `root`: anywhere,
+    /// as the limit says what is read and written, but on a network share only
+    /// in a folder the channel may read and in the one of the bot's memory,
+    /// whatever the session's mode.
+    pub(crate) fn workspace(&self, root: &Path) -> Option<Workspace> {
+        let workspace = Workspace::new(root).ok()?;
+        let workspace = workspace
+            .with_unrestricted_file_access()
+            .without_network_paths();
+        let Inner { bots, channel, .. } = &*self.0;
+        let folders = bots.folders(*channel).into_iter();
+        let folders = folders.chain([bots.chat_folder()]);
+        Some(folders.fold(workspace, |workspace, folder| {
+            workspace
+                .clone()
+                .with_granted_root(folder)
+                .unwrap_or(workspace)
+        }))
     }
 
     /// Whether it is the one that answers in its channel, which another may

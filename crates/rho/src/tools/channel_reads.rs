@@ -3,7 +3,7 @@
 //! One of those on a linked machine is named `machine:path`, and read there.
 //! The two that write do so only here, in the bot's memory.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rho_protocol::BotReadTool;
 use rho_sdk::{
@@ -30,33 +30,34 @@ pub(super) fn bundle(
         // The one that keeps to a limit.
         .edit_tool(EditFormat::StrReplace)
         .file_limit(Arc::new(channel.clone()));
-    let reads = [
-        (CodingToolKind::ReadFile, BotReadTool::ReadFile),
-        (CodingToolKind::Grep, BotReadTool::Grep),
-        (CodingToolKind::Glob, BotReadTool::Glob),
+    let tools = [
+        (CodingToolKind::ReadFile, Some(BotReadTool::ReadFile)),
+        (CodingToolKind::Grep, Some(BotReadTool::Grep)),
+        (CodingToolKind::Glob, Some(BotReadTool::Glob)),
+        (CodingToolKind::WriteFile, None),
+        (CodingToolKind::Edit, None),
     ];
-    let reads = reads.map(|(kind, tool)| {
-        Arc::new(ChannelRead {
+    let tools = tools.map(|(kind, there)| {
+        Arc::new(ChannelFiles {
             here: coding_tool(kind, options.clone()),
-            tool,
+            there,
             channel: channel.clone(),
             max_output_bytes,
         }) as Arc<dyn Tool>
     });
-    let writes = [CodingToolKind::WriteFile, CodingToolKind::Edit]
-        .map(|kind| coding_tool(kind, options.clone()));
-    StaticToolBundle::new(reads.into_iter().chain(writes).collect())
+    StaticToolBundle::new(tools.into())
 }
 
-struct ChannelRead {
+struct ChannelFiles {
     /// The same tool on this machine.
     here: Arc<dyn Tool>,
-    tool: BotReadTool,
+    /// What it is on a linked one, where only the tools that read work.
+    there: Option<BotReadTool>,
     channel: ChannelSession,
     max_output_bytes: usize,
 }
 
-impl Tool for ChannelRead {
+impl Tool for ChannelFiles {
     fn spec(&self) -> ToolSpec {
         self.here.spec()
     }
@@ -78,8 +79,19 @@ impl Tool for ChannelRead {
         invocation: ToolInvocation,
         context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
-        let Some(read) = self.channel.named_there(self.tool, invocation.arguments()) else {
-            return self.here.prepare(invocation, context);
+        let named_there = |tool| self.channel.named_there(tool, invocation.arguments());
+        let Some(read) = self.there.and_then(named_there) else {
+            let root = context.workspace_root().map(Path::to_path_buf);
+            let channel = self.channel.clone();
+            return Box::pin(async move {
+                // It resolves the folders, which one on a dead share holds up.
+                let workspace = move || channel.workspace(&root?);
+                let workspace = tokio::task::spawn_blocking(workspace).await;
+                let workspace = workspace.ok().flatten();
+                let context =
+                    ToolPreparationContext::new(workspace, context.cancellation().clone());
+                self.here.prepare(invocation, context).await
+            });
         };
         let metadata = self.start_metadata(invocation.arguments());
         Box::pin(async move {
