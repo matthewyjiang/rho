@@ -51,9 +51,10 @@ pub(crate) enum CatalogError {
 /// page's `next_cursor`, newest first: those saved in workspace `cwd`, an
 /// absolute path, or in every workspace without one. `cwd` is canonicalized
 /// as a new session's workspace is, so a symlink to a workspace lists its
-/// sessions; one that does not resolve to a directory lists none, and one
-/// whose disk doesn't answer those saved in it as spelled. Blocking: reads
-/// SQLite and walks session directories.
+/// sessions; one that is gone or no directory lists none. One whose disk
+/// doesn't answer lists those saved in it as spelled, and is an error when
+/// none are, as it may be a symlink to a workspace that has some. Blocking:
+/// reads SQLite and walks session directories.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
@@ -148,26 +149,26 @@ pub(crate) fn listable_in_root(
 /// The person-facing sessions saved in workspace `cwd`, or in every
 /// workspace without one, listable or not.
 fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>, CatalogError> {
-    match cwd {
-        Some(cwd) => match saved_as(cwd) {
-            // Listing would create the directory.
-            Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => {
-                Session::list_in_root(root, &cwd)
-            }
-            Some(_) | None => Ok(Vec::new()),
-        },
-        None => Session::list_all_in_root(root),
-    }
-    .map_err(CatalogError::Store)
-}
-
-/// The form a session's workspace is saved under for `cwd`: resolved, or as
-/// spelled when its disk doesn't answer; `None` when it is gone.
-fn saved_as(cwd: &Path) -> Option<PathBuf> {
-    match folder_check::look([cwd]).presence(cwd) {
+    let Some(cwd) = cwd else {
+        return Session::list_all_in_root(root).map_err(CatalogError::Store);
+    };
+    // In the form a session's workspace is saved under.
+    let presence = folder_check::look_at(cwd);
+    let saved_as = match presence {
         Presence::Here => crate::paths::canonicalize(cwd).ok(),
         Presence::Unknown => Some(cwd.to_path_buf()),
         Presence::Gone => None,
+    };
+    match saved_as {
+        // Listing would create the directory.
+        Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => {
+            Session::list_in_root(root, &cwd).map_err(CatalogError::Store)
+        }
+        Some(_) if presence == Presence::Unknown => Err(CatalogError::Store(anyhow::anyhow!(
+            "{} did not answer, so the sessions saved in it are not known",
+            cwd.display()
+        ))),
+        Some(_) | None => Ok(Vec::new()),
     }
 }
 

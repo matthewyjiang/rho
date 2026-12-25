@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
-use super::{list_in_root, owned_in_root, page, retain_listable, Cursor, DEFAULT_PAGE_SIZE};
+use super::{CatalogError, list_in_root, owned_in_root, page, retain_listable, Cursor, DEFAULT_PAGE_SIZE};
 use crate::session::{
     layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -180,7 +180,9 @@ fn a_workspace_lists_by_its_canonical_path() {
 
 // Covers: a session whose folder can't be looked at, as on a disk whose
 // server is gone, is not known to be deleted, so it stays listed with its
-// added directories, also in the list of that folder alone.
+// added directories, also in the list of that folder alone; a link to it,
+// which can't be resolved to where they are saved, is an error rather than an
+// empty list.
 // Owner: session catalog against the session store
 #[cfg(unix)]
 #[test]
@@ -200,6 +202,10 @@ fn a_session_whose_folder_cannot_be_looked_at_stays_listed() {
         listed.sessions.into_iter().map(|row| row.id).collect()
     };
     let (all, alone): (Vec<_>, Vec<_>) = (ids(None), ids(Some(cwd.as_path())));
+    let link = disks.path().join("link");
+    std::os::unix::fs::symlink(&cwd, &link).unwrap();
+    let through_link = list_in_root(root.path(), Some(&link), None, DEFAULT_PAGE_SIZE);
+    assert!(matches!(through_link, Err(CatalogError::Store(_))));
     let mut with_added = vec![with_added];
     retain_listable(&mut with_added);
 

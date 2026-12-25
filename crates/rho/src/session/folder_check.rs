@@ -53,9 +53,29 @@ pub(super) enum Presence {
 
 /// Whether each of `folders` is there, within [`LOOK_LIMIT`]. Blocking.
 pub(super) fn look<'a>(folders: impl IntoIterator<Item = &'a Path>) -> Looked {
-    static CHECKS: LazyLock<FolderChecks> =
-        LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
-    CHECKS.look(folders)
+    CHECKS.look(folders, Look::Some)
+}
+
+/// Whether `folder` is there, for a caller with nothing to answer without
+/// it ([`Look::Named`]). Blocking.
+pub(super) fn look_at(folder: &Path) -> Presence {
+    CHECKS.look([folder], Look::Named).presence(folder)
+}
+
+static CHECKS: LazyLock<FolderChecks> =
+    LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
+
+/// How far a look goes to have each folder's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    /// At many, some of which may stay unknown: those on a disk where
+    /// [`ASKS_PER_DISK`] never answered, or that had no time left after the
+    /// look under way before this one.
+    Some,
+    /// At one a client named. It is asked about however many others on its
+    /// disk hang, at the cost of a thread if it hangs too, and has the whole
+    /// limit once it is its turn.
+    Named,
 }
 
 /// What a look found.
@@ -138,8 +158,8 @@ impl FolderChecks {
         Some(Turn(self))
     }
 
-    fn look<'a>(&self, folders: impl IntoIterator<Item = &'a Path>) -> Looked {
-        let deadline = Instant::now() + self.limit;
+    fn look<'a>(&self, folders: impl IntoIterator<Item = &'a Path>, look: Look) -> Looked {
+        let mut deadline = Instant::now() + self.limit;
         // What to ask about once the folder above has answered, and what to
         // ask about now, by the disk of the folder above.
         let mut below: HashMap<&Path, Vec<&Path>> = HashMap::new();
@@ -168,6 +188,9 @@ impl FolderChecks {
             tracing::warn!(limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
             return looked;
         };
+        if look == Look::Named {
+            deadline = Instant::now() + self.limit;
+        }
         let (questions, taken) = mpsc::channel();
         let taken = Arc::new(Mutex::new(taken));
         let (tell, answers) = mpsc::channel();
@@ -176,7 +199,7 @@ impl FolderChecks {
         let mut waiting: HashMap<PathBuf, Option<Disk>> = HashMap::new();
         loop {
             for (disk, ready) in &mut ready {
-                while !ready.is_empty() && self.asked_on(disk, &waiting) < ASKS_PER_DISK {
+                while !ready.is_empty() && self.asked_on(disk, &waiting, look) < ASKS_PER_DISK {
                     let Some(at) = ready.pop() else { break };
                     if lock(&self.asking).contains_key(at) {
                         continue;
@@ -218,10 +241,18 @@ impl FolderChecks {
 
     /// How many folders are asked about below those on `disk`: those the
     /// look under way is `waiting` for, answered or not until it takes the
-    /// answer, as each has a thread, and those an earlier one gave up on.
-    fn asked_on(&self, disk: &Option<Disk>, waiting: &HashMap<PathBuf, Option<Disk>>) -> usize {
+    /// answer, as each has a thread, and, but for a [`Look::Named`], those an
+    /// earlier one gave up on.
+    fn asked_on(
+        &self,
+        disk: &Option<Disk>,
+        waiting: &HashMap<PathBuf, Option<Disk>>,
+        look: Look,
+    ) -> usize {
         let asking = lock(&self.asking);
-        let given_up = asking.iter().filter(|(at, _)| !waiting.contains_key(*at));
+        let given_up = asking
+            .iter()
+            .filter(|(at, _)| look == Look::Some && !waiting.contains_key(*at));
         let on_disk = given_up.chain(waiting).filter(|(_, on)| *on == disk);
         on_disk.count()
     }

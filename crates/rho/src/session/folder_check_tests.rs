@@ -7,7 +7,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 
-use super::{lock, Disk, FolderChecks, Presence, ASKS_PER_DISK};
+use super::{lock, Disk, FolderChecks, Look, Presence, ASKS_PER_DISK};
 
 /// Longer than any look here takes: one that waited for the dead disk would
 /// run into the test runner's own limit.
@@ -35,8 +35,8 @@ fn disks() -> (Disk, Disk) {
 // Covers: a disk that never answers must leave the folders on other disks
 // answered, its own unknown rather than gone, and hold a bounded number of
 // threads however many folders are on it and however often they are looked
-// for, also when its top folder still answers; once it answers, so do its
-// folders.
+// for, also when its top folder still answers, while one of it that a client
+// names is asked about all the same; once it answers, so do its folders.
 // Owner: session folder check
 #[test]
 fn a_dead_disk_holds_few_threads_and_no_other_answer() {
@@ -49,7 +49,8 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
             Arc::new(move |at: &Path| {
                 let (near, far) = disks();
                 let on_dead = at.starts_with("dead");
-                if on_dead && (matches!(hangs, Hangs::Disk) || at != Path::new("dead")) {
+                let answers = [Path::new("dead"), Path::new("dead/alive")].contains(&at);
+                if on_dead && (matches!(hangs, Hangs::Disk) || !answers) {
                     lock(&tell_asked).send(at.to_path_buf()).unwrap();
                     // Answers from when `revive` is dropped.
                     let _ = lock(&dead).recv();
@@ -72,7 +73,7 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
             [vec![of_dead; on_dead.len()], near.to_vec()].concat()
         };
         let look = |checks: &FolderChecks| {
-            let looked = checks.look(folders.iter().copied());
+            let looked = checks.look(folders.iter().copied(), Look::Some);
             folders
                 .iter()
                 .map(|folder| looked.presence(folder))
@@ -82,7 +83,7 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
         std::thread::scope(|scope| {
             // This one waits for the disk until it answers.
             let waits = scope.spawn(|| {
-                let looked = checks.look(on_dead.iter().map(PathBuf::as_path));
+                let looked = checks.look(on_dead.iter().map(PathBuf::as_path), Look::Some);
                 on_dead
                     .iter()
                     .all(|at| looked.presence(at) == Presence::Here)
@@ -95,6 +96,14 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
             for _ in 0..3 {
                 assert_eq!(look(&checks), expected(Presence::Unknown), "{hangs:?}");
             }
+            let alive = Path::new("dead/alive");
+            let alive = [Look::Some, Look::Named]
+                .map(|look| checks.look([alive], look).presence(alive));
+            let named = match hangs {
+                Hangs::Disk => Presence::Unknown,
+                Hangs::Inside => Presence::Here,
+            };
+            assert_eq!(alive, [Presence::Unknown, named], "{hangs:?}");
             assert_eq!(asked.try_recv().ok(), None, "{hangs:?}");
 
             drop(revive);
@@ -120,7 +129,7 @@ fn many_folders_on_a_fast_disk_share_a_few_threads() {
     );
     let folders: Vec<PathBuf> = (0..500).map(|n| format!("near/{n}").into()).collect();
 
-    let looked = checks.look(folders.iter().map(PathBuf::as_path));
+    let looked = checks.look(folders.iter().map(PathBuf::as_path), Look::Some);
 
     assert!(folders
         .iter()
