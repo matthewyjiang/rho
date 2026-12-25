@@ -259,7 +259,7 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 
 Approval prompts are documented with [permission modes](/configuration/permissions). `plan`, `auto`, and `supervised` appear dim. `bypass` appears in warning style.
 
-Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
+Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. In a folder that is no repository itself, it names the repository too, as in `parcel #12`: for the newest linked pull request, else for one of the [repositories inside it](#pull-requests), an open one first. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
 
 | Color | Pull request |
 | --- | --- |
@@ -277,7 +277,7 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 ## Pull requests
 
-`/pr` shows the pull request of the branch and those linked to the session, one at a time. It opens on the one the status line shows. Checks that failed come first. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
+`/pr` shows the pull request of the branch and those linked to the session, one at a time. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
 
 | Key | Action |
 | --- | --- |
