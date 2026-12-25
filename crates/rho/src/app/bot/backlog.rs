@@ -12,6 +12,7 @@ use super::{
         api::{Api, ApiError, PAGE},
         wire::{Attachment, Message},
     },
+    history::PAGES,
     ids::{AccountId, ChannelId, MessageId, RoleId},
     shown::cleaned,
 };
@@ -100,7 +101,7 @@ impl Backlog {
             ..Self::default()
         };
         let mut before = span.ask;
-        loop {
+        for _ in 0..PAGES {
             let page = api.messages(span.place, Some(before)).await?;
             let is_last = page.len() < PAGE;
             for message in page {
@@ -116,6 +117,9 @@ impl Backlog {
                 return Ok(backlog);
             }
         }
+        // Posts with no text take no room, however many there are.
+        backlog.left_out = true;
+        Ok(backlog)
     }
 
     /// Puts `message`, older than those before it, in front. Returns whether
@@ -194,8 +198,10 @@ impl Backlog {
     pub(super) fn prompt(&self, asked: &Asked) -> String {
         let mut prompt = String::new();
         if self.left_out {
-            prompt +=
-                &format!("Older messages were left out: a turn reads the newest {MOST} bytes.\n\n");
+            prompt += &format!(
+                "Older messages were left out: a turn reads the newest {MOST} bytes of the last {} messages.\n\n",
+                PAGES * PAGE,
+            );
         }
         if !self.lines.is_empty() {
             let lines: Vec<&str> = self.lines.iter().rev().map(|(line, _)| &**line).collect();

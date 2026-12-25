@@ -332,7 +332,7 @@ impl Grant {
             prompt,
             PromptAuthor::Person,
             marks::Sender::Person,
-            None,
+            /*written_by*/ None,
             // A guest is not the owner.
             Asker::Other,
         );

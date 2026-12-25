@@ -1514,7 +1514,7 @@
           "type": "string"
         },
         "lacks": {
-          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it can read the channel's history, the @s wait.",
           "type": [
             "string",
             "null"
@@ -1539,7 +1539,7 @@
               "type": "null"
             }
           ],
-          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
         }
       },
       "required": [
