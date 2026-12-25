@@ -64,12 +64,7 @@ pub(super) async fn diff(
         "read what a pull request changes"
     );
     let stream = spawn_stream(&caller, |writer| send(patch, over, writer))?;
-    Ok(ForgeDiff::Patch {
-        head_oid,
-        files,
-        left_out,
-        stream,
-    })
+    Ok(ForgeDiff::patch(head_oid, files, left_out, stream))
 }
 
 /// What `pull_request` changes, or `None` when its forge's adapter can't

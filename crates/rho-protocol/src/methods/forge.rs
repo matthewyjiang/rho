@@ -312,6 +312,7 @@ pub enum ForgeDiff {
     /// The patch streams. Each file the pull request changes is in it, or in
     /// `left_out`, or only counted in `files`: `files` less those two are
     /// files nothing names, as past the 3,000 that GitHub lists.
+    #[non_exhaustive]
     Patch {
         /// The pull request's head commit it was read at.
         head_oid: String,
@@ -332,6 +333,24 @@ pub enum ForgeDiff {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+impl ForgeDiff {
+    /// [`Self::Patch`] of a pull request at `head_oid` that changes `files`
+    /// files, all but `left_out` and those nothing names in `stream`.
+    pub fn patch(
+        head_oid: impl Into<String>,
+        files: u64,
+        left_out: Vec<LeftOutFile>,
+        stream: HostStreamId,
+    ) -> Self {
+        Self::Patch {
+            head_oid: head_oid.into(),
+            files,
+            left_out,
+            stream,
+        }
+    }
 }
 
 /// A file a pull request changes that is not in [`ForgeDiff::Patch`]'s

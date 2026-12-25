@@ -105,6 +105,7 @@ async fn read(machine: &Machine, host: &str, limit: u64) -> Result<Read, RpcErro
         files,
         left_out,
         stream,
+        ..
     } = answer
     else {
         panic!("no patch: {answer:?}");
