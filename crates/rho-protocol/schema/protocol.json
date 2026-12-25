@@ -5381,6 +5381,11 @@
           "type": "string"
         },
         {
+          "const": "prompt_queue",
+          "description": "It keeps a session's queue: it takes [`super::SessionPromptQuery::queue`],\nserves `rho/session/queue/*` and reports the queue\n([`super::SessionEvent::Queue`]). An earlier daemon answers a prompt\nsent during a turn with [`crate::ErrorCode::SessionBusy`], whatever\nit carries.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptQueue feature gate; every daemon keeps sessions' queues.\n\nA daemon of an earlier minor keeps no queue, so a client tells one\nthat does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "bot",
           "description": "It keeps the bot people can @ in Discord and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -19095,6 +19100,66 @@
       ],
       "type": "object"
     },
+    "QueueRemoval": {
+      "anyOf": [
+        {
+          "const": "removed",
+          "description": "It left the queue and never runs.",
+          "type": "string"
+        },
+        {
+          "const": "started",
+          "description": "Its turn started before the removal.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The queue holds no such message, as after an earlier removal.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What became of a message [`SESSION_QUEUE_REMOVE`] names. Protocol minors\nmay add values."
+    },
+    "QueuedMessage": {
+      "description": "A message that waits in a session's queue, as a list shows it.",
+      "properties": {
+        "attachments": {
+          "description": "How many blocks it carries besides text, such as images.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who sent it, when the person did not."
+        },
+        "text": {
+          "description": "The start of its text, on one line. [`SESSION_QUEUE_READ`] answers\nwith all of it.",
+          "type": "string"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The turn it starts, which names it: the one its\n[`super::SESSION_PROMPT`] answered with, unless the daemon ended\nbetween the turn's start and its beginning; the message then waits\nunder a new one."
+        }
+      },
+      "required": [
+        "turn",
+        "text"
+      ],
+      "type": "object"
+    },
     "Range_of_uint32": {
       "properties": {
         "end": {
@@ -20791,6 +20856,17 @@
           "$ref": "#/$defs/SessionOptions",
           "description": "The session's options when the attachment began; a later\n[`super::SessionEvent::OptionsChanged`] replaces them."
         },
+        "queue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionQueue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`].\n\nNEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse."
+        },
         "replay": {
           "$ref": "#/$defs/Replay"
         },
@@ -21075,11 +21151,22 @@
       ],
       "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
     },
-    "SessionCancelParams": {
-      "description": "Params of [`SESSION_CANCEL`].",
+    "SessionCancelQuery": {
+      "description": "What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,\nand what that struct cannot take in a protocol minor.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.\n\n`SessionCancelParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_CANCEL`]'s params as this type.",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way.\n\nA daemon without [`super::DaemonFeature::PromptQueue`] ignores it."
         }
       },
       "required": [
@@ -22731,6 +22818,20 @@
           "required": [
             "type",
             "end"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SessionQueue",
+          "description": "The session's queue changed: all of it, replacing the last one this\nstream or the attach answer ([`super::SessionAttachAnswer::queue`])\ngave.",
+          "properties": {
+            "type": {
+              "const": "queue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
@@ -24445,6 +24546,10 @@
           ],
           "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
         },
+        "queued": {
+          "description": "Whether the prompt waits in the session's queue\n([`super::SessionPromptQuery::queue`]), so its turn has not started.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.",
+          "type": "boolean"
+        },
         "sent_again": {
           "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
           "type": "boolean"
@@ -24520,6 +24625,10 @@
             }
           ],
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
+        },
+        "queue": {
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
+          "type": "boolean"
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -24811,6 +24920,85 @@
       },
       "required": [
         "linked"
+      ],
+      "type": "object"
+    },
+    "SessionQueue": {
+      "description": "A session's whole queue, in the order it runs:\n[`super::SessionEvent::Queue`] and\n[`super::SessionAttachAnswer::queue`] carry it, each replacing the last.",
+      "properties": {
+        "held": {
+          "description": "Whether the messages wait for a person's next message rather than\nfor the turn under way.",
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/QueuedMessage"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why the daemon could not run the first, as when the session does not\nopen, on one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SessionQueueMessageParams": {
+      "description": "Params of [`SESSION_QUEUE_READ`] and [`SESSION_QUEUE_REMOVE`]: one\nmessage of `session`'s queue.",
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that asks, which reaches only the messages it sent, as\n[`super::SessionPromptQuery::from`] names a sender. Absent, a\nperson's client reaches every message, and an agent's none. A linked\nmachine reaches those its own sessions sent, whatever this says."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The message, by [`QueuedMessage::turn`]."
+        }
+      },
+      "required": [
+        "session",
+        "turn"
+      ],
+      "type": "object"
+    },
+    "SessionQueueReadResponse": {
+      "description": "Result of [`SESSION_QUEUE_READ`].",
+      "properties": {
+        "content": {
+          "description": "The message, as its prompt carried it\n([`super::SessionPromptParams::content`]).",
+          "items": {
+            "$ref": "#/$defs/ContentBlock"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "SessionQueueRemoveResponse": {
+      "description": "Result of [`SESSION_QUEUE_REMOVE`].",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/QueueRemoval"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     },
@@ -33691,7 +33879,7 @@
     },
     "rho/session/cancel": {
       "params": {
-        "$ref": "#/$defs/SessionCancelParams"
+        "$ref": "#/$defs/SessionCancelQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
@@ -33935,6 +34123,22 @@
       },
       "result": {
         "$ref": "#/$defs/SessionPullRequestUnlinkResponse"
+      }
+    },
+    "rho/session/queue/read": {
+      "params": {
+        "$ref": "#/$defs/SessionQueueMessageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionQueueReadResponse"
+      }
+    },
+    "rho/session/queue/remove": {
+      "params": {
+        "$ref": "#/$defs/SessionQueueMessageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionQueueRemoveResponse"
       }
     },
     "rho/session/rename": {
