@@ -768,6 +768,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     GuestPackInstall,
+    /// It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).
+    /// An earlier daemon ignores it and keeps the normal one, so a client
+    /// sends it only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a client tells one
+    /// that takes it by this name until then.
+    TriggerDailyLimit,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

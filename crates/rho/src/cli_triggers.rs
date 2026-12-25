@@ -37,6 +37,10 @@ pub enum TriggersCommand {
         /// Send to this session each time: its UUID or a unique prefix.
         #[arg(long, value_name = "ID")]
         session: Option<String>,
+        /// Let it run up to this many times in 24 hours, from 1 to 1440.
+        /// Without this, it is 50. Only a person can set it.
+        #[arg(long, value_name = "COUNT")]
+        daily_limit: Option<u32>,
     },
     /// Run a trigger now, paused or not.
     Run {

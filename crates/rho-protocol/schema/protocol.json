@@ -5543,6 +5543,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_daily_limit",
+          "description": "It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).\nAn earlier daemon ignores it and keeps the normal one, so a client\nsends it only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.\n\nA daemon of an earlier minor ignores the field, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -29750,6 +29755,15 @@
             "null"
           ]
         },
+        "daily_limit": {
+          "description": "The most it runs in 24 hours, from 1 to 1440; absent for the normal\n50. Only a person sets it: a save that names a\n[`TriggersSaveParams::session`] and this is refused, and one without\nthis puts the trigger back to the normal limit. A daemon that does\nnot name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "Names it, once on the machine.",
           "type": "string"
@@ -29815,7 +29829,7 @@
           "type": "object"
         },
         {
-          "description": "It ran as often as one trigger may in a day.",
+          "description": "It reached its limit of runs in 24 hours.",
           "properties": {
             "kind": {
               "const": "limit",

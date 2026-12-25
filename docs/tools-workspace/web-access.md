@@ -58,7 +58,7 @@ Accepts `url` or `urls`, plus optional `prompt`, `timestamp`, `frames`, and
 | --- | --- |
 | `http` / `https` page | Fetch text under SSRF rules. PDFs use the shared [document extractor](/tools-workspace/documents-and-images). |
 | Local path | Read through the workspace; documents extract the same way as `read_file`. |
-| GitHub repo, tree, file, or commit | Uses the GitHub API by default. Set `forceClone` to clone a repo, tree, or file URL locally instead (not commit URLs). |
+| GitHub repo, tree, file, or commit | Uses the GitHub API by default. Set `forceClone` to clone a repo, tree, or file URL locally instead (not commit URLs); only files inside the clone are read, after following links. On Windows, a cloned repository's links aren't created: each is a text file that holds its target. |
 | YouTube or local video | Optional video path. `timestamp` is a point or range such as `23:41` or `23:41-25:00`. `frames` defaults to 6 and clamps to 1–12. |
 
 A single successful target returns compact text: a `responseId` header, optional

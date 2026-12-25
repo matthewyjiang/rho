@@ -44,7 +44,7 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 /// The longest one exchange waits for its answer before it is made again.
 //
 // A tripwire, as long as a silent link is kept
-// (`mesh::supervisor::PING_TIMEOUT`). An exchange that changed all 31
+// (`mesh::supervisor::ping::PING_TIMEOUT`). An exchange that changed all 31
 // shared items, writing 26 to config.toml, took 0.5 to 1.2 s on an NVMe
 // disk, in 141 syncs, so 60 s is reached at about 420 ms per sync. The far
 // machine finishes one given up on here, and keeps what it took of one its

@@ -47,10 +47,18 @@ pub struct Trigger {
     pub target: TriggerTarget,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The most it runs in 24 hours, from 1 to 1440; absent for the normal
+    /// 50. Only a person sets it: a save that names a
+    /// [`TriggersSaveParams::session`] and this is refused, and one without
+    /// this puts the trigger back to the normal limit. A daemon that does
+    /// not name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_limit: Option<u32>,
 }
 
 impl Trigger {
-    /// A trigger that runs only by hand, with no check, until those are set.
+    /// A trigger that runs only by hand, with no check and the normal limit,
+    /// until those are set.
     pub fn new(name: impl Into<String>, prompt: impl Into<String>, target: TriggerTarget) -> Self {
         Self {
             name: name.into(),
@@ -59,6 +67,7 @@ impl Trigger {
             check: None,
             target,
             paused: false,
+            daily_limit: None,
         }
     }
 }
@@ -183,7 +192,7 @@ pub enum TriggerHold {
     Waiting,
     /// Its check failed, so it sent nothing. It runs again when next due.
     CheckFailed { message: String },
-    /// It ran as often as one trigger may in a day.
+    /// It reached its limit of runs in 24 hours.
     Limit {
         /// When it may run again, in Unix seconds.
         until: u64,

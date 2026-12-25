@@ -59,6 +59,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::StoredMcpSecrets,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
+        DaemonFeature::TriggerDailyLimit,
         DaemonFeature::Triggers,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,

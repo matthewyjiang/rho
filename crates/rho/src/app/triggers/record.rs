@@ -13,7 +13,7 @@ use crate::app::session_control::Refusal;
 
 use super::{
     due::{Look, Schedule, Since},
-    limits::{LimitReached, RecentRuns, SHORTEST_EVERY},
+    limits::{runs_a_day, LimitReached, RecentRuns, MAY_RUN_A_DAY, SHORTEST_EVERY},
     run::{LastRun, Pending},
     seen::Seen,
 };
@@ -30,6 +30,10 @@ pub(crate) enum Refused {
     NoPrompt,
     #[error("a trigger runs at most once a minute")]
     TooOften,
+    #[error("a trigger's daily limit is from {} to {} runs", MAY_RUN_A_DAY.start(), MAY_RUN_A_DAY.end())]
+    DailyLimit,
+    #[error("only a person can set a trigger's daily limit")]
+    PersonSetsLimit,
     #[error("a time of day is written as 09:00, not `{0}`")]
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
@@ -132,6 +136,9 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
     }
     if matches!(trigger.target, TriggerTarget::Unknown) {
         return Err(Refused::UnknownKind);
+    }
+    if !MAY_RUN_A_DAY.contains(&runs_a_day(trigger)) {
+        return Err(Refused::DailyLimit);
     }
     schedule(trigger.when.as_ref())
 }
@@ -264,7 +271,7 @@ impl Record {
     pub(super) fn admit(&self, now: u64) -> Result<(), LimitReached> {
         match &self.pending {
             Some(pending) if !pending.is_held() => Ok(()),
-            Some(_) | None => self.runs.admit(now),
+            Some(_) | None => self.runs.admit(now, runs_a_day(&self.trigger)),
         }
     }
 
@@ -313,8 +320,8 @@ impl Record {
         if self.pending.as_ref().is_some_and(Pending::waits) {
             return Some(TriggerHold::Waiting);
         }
-        match self.runs.admit(now) {
-            Err(LimitReached::Runs { until }) => Some(TriggerHold::Limit { until }),
+        match self.runs.admit(now, runs_a_day(&self.trigger)) {
+            Err(LimitReached::Runs { until, .. }) => Some(TriggerHold::Limit { until }),
             Err(LimitReached::Triggers) | Ok(()) => None,
         }
     }

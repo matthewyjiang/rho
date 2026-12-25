@@ -177,6 +177,7 @@ impl App {
                 || self.exclusive.wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
                 || self.history.images().has_pending()
+                || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
                 || self.input_ui.request_awaits_keys()
@@ -265,6 +266,7 @@ impl App {
             needs_redraw |= self.poll_command_refresh(terminal).await?;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
+            needs_redraw |= self.poll_surface_pictures();
             let shell_changed = self.finish_completed_inline_shells().await?;
             if !self.is_ui_busy() {
                 needs_redraw |= self.start_deferred_info_tree();
