@@ -380,6 +380,25 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
     assert_eq!(asked_again, asked);
 }
 
+// Covers: how a session starts, such as in new worktrees, named only after a
+// prompt its caller wrote at any length.
+// Owner: rho attach console (unit).
+#[test]
+fn how_a_session_starts_comes_before_its_prompt() {
+    let start = Operation::ControlSession {
+        action: rho_protocol::SessionControlAction::New,
+        session: None,
+        workspace: "/work".into(),
+        text: Some("go\non".into()),
+    };
+    let start = approve(1, start, "In a new git worktree");
+    let mut console = Console::new(Vec::new());
+    console.attached(&[start], Replay::Reset, NOW_MS).unwrap();
+    let told = String::from_utf8(console.err).unwrap();
+    let asks = r"an approval to new session in /work (In a new git worktree): go\non";
+    assert!(told.contains(asks), "{told}");
+}
+
 // Covers: a question of the bot, open for days, that keeps the person from the
 // turn's own requests or from steering it
 // Owner: rho attach console (unit).
