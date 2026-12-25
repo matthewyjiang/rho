@@ -143,7 +143,7 @@ impl Found {
                 },
             },
             Self::Folder { repos, cut_short } => Looked {
-                checkout: followed(repos),
+                checkout: followed(repos, worktree),
                 cut_short,
             },
         }
@@ -227,13 +227,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What a session in a folder that holds `repos` has checked out: those it
-/// follows, at most [`MAX_REPOS`], or no repository when it follows none.
-fn followed(repos: Vec<Repo>) -> Checkout {
+/// What a session in a folder that is `whose` and holds `repos` has checked
+/// out: those it follows, at most [`MAX_REPOS`], each whose the folder is,
+/// or no repository when it follows none.
+fn followed(repos: Vec<Repo>, whose: Worktree) -> Checkout {
     let mut repos: Vec<HeldRepo> = repos
         .into_iter()
         .filter_map(|Repo { folder, checkout }| Some((folder, checkout?)))
-        .map(|(folder, checkout)| HeldRepo { folder, checkout })
+        .map(|(folder, mut checkout)| {
+            if let Checkout::Branch { worktree, .. } = &mut checkout {
+                *worktree = whose;
+            }
+            HeldRepo { folder, checkout }
+        })
         .collect();
     if repos.is_empty() {
         return Checkout::NotGit;

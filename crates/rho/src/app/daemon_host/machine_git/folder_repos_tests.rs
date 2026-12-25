@@ -263,7 +263,7 @@ fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
         ),
     ];
     for (name, repos, expected) in cases {
-        assert_eq!(followed(repos), expected, "{name}");
+        assert_eq!(followed(repos, Worktree::Shared), expected, "{name}");
     }
 }
 
