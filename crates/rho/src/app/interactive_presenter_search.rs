@@ -18,10 +18,27 @@ pub(super) fn search_result_card(
         push_error_output(&mut card, content);
         return card;
     }
-    if let Some(count) = result_count(content) {
-        card.push_fact(count);
+    let mut lines = split_body_lines(content);
+    match result_count(content) {
+        // Without matches the text is the summary alone. The count says it,
+        // unless it ends in why the search stopped early.
+        Some(ToolFact::Count { value: 0, .. }) if content.trim_end().ends_with(')') => {
+            card.push_fact(ToolFact::Meta {
+                text: std::mem::take(&mut lines).join(" "),
+            });
+        }
+        Some(count @ ToolFact::Count { value: 0, .. }) => {
+            lines.clear();
+            card.push_fact(count);
+        }
+        Some(count) => {
+            card.push_fact(count);
+            if let Some(text) = take_summary(&mut lines) {
+                card.push_fact(ToolFact::Meta { text });
+            }
+        }
+        None => {}
     }
-    let lines = split_body_lines(content);
     // Grep content bodies paint language + match overlay from this pattern,
     // using the same literal/case semantics as the grep tool request.
     let pattern = if view.kind == ToolKind::Grep {
@@ -40,6 +57,26 @@ pub(super) fn search_result_card(
         None => ToolBody::Lines(lines),
     };
     card
+}
+
+/// Takes the summary, which the card's count says already, from the end of
+/// `lines`, and returns what else it says: why the search stopped early.
+fn take_summary(lines: &mut Vec<String>) -> Option<String> {
+    let trim = |lines: &mut Vec<String>| {
+        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+            lines.pop();
+        }
+    };
+    trim(lines);
+    let summary = lines.pop()?;
+    trim(lines);
+    let (_, rest) = summary.split_once(" files")?;
+    let rest = rest.trim();
+    let reasons = rest
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(rest);
+    (!reasons.is_empty()).then(|| reasons.to_owned())
 }
 
 /// The count the tool gave; none when its output was cut before it.
@@ -70,3 +107,7 @@ fn count(value: u64, one: &str, many: &str, detail: Option<String>) -> ToolFact 
         detail,
     }
 }
+
+#[cfg(test)]
+#[path = "interactive_presenter_search_tests.rs"]
+mod tests;

@@ -399,9 +399,23 @@ pub(super) struct CommandChoice {
 pub(super) enum HistoryScroll {
     #[default]
     Bottom,
+    /// The start, also while rows that belong above are still missing.
+    Top,
     Manual {
         top_line: usize,
     },
+}
+
+impl HistoryScroll {
+    /// The same position after rows came in above it, or went.
+    pub(super) fn moved(self, by: isize) -> Self {
+        match self {
+            Self::Bottom | Self::Top => self,
+            Self::Manual { top_line } => Self::Manual {
+                top_line: top_line.saturating_add_signed(by),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

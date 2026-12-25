@@ -1,15 +1,54 @@
 //! The clock the keep-warm schedule runs on.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// Now, on the runtime's clock. In a debug build started with
-/// `RHO_TUI_TEST_CACHE_WARM_CLOCK`, now on the clock a PTY scenario steps.
+/// Now, on the runtime's clock, ahead by the time the machine slept: a
+/// provider's cache runs out meanwhile. Compare it only with another of
+/// these. In a debug build started with `RHO_TUI_TEST_CACHE_WARM_CLOCK`, now
+/// on the clock a PTY scenario steps.
 pub(super) fn now() -> Instant {
     #[cfg(debug_assertions)]
     if let Some(now) = stepped::now() {
         return now;
     }
-    tokio::time::Instant::now().into_std()
+    tokio::time::Instant::now().into_std() + slept()
+}
+
+/// How long the machine slept since it booted, which an [`Instant`] leaves
+/// out here.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn slept() -> Duration {
+    #[cfg(target_os = "linux")]
+    let (all, awake) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
+    #[cfg(target_os = "macos")]
+    let (all, awake) = (libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW);
+    // The clock that stands still first, so the other never reads behind it.
+    let awake = read(awake);
+    read(all).saturating_sub(awake)
+}
+
+/// An [`Instant`] counts sleep on Windows.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn slept() -> Duration {
+    Duration::ZERO
+}
+
+/// What `clock` reads; zero, as if the machine never slept, when it can't be
+/// read.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn read(clock: libc::clockid_t) -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a timespec the call may write.
+    if unsafe { libc::clock_gettime(clock, &mut time) } != 0 {
+        return Duration::ZERO;
+    }
+    Duration::new(
+        time.tv_sec.try_into().unwrap_or_default(),
+        time.tv_nsec.try_into().unwrap_or_default(),
+    )
 }
 
 /// A clock that stands still until a scenario steps it, so a cache lifetime

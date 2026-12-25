@@ -7,7 +7,10 @@
 //! run's questions go to its parent session, so there is nothing to answer
 //! or steer here.
 
-use std::path::Path;
+use std::{
+    io::{self, IsTerminal as _},
+    path::Path,
+};
 
 use rho_protocol::{
     methods::{JobList, SessionAttach, SessionObserve},
@@ -25,6 +28,7 @@ use crate::{
     app::{
         automation::{self, AutomationExit},
         automation_protocol::{JsonlStream, TerminalReason},
+        daemon_client,
         shutdown_signal::ShutdownSignals,
     },
     cli::{AttachInput, AttachOutput},
@@ -113,26 +117,60 @@ impl View {
 
 /// Follows the session `id` names until its turn ends, writing its events
 /// to `view`, and returns the exit that end makes. A signal detaches at any
-/// point, connecting included.
+/// point before that end, connecting included.
 async fn attach(id: &str, view: &mut View, lines: Lines) -> Result<(), AutomationExit> {
     let mut signals = ShutdownSignals::install().map_err(|error| {
         AutomationExit::other(format!("could not install signal handlers: {error}"))
     })?;
-    tokio::select! {
-        exit = follow(id, view, lines) => exit,
+    let followed = tokio::select! {
+        followed = follow(id, view, lines) => followed?,
         signal = signals.recv() => {
             let signal =
                 signal.map_err(|error| AutomationExit::other(format!("could not wait for signals: {error}")))?;
-            Err(AutomationExit::new(
+            return Err(AutomationExit::new(
                 signal.exit_code(),
                 TerminalReason::Detached,
                 format!("detached on {signal}; the turn runs on in the daemon"),
-            ))
+            ));
+        }
+    };
+    let Some(Followed {
+        client,
+        target,
+        ending,
+    }) = followed
+    else {
+        return Ok(());
+    };
+    // The person saw the session, whose output reached the end of its turn,
+    // unless it went to a file or a pipe. A run is its parent session's to
+    // read, so it is never listed as unread.
+    if let (Target::Session(session), Ending::Turn(_), true) =
+        (target, &ending, io::stdout().is_terminal())
+    {
+        // The turn is over: a signal only ends the wait for the daemon.
+        tokio::select! {
+            () = daemon_client::mark_seen(&client, session) => {}
+            _ = signals.recv() => {}
         }
     }
+    ended(ending)
 }
 
-async fn follow(id: &str, view: &mut View, lines: Lines) -> Result<(), AutomationExit> {
+/// What [`follow`] followed to an end.
+struct Followed {
+    client: Client,
+    target: Target,
+    ending: Ending,
+}
+
+/// Follows what `id` names until its turn ends. `None` for a run that
+/// completed with no turn's end to follow.
+async fn follow(
+    id: &str,
+    view: &mut View,
+    lines: Lines,
+) -> Result<Option<Followed>, AutomationExit> {
     let paths = daemon::DaemonPaths::of_this_process()
         .map_err(|error| AutomationExit::other(format!("{error:#}")))?;
     let Connection {
@@ -158,7 +196,7 @@ async fn follow(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
                 // A run that ended before it opened its session, as one
                 // cancelled while queued, left nothing to follow or replay.
                 if let Some(end) = run_end(&client, job).await? {
-                    return end;
+                    return end.map(|()| None);
                 }
                 // A run still waiting for capacity, or opening its session,
                 // has no stream yet: the daemon says another job writes
@@ -174,7 +212,11 @@ async fn follow(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
     view.started(&session, &response.workspace)?;
     let (mut follow, ending) = Follow::attached(&response);
     if let Some(ending) = ending {
-        return ended(ending);
+        return Ok(Some(Followed {
+            client,
+            target,
+            ending,
+        }));
     }
     let mut terminal = view.terminal(&target, lines)?;
     // The response's open requests, held until its replay is written, so a
@@ -232,11 +274,12 @@ async fn follow(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
                         // was its session as saved, with no turn's end.
                         DetachReason::NotLoaded => match &target {
                             Target::Run { job, .. } => {
-                                return run_end(&client, job).await?.unwrap_or_else(|| {
+                                let end = run_end(&client, job).await?.unwrap_or_else(|| {
                                     Err(AutomationExit::other(
                                         "the rho daemon detached this client",
                                     ))
-                                })
+                                });
+                                return end.map(|()| None);
                             }
                             Target::Session(_) => {
                                 return Err(AutomationExit::other(
@@ -258,7 +301,11 @@ async fn follow(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
             }
         };
         if let Some(ending) = ending {
-            return ended(ending);
+            return Ok(Some(Followed {
+                client,
+                target,
+                ending,
+            }));
         }
     }
 }

@@ -12,8 +12,9 @@
 //! write sent before `rho/config/changed` for the last one arrives is not
 //! refused for it; nothing changes here until that notification says so, nor
 //! reads as saved until the daemon answered. Then an open page re-renders
-//! with its selection kept, and a `tui` client change takes effect live. A
-//! refusal shows on the open page, which may cover the transcript.
+//! with its search and selected row kept, and a `tui` client change takes
+//! effect live. A refusal shows on the open page, which may cover the
+//! transcript.
 
 use rho_protocol::{
     Applies, ConfigLayer, ConfigSetParams, DaemonId, SettingChange, SettingKey, SettingKind,
@@ -27,7 +28,7 @@ use super::{
     sync_config::ConfigScope,
     sync_state::{SyncRead, SyncReading},
     text_input::TextInput,
-    App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
+    App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
 };
 use crate::config::SearchBackend;
 
@@ -122,6 +123,7 @@ impl App {
             ConfigPage::Category { namespace, id } => {
                 let settings = self.daemon_settings.as_ref()?;
                 let mut rows = settings.setting_rows(*namespace, id);
+                self.show_hooks_trust_row(&mut rows);
                 self.sync_setting_rows(&mut rows);
                 UiPicker::config(settings.category_label(*namespace, id), rows)
             }
@@ -211,7 +213,9 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// Filter, selected row, and parent carry over. Pickers without a
+    /// Filter, selected row, and parent carry over. Where that row is gone, or
+    /// nothing matched, nothing is selected, so that no key or click meant for
+    /// what the page showed runs another row. Pickers without a
     /// [`ConfigPage`], or whose page is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
@@ -220,11 +224,14 @@ impl App {
         else {
             return stale;
         };
-        let selected = stale
-            .selected_item()
-            .map(|item| item.value.clone())
-            .unwrap_or_default();
-        Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+        // One that had no rows, as while syncing starts, opens like a new page.
+        if !stale.items.is_empty() {
+            fresh.selected = stale
+                .selected_item()
+                .and_then(|row| fresh.items.iter().position(|item| item.value == row.value))
+                .unwrap_or(fresh.items.len());
+        }
+        fresh.filter = std::mem::take(&mut stale.filter);
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
@@ -311,7 +318,9 @@ impl App {
             ConfigRow::Theme => return self.open_theme_picker_from_config(),
             ConfigRow::ClearPromptHistory => return self.prompt_clear_prompt_history(),
             ConfigRow::Setting { namespace, key } => {
-                if !self.open_sync_page(namespace, &key)? {
+                if key.as_str() == super::hooks_trust::KEY {
+                    self.change_hooks_trust()?;
+                } else if !self.open_sync_page(namespace, &key)? {
                     self.change_setting(namespace, key);
                 }
             }
@@ -401,6 +410,10 @@ impl App {
                 } else {
                     String::new()
                 };
+                let or_empty = match self.automatic_text(namespace, &key) {
+                    Some(text) => format!(", empty for {text}"),
+                    None => String::new(),
+                };
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
                     Some(SettingValue::Text(text)) => text,
@@ -408,7 +421,7 @@ impl App {
                 };
                 let (scope, label) = self.scoped_label(namespace, &key, status_label(&spec.label));
                 // The range last, as a narrow terminal cuts it off.
-                let label = format!("{label} ({range}{unit}{or_unlimited})");
+                let label = format!("{label} ({range}{unit}{or_unlimited}{or_empty})");
                 self.open_input_over_page(TextInput::setting(namespace, key, scope, label, value));
             }
             SettingKind::Text => {
@@ -556,7 +569,9 @@ impl App {
         let label = status_label(&spec.label);
         let shown = match &change {
             SettingChange::Set { value, .. } => settings.display_value(spec, Some(value)),
-            SettingChange::Reset { .. } => "default".into(),
+            SettingChange::Reset { key } => self
+                .automatic_text(namespace, key)
+                .unwrap_or_else(|| "default".into()),
         };
         let saved = match applies_status(spec.applies) {
             Some(when) => format!("{label}: {shown}; {when}"),
@@ -622,19 +637,20 @@ impl App {
             writer: None,
             changes,
         };
-        let failure = format!("could not save {}", words.label);
+        let failure = words.failure();
         if let Err(error) = self.info.session.daemon.set_config(params, words) {
             self.show_settings_error(format!("{failure}: {error}"));
         }
     }
 
-    /// Says what could not be saved: on the open `/config` page, else in
-    /// the transcript.
+    /// Says what could not be saved: on the open `/config` page or `/hooks`,
+    /// else in the transcript.
     pub(super) fn show_settings_error(&mut self, message: String) {
         match self.input_ui.composer_mut() {
             ComposerMode::Picker(picker) if picker.config_page().is_some() => {
                 picker.show_error(message);
             }
+            ComposerMode::Panel(PanelOverlay::Hooks(hooks)) => hooks.show_error(message),
             _ => self.insert_entry(&Entry::Error(message)),
         }
     }
@@ -672,6 +688,7 @@ impl App {
                     "could not read the rho settings: {error}"
                 )));
                 self.refresh_open_config_page();
+                self.refresh_hooks_overlay();
                 return;
             }
             SettingsUpdate::ModelsChanged(models) => {
@@ -723,6 +740,7 @@ impl App {
             self.apply_tui_settings(next);
         }
         self.refresh_open_config_page();
+        self.refresh_hooks_overlay();
     }
 
     /// Makes `next` the TUI's settings, with each change's live effect.
