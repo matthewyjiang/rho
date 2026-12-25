@@ -513,10 +513,8 @@ pub(crate) struct McpToolFilter {
     pub(crate) allow: Vec<String>,
     #[serde(default)]
     pub(crate) deny: Vec<String>,
-    /// The tools the user says only read, by name. A `*` anywhere in the list
-    /// says it of the whole server, whatever names are beside it. Read and
-    /// kept so a config a later Rho wrote still loads; nothing is limited by
-    /// it yet.
+    /// The tools the user says only read, by name; see [`Self::only_reads`].
+    /// Only the user's own config sets it: a server from elsewhere has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) read_only: Vec<String>,
 }
@@ -525,6 +523,24 @@ impl McpToolFilter {
     pub(crate) fn includes(&self, name: &str) -> bool {
         (self.allow.is_empty() || self.allow.iter().any(|allowed| allowed == name))
             && !self.deny.iter().any(|denied| denied == name)
+    }
+
+    /// Whether the user says tool `name` only reads. A `*` anywhere in the
+    /// list says it of the whole server, tools it adds later included.
+    pub(crate) fn only_reads(&self, name: &str) -> bool {
+        self.read_only
+            .iter()
+            .any(|marked| marked == "*" || marked == name)
+    }
+}
+
+impl McpServerConfig {
+    /// This configuration without what doesn't change how the server starts
+    /// or which tools it exports, to tell whether a start still counts.
+    pub(crate) fn as_started(&self) -> Self {
+        let mut started = self.clone();
+        started.tools.read_only.clear();
+        started
     }
 }
 

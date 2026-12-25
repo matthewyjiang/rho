@@ -32,7 +32,7 @@
 //! prompts or closes the session, so a cancel that arrives while a prompt
 //! is still starting cancels its run once it exists.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use rho_providers::model::models_dev;
 
@@ -383,6 +383,18 @@ impl SessionRuntime {
     /// The configuration file this session was opened with.
     pub(crate) fn config_path(&self) -> &Path {
         &self.build.launch.config_path
+    }
+
+    /// The names of the MCP servers the session's client brought, which may
+    /// replace the user's of the same name.
+    pub(crate) fn host_mcp_servers(&self) -> BTreeSet<String> {
+        let invalid = self.host_mcp.invalid_servers.iter();
+        self.host_mcp
+            .servers
+            .keys()
+            .chain(invalid.map(|server| &server.identity))
+            .cloned()
+            .collect()
     }
 
     /// The context window the session's current model is configured with,

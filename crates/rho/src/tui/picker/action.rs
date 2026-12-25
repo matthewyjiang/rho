@@ -3,6 +3,8 @@
 //! Feature modules construct a picker through [`super::UiPicker`] named
 //! constructors. Matching on [`PickerAction`] stays in `crate::tui::picker_actions`.
 
+use super::{PickerItem, UiPicker};
+
 /// What confirming the highlighted row should do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum PickerAction {
@@ -16,9 +18,9 @@ pub(in crate::tui) enum PickerAction {
     /// Prompt history search; confirming recalls the prompt into the composer.
     RecallPrompt,
     ViewAgent,
-    /// Read-only MCP server inventory. Distinct from `Dismiss` so background
-    /// refreshes can tell this picker apart without reading its title.
-    ViewMcpServers,
+    /// A page of `/mcp`, with the servers it shows, which background
+    /// refreshes replace.
+    Mcp(Box<crate::tui::mcp_marks::McpPage>),
     SelectTreeNode,
     CopyOutput,
     SelectRewindCheckpoint,
@@ -83,7 +85,7 @@ impl PickerAction {
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::ViewAgent
-            | PickerAction::ViewMcpServers
+            | PickerAction::Mcp(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -101,7 +103,7 @@ impl PickerAction {
         match self {
             PickerAction::Config => "change",
             PickerAction::Dismiss
-            | PickerAction::ViewMcpServers
+            | PickerAction::Mcp(_)
             | PickerAction::ViewAgent
             | PickerAction::ViewDiff => "close",
             PickerAction::CopyOutput => "copy",
@@ -142,8 +144,11 @@ impl PickerAction {
                     | PickerAction::SelectRewindCheckpoint
                     | PickerAction::ConfirmRewindCheckpoint
                     | PickerAction::Workflow
+                    | PickerAction::Mcp(_)
             ),
-            PickerTurn::DuringTurn => matches!(self, PickerAction::Config),
+            PickerTurn::DuringTurn => {
+                matches!(self, PickerAction::Config | PickerAction::Mcp(_))
+            }
         }
     }
 
@@ -154,12 +159,12 @@ impl PickerAction {
             | PickerAction::CopyOutput
             | PickerAction::AttachAgent
             | PickerAction::Config
+            | PickerAction::Mcp(_)
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
-            PickerAction::Dismiss
-            | PickerAction::ViewMcpServers
-            | PickerAction::ViewAgent
-            | PickerAction::ViewDiff => DuringTurnSelect::CloseOnly,
+            PickerAction::Dismiss | PickerAction::ViewAgent | PickerAction::ViewDiff => {
+                DuringTurnSelect::CloseOnly
+            }
             PickerAction::SelectInternalAgentModel | PickerAction::EditAgent => {
                 DuringTurnSelect::Unavailable(
                     "agent editing is unavailable while a model turn is running",
@@ -192,7 +197,7 @@ impl PickerAction {
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
             | PickerAction::ViewAgent
-            | PickerAction::ViewMcpServers
+            | PickerAction::Mcp(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -203,6 +208,33 @@ impl PickerAction {
             | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => None,
+        }
+    }
+}
+
+/// The pickers whose action carries what its feature needs.
+impl UiPicker {
+    pub(in crate::tui) fn login_flow(
+        title: impl Into<String>,
+        items: Vec<PickerItem>,
+        target: crate::tui::login_flow::LoginFlowTarget,
+    ) -> Self {
+        Self::new(title, items, PickerAction::LoginFlow(Box::new(target)))
+    }
+
+    pub(in crate::tui) fn mcp(
+        title: impl Into<String>,
+        items: Vec<PickerItem>,
+        page: crate::tui::mcp_marks::McpPage,
+    ) -> Self {
+        Self::new(title, items, PickerAction::Mcp(Box::new(page)))
+    }
+
+    /// The page of `/mcp` this picker shows, if it is one.
+    pub(in crate::tui) fn mcp_page(&self) -> Option<&crate::tui::mcp_marks::McpPage> {
+        match &self.action {
+            PickerAction::Mcp(page) => Some(page),
+            _ => None,
         }
     }
 }

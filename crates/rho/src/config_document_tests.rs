@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
-use toml_edit::{Item, Value};
+use toml_edit::{InlineTable, Item, Table, Value};
 
 use super::{encode_table, ConfigDocument};
 
@@ -13,6 +13,14 @@ model = "gpt-5.5"
 [behavior]
 # who decides
 permission_mode = "ask"
+"#;
+
+const LISTED: &str = r#"[mcp]
+args = [
+  '-y',     # no prompt
+  "server", # pinned
+]
+env = {A = "1"}
 "#;
 
 // Covers: each edit changes only what it names; comments, order, and
@@ -38,6 +46,17 @@ fn edits_keep_everything_they_do_not_name() {
             before: "provider = 'openai'   # literal\n",
             edit: |doc| doc.set_value("provider", Value::from("openai")),
             after: "provider = 'openai'   # literal\n".into(),
+        },
+        Case {
+            name: "an equal array stays as written",
+            before: LISTED,
+            edit: |doc| {
+                let args = Value::from_iter(["-y", "server"]);
+                let env = InlineTable::from_iter([("A", "1")]);
+                let table = BTreeMap::from([("args", args), ("env", env.into())]);
+                doc.set_item("mcp", Some(Item::Table(Table::from_iter(table))));
+            },
+            after: LISTED.into(),
         },
         Case {
             name: "removing the last key drops an uncommented table",

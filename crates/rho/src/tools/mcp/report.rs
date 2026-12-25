@@ -1,9 +1,11 @@
 //! Structured MCP session inventory for CLI and TUI consumers.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rho_protocol::{
-    McpSecretSlot, McpSeenOutcome, SessionMcpInventory, SessionMcpMode, SessionMcpStatus,
+    McpSecretSlot, McpSeenOutcome, SessionMcpInventoryAnswer, SessionMcpMode,
+    SessionMcpServerAnswer, SessionMcpStatus,
 };
 use serde::Serialize;
 
@@ -30,6 +32,11 @@ pub(crate) struct LiveServerFacts {
     pub(crate) added_tools: Vec<String>,
     /// Tools the server withdrew. They stay registered and fail when called.
     pub(crate) removed_tools: Vec<String>,
+    /// What the server says now of whether each tool it lists only reads,
+    /// once it revised its list. `rho mcp show --json` has no need of it: it
+    /// prints what each tool said as the server started.
+    #[serde(skip)]
+    pub(crate) read_only_hints: BTreeMap<String, Option<bool>>,
     /// Why the last keepalive ping failed, if it did.
     pub(crate) unreachable: Option<String>,
 }
@@ -39,8 +46,14 @@ impl McpLiveServerState {
         self.lock().clone()
     }
 
-    pub(crate) fn record_tool_changes(&self, added: Vec<String>, removed: Vec<String>) {
+    pub(crate) fn record_tool_changes(
+        &self,
+        added: Vec<String>,
+        removed: Vec<String>,
+        read_only_hints: BTreeMap<String, Option<bool>>,
+    ) {
         let mut facts = self.lock();
+        facts.read_only_hints = read_only_hints;
         facts.added_tools = added;
         facts.removed_tools = removed;
     }
@@ -147,6 +160,9 @@ impl McpTransportSummary {
 pub(crate) struct McpToolReport {
     pub(crate) remote_name: String,
     pub(crate) exported_name: String,
+    /// Whether the server says the tool only reads, when it says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) read_only_hint: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -720,7 +736,7 @@ impl McpSessionSummary {
 
     /// Summarizes a daemon session's inventory. `None` when the daemon
     /// sends a mode this client does not know.
-    pub(crate) fn of_inventory(inventory: &SessionMcpInventory) -> Option<Self> {
+    pub(crate) fn of_inventory(inventory: &SessionMcpInventoryAnswer) -> Option<Self> {
         let mode = match inventory.mode {
             SessionMcpMode::Native => McpLoadMode::Native,
             SessionMcpMode::UnsupportedAgent => McpLoadMode::UnsupportedAgent,
@@ -728,7 +744,7 @@ impl McpSessionSummary {
             _ => return None,
         };
         let mut summary = Self::empty(mode);
-        for server in &inventory.servers {
+        for SessionMcpServerAnswer { server, .. } in &inventory.servers {
             let status = match server.status {
                 SessionMcpStatus::Connected => McpServerStatus::Connected,
                 SessionMcpStatus::Connecting => McpServerStatus::Connecting,

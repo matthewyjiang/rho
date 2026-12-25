@@ -509,6 +509,16 @@ fn mcp_resources_and_prompt_arguments_reach_the_composer() {
     assert_pass("mcp_composer");
 }
 
+// Covers: `/mcp` marks the tools a person chooses as only reading, and takes
+// a mark back, in the daemon's config: nothing is marked by opening the page
+// or by the server's own hints, and it all works during a turn.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn mcp_marks_only_the_tools_a_person_chooses() {
+    assert_pass("daemon_mcp_marks");
+}
+
 // Covers: a daemon session whose only tool sources are OpenAPI sources
 // lists no connecting MCP server, so a TUI that reads loading from the
 // servers alone sends a prompt during the load and waits on the daemon with

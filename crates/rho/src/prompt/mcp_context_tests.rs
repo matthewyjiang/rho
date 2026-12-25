@@ -15,6 +15,7 @@ use crate::tools::mcp::{
 fn mcp_context_advertises_only_prefixes_every_tool_has() {
     let server = |identity: &str| {
         let tools = vec![McpToolReport {
+            read_only_hint: None,
             remote_name: "search".into(),
             exported_name: namespaced_tool_name(identity, "search"),
         }];

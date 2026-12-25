@@ -210,7 +210,8 @@ impl App {
                 self.submit_attach_selection(value, commit.terminal()).await;
                 Ok(())
             }
-            PickerAction::Dismiss | PickerAction::ViewMcpServers | PickerAction::ViewDiff => Ok(()),
+            PickerAction::Mcp(page) => self.commit_mcp_page(*page, value, commit.turn()),
+            PickerAction::Dismiss | PickerAction::ViewDiff => Ok(()),
         }
     }
 
@@ -353,7 +354,7 @@ impl App {
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
-            | PickerAction::ViewMcpServers
+            | PickerAction::Mcp(_)
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint

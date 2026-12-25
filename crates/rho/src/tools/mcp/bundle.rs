@@ -268,9 +268,6 @@ async fn start(
     let connect_jobs = to_start.into_iter().map(|(identity, server)| {
         let identity = identity.clone();
         let server = server.clone();
-        if !server.tools.read_only.is_empty() {
-            tracing::warn!(server = %identity, "this version of Rho does not limit MCP tools by `read_only` yet");
-        }
         async move {
             let transport = McpTransportSummary::from_server(&server);
             let begun = options.sightings.begin(&identity);
@@ -419,6 +416,7 @@ impl McpBundleBuilder {
                 collision_skipped_count += 1;
                 continue;
             }
+            let read_only_hint = definition.read_only_hint;
             let slot = Arc::new(McpToolSlot::new(definition));
             slots.insert(remote_name.clone(), Arc::clone(&slot));
             tools.push(Arc::new(McpTool {
@@ -435,6 +433,7 @@ impl McpBundleBuilder {
             exported.push(McpToolReport {
                 remote_name,
                 exported_name: name,
+                read_only_hint,
             });
         }
 

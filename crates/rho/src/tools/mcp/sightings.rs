@@ -124,7 +124,7 @@ impl McpSightings {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         known.last = Some(Sighting {
-            server: server.clone(),
+            server: server.as_started(),
             seen: McpServerSeen::new(outcome, at),
             order: start.order,
         });
@@ -146,7 +146,7 @@ impl McpSightings {
             .servers
             .get(identity)
             .and_then(|known| known.last.as_ref())
-            .filter(|sighting| sighting.server == *server)
+            .filter(|sighting| sighting.server == server.as_started())
             .map(|sighting| sighting.seen.clone())
     }
 

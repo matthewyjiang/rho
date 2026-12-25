@@ -1,17 +1,17 @@
 //! The session's MCP inventory, as the daemon reports it to its clients.
 
-use std::path::Path;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use rho_protocol::{
-    SessionMcpCatalog, SessionMcpPrompt, SessionMcpPromptArgument, SessionMcpResource,
-};
-use rho_protocol::{
-    SessionMcpInventoryAnswer, SessionMcpMode, SessionMcpServer, SessionMcpServerAnswer,
+    McpToolInfo, SessionMcpCatalog, SessionMcpInventoryAnswer, SessionMcpMode, SessionMcpPrompt,
+    SessionMcpPromptArgument, SessionMcpResource, SessionMcpServer, SessionMcpServerAnswer,
     SessionMcpStatus,
 };
 
-use crate::tools::mcp::McpCompletionSupport;
+use crate::tools::mcp::{config::McpConfig, McpCompletionSupport};
 use crate::tools::mcp::{McpCatalog, McpLoadMode, McpServerStatus, McpSessionReport};
 
 use super::session_runtime::SessionRuntime;
@@ -23,6 +23,9 @@ pub(super) struct SessionMcp {
     report: McpSessionReport,
     catalog: McpCatalog,
     config_path: PathBuf,
+    /// The servers the session's client brought, which may replace one of
+    /// the user's of the same name.
+    from_client: BTreeSet<String>,
     /// Reads `true` once the session's deferred tool sources loaded;
     /// `None` when it deferred none, or runs with them.
     tool_sources: Option<tokio::sync::watch::Receiver<bool>>,
@@ -34,6 +37,7 @@ impl SessionMcp {
             report: runtime.tools().mcp_report().clone(),
             catalog: runtime.tools().mcp_catalog().clone(),
             config_path: runtime.config_path().to_path_buf(),
+            from_client: runtime.host_mcp_servers(),
             tool_sources: runtime.tool_sources_progress(),
         }
     }
@@ -45,16 +49,46 @@ impl SessionMcp {
             report: McpSessionReport::default(),
             catalog: McpCatalog::default(),
             config_path,
+            from_client: BTreeSet::new(),
             tool_sources: None,
         }
     }
 
-    pub(super) fn snapshot(&self) -> SessionMcpInventoryAnswer {
+    /// Whether the server `identity` was found needing a sign-in.
+    pub(super) fn needs_login(&self, identity: &str) -> bool {
+        self.report.servers.iter().any(|server| {
+            server.identity == identity && server.status() == McpServerStatus::NeedsLogin
+        })
+    }
+
+    /// The inventory now, its tools marked as `config`, the user's as it is
+    /// now, says.
+    pub(super) fn snapshot(&self, config: &McpConfig) -> SessionMcpInventoryAnswer {
         let mut inventory = session_mcp_inventory(&self.report, &self.catalog, &self.config_path);
         inventory.tool_sources_loading = self
             .tool_sources
             .as_ref()
             .is_some_and(|loaded| !*loaded.borrow());
+        for (answer, server) in inventory.servers.iter_mut().zip(&self.report.servers) {
+            if server.status() != McpServerStatus::Connected {
+                continue;
+            }
+            let filter = config
+                .servers
+                .get(&server.identity)
+                .filter(|_| !self.from_client.contains(&server.identity))
+                .map(|configured| &configured.tools);
+            let hints = server.live().read_only_hints;
+            let tools = server.tools().iter().map(|tool| {
+                let hint = hints.get(&tool.remote_name).copied();
+                McpToolInfo::new(
+                    &tool.remote_name,
+                    filter.map(|filter| filter.only_reads(&tool.remote_name)),
+                    hint.unwrap_or(tool.read_only_hint),
+                )
+            });
+            answer.tools = Some(tools.collect());
+        }
         inventory
     }
 
