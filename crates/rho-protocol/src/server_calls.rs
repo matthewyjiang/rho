@@ -197,9 +197,6 @@ impl ServiceCall {
             method if method.starts_with(QueueCall::PREFIX) => {
                 QueueCall::decode(method, params).map(Self::Queue)
             }
-            method if method.starts_with(TriggerCall::PREFIX) => {
-                TriggerCall::decode(method, params).map(Self::Triggers)
-            }
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
             }

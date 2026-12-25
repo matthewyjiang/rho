@@ -47,7 +47,16 @@ impl LoadedSession {
             false => Place::Last,
         };
         self.save_file();
-        self.change_queue(|queue| queue.add(message, place))
+        self.change_queue(|queue| queue.add(message, place))?;
+        self.queued_by(&message.owner);
+        Ok(())
+    }
+
+    /// `owner` sent a message that waits: a person came back to the session.
+    fn queued_by(&self, owner: &Owner) {
+        if let (Owner::Person, Some(sessions)) = (owner, self.queue.sessions.upgrade()) {
+            sessions.jobs.person_queued(&self.job);
+        }
     }
 
     /// Message `turn`, which waits, was sent again by `owner`, who may not
@@ -56,6 +65,7 @@ impl LoadedSession {
     /// first and sets the rest going, if `owner` may. Call under the turn
     /// lock.
     pub(super) fn queue_sent_again(&self, turn: &TurnId, owner: &Owner) {
+        self.queued_by(owner);
         if self.queue.lock().held && self.queue.releases(owner) {
             self.change_queue(|queue| queue.release_first(turn));
         }

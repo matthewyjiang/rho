@@ -285,6 +285,17 @@ impl JobRegistry {
             .collect()
     }
 
+    /// A person sent job `id`'s session a message that waits in its queue,
+    /// so they came back to it, as with one whose turn starts at once.
+    pub(in crate::app::daemon_host) fn person_queued(&self, id: &JobId) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            if record.waiting.person_came() {
+                persist(&self.store, record);
+            }
+        }
+    }
+
     /// Forgets what waited in `session`, which was deleted.
     pub(in crate::app::daemon_host) fn forget_waiting(&self, session: &rho_sdk::SessionId) {
         let mut jobs = self.lock();
