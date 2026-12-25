@@ -852,7 +852,8 @@ fn a_replaced_triggers_run_gets_a_session_opened_for_what_it_is_now() {
 
 // Covers: a session whose opening began before its trigger was replaced taken
 // for the run since, or that run stuck, opened twice or told to wait by it,
-// also when the trigger is again what it was then
+// also when the trigger is again what it was then; a busy session not opened
+// again
 // Owner: pure unit
 #[test]
 fn what_comes_of_an_opening_before_a_replacement_is_nothing_to_the_run() {
@@ -863,23 +864,31 @@ fn what_comes_of_an_opening_before_a_replacement_is_nothing_to_the_run() {
     book.run("ci", None, MAX_BYTES, NOW).unwrap();
     let seen = book.undelivered().remove(0);
     let old = opening(&mut book, "ci", NOW);
+    let ignores_old = |book: &mut Book| {
+        let as_it_was = book.clone();
+        for ended in [
+            Opened::Session(before.clone()),
+            Opened::Failed("no config".into()),
+            Opened::Busy,
+        ] {
+            assert!(!book.opened("ci", old, ended, NOW));
+            book.retry("ci", old);
+            assert_eq!(*book, as_it_was);
+        }
+    };
     add(&mut book, fresh("ci"), By::Agent(&home)).unwrap();
     // One that was only looked at before is not opened at all.
     assert_eq!(book.opening(&seen, NOW), None);
+    ignores_old(&mut book);
     add(&mut book, fresh("ci"), By::Person).unwrap();
     let new = opening(&mut book, "ci", NOW);
+    ignores_old(&mut book);
 
-    let busy = book.clone();
-    for ended in [
-        Opened::Session(before),
-        Opened::Failed("no config".into()),
-        Opened::Busy,
-    ] {
-        assert!(!book.opened("ci", old, ended, NOW));
-        book.retry("ci", old);
-        assert_eq!(book, busy);
-    }
-    assert!(book.opened("ci", new, Opened::Session(after.clone()), NOW));
+    assert!(book.opened("ci", new, Opened::Busy, NOW));
+    assert_eq!(book.undelivered(), []);
+    book.retry("ci", new);
+    let again = opening(&mut book, "ci", NOW);
+    assert!(book.opened("ci", again, Opened::Session(after.clone()), NOW));
     assert_eq!(book.take(&after, NOW).len(), 1);
 }
 
