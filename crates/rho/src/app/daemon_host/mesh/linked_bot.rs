@@ -8,7 +8,7 @@ use rho_protocol::{
     BotLinkedReadResponse, BotLinkedWork, DaemonIdentity, RpcError,
 };
 
-use super::{linked::Driving, Mesh};
+use super::{linked::Allowed, Mesh};
 use crate::{
     app::{
         bot::{Lent, NotLent},
@@ -24,8 +24,8 @@ impl Mesh {
         peer: &DaemonIdentity,
         BotLinkedFolderParams { folder, .. }: BotLinkedFolderParams,
     ) -> Result<BotLinkedFolderResponse, RpcError> {
-        let driving = self.may_drive(peer, BOT_LINKED_FOLDER).await?;
-        let Driving::Within(sessions, limit) = driving else {
+        let (sessions, allowed) = self.may_drive(peer, BOT_LINKED_FOLDER).await?;
+        let Allowed::Within(limit) = allowed else {
             return Ok(BotLinkedFolderResponse::SessionsOff);
         };
         let bots = sessions.bot()?.clone();
@@ -53,8 +53,8 @@ impl Mesh {
         peer: &DaemonIdentity,
         params: BotLinkedReadParams,
     ) -> Result<BotLinkedReadResponse, RpcError> {
-        let driving = self.may_drive(peer, BOT_LINKED_READ).await?;
-        let Driving::Within(sessions, limit) = driving else {
+        let (sessions, allowed) = self.may_drive(peer, BOT_LINKED_READ).await?;
+        let Allowed::Within(limit) = allowed else {
             return Ok(BotLinkedReadResponse::NotAllowed);
         };
         let bots = sessions.bot()?;

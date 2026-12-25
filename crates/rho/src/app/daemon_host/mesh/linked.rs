@@ -67,9 +67,9 @@ use crate::{
 };
 
 /// What a linked machine may do with the sessions here.
-pub(super) enum Driving<'a> {
+pub(super) enum Allowed {
     /// Start and drive them, within this limit.
-    Within(&'a Arc<Sessions>, SessionLimit),
+    Within(SessionLimit),
     /// Only list and read them.
     SessionsOff {
         /// What this machine calls it.
@@ -87,10 +87,9 @@ impl Mesh {
         peer: &DaemonIdentity,
         method: &'static str,
     ) -> Result<(&Arc<Sessions>, SessionLimit), RpcError> {
-        match self.may_drive(peer, method).await? {
-            Driving::Within(sessions, limit) => Ok((sessions, limit)),
-            Driving::SessionsOff { machine } => Err(sessions_off(&machine, method)),
-        }
+        let sessions = self.driven(peer, method)?;
+        let limit = limit_now(&peer.id, &peer.name, method).await?;
+        Ok((sessions, limit))
     }
 
     /// [`Self::driving`], where a grant that turned sessions off is an answer.
@@ -98,14 +97,18 @@ impl Mesh {
         &self,
         peer: &DaemonIdentity,
         method: &'static str,
-    ) -> Result<Driving<'_>, RpcError> {
-        let Some(this) = &self.this else {
-            return Err(refused(&peer.name, method, "this daemon runs no sessions"));
-        };
-        Ok(match allowed_now(&peer.id, &peer.name, method).await? {
-            Allowed::Within(limit) => Driving::Within(&this.sessions, limit),
-            Allowed::SessionsOff { machine } => Driving::SessionsOff { machine },
-        })
+    ) -> Result<(&Arc<Sessions>, Allowed), RpcError> {
+        let sessions = self.driven(peer, method)?;
+        let allowed = allowed_now(&peer.id, &peer.name, method).await?;
+        Ok((sessions, allowed))
+    }
+
+    /// The sessions this daemon runs, if it runs any.
+    fn driven(&self, peer: &DaemonIdentity, method: &str) -> Result<&Arc<Sessions>, RpcError> {
+        match &self.this {
+            Some(this) => Ok(&this.sessions),
+            None => Err(refused(&peer.name, method, "this daemon runs no sessions")),
+        }
     }
 
     /// How this machine names `session`, which `peer` names as one of its
@@ -129,15 +132,6 @@ impl Mesh {
             )),
         }
     }
-}
-
-/// What a linked machine's grant lets it do with sessions.
-enum Allowed {
-    Within(SessionLimit),
-    /// See [`Driving::SessionsOff`].
-    SessionsOff {
-        machine: String,
-    },
 }
 
 /// The limit within which `peer`, called `name` until its link is found, may
