@@ -427,6 +427,9 @@ struct LoadedSession {
     /// It as a session of the machine's bot; `None` for any other (see
     /// [`bot_turns`] and [`bot_chat`]).
     bot: Option<crate::app::bot::BotSession>,
+    /// The bot whose approved work it does, unless its person wrote in it:
+    /// that is asked once more as a turn begins (see [`bot_work`]).
+    works_for: Mutex<Option<crate::app::bot::Bots>>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -600,6 +603,7 @@ impl LoadedSession {
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
             bot,
+            works_for: Mutex::default(),
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -818,18 +822,6 @@ impl Sessions {
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
         })
-    }
-
-    /// What a session the daemon runs serves its tools from.
-    fn run_services(&self) -> run_services::RunServices<'_> {
-        run_services::RunServices {
-            rho_home: &self.rho_home,
-            pull_requests: &self.pull_requests,
-            triggers: &self.triggers,
-            bot: &self.bot,
-            background_history: &self.background_history,
-            browsers: self.browsers.as_ref(),
-        }
     }
 
     /// The daemon's settings.

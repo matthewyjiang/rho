@@ -15,7 +15,7 @@
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use rho_protocol::{self as wire, ErrorCode, PromptedBy, RpcError};
+use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
 use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
@@ -259,14 +259,15 @@ impl Sessions {
             }
             Err(error) => return Err(error.into()),
         };
-        let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
-            let answers = session.id.as_str();
-            let taken = match &next {
-                Next::Ask(ask) => bot.take_ask(channel, ask, answers)?,
-                Next::Over(over) => bot.take_over_work(channel, over, answers)?,
-            };
-            Ok(taken.then_some(asked))
-        });
+        let started =
+            self.start_bot_turn(&session, Asker::At(ask.clone()), /*key*/ None, || {
+                let answers = session.id.as_str();
+                let taken = match &next {
+                    Next::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                    Next::Over(over) => bot.take_over_work(channel, over, answers)?,
+                };
+                Ok(taken.then_some(asked))
+            });
         let (turn, prompt) = match started {
             Ok(Some(started)) => started,
             not_started => {
@@ -304,11 +305,13 @@ impl Sessions {
 
     /// Starts a turn of `session` that `asker` asked for, on what `take`
     /// gives, and tells once the session has that. `take` runs once nothing
-    /// refuses a turn any more, and `None` from it starts none.
+    /// refuses a turn any more, and `None` from it starts none. Nor does a
+    /// `key` that an earlier one had.
     pub(super) fn start_bot_turn(
         &self,
         session: &Arc<LoadedSession>,
         asker: Asker,
+        key: Option<IdempotencyKey>,
         take: impl FnOnce() -> Result<Option<AskedTurn>, RpcError>,
     ) -> Result<Option<(JoinHandle<TurnEnd>, PromptMessage)>, RpcError> {
         let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
@@ -326,14 +329,12 @@ impl Sessions {
                 return Ok(None);
             };
             let by = Some(PromptedBy::Agent);
-            match self.start_turn(
-                session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
-            )? {
+            match self.start_turn(session, &mut turn, &with, key, /*limit*/ None, by)? {
                 Entered::Started(turn) => {
                     self.background_history.prompted(&session.id);
                     (turn, asked)
                 }
-                // With no key and no wake wait it starts, or is refused.
+                // Sent before with its key. There is no wake wait.
                 Entered::SentAgain(_) | Entered::BehindWakeWait => return Ok(None),
             }
         };

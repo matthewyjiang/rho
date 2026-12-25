@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotLevel, ClientEnvironment, InputAnswer, SessionAnswerParams, SessionAnswerQuery,
+    BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
+    SessionAnswerQuery, SessionPromptParams,
 };
 
 use super::*;
@@ -11,12 +12,14 @@ use crate::{
             jobs::{JobRegistry, JobStore},
             sessions::{
                 feed::ResumeFrom,
+                limit::SessionLimit,
                 new::RemoteStarter,
                 test_sessions::{isolated_delete_home, load, prompts_shown, until, Load},
             },
         },
         pull_requests::ScriptedForge,
     },
+    caller_context::Workspaces,
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
@@ -41,6 +44,27 @@ fn only_a_whole_answer_is_one() {
     }
 }
 
+/// Work in a project of its own, approved, that session `id` is to do.
+async fn approved_work(fake: &Fake, bots: &Bots, id: &str) -> tempfile::TempDir {
+    let code = tempfile::tempdir().unwrap();
+    let shop = crate::paths::canonicalize(code.path()).unwrap();
+    git(&shop, &["init", "--quiet"]);
+    bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+    let work = BotLevel::Work;
+    bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+    fake.asks_for_work_in(bots, &shop, "Fix the door");
+    let (question, _) = bots.open_approvals().remove(0);
+    let deciding = bots.decide(&question).unwrap();
+    assert!(deciding.started(id).unwrap());
+    code
+}
+
+/// Sessions of a Rho that has `bots`.
+fn sessions_with(fake: &Fake, bots: &Bots) -> Arc<Sessions> {
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+    Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bots.clone())
+}
+
 // Covers: work never told to a session that has its file before its first
 // turn, as one on another runtime; or told though whoever asked for it lost
 // their level after the yes
@@ -51,21 +75,9 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
-        let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
-        let bot = bots.clone();
-        let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
+        let sessions = sessions_with(&fake, &bots);
         let session = load(&sessions, &root, Load::Saved).await;
-        let code = tempfile::tempdir().unwrap();
-        let shop = crate::paths::canonicalize(code.path()).unwrap();
-        git(&shop, &["init", "--quiet"]);
-        bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
-        let work = BotLevel::Work;
-        bots.set_level(CHANNEL, JOHN, work).await.unwrap();
-        fake.asks_for_work_in(&bots, &shop, "Fix the door");
-        let (question, _) = bots.open_approvals().remove(0);
-        let deciding = bots.decide(&question).unwrap();
-        assert!(deciding.started(session.id.as_str()).unwrap());
-        drop(deciding);
+        let _code = approved_work(&fake, &bots, session.id.as_str()).await;
         bots.set_level(CHANNEL, JOHN, level).await.unwrap();
         if level == BotLevel::Work {
             let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
@@ -82,6 +94,107 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
         // By the account alone, not by the name of the bot's person.
         let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
         assert!(line.starts_with("3 asked for work"), "{line}");
+    }
+}
+
+// Covers: work whose turn waited for others beginning though its level or its
+// folder was taken away meanwhile
+// Owner: daemon bot work
+#[tokio::test]
+async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
+    enum Taken {
+        Nothing,
+        Level,
+        Folder,
+    }
+    for (taken, told) in [(Taken::Nothing, 1), (Taken::Level, 0), (Taken::Folder, 0)] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let sessions = sessions_with(&fake, &bots);
+        let session = load(&sessions, &root, Load::Saved).await;
+        let id = session.id.as_str();
+        let code = approved_work(&fake, &bots, id).await;
+        *session.works_for() = Some(bots.clone());
+        let first = bots.first_message(id).unwrap();
+        // The turn is spawned, and runs once this task waits.
+        let started =
+            sessions.start_bot_turn(
+                &session,
+                Asker::Other,
+                /*key*/ None,
+                || Ok(Some(first.into())),
+            );
+        let (turn, _) = started.unwrap().unwrap();
+        match taken {
+            Taken::Nothing => {
+                until(|| prompts_shown(&session) == 1, "it was told nothing").await;
+                continue;
+            }
+            Taken::Level => bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap(),
+            Taken::Folder => {
+                let shop = crate::paths::canonicalize(code.path()).unwrap();
+                bots.set_can_read(CHANNEL, &shop, /*allowed*/ false)
+                    .unwrap();
+            }
+        };
+        turn.await.unwrap();
+        assert_eq!(prompts_shown(&session), told);
+    }
+}
+
+// Covers: work done twice when Rho ended as it told a session its work, and
+// that session was deleted before the next Rho
+// Owner: daemon bot work
+#[tokio::test]
+async fn work_that_may_have_run_in_a_session_now_gone_isnt_done_again() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let gone = uuid::Uuid::new_v4().to_string();
+    let _code = approved_work(&fake, &bots, &gone).await;
+    bots.telling_work(&gone).unwrap();
+    sessions.open_lost_work(&bots, &gone).await.unwrap();
+    assert_eq!(bots.works(), [""; 0]);
+}
+
+// Covers: what the owner asks in approved work from a linked machine told to
+// the channel
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_prompt_of_a_linked_machine_that_names_no_session_takes_work_over() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let session = load(&sessions, &root, Load::Saved).await;
+    let _code = approved_work(&fake, &bots, session.id.as_str()).await;
+    let linked = SessionLimit {
+        peer: wire::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+        machine: "there".into(),
+        call: "rho/session/prompt",
+        max_mode: PermissionMode::Bypass,
+        workspaces: Workspaces::Any,
+        sender: None,
+    };
+    let params = SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: session_to_wire(session.id.clone()),
+        content: vec![ContentBlock::Text {
+            text: "go on".into(),
+        }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    };
+    let taken_over = until(|| bots.works().is_empty(), "it still answers the channel");
+    tokio::select! {
+        answer = sessions.prompt_within(params.into(), Some(&linked)) => {
+            answer.unwrap();
+            assert_eq!(bots.works(), [""; 0]);
+        }
+        () = taken_over => {}
     }
 }
 
@@ -178,9 +291,6 @@ async fn work_approved_as_rho_ends_starts_once_with_the_next() {
 #[cfg(unix)]
 #[tokio::test]
 async fn work_runs_a_folders_programs_only_as_it_was_approved() {
-    if !has_bot() {
-        return;
-    }
     let Some(home) = isolated_delete_home() else {
         return;
     };
@@ -219,7 +329,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
         );
         std::fs::write(home.join("config.toml"), config).unwrap();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-        let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()));
+        let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
         let chat = Box::pin(sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere));
         let chat = chat.await.unwrap();
         assert_eq!(sessions.loaded_mode(&chat.id), Some(chat_in));

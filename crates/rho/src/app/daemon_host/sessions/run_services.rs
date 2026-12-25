@@ -6,7 +6,7 @@ use rho_sdk::SessionId;
 
 use super::{
     super::wire::session_to_wire, background_history::BackgroundHistory,
-    pull_request_wake::PullRequestWake,
+    pull_request_wake::PullRequestWake, Sessions,
 };
 use crate::{
     app::{
@@ -38,5 +38,19 @@ impl RunServices<'_> {
     /// The runs triggers send to the session `id`.
     pub(super) fn trigger_inbox(&self, id: &SessionId) -> TriggerInbox {
         self.triggers.inbox(session_to_wire(id.clone()))
+    }
+}
+
+impl Sessions {
+    /// What a session the daemon runs serves its tools from.
+    pub(super) fn run_services(&self) -> RunServices<'_> {
+        RunServices {
+            rho_home: &self.rho_home,
+            pull_requests: &self.pull_requests,
+            triggers: &self.triggers,
+            bot: &self.bot,
+            background_history: &self.background_history,
+            browsers: self.browsers.as_ref(),
+        }
     }
 }

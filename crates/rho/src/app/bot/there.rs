@@ -194,6 +194,11 @@ impl FolderThere {
         format!("{}:{}", self.machine_name(), self.path)
     }
 
+    /// Whether `folder` on `machine` is in this one.
+    pub(super) fn holds(&self, machine: &DaemonId, folder: &Path) -> bool {
+        self.machine.id == *machine && self.relative(&folder.to_string_lossy()).is_some()
+    }
+
     /// What `path`, on the same machine, is relative to this folder: `None`
     /// if it isn't in it, `Some(None)` for the folder itself.
     fn relative(&self, path: &str) -> Option<Option<String>> {
@@ -303,10 +308,7 @@ impl Bots {
         machine: &DaemonIdentity,
         folder: &Path,
     ) -> Result<(), Refused> {
-        let is_in = |allowed: &FolderThere| {
-            allowed.machine.id == machine.id
-                && allowed.relative(&folder.to_string_lossy()).is_some()
-        };
+        let is_in = |allowed: &FolderThere| allowed.holds(&machine.id, folder);
         if !self.folders_there(channel).iter().any(is_in) {
             let why = format!("the bot can't read there any more, on {}", machine.name);
             return Err(Refused::Folder(why));
