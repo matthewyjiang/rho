@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from email.message import Message
 from pathlib import Path
 
 from scripts import crate_publish_prep as prep
@@ -148,12 +149,12 @@ class CratesIoProbeTests(unittest.TestCase):
             response.status = 200
             return response
 
-        return prep.crates_io_version_available("rho-sdk", version, opener=opener)
+        return version in prep.published_versions("rho-sdk", opener=opener)
 
     @staticmethod
     def http_error(code: int) -> prep.urllib.error.HTTPError:
         return prep.urllib.error.HTTPError(
-            url="", code=code, msg="", hdrs=None, fp=io.BytesIO()
+            url="", code=code, msg="", hdrs=Message(), fp=io.BytesIO()
         )
 
     def test_reads_what_the_index_lists(self) -> None:
