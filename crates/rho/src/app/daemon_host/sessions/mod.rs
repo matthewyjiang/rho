@@ -850,12 +850,13 @@ impl Sessions {
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
-        let (auths, tool_sources) = match opened.engine.as_rho() {
+        let (auths, tool_sources, spend) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
                 runtime.tool_sources_loaded(),
+                cost::Spend::recorded(&session).await,
             ),
-            None => (Vec::new(), None),
+            None => (Vec::new(), None, Default::default()),
         };
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
@@ -866,6 +867,7 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        entry.feed.seed_spend(spend);
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {

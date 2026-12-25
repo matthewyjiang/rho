@@ -44,6 +44,7 @@ event/steering_delivered tui
 event/suggestion tui
 event/thought_chunk tui
 event/title_changed tui
+event/token_usage tui
 event/tool_call tui
 event/turn_ended tui
 event/usage tui

@@ -3,8 +3,6 @@
 //! each ping, and reports the counter and the spend, which this module only
 //! records for the next frame.
 
-use rho_providers::model::ModelUsage;
-
 use super::App;
 use crate::cache_warm::WarmProgress;
 
@@ -35,13 +33,9 @@ impl App {
             return;
         };
         let pings = self.usage.extra.cache_warm;
-        let cost_usd_micros = spend
+        self.usage.main_cost_usd_micros = spend
             .map(|spend| spend.saturating_sub(pings))
             // Spend that was all pings is no main cost.
             .filter(|main| *main > 0 || pings == 0);
-        self.usage.cumulative_usage = Some(ModelUsage {
-            cost_usd_micros,
-            ..ModelUsage::default()
-        });
     }
 }
