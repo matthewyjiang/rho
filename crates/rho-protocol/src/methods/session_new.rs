@@ -132,7 +132,9 @@ pub struct SessionNewQuery {
     /// several (the message names them), two checkouts of one repository, two
     /// at one place in the folder or one inside the other, or names without
     /// `worktree`, is [`crate::ErrorCode::InvalidParams`]. A daemon that does
-    /// not name [`super::DaemonFeature::RepoWorktrees`] ignores it.
+    /// not name [`super::DaemonFeature::RepoWorktrees`] ignores it, and one
+    /// that does not name [`super::DaemonFeature::RepoWorktreesByPath`]
+    /// refuses a path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_repos: Vec<String>,
     /// Whether nobody is there to see a warning as the session opens, as

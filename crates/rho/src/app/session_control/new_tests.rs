@@ -103,7 +103,9 @@ fn only_an_agent_of_rhos_on_claude_code_needs_a_daemon_that_runs_it() {
 }
 
 // Covers: `new` asks for a daemon that adds worktrees of a folder's
-// repositories exactly when it names some: an earlier one ignores the names.
+// repositories exactly when it names some, and for one that takes a path when
+// one is a path: an earlier one ignores the names, or refuses the path in
+// words that don't say to update it.
 // Owner: session-control new (the repo-worktrees feature gate).
 #[test]
 fn only_naming_repositories_needs_a_daemon_that_takes_them() {
@@ -119,8 +121,16 @@ fn only_naming_repositories_needs_a_daemon_that_takes_them() {
     assert_eq!(
         [
             needs(serde_json::json!(["api"])),
+            needs(serde_json::json!(["api", std::env::temp_dir()])),
             needs(serde_json::json!(true))
         ],
-        [vec![DaemonFeature::RepoWorktrees], vec![]]
+        [
+            vec![DaemonFeature::RepoWorktrees],
+            vec![
+                DaemonFeature::RepoWorktrees,
+                DaemonFeature::RepoWorktreesByPath
+            ],
+            vec![]
+        ]
     );
 }

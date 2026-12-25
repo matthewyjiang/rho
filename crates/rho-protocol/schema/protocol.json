@@ -6139,6 +6139,11 @@
           "type": "string"
         },
         {
+          "const": "repo_worktrees_by_path",
+          "description": "It takes a repository's absolute path in\n[`super::SessionNewQuery::worktree_repos`], also for a `cwd` in a\nrepository. An earlier daemon that names [`Self::RepoWorktrees`]\nrefuses both with [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.\n\nA daemon of an earlier minor refuses the path, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "guest_pack_install",
           "description": "It serves [`super::GUEST_INSTALL`], so a client reaching it over a\nbridge too can have it download the pack a guest link serves. An\nearlier daemon only reads a pack something else put there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -25407,7 +25412,7 @@
           "type": "boolean"
         },
         "worktree_repos": {
-          "description": "The repositories a [`SessionNewParams::worktree`] session gets a\nworktree of beside the one `cwd` is in, each by the absolute path of\nits top, or of a worktree of it. For a `cwd` in no git repository, all\nof them, where one it holds, up to two folders below it, may also be\nnamed by its folder relative to `cwd` with `/` between parts; empty,\nthe one it holds.\n\nAll are on one new branch, under one new folder, which\n[`super::SessionNewResponse::worktree`] names: one named relative to\n`cwd` at its place there, any other under its folder's name. The\nsession works in the folder, or, for a `cwd` in a repository, at its\nplace in that one's worktree, with the others as added directories.\nAll are added or none.\n\nA path that is not the top of a repository or that names another\ncomputer, a name `cwd` does not hold, none for a `cwd` that holds\nseveral (the message names them), two checkouts of one repository, two\nat one place in the folder or one inside the other, or names without\n`worktree`, is [`crate::ErrorCode::InvalidParams`]. A daemon that does\nnot name [`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "description": "The repositories a [`SessionNewParams::worktree`] session gets a\nworktree of beside the one `cwd` is in, each by the absolute path of\nits top, or of a worktree of it. For a `cwd` in no git repository, all\nof them, where one it holds, up to two folders below it, may also be\nnamed by its folder relative to `cwd` with `/` between parts; empty,\nthe one it holds.\n\nAll are on one new branch, under one new folder, which\n[`super::SessionNewResponse::worktree`] names: one named relative to\n`cwd` at its place there, any other under its folder's name. The\nsession works in the folder, or, for a `cwd` in a repository, at its\nplace in that one's worktree, with the others as added directories.\nAll are added or none.\n\nA path that is not the top of a repository or that names another\ncomputer, a name `cwd` does not hold, none for a `cwd` that holds\nseveral (the message names them), two checkouts of one repository, two\nat one place in the folder or one inside the other, or names without\n`worktree`, is [`crate::ErrorCode::InvalidParams`]. A daemon that does\nnot name [`super::DaemonFeature::RepoWorktrees`] ignores it, and one\nthat does not name [`super::DaemonFeature::RepoWorktreesByPath`]\nrefuses a path.",
           "items": {
             "type": "string"
           },

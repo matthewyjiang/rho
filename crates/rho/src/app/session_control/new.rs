@@ -14,7 +14,7 @@
 //! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewAnswered},
@@ -363,6 +363,11 @@ fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
     if !params.worktree.repos().is_empty() {
         let opens = "add a worktree of the repositories a folder holds";
         needed.push((DaemonFeature::RepoWorktrees, opens.to_owned()));
+    }
+    let named = params.worktree.repos().iter();
+    if named.map(Path::new).any(Path::is_absolute) {
+        let opens = "add a worktree of a repository named by its path";
+        needed.push((DaemonFeature::RepoWorktreesByPath, opens.to_owned()));
     }
     if let Some(agent) = rhos_agent_on_claude_code(params) {
         let opens = format!("run agent {agent:?} on Claude Code");
