@@ -29,6 +29,9 @@
 //! notice of its end. One naming another machine's session is refused, and
 //! a session of this machine it names, as a bare `from`, is ignored.
 //!
+//! A prompt that starts work of its bot ([`SessionPromptQuery::for_bot`])
+//! names no sender, and only a session it started here takes one.
+//!
 //! It starts a session with no session of its own in the call, as an
 //! outside agent's call there does, by naming itself
 //! ([`SessionNewQuery::started_by_machine`]), which the session's job
@@ -274,6 +277,12 @@ impl LinkedService for Mesh {
         mut query: SessionPromptQuery,
     ) -> Result<SessionPromptAnswer, RpcError> {
         let (sessions, mut limit) = self.driving(peer, SESSION_PROMPT).await?;
+        if query.for_bot.is_some() && query.from_address.is_some() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "from_address and for_bot each say whose prompt it is; send one",
+            ));
+        }
         limit.sender = query
             .from_address
             .take()

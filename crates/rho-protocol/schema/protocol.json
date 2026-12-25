@@ -2550,6 +2550,23 @@
       ],
       "type": "object"
     },
+    "BotWorkFor": {
+      "description": "Whose work a prompt starts ([`super::SessionPromptQuery::for_bot`]).",
+      "properties": {
+        "asker": {
+          "$ref": "#/$defs/BotAsker"
+        },
+        "task": {
+          "$ref": "#/$defs/DiscordMessage",
+          "description": "The task, as the bot, which wrote it, is named."
+        }
+      },
+      "required": [
+        "asker",
+        "task"
+      ],
+      "type": "object"
+    },
     "BranchLookup": {
       "anyOf": [
         {
@@ -25676,6 +25693,17 @@
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The prompting client's environment, which the processes this turn\nstarts run with, and those of later turns until another prompt\nbrings another. Processes already running keep theirs. One whose\nproject trust is not the session's is refused as\n[`crate::ErrorCode::ProjectTrustMismatch`]."
+        },
+        "for_bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkFor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The work this prompt starts, which the person approved on the linked\nmachine that sends it, where their bot is: the message is marked\n[`MessageOrigin::approved_work`]. It gives no right. The daemon takes\nit only from a linked machine, for a session that machine started, and\nwithout [`Self::from_address`]: the turn owes no notice, as that\nmachine follows the session. Anyone else's is ignored, as by a daemon\nthat does not name [`super::DaemonFeature::LinkedBot`]."
         },
         "from": {
           "anyOf": [
