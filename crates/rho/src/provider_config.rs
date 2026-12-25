@@ -6,6 +6,10 @@ use url::Url;
 
 use super::{setting::ConfigError, Config};
 
+#[path = "provider_config/cache_ttl.rs"]
+mod cache_ttl;
+use cache_ttl::{parse_prompt_cache_ttl, persisted_ttl};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {
     /// Set only after `/login ollama` or an explicit `[providers.ollama]` table.
@@ -27,9 +31,9 @@ pub(crate) struct ProviderEndpointConfig {
     /// Edit format selected when the global preference is `auto`.
     pub(crate) edit_tool: Option<rho_tools::EditFormat>,
     /// Prompt cache lifetime this host applies to cache writes. `None` means
-    /// unknown; keep-warm and cache-miss attribution fall back to the provider
-    /// default. Usage on Responses-shaped hosts does not report the TTL, so
-    /// it cannot be learned from responses.
+    /// the config names none (see [`ProviderConfigs::prompt_cache_ttl`]).
+    /// Usage on Responses-shaped hosts does not report the TTL, so it cannot
+    /// be learned from responses.
     pub(crate) prompt_cache_ttl: Option<std::time::Duration>,
     /// Encoding the user asserts this host decodes on large request bodies.
     /// `None` sends plain JSON; Rho cannot probe this without a billed turn.
@@ -130,34 +134,6 @@ impl ProviderEndpointConfig {
 }
 
 impl ProviderConfigs {
-    /// Prompt-cache TTL assumed when neither the provider config nor the
-    /// built-in provider names one.
-    ///
-    /// Receipt: Anthropic's default prompt-cache TTL is 5 minutes. Hosts that
-    /// keep prefixes longer (cliproxy writes 1h entries) set `prompt_cache_ttl`
-    /// on their custom provider.
-    pub(crate) const DEFAULT_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(300);
-
-    /// Prompt-cache TTL on OpenAI's own API (`openai`).
-    ///
-    /// Receipt: OpenAI's prompt-caching guide keeps GPT-5.6+ prefixes at least
-    /// 30 minutes after the latest write or reuse (`prompt_cache_options.ttl`
-    /// defaults to `30m`), and earlier models default to `24h` retention
-    /// outside Zero Data Retention orgs, typically about 30 minutes. A ZDR org's
-    /// `in_memory` entries (5-10 minutes) make the first ping miss, which halts
-    /// warming.
-    pub(crate) const OPENAI_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(30 * 60);
-
-    /// Prompt-cache TTL on the ChatGPT sign-in (`openai-codex`).
-    ///
-    /// An observation, not a promise by the provider: OpenAI documents cache
-    /// lifetimes for its API only, and the open-source Codex CLI names none for
-    /// the requests it sends by default.
-    pub(crate) const OPENAI_CODEX_PROMPT_CACHE_TTL: std::time::Duration =
-        std::time::Duration::from_secs(60);
-
     fn endpoint(&self, provider: &str) -> Option<&Url> {
         self.host(provider).map(|endpoint| &endpoint.base_url)
     }
@@ -462,23 +438,6 @@ impl ProviderConfigs {
             .get(provider)
             .and_then(|endpoint| endpoint.request_compression)
     }
-
-    /// Configured prompt cache TTL for a custom host, if any.
-    pub(crate) fn prompt_cache_ttl(&self, provider: &str) -> Option<std::time::Duration> {
-        self.custom
-            .get(provider)
-            .and_then(|endpoint| endpoint.prompt_cache_ttl)
-    }
-
-    /// Prompt-cache TTL for `provider`: a custom host's configured value, else
-    /// the built-in provider's documented or observed lifetime.
-    pub(crate) fn resolved_prompt_cache_ttl(&self, provider: &str) -> std::time::Duration {
-        self.prompt_cache_ttl(provider).unwrap_or(match provider {
-            "openai" => Self::OPENAI_PROMPT_CACHE_TTL,
-            "openai-codex" => Self::OPENAI_CODEX_PROMPT_CACHE_TTL,
-            _ => Self::DEFAULT_PROMPT_CACHE_TTL,
-        })
-    }
 }
 
 fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError> {
@@ -492,20 +451,6 @@ fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError
         request_compression: None,
         auth: None,
     })
-}
-
-/// Parses a humantime duration such as `"5m"` or `"1h"`. Zero is rejected:
-/// a host that does not cache should leave the key unset.
-fn parse_prompt_cache_ttl(field: &str, ttl: &str) -> Result<std::time::Duration, ConfigError> {
-    match humantime::parse_duration(ttl) {
-        Ok(parsed) if parsed.is_zero() => Err(ConfigError::at(field, "must be greater than zero")),
-        Ok(parsed) => Ok(parsed),
-        // Not the parser's own words: they quote the value.
-        Err(_) => Err(ConfigError::at(
-            field,
-            "must be a duration like \"5m\" or \"1h\"",
-        )),
-    }
 }
 
 fn parse_provider_catalog(field: &str, catalog: &str) -> Result<String, ConfigError> {
@@ -774,16 +719,19 @@ struct PersistedEndpointConfig<'a> {
 impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
     fn from(config: &'a ProviderConfigs) -> Self {
         Self {
-            cliproxyapi: config.proxy().map(|proxy| PersistedEndpointConfig {
-                base_url: proxy.base_url.as_str(),
-                catalog: None,
-                catalog_mode: None,
-                api: Some(proxy.api.as_str()),
-                edit_tool: None,
-                prompt_cache_ttl: None,
-                request_compression: None,
-                auth: None,
-            }),
+            cliproxyapi: config
+                .cliproxyapi
+                .as_ref()
+                .map(|proxy| PersistedEndpointConfig {
+                    base_url: proxy.base_url.as_str(),
+                    catalog: None,
+                    catalog_mode: None,
+                    api: Some(proxy.api.as_str()),
+                    edit_tool: None,
+                    prompt_cache_ttl: proxy.prompt_cache_ttl.map(persisted_ttl),
+                    request_compression: None,
+                    auth: None,
+                }),
             ollama: config
                 .ollama
                 .as_ref()
@@ -809,9 +757,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                             catalog_mode: persisted_catalog_mode(endpoint.catalog_lookup),
                             api: endpoint.api.persisted_custom_host_value(),
                             edit_tool: endpoint.edit_tool,
-                            prompt_cache_ttl: endpoint
-                                .prompt_cache_ttl
-                                .map(|ttl| humantime::format_duration(ttl).to_string()),
+                            prompt_cache_ttl: endpoint.prompt_cache_ttl.map(persisted_ttl),
                             request_compression: endpoint
                                 .request_compression
                                 .map(rho_providers::providers::RequestCompression::as_str),
@@ -930,6 +876,7 @@ const CONFLICT: &str =
 struct ProxyConfig {
     base_url: Option<String>,
     api: Option<String>,
+    prompt_cache_ttl: Option<String>,
 }
 
 fn proxy_api(value: &str) -> Result<OpenAiCompatibleApi, ConfigError> {
@@ -952,13 +899,17 @@ impl ProxyConfig {
                 .unwrap_or("http://127.0.0.1:8317/v1"),
         )?;
         let api = proxy_api(self.api.as_deref().unwrap_or("responses"))?;
+        let prompt_cache_ttl = self
+            .prompt_cache_ttl
+            .map(|ttl| parse_prompt_cache_ttl("providers.cliproxyapi.prompt_cache_ttl", &ttl))
+            .transpose()?;
         Ok(ProviderEndpointConfig {
             base_url,
             api,
             catalog: None,
             catalog_lookup: Default::default(),
             edit_tool: None,
-            prompt_cache_ttl: None,
+            prompt_cache_ttl,
             request_compression: None,
             auth: None,
         })

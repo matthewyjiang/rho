@@ -119,12 +119,12 @@ fn head_lines(node: &Node, width: usize) -> Vec<Line<'static>> {
         .collect::<Vec<_>>()
         .join(" · ");
     lines.push(Line::styled(truncate_one_line(&facts, width), Theme::dim()));
-    if let Some(pull_request) = &node.pull_request {
-        let number = node.pull_request_number();
+    if let Some(named) = &node.pull_request {
+        let number = truncate_one_line(&named.name, width);
         let room = width.saturating_sub(display_width(&number) + 1);
-        let title = truncate_one_line(&pull_request.title, room);
+        let title = truncate_one_line(&named.summary.title, room);
         lines.push(Line::from(vec![
-            Span::styled(number, pull_request_style(pull_request)),
+            Span::styled(number, pull_request_style(&named.summary)),
             Span::styled(format!(" {title}"), Theme::dim()),
         ]));
     }

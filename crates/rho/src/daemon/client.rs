@@ -5,6 +5,7 @@ use std::{io, path::PathBuf, time::Duration};
 use super::{
     paths::DaemonPaths,
     platform::{self, Stream},
+    served_here,
 };
 use rho_protocol::{
     Client, ClientError, ClientHello, ClientInfo, HandshakeOptions, HelloResponse, Notifications,
@@ -111,12 +112,19 @@ pub(crate) struct Connection {
 }
 
 /// Connects to the running daemon and completes the handshake. Never starts
-/// a daemon.
+/// a daemon. One of this process that was asked to end counts as not
+/// running ([`served_here`]).
 pub(crate) async fn connect(
     paths: &DaemonPaths,
     hello: ClientHello,
 ) -> Result<Connection, ConnectError> {
-    handshake(paths, platform::connect(paths).await, hello).await
+    tokio::select! {
+        biased;
+        () = served_here::ending(&paths.socket) => Err(ConnectError::NotRunning),
+        connected = async {
+            handshake(paths, platform::connect(paths).await, hello).await
+        } => connected,
+    }
 }
 
 /// Opens a raw stream to the running daemon without sending `rho/hello`.

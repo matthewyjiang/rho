@@ -6,9 +6,9 @@ use std::{
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestDetail, PullRequestId,
+    BranchLookup, BranchPullRequest, HostPath, LinkedPullRequest, PullRequestDetail, PullRequestId,
     PullRequestLinkOrigin, PullRequestMergeable, PullRequestRead, PullRequestReview,
-    PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestTrouble,
+    PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestTrouble, RepoPullRequest,
     SessionPullRequests,
 };
 
@@ -133,12 +133,17 @@ fn tone_says_only_what_was_read() {
 }
 
 // Covers: the branch's pull request wins over linked ones, the newest link
-// stands in for it, and a set that says nothing of the branch checked out
-// leaves the number as it is.
+// stands in for it, then the pull request of a repository the folder holds,
+// named by its repository; and a set that says nothing of the branch checked
+// out leaves the number as it is.
 // Owner: pull request choice policy
 #[test]
 fn marks_the_branch_then_the_newest_link() {
     let links = || vec![link(15, 20), link(13, 10)];
+    let named = |number| {
+        let text = format!(" parcel #{number}");
+        Mark::Show(CwdExtra::new(text, CwdExtraTone::Dim))
+    };
     let cases = [
         (found(12), links(), Some("fix"), shows(12)),
         (
@@ -194,12 +199,29 @@ fn marks_the_branch_then_the_newest_link() {
             Some(BranchPullRequest::new(None, BranchLookup::NotGit, None)),
             links(),
             None,
-            shows(15),
+            named(15),
         ),
     ];
-    for (branch, linked, checked_out, expected) in cases {
+    let cases = cases.map(|(branch, linked, checked_out, expected)| {
+        let set = SessionPullRequests::new(branch, linked);
+        (set, checked_out, expected)
+    });
+    let in_folder = |linked| {
+        let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+        let repo = RepoPullRequest::new(HostPath::new("/w/parcel"), found(12).unwrap());
+        SessionPullRequests::new(Some(not_git), linked).with_repos(
+            vec![repo],
+            /*repos_left_out*/ 0,
+            /*repos_cut_short*/ false,
+        )
+    };
+    let holding = [
+        (in_folder(links()), None, named(15)),
+        (in_folder(Vec::new()), None, named(12)),
+    ];
+    for (set, checked_out, expected) in cases.into_iter().chain(holding) {
         let pull_requests = PullRequests {
-            set: SessionPullRequests::new(branch, linked),
+            set,
             ..PullRequests::new(Focus::Lost)
         };
         assert_eq!(

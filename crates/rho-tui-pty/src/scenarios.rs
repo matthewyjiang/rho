@@ -87,6 +87,8 @@ mod first_run;
 #[cfg(unix)]
 mod header_hints;
 mod hooks;
+#[cfg(unix)]
+mod hooks_trust;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
@@ -440,6 +442,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     pull_request_view::SCENARIO,
     #[cfg(unix)]
     pull_request_view::LIST,
+    #[cfg(unix)]
+    pull_request_view::FOLDER,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -603,6 +607,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_mcp_login::SCENARIO,
     #[cfg(unix)]
     daemon_reports::SCENARIO,
+    #[cfg(unix)]
+    hooks_trust::SCENARIO,
     #[cfg(unix)]
     daemon_tree::SCENARIO,
     #[cfg(unix)]

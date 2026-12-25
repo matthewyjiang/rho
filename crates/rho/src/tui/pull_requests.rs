@@ -29,7 +29,7 @@ use std::{
 use crossterm::event::{Event, MouseEvent, MouseEventKind};
 use rho_protocol::{
     methods::{SessionPullRequestList, SessionPullRequestShow},
-    BranchLookup, ErrorCode, LinkedPullRequest, PullRequestDetail, PullRequestId,
+    BranchLookup, ErrorCode, HostPath, LinkedPullRequest, PullRequestDetail, PullRequestId,
     PullRequestMergeable, PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState,
     PullRequestSummary, PullRequestTarget, PullRequestTrouble, SessionId,
     SessionPullRequestListParams, SessionPullRequestShowParams, SessionPullRequests,
@@ -38,6 +38,7 @@ use rho_protocol::{
 use super::{
     background_tasks::{TaskId, UiOutput},
     daemon_failure::DaemonFailure,
+    pull_request_set::{is_looking, name_in, one_of_repos, take_summary},
     statusline::{CwdExtra, CwdExtraTone},
     App,
 };
@@ -126,8 +127,8 @@ pub(super) enum Subject {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Interest {
     Listed,
-    /// The branch's pull request, and the linked one that stands in for it
-    /// when it has none.
+    /// The branch's pull request, and the one that stands in for it when it
+    /// has none ([`choose`]).
     Shown,
 }
 
@@ -220,10 +221,12 @@ enum Chosen<'a> {
     Neither,
     Branch(&'a PullRequestSummary),
     Linked(&'a LinkedPullRequest),
+    /// Of a repository the folder holds.
+    Repo(&'a HostPath, &'a PullRequestSummary),
 }
 
-/// The branch's pull request, else the newest linked one. `branch` is the
-/// one checked out.
+/// The branch's pull request, else the newest linked one, else one of the
+/// repositories the folder holds. `branch` is the one checked out.
 fn choose<'a>(set: &'a SessionPullRequests, branch: Option<&str>) -> Chosen<'a> {
     let Some(looked_up) = &set.branch else {
         return Chosen::Unknown;
@@ -247,7 +250,10 @@ fn choose<'a>(set: &'a SessionPullRequests, branch: Option<&str>) -> Chosen<'a> 
     if let Some(pr) = set.branch_pull_request() {
         return Chosen::Branch(pr);
     }
-    newest.map_or(Chosen::Neither, Chosen::Linked)
+    if let Some(link) = newest {
+        return Chosen::Linked(link);
+    }
+    one_of_repos(set).map_or(Chosen::Neither, |(folder, pr)| Chosen::Repo(folder, pr))
 }
 
 /// Whether `detail` is of `pr` as it is now, by what the daemon reads a new
@@ -273,29 +279,6 @@ fn stands(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
 /// Whether both are of the same commit, in every repository it changes.
 pub(super) fn same_heads(one: &PullRequestSummary, other: &PullRequestSummary) -> bool {
     one.head_oid == other.head_oid && one.seen == other.seen
-}
-
-/// Takes `now` for the pull request it is of, wherever `set` has it.
-pub(super) fn take_summary(set: &mut SessionPullRequests, now: &PullRequestSummary) {
-    if let Some(BranchLookup::Found { pull_request }) =
-        set.branch.as_mut().map(|branch| &mut branch.lookup)
-    {
-        if pull_request.id == now.id {
-            pull_request.as_mut().clone_from(now);
-        }
-    }
-    for link in &mut set.linked {
-        if link.id == now.id {
-            link.summary = Some(now.clone());
-        }
-    }
-}
-
-/// Whether the branch of `set` is being looked up for the first time.
-pub(super) fn is_looking(set: &SessionPullRequests) -> bool {
-    set.branch
-        .as_ref()
-        .is_some_and(|branch| branch.lookup == BranchLookup::Looking && branch.trouble.is_none())
 }
 
 /// Whether nothing stands against merging `pr`, given whether it `merges`
@@ -341,14 +324,13 @@ pub(super) fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) 
     }
 }
 
-/// `pr` as the status line shows it. One that ended says so in a word, so
-/// it does not take its color to tell.
-fn extra(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra {
-    let number = pr.id.number;
+/// `pr`, named `name`, as the status line shows it. One that ended says so in
+/// a word, so it does not take its color to tell.
+fn extra(name: &str, pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra {
     let text = match pr.state {
-        PullRequestState::Merged => format!(" #{number} merged"),
-        PullRequestState::Closed => format!(" #{number} closed"),
-        _ => format!(" #{number}"),
+        PullRequestState::Merged => format!(" {name} merged"),
+        PullRequestState::Closed => format!(" {name} closed"),
+        _ => format!(" {name}"),
     };
     CwdExtra::new(text, tone(pr, detail))
 }
@@ -437,7 +419,7 @@ impl PullRequests {
     /// The pull request the status line shows with `branch` checked out.
     pub(super) fn shown_on(&self, branch: Option<&str>) -> Option<PullRequestId> {
         match choose(&self.set, branch) {
-            Chosen::Branch(pr) => Some(pr.id.clone()),
+            Chosen::Branch(pr) | Chosen::Repo(_, pr) => Some(pr.id.clone()),
             Chosen::Linked(link) => Some(link.id.clone()),
             Chosen::Unknown | Chosen::Neither => None,
         }
@@ -480,15 +462,21 @@ impl PullRequests {
     }
 
     fn mark(&self, branch: Option<&str>) -> Mark {
+        let detail = self.detail.as_deref();
         match choose(&self.set, branch) {
             Chosen::Unknown => Mark::Keep,
             Chosen::Neither => Mark::Clear,
-            Chosen::Branch(pr) => Mark::Show(extra(pr, self.detail.as_deref())),
-            Chosen::Linked(link) => Mark::Show(match &link.summary {
-                Some(pr) => extra(pr, self.detail.as_deref()),
-                // Linked, and not read yet.
-                None => CwdExtra::new(format!(" #{}", link.id.number), CwdExtraTone::Dim),
-            }),
+            Chosen::Branch(pr) | Chosen::Repo(_, pr) => {
+                Mark::Show(extra(&name_in(&self.set, &pr.id), pr, detail))
+            }
+            Chosen::Linked(link) => {
+                let name = name_in(&self.set, &link.id);
+                Mark::Show(match &link.summary {
+                    Some(pr) => extra(&name, pr, detail),
+                    // Linked, and not read yet.
+                    None => CwdExtra::new(format!(" {name}"), CwdExtraTone::Dim),
+                })
+            }
         }
     }
 
@@ -496,7 +484,7 @@ impl PullRequests {
     /// now, so another may change its color.
     fn wants_detail(&self, branch: Option<&str>) -> bool {
         let pr = match choose(&self.set, branch) {
-            Chosen::Branch(pr) => pr,
+            Chosen::Branch(pr) | Chosen::Repo(_, pr) => pr,
             Chosen::Linked(LinkedPullRequest {
                 summary: Some(pr), ..
             }) => pr,
@@ -553,19 +541,65 @@ impl Subject {
         target: PullRequestTarget,
         read: PullRequestRead,
     ) -> Result<Option<Answer>, String> {
-        let followed = matches!(self, Self::Session(_));
         let Some(link) = daemon.current().await else {
             return Err("the daemon is not connected".to_owned());
         };
-        let Some(session) = self.session().await else {
+        let Some(reader) = Reader::of(&link, self).await else {
             return Ok(None);
         };
-        let answer = show(&link, &session, target, read).await;
-        let mut answer = answer.map_err(|error| error.to_string())?;
-        if !followed {
-            answer.set.linked.clear();
+        let answer = reader.show(target, read).await;
+        answer.map(Some).map_err(|error| error.to_string())
+    }
+}
+
+/// Asks about the session of a [`Subject`].
+struct Reader<'a> {
+    link: &'a Link,
+    session: SessionId,
+    /// Whether it is the one followed. The links of another, asked about for
+    /// its folder, are not the new one's.
+    followed: bool,
+}
+
+impl<'a> Reader<'a> {
+    /// `None` when there is no session to ask about.
+    async fn of(link: &'a Link, subject: Subject) -> Option<Self> {
+        let followed = matches!(subject, Subject::Session(_));
+        let session = subject.session().await?;
+        Some(Self {
+            link,
+            session,
+            followed,
+        })
+    }
+
+    fn own(&self, mut set: SessionPullRequests) -> SessionPullRequests {
+        if !self.followed {
+            set.linked.clear();
         }
-        Ok(Some(answer))
+        set
+    }
+
+    /// `None` when the daemon can't look the session up.
+    async fn list(&self) -> Result<Option<Answer>, DaemonFailure> {
+        let params = SessionPullRequestListParams::new(vec![self.session.clone()]);
+        let answer = self.link.ask::<SessionPullRequestList>(&params).await?;
+        let listed = answer.sessions.into_iter().next();
+        Ok(listed.map(|listed| Answer::of(self.own(listed.pull_requests))))
+    }
+
+    async fn show(
+        &self,
+        target: PullRequestTarget,
+        read: PullRequestRead,
+    ) -> Result<Answer, DaemonFailure> {
+        let mut params = SessionPullRequestShowParams::new(self.session.clone(), target);
+        params.read = read;
+        let answer = self.link.ask::<SessionPullRequestShow>(&params).await?;
+        Ok(Answer {
+            set: self.own(answer.pull_requests),
+            detail: answer.detail,
+        })
     }
 }
 
@@ -576,50 +610,47 @@ async fn request(
     read: PullRequestRead,
     branch: Option<&str>,
 ) -> Result<Option<Answer>, DaemonFailure> {
-    let followed = matches!(ask.subject, Subject::Session(_));
-    let Some(session) = ask.subject.session().await else {
+    let Some(reader) = Reader::of(link, ask.subject).await else {
         return Ok(None);
     };
-    let mut answer = match ask.interest {
-        Interest::Listed => {
-            let params = SessionPullRequestListParams::new(vec![session.clone()]);
-            let answer = link.ask::<SessionPullRequestList>(&params).await?;
-            let Some(listed) = answer.sessions.into_iter().next() else {
-                return Ok(None);
-            };
-            Answer::of(listed.pull_requests)
-        }
-        Interest::Shown => show(link, &session, PullRequestTarget::Branch, read).await?,
-    };
-    if !followed {
-        // Another session's links are not the new one's.
-        answer.set.linked.clear();
+    if ask.interest == Interest::Listed {
+        return reader.list().await;
     }
-    if let (Interest::Shown, Chosen::Linked(linked)) = (ask.interest, choose(&answer.set, branch)) {
-        let target = PullRequestTarget::Linked {
-            pull_request: linked.url.clone(),
+    let mut answer = reader.show(PullRequestTarget::Branch, read).await?;
+    if !answer.set.repos.is_empty() {
+        // The daemon looks up the repositories a folder holds only while the
+        // session is listed: a show leases one pull request.
+        let Some(listed) = reader.list().await? else {
+            return Ok(None);
         };
-        // Unlinked meanwhile, or not readable: the branch's answer stands.
-        if let Ok(shown) = show(link, &session, target, read).await {
-            answer = shown;
+        answer = listed;
+        // A new pull request is most likely of the one used last.
+        if let (PullRequestRead::Fresh, Some(last)) = (read, answer.set.repos.first()) {
+            let target = PullRequestTarget::Repo {
+                folder: last.folder.clone(),
+            };
+            if let Ok(shown) = reader.show(target, read).await {
+                answer = shown;
+            }
         }
     }
-    Ok(Some(answer))
-}
-
-async fn show(
-    link: &Link,
-    session: &SessionId,
-    target: PullRequestTarget,
-    read: PullRequestRead,
-) -> Result<Answer, DaemonFailure> {
-    let mut params = SessionPullRequestShowParams::new(session.clone(), target);
-    params.read = read;
-    let answer = link.ask::<SessionPullRequestShow>(&params).await?;
-    Ok(Answer {
-        set: answer.pull_requests,
-        detail: answer.detail,
-    })
+    let (id, target) = match choose(&answer.set, branch) {
+        Chosen::Linked(linked) => {
+            let pull_request = linked.url.clone();
+            (&linked.id, PullRequestTarget::Linked { pull_request })
+        }
+        Chosen::Repo(folder, pr) => {
+            let folder = folder.clone();
+            (&pr.id, PullRequestTarget::Repo { folder })
+        }
+        Chosen::Unknown | Chosen::Neither | Chosen::Branch(_) => return Ok(Some(answer)),
+    };
+    let shown = answer.detail.as_ref();
+    if shown.is_some_and(|detail| detail.summary.id == *id) {
+        return Ok(Some(answer));
+    }
+    // Gone meanwhile, or not readable: what was answered before stands.
+    Ok(Some(reader.show(target, read).await.unwrap_or(answer)))
 }
 
 /// True when a finished shell command likely created, closed, or retargeted

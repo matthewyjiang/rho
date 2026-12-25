@@ -13,7 +13,7 @@ use crate::{
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
     },
-    compaction::CompactionConfig,
+    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
     permission::PermissionMode,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
@@ -126,8 +126,10 @@ async fn switchable_session(
             provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig {
                 auto_compact: true,
-                threshold_percent: 80,
-                target_percent: 50,
+                levels: CompactionLevels::Own(CompactionPercents {
+                    threshold: 80,
+                    target: 50,
+                }),
                 summarizer: None,
             },
             context_window,
@@ -182,8 +184,10 @@ async fn mid_session_switch_updates_provider_reasoning_and_compaction() {
         auth: "test-auth",
         compaction: CompactionConfig {
             auto_compact: true,
-            threshold_percent: 80,
-            target_percent: 50,
+            levels: CompactionLevels::Own(CompactionPercents {
+                threshold: 80,
+                target: 50,
+            }),
             summarizer: None,
         },
         context_window: Some(2_000),

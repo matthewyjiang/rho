@@ -354,13 +354,14 @@ pub(super) enum SessionEntry {
 }
 
 impl SessionEntry {
-    /// Event timestamp used for summary `updated_at` / `created_at` accumulation.
-    pub(crate) fn event_timestamp(&self) -> &str {
+    /// When the session was active, as this entry says, which its summary's
+    /// `updated_at` is the latest of.
+    pub(super) fn active_at(&self) -> Option<&str> {
         match self {
             SessionEntry::Session { timestamp, .. } | SessionEntry::SetLeaf { timestamp, .. } => {
-                timestamp
+                Some(timestamp)
             }
-            SessionEntry::Node { node } => node.timestamp.as_str(),
+            SessionEntry::Node { node } => node.active_at(),
         }
     }
 }

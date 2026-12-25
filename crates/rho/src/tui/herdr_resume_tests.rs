@@ -330,6 +330,7 @@ fn agent_bound_model_is_not_drift() {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
     let host = crate::config::Config {
         reasoning: ReasoningLevel::High,

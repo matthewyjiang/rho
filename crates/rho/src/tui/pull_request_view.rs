@@ -53,7 +53,7 @@ pub(super) use act::Ended;
 pub(super) use app::Shown;
 use list::{List, ListKey};
 pub(super) use list_app::ListRead;
-use listed::{listed, only, Listed};
+use listed::{listed, only, Checkout, Listed};
 use prompt::{Asked, Confirm, Enter, Linker, Mode};
 use tree::Tree;
 
@@ -200,11 +200,15 @@ impl PullRequestView {
     /// How to ask the daemon for the one on screen.
     fn target(&self) -> PullRequestTarget {
         let (all, at) = self.listed();
-        match all.get(at).and_then(|shown| shown.link) {
-            Some(link) => PullRequestTarget::Linked {
+        let shown = all.get(at);
+        match shown.map(|shown| (shown.link, shown.checkout)) {
+            Some((Some(link), _)) => PullRequestTarget::Linked {
                 pull_request: link.url.clone(),
             },
-            None => PullRequestTarget::Branch,
+            Some((None, Some(Checkout::Repo(folder)))) => PullRequestTarget::Repo {
+                folder: folder.clone(),
+            },
+            Some((None, Some(Checkout::Folder) | None)) | None => PullRequestTarget::Branch,
         }
     }
 
