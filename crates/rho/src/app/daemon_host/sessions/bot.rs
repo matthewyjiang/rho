@@ -30,7 +30,7 @@ use crate::{
     workspace::{HooksSaid, ProjectTrust},
 };
 
-/// A channel's folder is no project: its session trusts no hooks there.
+/// The bot's folders are no projects: its sessions trust no hooks there.
 pub(super) const NO_HOOKS: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
 
 /// The bot of the daemon at `rho_home`, whose sessions' jobs are `jobs`;
@@ -148,24 +148,22 @@ impl Sessions {
             idle_wake: IdleWake::Turn,
             ..SessionSetup::default()
         };
-        let (environment, hooks, setup, mode) = match place {
+        let (setup, mode) = match place {
             BotPlace::Chat => {
-                let environment = environment.knowing_hooks_setting();
                 let setup = SessionSetup {
                     sign_in: SignIn::Later,
                     session_secret_asks: SecretAsks::Shown,
                     ..setup
                 };
-                let hooks = HooksSaid::of(&environment);
-                (environment, hooks, setup, None)
+                (setup, None)
             }
             // What it may do is less than any mode; this one says so.
-            BotPlace::Channel(_) => (environment, NO_HOOKS, setup, Some(PermissionMode::Plan)),
+            BotPlace::Channel(_) => (setup, Some(PermissionMode::Plan)),
         };
         let _opening = bot.opening().await;
         if let Some(session) = bot.talks_in(place)? {
             let with = OpenWith {
-                hooks,
+                hooks: NO_HOOKS,
                 ..OpenWith::under(CallerContext::ROOT, &environment, setup.clone())?
             };
             let session = wire::SessionId::new(session);
@@ -189,7 +187,7 @@ impl Sessions {
         });
         query.permission_mode = mode;
         // Boxed, as `open_new` is: opening keeps much on the stack.
-        let opened = Box::pin(self.open_new_for(query, Opener::Bot)).await?;
+        let opened = Box::pin(self.open_new_for(query, Opener::Bot(place))).await?;
         let id = parse_session(&opened.session)?;
         let session = self.loaded().get(&id).cloned().ok_or_else(stopping)?;
         session.retitle(bot.title_in(place)?);

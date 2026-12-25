@@ -334,11 +334,6 @@ pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
     same(&real(bot.parent()?), &real(rho_home)).then_some(place)
 }
 
-/// Whether `cwd` is where this machine's bot has its private chat.
-pub(crate) fn is_bot_chat(cwd: &Path) -> bool {
-    rho_dir().is_ok_and(|home| bot_place(cwd, &home) == Some(BotPlace::Chat))
-}
-
 /// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
 pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
     match bot_place(cwd, rho_home)? {

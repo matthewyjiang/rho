@@ -63,6 +63,6 @@ pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use owed::TurnWas;
 pub(crate) use record::Ask;
-pub(crate) use service::{bot_sessions, Bots, Refused};
+pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
 pub(crate) use session::{Asker, ChannelSession};
 pub(crate) use setup::id;

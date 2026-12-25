@@ -418,10 +418,10 @@ impl Sessions {
                 "This session is no longer the bot's. It can only be read.",
             ));
         }
-        // A channel's trusts no project, whoever prompts it.
+        // The bot's trusts no project, whoever prompts it.
         let environment = &session.environment;
         let mismatch = environment.trust_mismatch(&with.environment, with.hooks);
-        if let Some(mismatch) = mismatch.filter(|_| session.channel().is_none()) {
+        if let Some(mismatch) = mismatch.filter(|_| session.bot.is_none()) {
             return Err(trust_mismatch(&mismatch));
         }
         let digest = key.as_ref().map(|key| KeyDigest::of(&session.id, key));

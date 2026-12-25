@@ -161,11 +161,15 @@ impl Bots {
     pub(crate) async fn remove(&self) -> Result<(), Refused> {
         let _signing = self.0.signing.lock().await;
         self.readable()?;
+        let on_discord = self.state().record.discord().is_ok();
         let credentials = Arc::clone(&self.0.credentials);
-        read_off_workers(move || credentials.delete_secret(TOKEN))
-            .await
-            .and_then(|deleted| deleted)
-            .map_err(|error| Refused::NotSaved(error.to_string()))?;
+        let deleted = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
+        // One that isn't on Discord has none, and goes without the store.
+        if let Err(error) = deleted.and_then(|deleted| deleted).map(drop) {
+            if on_discord {
+                return Err(Refused::NotSaved(error.to_string()));
+            }
+        }
         self.change(|record, _| record.bot.take().map(drop).ok_or(Refused::NoBot))?;
         self.state().live = Live::default();
         self.0.signed_in.notify_one();

@@ -44,6 +44,7 @@ use crate::{
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,
+    paths::BotPlace,
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
@@ -184,8 +185,8 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
-    /// The machine's bot, for one of its channels.
-    Bot,
+    /// The machine's bot, for the session that talks in this place.
+    Bot(BotPlace),
 }
 
 impl Opener {
@@ -196,7 +197,11 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger | Self::Bot => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger | Self::Bot(BotPlace::Channel(_)) => {
+                Admission::SharedBudget
+            }
+            // Its owner waits for it, as in any session of theirs.
+            Self::Bot(BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -289,7 +294,7 @@ impl Sessions {
             Opener::LinkedMachine(RemoteStarter::Unnamed)
             | Opener::Client
             | Opener::Trigger
-            | Opener::Bot => (None, None),
+            | Opener::Bot(_) => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -318,7 +323,7 @@ impl Sessions {
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot) => {
+            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot(_)) => {
                 AskedMode::OpensIn(mode)
             }
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
@@ -548,7 +553,9 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot, _) => Ok(()),
+                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot(_), _) => {
+                            Ok(())
+                        }
                     }
                 })
             }

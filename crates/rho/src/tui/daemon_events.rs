@@ -398,10 +398,10 @@ enum CompactTurn {
 }
 
 impl DaemonEvents {
-    /// Those of a session that works in `workspace`.
-    pub(super) fn of(workspace: &Path) -> Self {
+    /// Those of `session`, which works in `workspace`.
+    pub(super) fn of(session: &SessionId, workspace: &Path) -> Self {
         Self {
-            unsent: UnsentAnswer::of(workspace),
+            unsent: UnsentAnswer::of(session, workspace),
             ..Self::default()
         }
     }

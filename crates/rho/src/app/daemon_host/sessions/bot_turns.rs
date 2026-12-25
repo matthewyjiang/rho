@@ -121,15 +121,16 @@ impl Sessions {
     ) -> Result<(), RpcError> {
         // By where it is, so that a daemon with the bot off refuses it too.
         let place = crate::paths::bot_place(folder, &self.rho_home);
-        let refused = match (place, opener == &Opener::Bot) {
-            (Some(_), true) | (None, false) => return Ok(()),
-            (Some(BotPlace::Channel(_)), false) => {
+        let refused = match (place, opener) {
+            (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
+            (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            (None, _) => return Ok(()),
+            (Some(BotPlace::Channel(_)), _) => {
                 "That folder is a Discord channel's. `rho bot` opens its one session."
             }
-            (Some(BotPlace::Chat), false) => {
+            (Some(BotPlace::Chat), _) => {
                 "That folder is the bot's. `rho bot chat` opens its one session."
             }
-            (None, true) => "The bot's folder is a link to another.",
         };
         Err(RpcError::new(ErrorCode::InvalidParams, refused))
     }

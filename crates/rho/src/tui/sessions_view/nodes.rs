@@ -144,7 +144,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             (JobKind::Session, Some(session)) => {
                 // `rho bot chat` opens the bot's chat, which no list has.
                 (job.live.is_some() || job.state.in_progress())
-                    && !crate::paths::is_bot_chat(&job.workspace)
+                    && !crate::app::bot::is_saved_chat(session.as_str(), &job.workspace)
                     && jobs
                         .by_session
                         .get(session)

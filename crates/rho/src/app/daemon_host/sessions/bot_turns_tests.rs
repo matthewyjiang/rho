@@ -270,9 +270,9 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
         let checked = answers.sessions.check_bot_folder(folder, &opener);
         checked.is_ok()
     };
-    assert!(may(&folder, Opener::Bot) && may(other.path(), Opener::Client));
-    assert!(may(&chat, Opener::Bot) && !may(&chat, Opener::Client));
-    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot));
+    assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
+    assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
+    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with

@@ -5,7 +5,8 @@
 use std::{collections::HashSet, path::Path};
 
 use rho_protocol::{
-    AnswerStop, PastEnd, SessionEvent, ToolCallId, ToolCallUpdate, ToolStatus, TurnOutcome,
+    AnswerStop, PastEnd, SessionEvent, SessionId, ToolCallId, ToolCallUpdate, ToolStatus,
+    TurnOutcome,
 };
 
 use crate::tools::message_channel::TOOL_NAME;
@@ -18,9 +19,9 @@ pub(super) struct UnsentAnswer {
 }
 
 impl UnsentAnswer {
-    /// For a session that works in `workspace`; `None` for all but the chat.
-    pub(super) fn of(workspace: &Path) -> Option<Self> {
-        crate::paths::is_bot_chat(workspace).then(Self::default)
+    /// For `session`, which works in `workspace`; `None` for all but the chat.
+    pub(super) fn of(session: &SessionId, workspace: &Path) -> Option<Self> {
+        crate::app::bot::is_saved_chat(session.as_str(), workspace).then(Self::default)
     }
 
     /// Whether `event` ends a turn that answered and sent nothing.

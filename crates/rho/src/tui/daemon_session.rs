@@ -235,10 +235,15 @@ impl DaemonSession {
         } = attached?;
         // `/new` opens in the followed session's workspace, where the TUI
         // moves to follow a session found elsewhere (`Ctrl+T`, `--resume`).
-        let launch = DaemonLaunch {
-            cwd: attachment.workspace.clone(),
-            ..launch
-        };
+        // The bot's folder is its chat's alone, so there it stays where it is.
+        let launch =
+            match crate::app::bot::is_saved_chat(attachment.id.as_str(), &attachment.workspace) {
+                true => launch,
+                false => DaemonLaunch {
+                    cwd: attachment.workspace.clone(),
+                    ..launch
+                },
+            };
         let (target, requests) = watch::channel(Target::Attached {
             link,
             session: attachment.id.clone(),

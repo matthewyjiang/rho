@@ -49,7 +49,7 @@ use super::{
     open_failed::open_failed,
     reopen::reading_trust,
     run_services::RunServices,
-    setup::{Base, Setup},
+    setup::{for_chat, Base, Setup},
     Owner,
 };
 use crate::{
@@ -417,15 +417,22 @@ pub(super) async fn open_session(
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
-    let mut setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let requested = match place {
+        Some(BotPlace::Chat) => for_chat(with.setup.clone()),
+        _ => with.setup.clone(),
+    };
+    let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
         .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
-    setup.fit(place);
     if matches!(place, Some(BotPlace::Channel(_))) {
+        // Whatever its client brought: the channel alone gives it tools.
+        setup.confine();
+    }
+    if place.is_some() {
         environment = environment.trusting_no_project();
     }
     let opener = Opener::of(&with.grant);
-    let sign_in = match with.setup.sign_in {
+    let sign_in = match requested.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
@@ -435,7 +442,7 @@ pub(super) async fn open_session(
         setup,
         Purpose::Run {
             sign_in,
-            setup: Box::new(with.setup.clone()),
+            setup: Box::new(requested),
             services,
             place,
             opener,

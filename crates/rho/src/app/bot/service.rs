@@ -22,7 +22,7 @@ use super::{
     reminder::Tallies,
     shown::NAME_CHARS,
 };
-use crate::app::mesh::state_file;
+use crate::{app::mesh::state_file, paths::BotPlace};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "bot.json";
@@ -121,12 +121,29 @@ impl From<Refused> for RpcError {
     }
 }
 
-/// The sessions of the bot of `rho_home`, its private chat's and each that
-/// answers in a channel, as its record names them now: none where that is gone or can't be read, so that
-/// a list which leaves them out hides none for good.
-pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
+/// What is saved of the bot of `rho_home`: nothing where that is gone or
+/// can't be read.
+fn saved(rho_home: &Path) -> Record {
     let file = crate::daemon::state_dir(rho_home).join(FILE);
-    let record: Record = state_file::read(&file, "a bot's record").unwrap_or_default();
+    state_file::read(&file, "a bot's record").unwrap_or_default()
+}
+
+/// Whether `session`, which works in `workspace`, is the private chat of this
+/// machine's bot. A subagent of the chat works there too and is not.
+pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
+    let Ok(rho_home) = crate::paths::rho_dir() else {
+        return false;
+    };
+    // The folder first, which spares other sessions the read.
+    crate::paths::bot_place(workspace, &rho_home) == Some(BotPlace::Chat)
+        && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
+}
+
+/// The sessions of the bot of `rho_home`, its private chat's and each that
+/// answers in a channel, as its record names them now: none without one, so
+/// that a list which leaves them out hides none for good.
+pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
+    let record = saved(rho_home);
     let channels = record.discord().ok().into_iter();
     let channels = channels.flat_map(|discord| discord.channels.values());
     let talks = channels.filter_map(|channel| channel.talk.as_ref());
