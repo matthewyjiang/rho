@@ -274,6 +274,9 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
+        // Before the turn reads it, which a crash may keep it from: its text
+        // is easy to send again.
+        self.push_input_history(&prompt);
         let prompt = QueuedPrompt {
             prompt,
             display_prompt,
@@ -312,7 +315,6 @@ impl App {
     }
 
     fn queue_steering_prompt(&mut self, prompt: QueuedPrompt) {
-        self.reset_input_history_navigation();
         self.clear_submitted_input();
         self.pending.steering_prompts_mut().push_back(prompt);
         self.select_pending_recall_target();

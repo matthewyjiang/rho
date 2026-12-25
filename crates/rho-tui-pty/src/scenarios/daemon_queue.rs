@@ -79,7 +79,7 @@ pub(super) fn wait_for_list(
 // never reaches the daemon meanwhile; a second terminal shows another list;
 // Stop drops the messages, sends them, or adds one to what was typed; the
 // first one taken back and sent runs after the others, twice, or takes the
-// place of what was typed; a removed one runs.
+// place of what was typed; a removed one runs, or its text is gone for good.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -117,6 +117,14 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         wait_for_list(&mut second, RUNS_ON, &left)?;
         wait_for_list(&mut harness, RUNS_ON, &left)?;
         second.kill()?;
+
+        // A removed message, or one a crash stopped, is easy to send again.
+        harness.set_phase("recall_a_queued_message");
+        harness.assert_screen_lacks("hello third")?;
+        harness.inject_key(&Key::Up)?;
+        harness.wait_for_text("hello third", SETTLE)?;
+        harness.inject_key(&Key::Down)?;
+        harness.wait_for_text_gone("hello third", SETTLE)?;
 
         // What is typed stays alone in the message box.
         harness.set_phase("stop");

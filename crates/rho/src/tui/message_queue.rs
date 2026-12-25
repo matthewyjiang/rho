@@ -45,7 +45,6 @@ impl App {
         prompt: QueuedPrompt,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
         self.clear_submitted_input();
         self.send_messages(vec![prompt], terminal).await
     }
