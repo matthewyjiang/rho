@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, future::Future, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, DaemonIdentity, MAX_LINE_BYTES};
@@ -11,7 +11,10 @@ use tokio::{
 };
 use tokio_tungstenite::{
     tungstenite::{
-        protocol::{frame::coding::CloseCode, Role},
+        protocol::{
+            frame::{coding::CloseCode, CloseFrame},
+            Role,
+        },
         Message as WsMessage,
     },
     WebSocketStream,
@@ -331,6 +334,114 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
         read.is_err(),
         "the bridge closed the daemon connection: {read:?}"
     );
+}
+
+/// A relay of `client` to `daemon` by a phone, until `cut_off`.
+fn relaying(
+    client: tokio::io::DuplexStream,
+    daemon: tokio::io::DuplexStream,
+    cut_off: impl Future<Output = CloseFrame> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let empty = Map::new();
+        let relayed = Relay {
+            host_env: &empty,
+            opener: &phone(),
+            flow: Flow::Asks,
+        };
+        relay_websocket(client, daemon, &relayed, std::future::pending(), cut_off).await;
+    })
+}
+
+/// A request larger than the pipe to the daemon, so that forwarding it waits
+/// for the daemon.
+fn long_request() -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "x", "params": {"pad": "x".repeat(4096)}})
+        .to_string()
+}
+
+// Covers: revoking a client's token ends its connection although the daemon
+// reads no request of its: a client that reads gets the close, and one that
+// takes nothing is gone all the same.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn a_revoked_client_goes_while_the_daemon_reads_no_requests() {
+    for reads in [true, false] {
+        let (client, socket) = tokio::io::duplex(64 * 1024);
+        let (mut daemon, daemon_side) = tokio::io::duplex(1024);
+        let (revoke, revoked) = tokio::sync::oneshot::channel::<()>();
+        let relay = relaying(socket, daemon_side, async move {
+            let _ = revoked.await;
+            close_frame(CloseCode::Policy, "revoked".to_owned())
+        });
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        client.send(WsMessage::text(long_request())).await.unwrap();
+        // The daemon took the first byte and no more, and, for a client that
+        // takes nothing, answers more than fits on the way to it.
+        daemon.read_u8().await.unwrap();
+        let (_unread, mut answers) = tokio::io::split(daemon);
+        let answering = tokio::spawn(async move {
+            while !reads && answers.write_all(b"{\"id\":0}\n").await.is_ok() {}
+        });
+        // timing-ok: the clock is paused, so everything has come to a stop.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        revoke.send(()).unwrap();
+        let asked = Instant::now();
+        if reads {
+            let close = loop {
+                match client.next().await {
+                    Some(Ok(WsMessage::Close(frame))) => break frame.map(|frame| frame.code),
+                    Some(Ok(_)) => {}
+                    other => panic!("no close: {other:?}"),
+                }
+            };
+            assert_eq!(close, Some(CloseCode::Policy));
+        }
+        relay.await.unwrap();
+        assert!(
+            asked.elapsed() <= CUT_OFF_DRAIN * 3,
+            "{:?}",
+            asked.elapsed()
+        );
+        answering.await.unwrap();
+    }
+}
+
+// Covers: a client that answers pings stays connected however long the
+// daemon reads no requests, and its requests arrive once it does; one that
+// takes nothing meanwhile goes after IDLE_TIMEOUT.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn only_a_client_that_takes_nothing_goes_while_the_daemon_reads_no_requests() {
+    let (client, socket) = tokio::io::duplex(64 * 1024);
+    let (mut daemon, daemon_side) = tokio::io::duplex(1024);
+    let _relay = relaying(socket, daemon_side, std::future::pending());
+    let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+    let request = long_request();
+    for _ in 0..2 {
+        client.send(WsMessage::text(request.clone())).await.unwrap();
+    }
+    // Reading is what answers the pings.
+    let reading = tokio::spawn(async move { while client.next().await.is_some() {} });
+    tokio::time::sleep(IDLE_TIMEOUT * 3).await;
+    let mut arrived = vec![0; 2 * (request.len() + 1)];
+    daemon.read_exact(&mut arrived).await.unwrap();
+    assert_eq!(arrived, sent(request.as_bytes()).repeat(2));
+    let more = tokio::time::timeout(IDLE_TIMEOUT * 3, daemon.read_u8()).await;
+    assert!(more.is_err(), "the healthy client was dropped: {more:?}");
+    reading.abort();
+
+    let (client, socket) = tokio::io::duplex(1024);
+    let (daemon, daemon_side) = tokio::io::duplex(1024);
+    let relay = relaying(socket, daemon_side, std::future::pending());
+    let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+    let (_unread, mut answers) = tokio::io::split(daemon);
+    tokio::spawn(async move { while answers.write_all(b"{\"id\":0}\n").await.is_ok() {} });
+    client.send(WsMessage::text(request)).await.unwrap();
+    let quiet = Instant::now();
+    relay.await.unwrap();
+    assert_eq!(quiet.elapsed(), IDLE_TIMEOUT);
 }
 
 /// A `rho/hello` with `id`, offering zstd.

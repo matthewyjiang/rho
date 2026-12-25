@@ -127,7 +127,7 @@ async fn upload_admission_across_connections() {
 #[tokio::test]
 async fn upload_refuses_before_spawn_and_decode() {
     use crate::{
-        server_outbox::{Outgoing, Responder},
+        server_outbox::{Outbox, Outgoing, Responder},
         server_upload::{UploadCall, Uploads},
     };
     let slots = Arc::new(tokio::sync::Semaphore::new(1));
@@ -143,7 +143,7 @@ async fn upload_refuses_before_spawn_and_decode() {
             version: "0".into(),
         },
     );
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = Outbox::new();
     let mut calls = tokio::task::JoinSet::new();
     let uploads = Uploads::default();
     let dispatch = |calls: &mut _| {
@@ -164,8 +164,11 @@ async fn upload_refuses_before_spawn_and_decode() {
     dispatch(&mut calls);
     assert!(calls.is_empty());
     let mut refusal = || {
-        let Outgoing::Response(reply, _) = rx.try_recv().unwrap() else {
+        let Outgoing::Response(answer) = rx.try_recv().unwrap() else {
             panic!("missing refusal")
+        };
+        let Ok(Message::Response(reply)) = Message::parse(&answer.line) else {
+            panic!("not a response")
         };
         let error = reply.outcome.unwrap_err();
         assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));

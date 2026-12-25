@@ -99,6 +99,9 @@ macro_rules! nobody_uses_it {
 #[path = "upload_tests.rs"]
 mod uploads;
 
+#[path = "backlog_tests.rs"]
+mod backlog;
+
 #[path = "export_tests.rs"]
 mod exports;
 
