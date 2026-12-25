@@ -219,7 +219,7 @@ Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/conf
 
 `/info` shows the session's input, output, cache read and cache write tokens, its cache hit rate, and its cost. The daemon reads them from the [usage ledger](/usage-ledger), so they are still right after you reopen the session or restart the daemon.
 
-- **What they include:** the tokens and the daemon's cost cover the same requests: the session's turns, compactions, titles, advisor and permission classifier, and every request of the sessions it started directly, such as its subagents.
+- **What they include:** the tokens and the daemon's cost cover the same requests: the session's turns, compactions, titles, suggested messages, advisor and permission classifier, the pings that [keep its prompt cache warm](#status-line), and every request of the sessions it started directly, such as its subagents.
 - **Input tokens** leave out cached ones. Input, cache read, and cache write together are everything the prompts held.
 - **Cache hit** is the share of prompt tokens read from the provider's cache, over the requests whose provider reports cache reads. Without such a request there is no rate.
 - **Missing rows:** a count no provider reported has no row. A daemon before 3.34 reports none of them.

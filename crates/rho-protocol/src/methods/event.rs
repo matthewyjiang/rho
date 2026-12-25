@@ -549,10 +549,11 @@ pub enum SessionEvent {
     },
     /// The tokens the session has used so far, over the same requests as
     /// [`Self::Usage`]'s cost: every purpose (turns, compaction, titles,
-    /// advisor, permission classifier) and the sessions it started directly,
-    /// such as subagents, turns before a daemon restart included. Sent after
-    /// each [`Self::Usage`], live and in a replay, once a request reported
-    /// tokens. Daemons before 3.34 never send it.
+    /// prompt suggestions, keep-warm pings, advisor, permission classifier)
+    /// and the sessions it started directly, such as subagents, turns before
+    /// a daemon restart included. Sent after each [`Self::Usage`], live and
+    /// in a replay, once a request reported tokens. Daemons before 3.34
+    /// never send it.
     ///
     /// # Next major
     ///
