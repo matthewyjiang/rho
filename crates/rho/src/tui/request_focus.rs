@@ -587,11 +587,11 @@ impl App {
         {
             return false;
         }
+        self.ctrl_c_streak = 0;
         if !self.input_ui.request_or_composer().is_request() {
             return self.input_ui.key_meant_for_closed_request(now);
         }
         self.go_to_waiting_request(now);
-        self.ctrl_c_streak = 0;
         true
     }
 
