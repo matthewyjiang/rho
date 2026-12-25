@@ -54,7 +54,7 @@ use super::{
     server_id,
     settings::Terms,
     shared_reads::SharedReads,
-    status::{self, RecordedTransport, Registration, UseRecorder},
+    status::{self, RecordedTransport, UseRecorder},
     token_store::Accounts,
     tokens::TokenSet,
     watch::{WatchMode, Watches, WhyOff},
@@ -66,6 +66,7 @@ use crate::app::{
     http_newcomers::{Newcomers, Progress},
     http_refusal_log::RefusalLog,
     http_upgrade::{adopted_listener, Drain, Upgrade},
+    running_records::Registration,
     server_log::ServerLog,
     session_control::Limits,
 };

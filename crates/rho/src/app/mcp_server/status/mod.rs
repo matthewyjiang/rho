@@ -5,10 +5,9 @@
 //! - `servers/<id>.json`, one per running server (`record.rs`): how its
 //!   clients reach it, over HTTP the credential store it reads its tokens
 //!   from, its pid, and when it started. Each server writes
-//!   only its own, so several run at once without clobbering each other.
-//!   The server holds `servers/<id>.lock` for as long as it runs, so a
-//!   record whose lock is free belongs to a server that stopped or was
-//!   killed, and reads as gone.
+//!   only its own, so several run at once without clobbering each other,
+//!   and one that stopped or was killed reads as gone
+//!   ([`crate::app::running_records`]).
 //! - `token-uses.json` (`uses.rs`): each token's last use and the MCP
 //!   client that made it, which outlive any one server. Every HTTP server
 //!   merges its uses in under `token-uses.lock`, at most about once a
@@ -20,11 +19,13 @@
 
 use std::path::Path;
 
+use crate::app::running_records::Registration;
+
 mod record;
 mod report;
 mod uses;
 
-pub(crate) use record::{running_http, RecordedTransport, Registration};
+pub(crate) use record::{running_http, RecordedTransport};
 pub(crate) use report::read;
 pub(crate) use uses::{forget, last_client, UseRecorder, UsedBy};
 
@@ -38,7 +39,7 @@ pub(crate) fn register(dir: &Path, id: &str, transport: RecordedTransport) -> Op
         pid: std::process::id(),
         started_at: unix_now(),
     };
-    Registration::register(dir, id, &record)
+    record::register(dir, id, &record)
         .inspect_err(|error| {
             tracing::warn!(error = %format!("{error:#}"), "could not record this MCP server for the daemon; rho/mcp/get will not list it, nor will changes of its tokens find it");
         })

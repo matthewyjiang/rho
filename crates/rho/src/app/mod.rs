@@ -72,6 +72,7 @@ pub(crate) mod question_choices;
 pub(crate) mod quiet_notice_signal;
 mod read_only_session;
 mod retry_wait;
+mod running_records;
 mod runtime_builder;
 mod secret_input;
 mod server_log;

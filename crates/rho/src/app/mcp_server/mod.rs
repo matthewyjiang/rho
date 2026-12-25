@@ -80,7 +80,6 @@ pub(super) use settings::{Settings, Terms};
     expect(unused_imports, reason = "the token commands read it next")
 )]
 pub(super) use status::running_http;
-pub(super) use status::Registration;
 pub(crate) use status::{forget as forget_token_uses, read as read_status};
 use status::{RecordedTransport, UseRecorder, UsedBy};
 use token_store::Accounts;
