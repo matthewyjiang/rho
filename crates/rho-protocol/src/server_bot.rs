@@ -68,6 +68,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_DISCORD_ADD)
     }
 
+    /// Handles `rho/bot/removal`, and deletes nothing.
+    fn removal(
+        &self,
+        params: BotRemovalParams,
+    ) -> impl Future<Output = Result<BotRemoval, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_REMOVAL)
+    }
+
     /// Handles `rho/bot/discord/remove`.
     fn remove_discord(
         &self,
@@ -156,6 +165,7 @@ pub(crate) enum BotCall {
     Set(BotSetParams),
     Open(BotOpenParams),
     DiscordAdd(BotDiscordAddParams),
+    Removal(BotRemovalParams),
     DiscordRemove(BotDiscordRemoveParams),
     Remove(BotRemoveParams),
     Channels(BotChannelsParams),
@@ -183,6 +193,7 @@ impl BotCall {
             BOT_SET => decode_params::<BotSet>(params).map(Self::Set),
             BOT_OPEN => decode_params::<BotOpen>(params).map(Self::Open),
             BOT_DISCORD_ADD => decode_params::<BotDiscordAdd>(params).map(Self::DiscordAdd),
+            BOT_REMOVAL => decode_params::<BotRemovalRead>(params).map(Self::Removal),
             BOT_DISCORD_REMOVE => {
                 decode_params::<BotDiscordRemove>(params).map(Self::DiscordRemove)
             }
@@ -220,6 +231,7 @@ impl BotCall {
             Self::Set(params) => answer::<BotSet, _>(|| service.set(params)),
             Self::Open(params) => answer::<BotOpen, _>(|| service.open(params)),
             Self::DiscordAdd(params) => answer::<BotDiscordAdd, _>(|| service.add_discord(params)),
+            Self::Removal(params) => answer::<BotRemovalRead, _>(|| service.removal(params)),
             Self::DiscordRemove(params) => {
                 answer::<BotDiscordRemove, _>(|| service.remove_discord(params))
             }

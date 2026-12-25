@@ -53,6 +53,16 @@ pub(super) fn isolated_delete_home() -> Option<PathBuf> {
     None
 }
 
+/// A folder named as a Rho home names the one its sessions are in, so the
+/// sessions [`load`] saves in it are found in `home`.
+pub(super) fn sessions_folder(home: &Path) -> TempDir {
+    tempfile::Builder::new()
+        .prefix("sessions")
+        .rand_bytes(0)
+        .tempdir_in(home)
+        .unwrap()
+}
+
 /// How a test session is loaded.
 #[derive(Clone, Copy)]
 pub(super) enum Load {

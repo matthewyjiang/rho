@@ -21,7 +21,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    super::jobs::WorkLeft,
+    super::jobs::{TurnEnd, WorkLeft},
     awaited::{self, AwaitedWork},
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
@@ -34,7 +34,7 @@ use crate::{
         self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
-        triggers::TriggerInbox,
+        triggers::{RunTurn, TriggerInbox},
     },
     subagent::RunState,
     tools::{
@@ -133,6 +133,18 @@ impl SessionBackground {
             recording: Mutex::default(),
             dropped: CancellationToken::new(),
         }
+    }
+
+    /// Tells the triggers whose runs the session's `turn` read how it ended.
+    pub(super) fn tell_triggers(&self, turn: &wire::TurnId, end: &TurnEnd) {
+        let Some(triggers) = self.sources().triggers.clone() else {
+            return;
+        };
+        triggers.turn_ended(&match end {
+            TurnEnd::Completed | TurnEnd::Cancelled => RunTurn::Done,
+            TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunTurn::Failed,
+            TurnEnd::Interrupted => RunTurn::CutOff(turn.clone()),
+        });
     }
 
     /// The background work of session `session_id`, which waits for it as
@@ -394,16 +406,6 @@ impl LoadedSession {
     /// since they were last told.
     pub(super) fn report_background(&self) {
         self.feed.update_background(|| self.background.pending());
-    }
-
-    /// Stops all its background work that still runs.
-    pub(super) async fn stop_background(&self) {
-        for work in self.background.pending() {
-            if let Err(error) = self.background.stop(&work.item).await {
-                // Most often as it had ended.
-                tracing::debug!(session = %self.id, %error, "could not stop background work");
-            }
-        }
     }
 }
 

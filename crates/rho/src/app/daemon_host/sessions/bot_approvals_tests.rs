@@ -7,7 +7,10 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN},
+    bot::{
+        test_support::{Fake, CHANNEL, JOHN},
+        Part,
+    },
     daemon_host::{
         jobs::{JobRegistry, JobStore},
         sessions::{
@@ -167,7 +170,8 @@ async fn a_question_follows_the_chat_until_it_is_withdrawn() {
     assert!(!first.waits_on_word());
 
     // The answer comes before the chat hears that it was withdrawn.
-    asking.bots.remove_channel(CHANNEL).unwrap();
+    let channel = Part::Channel(CHANNEL);
+    asking.bots.begin_removal(channel).await.unwrap();
     let late = asking.answers(&second, InputAnswer::AllowOnce).await;
     assert!(late.unwrap_err().contains("not open"));
     asking.sessions.show_bot_approvals_now(&asking.bots).await;

@@ -2321,6 +2321,54 @@
       ],
       "type": "object"
     },
+    "BotPart": {
+      "description": "The bot, or a part of it that can be deleted by itself.",
+      "oneOf": [
+        {
+          "description": "As [`BOT_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "whole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_DISCORD_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_CHANNEL_REMOVE`] deletes it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2338,6 +2386,62 @@
         }
       ],
       "description": "A tool that reads for a channel. Protocol minors may add tools."
+    },
+    "BotRemoval": {
+      "description": "What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].",
+      "properties": {
+        "channel_conversations": {
+          "description": "How many conversations in channels, earlier ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chat": {
+          "description": "Its private chat.",
+          "type": "boolean"
+        },
+        "file_count": {
+          "description": "How many such files there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Some of the files in the folder that goes which Rho didn't put there,\nby their path in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "description": "Its `MEMORY.md`.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Its Discord token.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "channel_conversations",
+        "memory",
+        "token",
+        "file_count"
+      ],
+      "type": "object"
+    },
+    "BotRemovalParams": {
+      "description": "Params of [`BOT_REMOVAL`].",
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/BotPart"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -2405,6 +2509,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "removal_waits": {
+          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -12752,6 +12863,17 @@
           ],
           "description": "What keeps it from running, or kept its last run from a session."
         },
+        "last_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run whose turn failed, for a day, also when a later one went\nwell."
+        },
         "last_run": {
           "anyOf": [
             {
@@ -17095,7 +17217,7 @@
           "type": "object"
         },
         {
-          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends, absent for a cancel.",
+          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends. `new`, `prompt`,\n`steer` or `answer` without `text` starts neither a session nor a turn,\nsuch as pausing a trigger that sends there: the ask's `reason` says what\nis done.",
           "properties": {
             "action": {
               "$ref": "#/$defs/SessionControlAction"
@@ -30652,6 +30774,25 @@
       ],
       "type": "object"
     },
+    "TriggerFailure": {
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
+      "properties": {
+        "at": {
+          "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "at",
+        "session"
+      ],
+      "type": "object"
+    },
     "TriggerHold": {
       "anyOf": [
         {
@@ -33973,6 +34114,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
+    "rho/bot/removal": {
+      "params": {
+        "$ref": "#/$defs/BotRemovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotRemoval"
       }
     },
     "rho/bot/remove": {

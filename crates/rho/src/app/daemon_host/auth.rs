@@ -165,8 +165,7 @@ pub(super) async fn save_key(params: AuthKeyParams) -> Result<AuthKeyResponse, R
     })
     .await??;
     tracing::info!(auth = %login.auth(), "saved an API key");
-    let refreshed =
-        super::models::refresh_after_sign_in(login.auth(), credentials.as_ref(), &config).await;
+    let refreshed = super::models::refresh_after_sign_in(login.auth(), credentials, &config).await;
     Ok(AuthKeyResponse {
         unchecked: unchecked(check),
         refreshed,

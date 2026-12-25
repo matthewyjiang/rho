@@ -488,7 +488,8 @@ impl Linked {
     /// What deleting it, now at `dir`, loses, what stands for that as
     /// [`Survey::seen`] does, and the head it is of.
     async fn survey(&self, dir: &Path) -> Result<(WorktreeInFolderLoss, String, Head), Unfit> {
-        self.refuse_hidden_commits().await?;
+        self.refuse_submodules()?;
+        self.refuse_own_refs().await?;
         self.refuse_unfinished().await?;
         let head = self.head().await?;
         let listed = ["ls-files", "-v", "-s", "-z"];
@@ -532,28 +533,27 @@ impl Linked {
         Ok((loss, hex::encode(digest.finalize()), head))
     }
 
-    /// Refuses a worktree whose repository keeps commits for it that go
-    /// with it and that no count shows.
-    async fn refuse_hidden_commits(&self) -> Result<(), Unfit> {
-        // A submodule's own repository, which stays when the submodule is
-        // no longer checked out.
+    /// Refuses a worktree with the repository of a submodule, which goes with
+    /// it, and stays when the submodule is no longer checked out.
+    pub(super) fn refuse_submodules(&self) -> Result<(), Unfit> {
         let modules = self.admin.join("modules");
-        if let Some(module) = first_repository(&modules)
-            .map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))?
-        {
-            return Err(Unfit::HoldsRepository(module));
+        let first = first_repository(&modules);
+        match first.map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))? {
+            Some(module) => Err(Unfit::HoldsRepository(module)),
+            None => Ok(()),
         }
-        let own = [
-            "for-each-ref",
-            "--count=1",
-            "--format=%(refname)",
-            "refs/worktree/",
-        ];
+    }
+
+    /// Refuses a worktree with refs of its own, whose commits no count shows.
+    pub(super) async fn refuse_own_refs(&self) -> Result<(), Unfit> {
+        let own = ["for-each-ref", "--format=%(refname)", "refs/worktree/"];
         let own = in_git_dir(&self.admin, own);
         let own = succeeded(&self.admin, "for-each-ref", own).await?;
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
-                "only this worktree has {own}, which goes with it; delete that ref first"
+                "only this worktree has {}, which would go with it; keep what you need with `git --git-dir {admin} branch <name> <ref>`, then delete each with `git --git-dir {admin} update-ref -d <ref>`",
+                own.replace('\n', ", "),
+                admin = self.admin.display()
             )));
         }
         Ok(())
@@ -563,7 +563,7 @@ impl Linked {
     /// or stashed changes nothing else does, such as those a rebase has yet
     /// to replay. Git names them in many places, so any such operation keeps
     /// the worktree, not only one known to hold some.
-    async fn refuse_unfinished(&self) -> Result<(), Unfit> {
+    pub(super) async fn refuse_unfinished(&self) -> Result<(), Unfit> {
         // Each there only while its operation is under way.
         const FILES: [(&str, &str); 5] = [
             ("rebase-merge", "rebase"),

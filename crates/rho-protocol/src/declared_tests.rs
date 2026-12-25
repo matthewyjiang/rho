@@ -100,6 +100,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             BOT_DISCORD_ADD,
             BOT_DISCORD_REMOVE,
             BOT_OPEN,
+            BOT_REMOVAL,
             BOT_REMOVE,
             BOT_SET,
         ] {

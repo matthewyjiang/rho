@@ -84,6 +84,13 @@ impl TriggerHost for Host {
         Some((&job.state).into())
     }
 
+    fn cut_off_turn(&self, session: &wire::SessionId) -> Option<wire::TurnId> {
+        match self.jobs.session_job(&parse_session(session).ok()?) {
+            SessionJob::Last(job) => self.jobs.interrupted_turn(&job.id),
+            SessionJob::Busy(_) | SessionJob::New => None,
+        }
+    }
+
     fn is_loaded(&self, session: &wire::SessionId) -> bool {
         let Some(sessions) = self.sessions.upgrade() else {
             return false;

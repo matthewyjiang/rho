@@ -74,7 +74,7 @@ use crate::{
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{
         tree::{MessageKey, ProjectedMessage},
-        Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
+        DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
@@ -340,7 +340,7 @@ impl AcpTurns {
         let id = self.id.clone();
         // Its lease goes with it, so the delete takes the file.
         drop(self);
-        if let Err(error) = StoredSession::delete_exact(id.as_str()) {
+        if let Err(error) = StoredSession::delete_exact(id.as_str(), DeleteOptions::default()) {
             tracing::warn!(
                 session = %id,
                 error = format!("{error:#}"),

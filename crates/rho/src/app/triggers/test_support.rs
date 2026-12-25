@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use rho_protocol::{JobState, SessionId};
+use rho_protocol::{JobState, SessionId, TurnId};
 use rho_sdk::ProcessEnvironment;
 
 use super::{Rights, TriggerHost, Triggers};
@@ -30,6 +30,10 @@ struct Host(PathBuf, Rights);
 impl TriggerHost for Host {
     fn state(&self, _session: &SessionId) -> Option<JobState> {
         Some(JobState::Completed)
+    }
+
+    fn cut_off_turn(&self, _session: &SessionId) -> Option<TurnId> {
+        None
     }
 
     fn is_loaded(&self, _session: &SessionId) -> bool {

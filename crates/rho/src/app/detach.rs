@@ -35,18 +35,19 @@ pub(super) struct Passed<'a> {
 /// not compile until someone decides whether a detached run takes it.
 pub(super) fn detach_flags(cli: &Cli) -> Result<Passed<'_>, Vec<&'static str>> {
     let Cli {
-        provider,
-        model,
-        config,
-        auth,
         no_system_prompt,
         no_tools,
         no_subagents,
         agent,
-        reasoning,
-        permission_mode,
         add_dirs,
-        save,
+        // Refused by `config_flags`.
+        provider: _,
+        model: _,
+        config: _,
+        auth: _,
+        reasoning: _,
+        permission_mode: _,
+        save: _,
         // Refused in `validate` with any command.
         no_save: _,
         resume: _,
@@ -56,18 +57,7 @@ pub(super) fn detach_flags(cli: &Cli) -> Result<Passed<'_>, Vec<&'static str>> {
         minimal: _,
         command: _,
     } = cli;
-    let refused: Vec<_> = [
-        ("--provider", provider.is_some()),
-        ("--model", model.is_some()),
-        ("--config", config.is_some()),
-        ("--auth", auth.is_some()),
-        ("--reasoning", reasoning.is_some()),
-        ("--permission-mode", permission_mode.is_some()),
-        ("--save", *save),
-    ]
-    .into_iter()
-    .filter_map(|(name, set)| set.then_some(name))
-    .collect();
+    let refused = super::cli_config::config_flags(cli);
     if !refused.is_empty() {
         return Err(refused);
     }

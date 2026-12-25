@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, TurnWas},
+        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, TurnWas},
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
@@ -132,6 +132,10 @@ impl Sessions {
         let refused = match (place, opener) {
             (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
             (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            // It would lose its folder with the bot.
+            (None, _) if bot::is_on() && crate::paths::is_in_bot(folder, &self.rho_home) => {
+                "That folder is in the bot's, which goes when the bot is deleted."
+            }
             (None, _) => return Ok(()),
             (Some(BotPlace::Channel(_)), _) => {
                 "That folder is a Discord channel's. `rho bot` opens its one session."

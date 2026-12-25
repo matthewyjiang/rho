@@ -122,6 +122,18 @@ impl Sessions {
         tokio::task::spawn_blocking(move || StoredSession::ids_on_disk(&home)).await?
     }
 
+    /// Has the words of deleted sessions cleared at once, rather than with the
+    /// next merge that is due.
+    pub(super) async fn clear_words_soon(&self) -> anyhow::Result<()> {
+        // First what a delete cut short left, as its entry is dated anew when
+        // its row goes. What fails here, the loop tries again and tells.
+        let pending = self.on_store(clearing::pending).await?;
+        let _ = self.clear_texts(pending.gone).await;
+        self.on_store(clearing::words_are_wanted).await?;
+        self.to_clear.notify_one();
+        Ok(())
+    }
+
     /// Clears the text of each of `sessions`, and forgets those that were
     /// deleted, as the delete itself does unless it was cut short or ran
     /// without the daemon. One that fails keeps its entry and holds up no
@@ -166,7 +178,7 @@ impl Sessions {
     }
 
     /// Runs `work` on the session root, off the runtime's threads.
-    async fn on_store<T: Send + 'static>(
+    pub(super) async fn on_store<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Path) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
