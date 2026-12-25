@@ -444,6 +444,8 @@ fn input_schema(recall: Option<&RecallStore>) -> serde_json::Value {
             "refresh":{"type":"boolean","description":"Rescan session files changed outside rho"},
             "query":{"type":"string","description":"Literal search terms; required for search"},
             "scope":{"type":"string","enum":["repo","worktree","all","current"],"description":"Default repo. Reads use their search's scope"},
+            "since":{"type":"string","description":"For search: only messages from this date on, `YYYY-MM-DD` or RFC 3339"},
+            "until":{"type":"string","description":"For search: only messages up to this date"},
             "limit":{"type":"integer","minimum":1,"description":"Search results; default 5"},
             "offset":{"type":"integer","minimum":0,"description":"Search page, from next_offset"},
             "session":{"type":"string","description":"For read of history: the handle from search"},

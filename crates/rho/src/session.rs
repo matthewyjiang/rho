@@ -35,6 +35,7 @@ mod mark;
 mod persistence;
 pub(crate) mod recall;
 pub(crate) mod search;
+mod search_dates;
 mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;

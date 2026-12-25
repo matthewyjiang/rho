@@ -601,6 +601,94 @@ fn current_scope_pages_only_this_sessions_messages() {
     }
 }
 
+// Covers: a date limit must go by each message's own time in every scope, with
+// counts and paging that match; a message without a time must not vanish, and
+// an empty result says that the dates narrowed it.
+// Owner: session search contract.
+#[test]
+fn dates_limit_a_search_by_each_messages_own_time() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    for day in ["first", "second", "third", "undated"] {
+        let text = format!("dateword {day}");
+        session.append_message(&Message::user_text(text)).unwrap();
+    }
+    let search = |current: &str, args: Value| {
+        let mut all = json!({"action":"search","query":"dateword"});
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        run(root.path(), cwd.path(), current, all)
+    };
+    search("other", json!({}));
+    let index = search_index::open(root.path()).unwrap();
+    for (text, day) in [
+        ("first", Some(18)),
+        ("second", Some(19)),
+        ("third", Some(20)),
+        ("undated", None),
+    ] {
+        let noon = day.map(|day| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            let noon = date.and_hms_opt(12, 0, 0).unwrap();
+            noon.and_local_timezone(Local).unwrap().timestamp()
+        });
+        index
+            .execute(
+                "update evidence set saved_at=?1 where text=?2",
+                params![noon, format!("dateword {text}")],
+            )
+            .unwrap();
+    }
+    let saved = |excerpts: &Value| {
+        let mut saved = excerpts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|excerpt| excerpt["saved"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        saved.sort();
+        saved
+    };
+    let noon = |day: u32| Some(format!("2026-12-{day} 12:00"));
+    for (dates, expected) in [
+        (json!({}), vec![None, noon(18), noon(19), noon(20)]),
+        (
+            json!({"since":"2026-12-19"}),
+            vec![None, noon(19), noon(20)],
+        ),
+        (
+            json!({"until":"2026-12-19"}),
+            vec![None, noon(18), noon(19)],
+        ),
+        (
+            json!({"since":"2026-12-19","until":"2026-12-19"}),
+            vec![None, noon(19)],
+        ),
+    ] {
+        let mut own = dates.clone();
+        own["scope"] = json!("current");
+        let own = search(session.id(), own);
+        assert_eq!(own["total_matches"], expected.len(), "{dates}");
+        assert_eq!(saved(&own["matches"]), expected, "{dates}");
+        let prior = search("other", dates.clone());
+        assert_eq!(
+            prior["sessions"][0]["matching_messages"],
+            expected.len(),
+            "{dates}"
+        );
+    }
+    index
+        .execute("delete from evidence where saved_at is null", [])
+        .unwrap();
+    let past_the_end = search("other", json!({"since":"2026-12-19","offset":5}));
+    assert_eq!(past_the_end["total_sessions"], 1);
+    let late = search("other", json!({"since":"2026-12-21"}));
+    assert_eq!(late["total_sessions"], 0);
+    assert!(late["hint"].as_str().unwrap().contains("dates"));
+}
+
 // Covers: Unicode paging and error evidence must survive compaction envelopes;
 // offsets need to expand the actual match rather than the start of a huge log.
 #[test]
