@@ -52,7 +52,7 @@ use rmcp::transport::{
 use super::{
     remotes::{Servers, CALL_TIMEOUT},
     server_id,
-    settings::Terms,
+    settings::{Settings, Terms},
     shared_reads::SharedReads,
     status::{self, RecordedTransport, UseRecorder},
     token_store::Accounts,
@@ -61,11 +61,13 @@ use super::{
     DaemonControl, SessionTools, Transport,
 };
 use crate::app::{
+    daemon_listen::record::{ListenAddress, Serves},
     http_connection::{self, Body, HalfSent},
     http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
     http_newcomers::{Newcomers, Progress},
     http_refusal_log::RefusalLog,
     http_upgrade::{adopted_listener, Drain, Upgrade},
+    old_servers::Note,
     running_records::Registration,
     server_log::ServerLog,
     session_control::Limits,
@@ -104,6 +106,10 @@ pub(crate) struct HttpOptions {
     pub(crate) credential_store: CredentialStoreBackend,
     /// Its name and limits.
     pub(crate) terms: Terms,
+    /// What it was set to, for the note it leaves the daemon.
+    pub(crate) settings: Settings,
+    /// The state directory of the rho home's daemon, for that note.
+    pub(crate) state_dir: PathBuf,
     /// Where the watches and the server's record for its daemon are kept:
     /// `<rho home>/mcp-serve`.
     pub(crate) dir: PathBuf,
@@ -312,6 +318,22 @@ pub(crate) async fn serve_http(
         options.terms,
         options.dir,
     )?);
+    // For a daemon that could serve the address itself. It holds the
+    // environment, so it goes with the process.
+    let note = Note::of_this_process(
+        std::env::current_exe().context("could not find the rho executable")?,
+        ListenAddress {
+            address: local,
+            serves: Serves::Mcp,
+            url: None,
+            allowed_hosts: options.allowed_hosts.clone(),
+            allowed_origins: options.allowed_origins.clone(),
+            environment: Some(environment.clone()),
+        },
+        options.credential_store,
+        options.settings,
+    )
+    .leave(&options.state_dir);
     let served = server.on(
         ip,
         options.allowed_hosts,

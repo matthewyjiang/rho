@@ -21,7 +21,7 @@ use crate::{
     caller_context::{Access, CallerContext, Workspaces},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
     credential_store::UntrackedCredentialStore,
-    daemon::Executable,
+    daemon::{DaemonPaths, Executable},
 };
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
@@ -36,13 +36,17 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     {
         anyhow::bail!("--name must not be empty");
     }
-    let terms = Settings {
+    let mut settings = Settings {
         name: args.name.clone(),
         max_sessions: args.max_sessions,
         max_depth: args.max_depth,
         max_watches: args.max_watches,
+    };
+    let terms = settings.clone().resolve(cli.config.clone());
+    if cli.config.is_some() {
+        // Another server would read the user's config.
+        settings.max_depth = Some(terms.limits.max_depth);
     }
-    .resolve(cli.config.clone());
     match args.http {
         None => {
             let context = CallerContext::from_env(|name| std::env::var_os(name))?;
@@ -78,6 +82,8 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     allowed_origins: args.allow_origin.clone(),
                     credential_store,
                     terms,
+                    settings,
+                    state_dir: DaemonPaths::of_this_process()?.state_dir,
                     dir,
                     inherited_listener,
                     upgrade: upgrade(),

@@ -42,6 +42,7 @@ use super::{
 };
 use crate::{
     app::{
+        daemon_listen::record::{ListenAddress, Serves},
         http_connection::{self, Body, HalfSent},
         http_guard::{
             bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
@@ -50,11 +51,12 @@ use crate::{
         http_newcomers::{Newcomers, Progress},
         http_refusal_log::RefusalLog,
         http_upgrade::{adopted_listener, Drain, InFlight, Upgrade},
-        mcp_server::{shared_reads::SharedReads, token_store::Accounts},
+        mcp_server::{shared_reads::SharedReads, token_store::Accounts, Settings},
         mesh::{
             link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
             store::LinkSet,
         },
+        old_servers::Note,
         server_log::ServerLog,
     },
     daemon::Opener,
@@ -558,6 +560,22 @@ pub(crate) async fn serve_http(
             "rho daemon serve: plain HTTP/WS on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"
         );
     }
+    // For a daemon that could serve the address itself. It holds the
+    // environment, so it goes with the process.
+    let note = Note::of_this_process(
+        options.installed.clone(),
+        ListenAddress {
+            address: local,
+            serves: Serves::Bridge,
+            url: None,
+            allowed_hosts: options.allowed_hosts,
+            allowed_origins: options.allowed_origins,
+            environment: Some(environment.clone()),
+        },
+        options.recording.backend,
+        Settings::default(),
+    )
+    .leave(&state_dir);
     let accounts = Accounts::rho();
     let end = AddressEnd::new();
     let shared = Shared::new(
