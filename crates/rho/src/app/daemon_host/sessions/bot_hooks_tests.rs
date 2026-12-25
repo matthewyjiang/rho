@@ -179,13 +179,14 @@ async fn a_session_opened_for_no_work_goes_with_its_worktree() {
     std::fs::remove_file(&asking.hooks).unwrap();
     asking.yes().await.unwrap();
     let opened = SessionId::new(asking.bots.works().remove(0));
+    let work = asking.bots.work_of(opened.as_str()).unwrap().work;
     let id = parse_session(&opened).unwrap();
     let sessions = &asking.sessions;
     let worktree = sessions.loaded().get(&id).unwrap().workspace.clone();
     let branches = || git(&asking.shop, &["branch", "--list", "rho/*"]);
     assert!(worktree.is_dir() && !branches().is_empty());
 
-    sessions.discard_work(&opened).await;
+    sessions.discard_work(&work, &opened).await;
     let is_loaded = sessions.loaded().contains_key(&id);
     assert_eq!(
         (worktree.is_dir(), branches().as_str(), is_loaded),

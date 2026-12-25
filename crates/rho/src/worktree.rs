@@ -61,8 +61,8 @@ pub(crate) use made::{project_files_of, prompt_lines, Kind, Made, ProjectFiles};
 pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
-    for_restore, git_dir_of, holds_repositories, in_repository, lists, merge_origin,
-    place_in_repository, present, tip_of,
+    for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
+    merge_origin, place_in_repository, present, tip_of,
 };
 pub(crate) use size::size;
 pub(crate) use unowned::{read, unowned, Unowned};

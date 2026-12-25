@@ -4,9 +4,39 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{
-    add, merge_of, remove, restore, Added, Checkout, Merge, Start, Started, WorktreeError,
+    add, is_whole_project, merge_of, remove, restore, Added, Checkout, Merge, Start, Started,
+    WorktreeError,
 };
 use crate::git::test_git::git;
+
+// Covers: a worktree that gets more than the folder a person was asked about:
+// all of the repository around it, or another one a `.git` there leads to.
+// Owner: session worktrees.
+#[tokio::test]
+async fn only_a_checkout_that_needs_nothing_outside_is_a_whole_project() {
+    let home = TempDir::new().unwrap();
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let top = home.join("top");
+    for folder in ["top/docs/.git", "top/notes", "top/file", "real"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    for repository in [&top, &home.join("real")] {
+        git(repository, &["init", "--quiet"]);
+        let base = ["commit", "--quiet", "--allow-empty", "-m", "base"];
+        git(repository, &base);
+    }
+    git(&top, &["worktree", "add", "--quiet", "../linked"]);
+    let elsewhere = format!("gitdir: {}", home.join("real/.git").display());
+    std::fs::write(top.join("file/.git"), elsewhere).unwrap();
+
+    let mut whole = Vec::new();
+    for folder in ["top", "real", "top/docs", "top/notes", "top/file", "linked"] {
+        if is_whole_project(&home.join(folder)).await {
+            whole.push(folder);
+        }
+    }
+    assert_eq!(whole, ["top", "real"]);
+}
 
 // Covers: a session asked to work in a repository's subdirectory gets a
 // worktree under the root, on a new branch from HEAD that the worktree has

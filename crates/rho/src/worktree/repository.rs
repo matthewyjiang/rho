@@ -66,6 +66,20 @@ pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, Worktree
         .map_err(|_| invalid(path, "git gives a checkout that does not hold it"))
 }
 
+/// Whether `folder`, canonical, is all of one repository's main checkout, which
+/// needs nothing outside it: a worktree of it has what is in `folder` and no
+/// more. Git says so, as a `.git` there can be no repository, or lead to
+/// another one. A submodule and a linked worktree are none.
+pub(crate) async fn is_whole_project(folder: &Path) -> bool {
+    let Ok(found) = checkout(folder).await else {
+        return false;
+    };
+    found.root == folder
+        && [&found.admin, &found.common]
+            .into_iter()
+            .all(|git_dir| git_dir.starts_with(folder))
+}
+
 pub(super) struct Repository {
     pub(super) root: PathBuf,
     pub(super) admin: PathBuf,

@@ -20,15 +20,16 @@ use std::time::Duration;
 
 use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
-    Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
+    ContentBlock, Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
-    SessionEvent, SessionId, SessionObserveParams, StreamId, TurnId, TurnOutcome,
+    SessionEvent, SessionEventEnvelope, SessionId, SessionObserveParams, StreamId, TurnId,
+    TurnOutcome,
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    params::{format_cursor, WaitResult},
+    params::{format_cursor, parse_cursor, WaitResult},
     router::{unless_ending, within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
@@ -41,6 +42,7 @@ use crate::{
             routes::{Busy, Route},
             supervisor::PeerLink,
         },
+        session_runtime::IMPLEMENT_PLAN,
     },
     daemon::{ConnectAs, Connection},
 };
@@ -95,11 +97,23 @@ enum Notice {
     Closed,
 }
 
+/// Whether `event` is a message that its person wrote if nobody else did:
+/// what Rho starts an approved plan with is saved with no origin.
+fn is_a_message(event: &SessionEvent) -> bool {
+    let SessionEvent::UserMessage { content, .. } = event else {
+        return false;
+    };
+    !matches!(&content[..], [ContentBlock::Text { text }] if text == IMPLEMENT_PLAN)
+}
+
 /// An observation of one session, on its own connection.
 struct Attached {
     observer: Observer,
     session: SessionId,
     response: SessionAttachResponse,
+    /// Whether an event read so far is a message its person wrote; only a
+    /// linked machine's events tell.
+    person_wrote: bool,
 }
 
 impl Attached {
@@ -142,6 +156,7 @@ impl Attached {
             observer,
             session: session.clone(),
             response,
+            person_wrote: false,
         })
     }
 
@@ -156,6 +171,15 @@ impl Attached {
                 Observer::Link { route, .. } => route.recv().await,
             };
             match notification {
+                // A link's come with who wrote a message.
+                Some(DaemonNotification::SessionEventEnvelope(SessionEventEnvelope {
+                    params,
+                    origin,
+                    ..
+                })) if params.session == self.session => {
+                    self.person_wrote |= origin.is_none() && is_a_message(&params.event);
+                    return Notice::Event(params.seq, params.event);
+                }
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
@@ -270,6 +294,39 @@ pub(super) async fn wait(
     };
     follow.detach().await;
     Ok(result)
+}
+
+/// Where a session of a linked machine is, in one look.
+pub(crate) struct Look {
+    /// Its cursor is where a next look can go on.
+    pub(crate) at: WaitResult,
+    /// Whether its person wrote in it past the cursor this look went on from.
+    pub(crate) person_wrote: bool,
+    /// Another one than at an earlier look if that machine restarted since, or
+    /// unloaded the session.
+    pub(crate) stream: StreamId,
+}
+
+/// Looks at `session` on linked machine `machine`, from `after`. It holds the
+/// session from no other reader for longer than that.
+pub(crate) async fn look(
+    machine: String,
+    link: PeerLink,
+    session: SessionId,
+    after: Option<&str>,
+) -> Result<Look, ControlError> {
+    let after = after.map(parse_cursor).transpose()?;
+    let follow = Follow::open(Via::Link { machine, link }, session, after).await?;
+    if let Some(FollowEnd::Closed) = follow.ended {
+        return Err(rho_protocol::ClientError::Closed.into());
+    }
+    let look = Look {
+        at: follow.now(),
+        person_wrote: follow.attached.person_wrote,
+        stream: follow.attached.response.stream.clone(),
+    };
+    follow.detach().await;
+    Ok(look)
 }
 
 /// A follow of one session: where it is, and its news as it comes.

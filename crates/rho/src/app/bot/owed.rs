@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Channel, Discord, Level},
-    work::Wanted,
+    work::{Modes, Wanted},
 };
-use crate::permission::PermissionMode;
 
 /// The most turns in a row that bots start with no person writing between.
 //
@@ -163,13 +162,8 @@ impl Channel {
     /// The turn under way in `channel`, which this is, ended, or none is
     /// after a restart: its session read up to its @, and what it still owes,
     /// Rho says. Once it answered, the person is asked for the work it wants,
-    /// to run in `mode`.
-    pub(super) fn turn_was(
-        &mut self,
-        channel: ChannelId,
-        was: TurnWas,
-        mode: Option<PermissionMode>,
-    ) {
+    /// to run in what `modes` decide.
+    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
         let Some(Answering {
             ask,
             session,
@@ -200,7 +194,7 @@ impl Channel {
         }
         match owed {
             true => self.say(ask, what),
-            false => self.ask_for_wanted(&ask, wanted, mode),
+            false => self.ask_for_wanted(&ask, wanted, modes),
         }
     }
 

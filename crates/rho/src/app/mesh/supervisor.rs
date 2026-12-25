@@ -785,7 +785,9 @@ impl Links {
             (signals, machine)
         };
         self.0.read_paths.notify_one();
-        halves.asking.spawn(routes.serve(notifications));
+        halves
+            .asking
+            .spawn(routes.serve(notifications.with_session_event_envelopes()));
         upkeep.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }

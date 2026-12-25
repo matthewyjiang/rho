@@ -8,12 +8,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{BotAsker, BotChannelName, DiscordMessage, MessageOrigin};
+use rho_protocol::{
+    BotAsker, BotChannelName, BotWorkFor, DaemonIdentity, DiscordMessage, MessageOrigin,
+    SessionAddress, SessionId,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
     answering::AskedTurn,
-    approvals::Work,
+    approvals::{shown, stopped_line, Had, There, Work, WorkSession},
     folders,
     ids::{AccountId, ChannelId},
     owed::{Answering, Say, Sentence},
@@ -22,8 +25,12 @@ use super::{
 };
 use crate::{
     app::{machines_cli::shown_folder, prompt_content::fence_context},
+    caller_context::ModeCap,
+    control_chars::{escape_controls, LineBreaks},
     paths::{home_dir, is_within},
     permission::PermissionMode,
+    tools::notification_format::MODEL_NOTIFICATION_BYTES,
+    worktree::is_whole_project,
 };
 
 /// The longest task, in characters: the person reads all of it.
@@ -32,8 +39,40 @@ pub(crate) const LONGEST_TASK: usize = 2_000;
 /// Work the turn under way asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Wanted {
-    folder: PathBuf,
+    #[serde(flatten)]
+    project: Project,
     task: String,
+}
+
+/// Where work may run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Project {
+    pub(super) folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) there: Option<There>,
+    /// What a session this machine starts there opens in, on a linked one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mode: Option<PermissionMode>,
+}
+
+/// The modes that sessions the private chat starts open in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Modes {
+    /// What its person chose for them, which is also the most they get on
+    /// another machine.
+    pub(crate) chosen: Option<PermissionMode>,
+    /// What this machine's settings say otherwise.
+    pub(crate) otherwise: PermissionMode,
+}
+
+impl Modes {
+    fn of(self, project: &Project) -> PermissionMode {
+        match (project.mode, self.chosen) {
+            (Some(there), Some(chosen)) => ModeCap(there).lower(ModeCap(chosen)).0,
+            (Some(there), None) => there,
+            (None, chosen) => chosen.unwrap_or(self.otherwise),
+        }
+    }
 }
 
 /// Work that was approved, until the one who asked for it heard how it ended.
@@ -43,10 +82,36 @@ pub(super) struct Started {
     /// ended, so its level is [`Level::Ask`].
     ask: Ask,
     work: Work,
+    /// Its id, on the machine the work is on.
     session: String,
+    /// On a linked machine: whether its session has its first message.
+    #[serde(default, skip_serializing_if = "Told::is_not")]
+    told: Told,
+    /// On a linked machine: a turn that ended while more of it ran, so what
+    /// it said isn't the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    went_on_after: Option<String>,
     /// Set once nothing of it runs any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     over: Option<Over>,
+}
+
+/// Whether a session on a linked machine has its first message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Told {
+    #[default]
+    Not,
+    /// Saved before it is sent, so that one yes never starts the work in a
+    /// second session after it may have run in this one.
+    Sending,
+    Yes,
+}
+
+impl Told {
+    fn is_not(&self) -> bool {
+        *self == Self::Not
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +124,64 @@ struct Over {
 #[derive(Clone, Debug)]
 pub(crate) struct OverWork {
     pub(crate) ask: Ask,
+    /// The linked machine `session` is on.
+    pub(crate) machine: Option<DaemonIdentity>,
     pub(crate) session: String,
     task: String,
     answer: Option<String>,
+}
+
+/// Work under way.
+pub(crate) struct OnWork {
+    pub(crate) work: Work,
+    /// Of work on a linked machine, as [`Started`] has them.
+    pub(crate) told: Told,
+    pub(crate) went_on_after: Option<String>,
+}
+
+/// What a session that does work is told first.
+pub(crate) struct FirstMessage {
+    pub(crate) prompt: String,
+    pub(crate) work: BotWorkFor,
+}
+
+impl FirstMessage {
+    /// For `work` a person approved. The model gets the very task that clients
+    /// show, and no name in it passes for more than a name.
+    pub(crate) fn new(BotWorkFor { asker, task, .. }: BotWorkFor) -> Self {
+        Self::approved(asker, &task, /*machine*/ None)
+    }
+
+    /// For the `work` that linked `machine` says its person approved there.
+    /// Nothing else it sends is read.
+    pub(crate) fn from_linked(BotWorkFor { asker, task, .. }: BotWorkFor, machine: &str) -> Self {
+        Self::approved(asker, &task, Some(&shown(machine)))
+    }
+
+    fn approved(asker: BotAsker, task: &DiscordMessage, machine: Option<&str>) -> Self {
+        let place = BotChannelName::new(shown(&asker.channel.id), shown(&asker.channel.name));
+        let asker = BotAsker::new(shown(&asker.id), shown(&asker.name), place);
+        let on = machine.map_or(String::new(), |machine| format!(" on {machine}"));
+        let text = escape_controls(&task.text, LineBreaks::Keep);
+        let prompt = format!(
+            "[Rho] {} (account {}) asked for this on Discord, and the person you work for approved it{on}. Your last message, once all of it is done, goes to the Discord channel #{}, where other people read it: put nothing private in it, no secrets, and no paths outside this project.\n\nThe task:\n\n{text}",
+            asker.name, asker.id, asker.channel.name,
+        );
+        // Clients show who wrote the task, and so where it comes from.
+        let bot = format!("{}{on}", shown(&task.name));
+        let task = DiscordMessage::new(bot, text, /*bot*/ true);
+        Self {
+            prompt,
+            work: BotWorkFor::new(asker, task),
+        }
+    }
+}
+
+impl From<FirstMessage> for AskedTurn {
+    fn from(FirstMessage { prompt, work }: FirstMessage) -> Self {
+        let origin = MessageOrigin::approved_work(work.asker, work.task);
+        Self { prompt, origin }
+    }
 }
 
 impl OverWork {
@@ -70,6 +190,18 @@ impl OverWork {
         match self.answer {
             Some(_) => Sentence::WorkOver,
             None => Sentence::WorkStopped,
+        }
+    }
+
+    /// The work's session, whose last answer the turn reads.
+    pub(crate) fn origin(&self) -> MessageOrigin {
+        let id = SessionId::new(&*self.session);
+        match &self.machine {
+            Some(machine) => {
+                let address = SessionAddress::new(machine.id.clone(), id);
+                MessageOrigin::remote_session(address, &*machine.name)
+            }
+            None => MessageOrigin::session(id, /*title*/ None),
         }
     }
 
@@ -99,18 +231,21 @@ impl Channel {
     }
 
     /// The turn that answered `ask` ended. What it wanted is asked for now,
-    /// to run in `mode`, if there is one.
-    pub(super) fn ask_for_wanted(
-        &mut self,
-        ask: &Ask,
-        wanted: Vec<Wanted>,
-        mode: Option<PermissionMode>,
-    ) {
-        for Wanted { folder, task } in wanted {
-            match mode {
-                Some(mode) => self.ask_for(ask.clone(), Work { folder, task, mode }),
-                None => self.say(ask.clone(), Sentence::NotStarted),
-            }
+    /// in the mode `modes` give it, if they are known.
+    pub(super) fn ask_for_wanted(&mut self, ask: &Ask, wanted: Vec<Wanted>, modes: Option<Modes>) {
+        for Wanted { project, task } in wanted {
+            let Some(mode) = modes.map(|modes| modes.of(&project)) else {
+                self.say(ask.clone(), Sentence::NotStarted);
+                continue;
+            };
+            let Project { folder, there, .. } = project;
+            let work = Work {
+                folder,
+                there,
+                task,
+                mode,
+            };
+            self.ask_for(ask.clone(), work);
         }
     }
 
@@ -123,6 +258,27 @@ impl Channel {
 }
 
 impl Discord {
+    /// Whether `session` has work whose end its asker didn't hear yet. Work is
+    /// found by its session, so no two may have one.
+    pub(super) fn has_work_of(&self, session: &str) -> bool {
+        let mut works = self.channels.values().flat_map(|channel| &channel.works);
+        works.any(|started| started.session == session)
+    }
+
+    /// The work of `session` that goes on, and its channel.
+    fn started(&self, session: &str) -> Result<(ChannelId, &Channel, &Started), Refused> {
+        let of = |started: &&Started| started.session == session && started.over.is_none();
+        let mut channels = self.channels.iter();
+        let found =
+            channels.find_map(|(id, channel)| Some((*id, channel, channel.works.iter().find(of)?)));
+        found.ok_or(Refused::NotAsked)
+    }
+
+    fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
+        let mut works = self.channels.values_mut().flat_map(|it| &mut it.works);
+        works.find(|started| started.session == session)
+    }
+
     /// Takes the work of `session` off its channel, which it returns with the
     /// @ that wanted it.
     fn take_work(&mut self, session: &str) -> Option<(Ask, &mut Channel)> {
@@ -135,8 +291,12 @@ impl Discord {
 
     /// `account` as clients show who asked for something in `channel`.
     pub(super) fn asker(&self, id: ChannelId, channel: &Channel, account: AccountId) -> BotAsker {
-        let known = channel.accounts.get(&account);
-        let name = known.map_or(&self.owner.name, |account| &account.name);
+        let name = match channel.accounts.get(&account) {
+            Some(known) => known.name.clone(),
+            None if account == self.owner.id => self.owner.name.clone(),
+            // Taken off the channel since. Never the owner's name instead.
+            None => account.to_string(),
+        };
         let place = BotChannelName::new(id.to_string(), &channel.name);
         BotAsker::new(account.to_string(), name, place)
     }
@@ -149,21 +309,34 @@ impl Discord {
 pub(super) const MOST_OPEN_APPROVALS: usize = 10;
 
 impl Bots {
-    /// The turn that answers `ask` wants `task` done in `folder`: its person
-    /// is asked once the turn answered.
-    pub(super) fn want_work(
+    /// The turn that answers `ask` wants `task` done in `folder`, as its
+    /// model names it: its person is asked once the turn answered.
+    pub(super) async fn want_work(
         &self,
         channel: ChannelId,
         ask: &Ask,
-        folder: &Path,
+        folder: &str,
         task: &str,
     ) -> Result<(), Refused> {
-        let project = self.project(channel, folder).map_err(|why| match why {
-            // Whoever asked learns nothing of the folders elsewhere.
-            Refused::FolderAway(_) => not_allowed(folder),
-            why => why,
-        });
-        let folder = project?;
+        let project = match self.project_there(channel, folder).await {
+            Some(there) => there?,
+            None => {
+                let folder = Path::new(folder);
+                let found = self
+                    .project(channel, folder)
+                    .await
+                    .map_err(|why| match why {
+                        // Whoever asked learns nothing of the folders elsewhere.
+                        Refused::FolderAway(_) => not_allowed(folder),
+                        why => why,
+                    });
+                Project {
+                    folder: found?,
+                    there: None,
+                    mode: None,
+                }
+            }
+        };
         self.change(|record, _| {
             let discord = record.discord_mut()?;
             if ask.level.min(discord.level(channel, ask.asker)) != Level::Work {
@@ -179,7 +352,7 @@ impl Bots {
                 return Err(Refused::TooManyOpen);
             }
             wanted.push(Wanted {
-                folder,
+                project,
                 task: task.to_owned(),
             });
             Ok(())
@@ -196,9 +369,40 @@ impl Bots {
             .is_some_and(|answering| !answering.wanted.is_empty())
     }
 
+    /// Whether `work`, which waited for its yes, may still start for
+    /// `channel`; if not, another try can't help.
+    pub(crate) async fn may_start(&self, channel: ChannelId, work: &Work) -> Result<(), Refused> {
+        if let Some(there) = &work.there {
+            return self.may_work_there(channel, &there.machine, &work.folder);
+        }
+        match self.project(channel, &work.folder).await? == work.folder {
+            true => Ok(()),
+            false => Err(Refused::Folder(FOLDER_ELSE.to_owned())),
+        }
+    }
+
+    /// Whether the work of `session`, which has not been told it, may still
+    /// start: a yes can wait for long until a linked machine is there.
+    pub(crate) async fn may_still_start(&self, session: &str) -> Result<(), Refused> {
+        let (channel, work) = self.still_allowed(session)?;
+        self.may_start(channel, &work).await
+    }
+
+    /// The work of `session`, for its channel, if whoever asked for it may
+    /// still start some there.
+    pub(crate) fn still_allowed(&self, session: &str) -> Result<(ChannelId, Work), Refused> {
+        let state = self.state();
+        let discord = state.record.discord()?;
+        let (channel, _, started) = discord.started(session)?;
+        match discord.level(channel, started.ask.asker) {
+            Level::Work => Ok((channel, started.work.clone())),
+            Level::None | Level::Ask => Err(Refused::MayNotStart),
+        }
+    }
+
     /// `folder` as it really is, if work for `channel` may start in it: a Git
     /// project in a folder the bot may read there.
-    pub(crate) fn project(&self, channel: ChannelId, folder: &Path) -> Result<PathBuf, Refused> {
+    async fn project(&self, channel: ChannelId, folder: &Path) -> Result<PathBuf, Refused> {
         let real = folders::readable(folder, &self.0.rho_home).map_err(Refused::FolderAway)?;
         let is_allowed = {
             let state = self.state();
@@ -212,13 +416,18 @@ impl Bots {
         if !is_allowed {
             return Err(not_allowed(folder));
         }
-        if !real.join(".git").exists() {
-            return Err(Refused::Folder(format!(
-                "{} is not the top folder of a Git project",
-                shown_folder(folder, home_dir().as_deref())
-            )));
+        if !is_whole_project(&real).await {
+            let shown = shown_folder(folder, home_dir().as_deref());
+            return Err(Refused::Folder(not_a_project(&shown)));
         }
         Ok(real)
+    }
+
+    /// Whether `session` has work whose end its asker didn't hear yet.
+    pub(crate) fn has_work_of(&self, session: &str) -> bool {
+        let state = self.state();
+        let discord = state.record.discord();
+        discord.is_ok_and(|discord| discord.has_work_of(session))
     }
 
     /// The sessions whose work goes on, as far as the record knows.
@@ -233,37 +442,83 @@ impl Bots {
             .collect()
     }
 
-    /// What `session` is to do, and what it is told first.
-    pub(crate) fn first_message(&self, session: &str) -> Result<(Work, AskedTurn), Refused> {
+    /// What `session` is to do.
+    pub(crate) fn work_of(&self, session: &str) -> Result<OnWork, Refused> {
+        let state = self.state();
+        let (_, _, started) = state.record.discord()?.started(session)?;
+        Ok(OnWork {
+            work: started.work.clone(),
+            told: started.told,
+            went_on_after: started.went_on_after.clone(),
+        })
+    }
+
+    /// The work of `session` on a linked machine is about to be sent there.
+    pub(crate) fn telling_work(&self, session: &str) -> Result<(), Refused> {
+        match self.change_work(session, |started| started.told = Told::Sending)? {
+            true => Ok(()),
+            false => Err(Refused::NotAsked),
+        }
+    }
+
+    /// The work of `session` on a linked machine has its first message.
+    pub(crate) fn work_began(&self, session: &str) {
+        let saved = self.change_work(session, |started| started.told = Told::Yes);
+        warn_unsaved(session, saved);
+    }
+
+    /// `turn` of `session` ended, and more of its work runs.
+    pub(crate) fn work_goes_on_after(&self, session: &str, turn: String) {
+        let saved = self.change_work(session, |started| started.went_on_after = Some(turn));
+        warn_unsaved(session, saved);
+    }
+
+    /// The line of `session`'s work once it ended without an answer, and its
+    /// session, both for its person. `here` is this machine's name. `None`
+    /// once it is theirs.
+    pub(crate) fn stopped_work(
+        &self,
+        session: &str,
+        had: Had,
+        here: &str,
+    ) -> Option<(String, WorkSession)> {
+        let state = self.state();
+        let discord = state.record.discord().ok()?;
+        discord.channels.iter().find_map(|(id, channel)| {
+            let of = |started: &&Started| started.session == session && started.over.is_none();
+            let Started { ask, work, .. } = channel.works.iter().find(of)?;
+            let line = stopped_line(&discord.shown(*id, channel, ask, work), had, here);
+            Some((line, work.done_in(session)))
+        })
+    }
+
+    /// What `session` is told first.
+    pub(crate) fn first_message(&self, session: &str) -> Result<FirstMessage, Refused> {
         let state = self.state();
         let bot = state.record.name()?;
         let discord = state.record.discord()?;
-        let found = discord.channels.iter().find_map(|(id, channel)| {
-            let of = |started: &&Started| started.session == session && started.over.is_none();
-            let started = channel.works.iter().find(of)?;
-            Some((started, discord.asker(*id, channel, started.ask.asker)))
-        });
-        let (Started { work, .. }, asker) = found.ok_or(Refused::NotAsked)?;
-        let task = &work.task;
-        let prompt = format!(
-            "[Rho] {} (account {}) asked for this on Discord, and the person you work for approved it. Your last message, once all of it is done, goes to the Discord channel #{}, where other people read it: put nothing private in it, no secrets, and no paths outside this project.\n\nThe task:\n\n{task}",
-            asker.name, asker.id, asker.channel.name,
-        );
-        let task = DiscordMessage::new(bot, task, /*bot*/ true);
-        let origin = MessageOrigin::approved_work(asker, task);
-        Ok((work.clone(), AskedTurn { prompt, origin }))
+        let (id, channel, started) = discord.started(session)?;
+        let asker = discord.asker(id, channel, started.ask.asker);
+        let task = DiscordMessage::new(bot, &started.work.task, /*bot*/ true);
+        Ok(FirstMessage::new(BotWorkFor::new(asker, task)))
     }
 
     /// The work of `session`, which never began, is `another`'s to do.
     ///
     /// # Errors
     ///
-    /// [`Refused::NotAsked`] if it went meanwhile, as with its channel.
+    /// [`Refused::NotAsked`] if it went meanwhile, as with its channel, and
+    /// [`Refused::OtherWork`] if `another` does some already.
     pub(crate) fn work_moved(&self, session: &str, another: &str) -> Result<(), Refused> {
-        match self.change_work(session, |started| started.session = another.to_owned())? {
-            true => Ok(()),
-            false => Err(Refused::NotAsked),
-        }
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            if discord.has_work_of(another) {
+                return Err(Refused::OtherWork);
+            }
+            let started = discord.started_mut(session).ok_or(Refused::NotAsked)?;
+            started.session = another.to_owned();
+            Ok(())
+        })
     }
 
     /// Changes the work of `session`. `false` if it is none.
@@ -273,9 +528,7 @@ impl Bots {
         change: impl FnOnce(&mut Started),
     ) -> Result<bool, Refused> {
         self.change(|record, _| {
-            let works = record.discord_mut()?.channels.values_mut();
-            let mut works = works.flat_map(|channel| &mut channel.works);
-            let started = works.find(|started| started.session == session);
+            let started = record.discord_mut()?.started_mut(session);
             Ok(started.map(change).is_some())
         })
     }
@@ -287,6 +540,7 @@ impl Bots {
         session: &str,
         answer: Option<String>,
     ) -> Result<(), Refused> {
+        let answer = answer.map(shortened);
         self.change_work(session, |started| started.over = Some(Over { answer }))
             .map(drop)
     }
@@ -335,6 +589,7 @@ impl Bots {
                 let Over { answer } = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
+                    machine: started.work.there.clone().map(|there| there.machine),
                     session: started.session.clone(),
                     task: started.work.task.clone(),
                     answer,
@@ -395,12 +650,32 @@ impl Bots {
     }
 }
 
+/// `answer` as a channel's turn reads it: no longer than any end of work
+/// beside a session, and saying so if it was.
+fn shortened(mut answer: String) -> String {
+    let bytes = answer.len();
+    if bytes > MODEL_NOTIFICATION_BYTES {
+        answer.truncate(answer.floor_char_boundary(MODEL_NOTIFICATION_BYTES));
+        answer += &format!(
+            "\n[Rho cut this here: it had {bytes} bytes, and at most {MODEL_NOTIFICATION_BYTES} are shown]"
+        );
+    }
+    answer
+}
+
+pub(super) fn not_a_project(shown: &str) -> String {
+    format!("{shown} is not the top folder of a Git project")
+}
+
+/// Why a question ends whose folder is another one now.
+pub(crate) const FOLDER_ELSE: &str = "another folder is there by now";
+
 fn not_allowed(folder: &Path) -> Refused {
     let shown = shown_folder(folder, home_dir().as_deref());
     Refused::Folder(format!("{shown} is not in a folder allowed there"))
 }
 
-fn warn_unsaved(session: &str, told: Result<(), Refused>) {
+fn warn_unsaved<T>(session: &str, told: Result<T, Refused>) {
     if let Err(error) = told {
         tracing::warn!(session, %error, "could not save how work of the bot goes");
     }
@@ -417,6 +692,8 @@ impl Started {
             ask,
             work,
             session,
+            told: Told::Not,
+            went_on_after: None,
             over: None,
         }
     }
