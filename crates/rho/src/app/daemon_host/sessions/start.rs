@@ -412,18 +412,16 @@ impl Sessions {
         Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
-        if let Some(channel) = &session.channel {
-            // It trusts no project, whoever prompts it.
-            if !channel.is_current() {
-                return Err(RpcError::new(
-                    ErrorCode::InvalidParams,
-                    "This session no longer answers in its channel. It can only be read.",
-                ));
-            }
-        } else if let Some(mismatch) = session
-            .environment
-            .trust_mismatch(&with.environment, with.hooks)
-        {
+        if session.bot.as_ref().is_some_and(|bot| !bot.is_current()) {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "This session is no longer the bot's. It can only be read.",
+            ));
+        }
+        // A channel's trusts no project, whoever prompts it.
+        let environment = &session.environment;
+        let mismatch = environment.trust_mismatch(&with.environment, with.hooks);
+        if let Some(mismatch) = mismatch.filter(|_| session.channel().is_none()) {
             return Err(trust_mismatch(&mismatch));
         }
         let digest = key.as_ref().map(|key| KeyDigest::of(&session.id, key));
@@ -443,7 +441,7 @@ impl Sessions {
         // a client that closed it, unless a client follows it by now. A
         // channel's asker is told so too (see `bot_turns`).
         let client_takes_turns = session.setup.idle_wake == IdleWake::Turn
-            && session.channel.is_none()
+            && session.channel().is_none()
             && (!session.reopened_by_prompt || session.feed.followed());
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()
@@ -518,7 +516,7 @@ impl Sessions {
         // the turn: less than the prompt asked for when the job holds a
         // limit.
         // A channel's session keeps its own, which grants no trust.
-        if session.channel.is_none() {
+        if session.channel().is_none() {
             session
                 .environment
                 .replace(grant::carrying(&grant, &with.environment));

@@ -673,7 +673,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    view.session.enter_channel(runtime, asker)?;
+    view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -798,7 +798,7 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
-    view.session.enter_channel(runtime, Asker::Other)?;
+    view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {

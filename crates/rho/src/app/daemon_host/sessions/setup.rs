@@ -38,6 +38,7 @@ use crate::{
         host_mcp::host_mcp_config,
         session_runtime::{saved_host_prompt, ChildAgents, IdleTurns, LeftOut, QuestionSupport},
     },
+    paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
     tools::{mcp::config::McpConfig, request_secret::SessionSecretAsks, ui::SurfaceHost},
@@ -79,11 +80,28 @@ pub(super) struct Setup {
 }
 
 impl Setup {
+    /// Makes it that of a session of the machine's bot in `place`, whatever
+    /// its client brought.
+    pub(super) fn fit(&mut self, place: Option<BotPlace>) {
+        match place {
+            Some(BotPlace::Channel(_)) => self.confine(),
+            Some(BotPlace::Chat) => {
+                // A client shows of the chat what `message_channel` sent, so
+                // a `ui` call would wait unseen.
+                self.surfaces = None;
+                self.children = ChildAgents::InProcess;
+                self.idle_turns = IdleTurns::Host;
+                self.persistence = SessionPersistence::Saved;
+            }
+            None => {}
+        }
+    }
+
     /// Leaves it nothing that reaches beyond a conversation, for a session
     /// that answers in a channel of the machine's bot: no tools but what the
     /// session gets as that, nobody to ask, and no folders or servers its
     /// client named.
-    pub(super) fn confine(&mut self) {
+    fn confine(&mut self) {
         self.left_out = LeftOut {
             tools: true,
             subagents: true,

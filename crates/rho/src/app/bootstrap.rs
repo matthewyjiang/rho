@@ -114,7 +114,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     }
 
     let keyring_notice = crate::credential_store::StartupKeyringNotice::begin(
-        /*interactive*/ cli.command.is_none(),
+        /*interactive*/ cli.opens_terminal(),
     );
     let PreparedStartup {
         cli,
@@ -235,7 +235,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
-    if let Some(Command::Bot { command, json }) = &cli.command {
+    if let (Some(Command::Bot { command, json }), false) = (&cli.command, cli.opens_terminal()) {
         return Ok(EarlyDispatch::Handled(
             bot_cli::run(command.clone(), *json).await,
         ));
@@ -780,8 +780,7 @@ fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEnt
 }
 
 fn validate_terminal_mode(cli: &Cli) -> anyhow::Result<()> {
-    if cli.command.is_none() && (!crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal())
-    {
+    if cli.opens_terminal() && (!crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal()) {
         anyhow::bail!(
             "rho's default mode is the interactive TUI; use `rho run` for non-interactive automation"
         );

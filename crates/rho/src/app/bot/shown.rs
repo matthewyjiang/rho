@@ -1,8 +1,7 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFace, BotFolder, BotLevel, BotServer, BotState,
-    SessionId,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
 };
 
 use super::{
@@ -20,9 +19,9 @@ const PERMISSIONS: u64 = 1 << 10 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 38;
 /// The longest a name is shown and kept, in characters.
 //
 // Discord's own limit for a channel's or a server's; an account's is 32.
-const NAME_CHARS: usize = 100;
+pub(super) const NAME_CHARS: usize = 100;
 
-/// `name`, which someone on Discord chose, on one line and with nothing that
+/// `name`, which someone chose, on one line and with nothing that
 /// steers a terminal.
 pub(super) fn cleaned(name: &str) -> String {
     let name: String = name.trim().chars().take(NAME_CHARS).collect();
@@ -64,7 +63,8 @@ impl Bots {
         let on_discord = |discord| self.shown_discord(discord, live);
         BotState::new(record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
-            Bot::new(&bot.name, BotFace::default(), /*chat*/ None, discord)
+            let chat = bot.chat.clone().map(SessionId::new);
+            Bot::new(&bot.name, bot.face, chat, discord)
         }))
     }
 

@@ -81,7 +81,7 @@ impl Sessions {
         let _source = self.reopening.lock(&source).await;
         let stored = saved_session(&source, SavedFor::Fork).await?;
         self.refuse_half_back(stored.cwd())?;
-        self.check_bot_channel(stored.cwd(), &Opener::Client)?;
+        self.check_bot_folder(stored.cwd(), &Opener::Client)?;
         // A session an agent of another runtime runs keeps its conversation
         // there, so no fork can start from it. A file that does not say what
         // runs it, or names a runtime this rho does not know, is left to the

@@ -117,6 +117,8 @@ impl SessionControl {
         let mut jobs: Vec<JobSummary> = jobs
             .into_iter()
             .filter(|job| job.kind == JobKind::Session && job.session.is_some())
+            // The bot's chat is its person's alone.
+            .filter(|job| *target != Target::Local || !crate::paths::is_bot_chat(&job.workspace))
             .filter(|job| {
                 workspaces_of(job)
                     .into_iter()

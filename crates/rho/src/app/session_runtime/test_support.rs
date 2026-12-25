@@ -321,7 +321,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,
             cache_warming: crate::app::session_runtime::CacheWarming::None,
             model_requests: None,
-            channel: None,
+            bot: None,
         },
         run: RunShape {
             role: SessionRole::Daemon,

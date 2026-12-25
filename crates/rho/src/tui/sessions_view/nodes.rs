@@ -142,7 +142,9 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
         // out, as `rho run`'s, is listed while the daemon has it loaded.
         let shows = match (&job.kind, &job.session) {
             (JobKind::Session, Some(session)) => {
+                // `rho bot chat` opens the bot's chat, which no list has.
                 (job.live.is_some() || job.state.in_progress())
+                    && !crate::paths::is_bot_chat(&job.workspace)
                     && jobs
                         .by_session
                         .get(session)

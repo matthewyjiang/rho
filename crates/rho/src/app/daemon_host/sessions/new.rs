@@ -26,7 +26,8 @@ use super::{
     },
     engine::Engine,
     grant, mode_cap,
-    open::{bind_external, config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    open_agent::bind_external,
     open_failed::{open_failed, ModeUnsupported},
     reopen,
     reopen::FirstTurn,
@@ -328,7 +329,7 @@ impl Sessions {
         };
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
-        self.check_bot_channel(workspace.path(), &opener)?;
+        self.check_bot_folder(workspace.path(), &opener)?;
         // Before the open resolves them, so one gone already fails it.
         self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or

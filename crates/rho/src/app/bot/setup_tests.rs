@@ -10,6 +10,7 @@ use super::{
         discord::gateway::Event,
         record::{Level, Record},
         service::{Live, Refused},
+        shown::NAME_CHARS,
         test_support::{app, ask, take_all, Fake, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
     },
     TOKEN as ACCOUNT,
@@ -22,7 +23,7 @@ use super::{
 async fn a_bot_that_is_refused_changes_nothing() {
     let fake = Fake::start().await;
     let bots = fake.bots();
-    let add = async |token: &str| bots.add(&SecretValue::new(token)).await;
+    let add = async |token: &str| bots.add_discord(&SecretValue::new(token)).await;
     assert_eq!(add("wrong").await, Err(Refused::BadToken));
     assert_eq!(add("two words").await, Err(Refused::NotAToken));
     fake.world().app["team"] = json!({ "id": "4" });
@@ -49,7 +50,7 @@ async fn the_same_app_keeps_its_channels_until_it_is_removed() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let before = std::fs::read(fake.file()).unwrap();
-    bots.add(&SecretValue::new(TOKEN)).await.unwrap();
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert_eq!(std::fs::read(fake.file()).unwrap(), before);
     bots.remove().await.unwrap();
     assert_eq!(fake.credentials.get_secret(ACCOUNT).unwrap(), None);
@@ -62,11 +63,11 @@ async fn the_same_app_keeps_its_channels_until_it_is_removed() {
 #[tokio::test]
 async fn a_bot_need_not_be_on_discord() {
     let fake = Fake::start().await;
-    std::fs::write(fake.file(), r#"{"bot":{"name":"rho"}}"#).unwrap();
+    std::fs::write(fake.file(), r#"{"bot":{"name":"rho","face":"cat"}}"#).unwrap();
     let bots = fake.bots();
     assert_eq!(
         bots.shown(),
-        BotState::new(Some(Bot::new("rho", BotFace::Chat, None, None)))
+        BotState::new(Some(Bot::new("rho", BotFace::Cat, None, None)))
     );
     // Ends once nothing is left to connect.
     timeout(TRIPWIRE, bots.stay_connected()).await.unwrap();
@@ -80,7 +81,7 @@ async fn a_bot_need_not_be_on_discord() {
     let can_read = bots.set_can_read(CHANNEL, "/".as_ref(), /*allowed*/ false);
     assert_eq!(can_read.err(), refused);
 
-    let added = bots.add(&SecretValue::new(TOKEN)).await.unwrap();
+    let added = bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert!(added.bot.unwrap().discord.is_some());
     bots.remove().await.unwrap();
     assert_eq!(bots.shown(), BotState::new(None));
@@ -155,4 +156,33 @@ async fn a_raised_level_counts_from_the_next_at() {
     assert_eq!(take_all(&bots), []);
     let owner = bots.set_level(CHANNEL, OWNER, BotLevel::None).await;
     assert_eq!(owner, Err(Refused::Owner));
+}
+
+// Covers: a bot nobody can name or draw, a second one in place of the first,
+// or the name its person gave it lost to the one it has on Discord
+// Owner: runtime contract
+#[tokio::test]
+async fn a_bot_is_what_its_person_makes_it() {
+    let fake = Fake::start().await;
+    let bots = fake.bots();
+    assert_eq!(bots.add(" ", BotFace::Cat), Err(Refused::NoName));
+    let long = "a".repeat(NAME_CHARS + 1);
+    let too_long = Refused::LongName(NAME_CHARS + 1);
+    assert_eq!(bots.add(&long, BotFace::Cat), Err(too_long));
+    let unknown = Err(Refused::UnknownFace);
+    assert_eq!(bots.add("Pip", BotFace::Unknown), unknown);
+    assert_eq!(bots.set(Some("Pip"), None), Err(Refused::NoBot));
+    assert!(!fake.file().exists());
+
+    bots.add(" Pip ", BotFace::Cat).unwrap();
+    let another = Err(Refused::AnotherBot("Pip".to_owned()));
+    assert_eq!(bots.add("Pop", BotFace::Cat), another);
+    bots.set(None, Some(BotFace::Cloud)).unwrap();
+    let refused = bots.set(Some("Pop"), Some(BotFace::Unknown));
+    assert_eq!(refused, Err(Refused::UnknownFace));
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+    bots.read_app(&bots.api().await.unwrap()).await.unwrap();
+    let bot = fake.bots().shown().bot.unwrap();
+    assert_eq!((bot.name.as_str(), bot.face), ("Pip", BotFace::Cloud));
+    assert!(bot.discord.is_some());
 }

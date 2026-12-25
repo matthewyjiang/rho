@@ -1,4 +1,5 @@
-//! The bot people can @ in a Discord channel. The daemon signs in as it,
+//! The machine's bot. Its person talks to it in a private chat, and people
+//! can @ it in a Discord channel: the daemon signs in as it,
 //! follows the channels a person added, and keeps each @ of an account with
 //! a level there until a turn takes it.
 //!
@@ -16,6 +17,8 @@
 //! - [`answering`]: the record and Discord as the daemon's turns use them.
 //! - [`backlog`]: what a turn reads.
 //! - [`session`]: what a channel's session may do.
+//! - [`chat`]: the private chat's session.
+//! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
 //! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).
@@ -38,6 +41,7 @@ pub(crate) fn is_on() -> bool {
 mod addressed;
 mod answering;
 mod backlog;
+mod chat;
 mod connection;
 mod discord;
 mod folders;
@@ -46,6 +50,7 @@ mod ids;
 mod owed;
 mod post;
 mod record;
+mod reminder;
 mod service;
 mod session;
 mod setup;
@@ -54,9 +59,10 @@ mod shown;
 pub(in crate::app) mod test_support;
 
 pub(crate) use answering::AskedTurn;
+pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use owed::TurnWas;
 pub(crate) use record::Ask;
-pub(crate) use service::{answering_sessions, Bots, Refused};
+pub(crate) use service::{bot_sessions, Bots, Refused};
 pub(crate) use session::{Asker, ChannelSession};
 pub(crate) use setup::id;

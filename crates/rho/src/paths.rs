@@ -300,23 +300,51 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 /// The rho home's folder that holds a folder for each lead.
 pub(crate) const LEADS: &str = "leads";
 
-/// The rho home's folder that holds one for each channel of the machine's
-/// bot, named by the channel's id, so a channel added again finds its own.
+/// The rho home's folder where the machine's bot works in its private chat.
+/// It holds one for each of its channels, named by the channel's id, so a
+/// channel added again finds its own.
 pub(crate) const BOT: &str = "bot";
 
-/// The channel whose folder in `rho_home` `cwd` is. A session that works
-/// there answers in that channel, and nothing else opens one there: the
+/// Where a session of the machine's bot talks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BotPlace {
+    /// Its private chat with the machine's person.
+    Chat,
+    /// The Discord channel of this id.
+    Channel(u64),
+}
+
+/// The place of the bot whose folder in `rho_home` `cwd` is. A session that
+/// works there talks in that place, and nothing else opens one there: the
 /// folder is all that marks it. `cwd` is resolved.
-pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
-    let folders = cwd.parent()?;
-    if folders.file_name()? != BOT {
+pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
+    let (bot, place) = match cwd.file_name()? == BOT {
+        true => (cwd, BotPlace::Chat),
+        false => {
+            let channel = cwd.file_name()?.to_str()?.parse().ok()?;
+            (cwd.parent()?, BotPlace::Channel(channel))
+        }
+    };
+    if bot.file_name()? != BOT {
         return None;
     }
-    let channel = cwd.file_name()?.to_str()?.parse().ok()?;
     // Both as they lead now: a saved session names the home it began in,
     // which may have moved and left a link.
     let real = |home: &Path| canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    same(&real(folders.parent()?), &real(rho_home)).then_some(channel)
+    same(&real(bot.parent()?), &real(rho_home)).then_some(place)
+}
+
+/// Whether `cwd` is where this machine's bot has its private chat.
+pub(crate) fn is_bot_chat(cwd: &Path) -> bool {
+    rho_dir().is_ok_and(|home| bot_place(cwd, &home) == Some(BotPlace::Chat))
+}
+
+/// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
+pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
+    match bot_place(cwd, rho_home)? {
+        BotPlace::Channel(channel) => Some(channel),
+        BotPlace::Chat => None,
+    }
 }
 
 /// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
