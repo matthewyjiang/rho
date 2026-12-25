@@ -14,7 +14,7 @@ const DISABLE_BRACKETED_PASTE: &[u8] = b"\x1b[?2004l";
 /// On Windows this also owns the console VT input bit: crossterm's legacy
 /// Win32 reader cannot decode paste, so `TerminalEvents` reads VT records
 /// whenever that bit is set. Acquire this before the first event read.
-pub(super) struct PasteMode<W: Write> {
+pub(crate) struct PasteMode<W: Write> {
     output: W,
     enabled: bool,
     #[cfg(windows)]
@@ -22,7 +22,7 @@ pub(super) struct PasteMode<W: Write> {
 }
 
 impl<W: Write> PasteMode<W> {
-    pub(super) fn acquire(mut output: W) -> io::Result<Self> {
+    pub(crate) fn acquire(mut output: W) -> io::Result<Self> {
         // Flush older terminal commands before switching the input transport.
         output.flush()?;
         // A failed enable drops `vt_input`, which restores the console bit.
@@ -41,7 +41,7 @@ impl<W: Write> PasteMode<W> {
         })
     }
 
-    pub(super) fn release(mut self) -> io::Result<()> {
+    pub(crate) fn release(mut self) -> io::Result<()> {
         self.restore()
     }
 

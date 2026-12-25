@@ -1,14 +1,15 @@
 //! Owner and watcher adapters that bridge durable runs into the workflow TUI.
 //!
 //! Snapshot projection lives in `tui::workflow::snapshot`. This module only
-//! owns event delivery, cancel, and worker lifecycle.
+//! owns event delivery, cancel, and worker lifecycle. It is the one place in
+//! the workflow CLI that opens the TUI.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     app::workflow_runtime::{RecoveryDecision, RuntimeError, RuntimeEvent, WorkflowRunner},
     tui::workflow::{
-        snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter,
+        self, snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter,
         WorkflowProgress, WorkflowSession, WorkflowSnapshot,
     },
     workflow::{RunId, StoredRun, WorkflowStore},
@@ -20,8 +21,39 @@ const WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// Opens the workflow DAG screen in read-only watch mode for an existing run.
 pub(crate) async fn watch_run(run: StoredRun) -> anyhow::Result<()> {
     let adapter = WatchAdapter::new(crate::paths::rho_dir()?, run)?;
-    crate::tui::workflow::run(Box::new(adapter)).await?;
+    workflow::run(Box::new(adapter)).await?;
     Ok(())
+}
+
+/// Shows the debug matrix's workflow run instead of one from the store, when
+/// the matrix asks for it. Says whether it did.
+#[cfg(debug_assertions)]
+pub(super) async fn run_matrix(
+    output: Option<crate::cli::WorkflowRunFormat>,
+) -> anyhow::Result<bool> {
+    show_matrix(workflow::MatrixWorkflowStart::Run, output).await
+}
+
+/// [`run_matrix`] for a resumed run.
+#[cfg(debug_assertions)]
+pub(super) async fn resume_matrix(
+    output: Option<crate::cli::WorkflowRunFormat>,
+) -> anyhow::Result<bool> {
+    show_matrix(workflow::MatrixWorkflowStart::Resume, output).await
+}
+
+#[cfg(debug_assertions)]
+async fn show_matrix(
+    start: workflow::MatrixWorkflowStart,
+    output: Option<crate::cli::WorkflowRunFormat>,
+) -> anyhow::Result<bool> {
+    if output.is_none()
+        && std::env::var_os("RHO_TUI_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("matrix"))
+    {
+        workflow::run(workflow::matrix_adapter(start)).await?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub(super) struct RunnerTuiAdapter {
@@ -57,6 +89,12 @@ impl RunnerTuiAdapter {
             events,
             worker: Some(worker),
         })
+    }
+
+    /// Shows the run on the workflow screen until it ends or is left.
+    pub(super) async fn show(self) -> anyhow::Result<()> {
+        workflow::run(Box::new(self)).await?;
+        Ok(())
     }
 
     fn load_snapshot(&self) -> anyhow::Result<WorkflowSnapshot> {

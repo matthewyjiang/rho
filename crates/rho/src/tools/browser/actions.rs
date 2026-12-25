@@ -10,6 +10,7 @@
 
 use super::documents::with_parent;
 use super::keys::Chord;
+use super::loading;
 use super::opt_in::{self, Uploads};
 use super::recipient::Asks;
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
@@ -634,7 +635,7 @@ fn visible_box(quads: &[Quad], frames: &[Quad], viewport: Viewport) -> Option<Vi
 
 /// Waits for the input sent since `watch` began to take effect in the page
 /// and in `frame`, the one that got it if known, then says `done`, with a note
-/// when the page it led to did not load.
+/// when the page it led to did not load, or still does.
 pub(super) async fn settle(
     open: &mut OpenTab,
     watch: Watch,
@@ -645,12 +646,25 @@ pub(super) async fn settle(
         // A page that cannot run the script has acted all the same.
         let _ = open.drawn(frame).await;
     };
-    let (text, may_download) = match watch.settle(drawn, NAVIGATION_LIMIT).await {
-        Ok(Effect::Stayed | Effect::Navigated) => (done, false),
+    let settled = watch.settle(drawn, NAVIGATION_LIMIT).await;
+    let still = open.tab().take_still_loading();
+    let (text, may_download) = match settled {
+        Ok(Effect::Stayed) => (done, false),
+        Ok(Effect::Navigated) => (
+            match still {
+                Some(still) => format!(
+                    "{done} {}",
+                    loading::is_loading("The page it led to", &still)
+                ),
+                None => done,
+            },
+            false,
+        ),
         Ok(Effect::Stopped) => (done, true),
         Err(LoadError::TimedOut(limit)) => (format!(
-            "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.",
-            limit.as_secs()
+            "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.{}",
+            limit.as_secs(),
+            loading::was_missing(still)
         ), false),
         Err(LoadError::Closed) => {
             return Err(execution(format!(

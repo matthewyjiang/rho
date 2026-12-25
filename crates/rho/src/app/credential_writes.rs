@@ -26,7 +26,7 @@ use rho_providers::{
     provider::{self, ProviderAuthKind, ProviderDescriptor},
 };
 
-use super::{bootstrap, config_repository::ConfigRepository, endpoint_login};
+use super::{config_repository::ConfigRepository, endpoint_login};
 use crate::{config::Config, credential_store};
 
 /// Why a sign-in or sign-out wrote nothing, or failed partway. No variant's
@@ -105,7 +105,7 @@ pub(crate) fn load_config_and_store(
         |error: anyhow::Error| CredentialWriteError::Config(error.context("could not load config"));
     let config = repository.load().map_err(unloaded)?;
     config.providers.activate().map_err(unloaded)?;
-    let path = bootstrap::absolute_config_path(repository).map_err(unloaded)?;
+    let path = repository.absolute_path().map_err(unloaded)?;
     credential_store::activate_from_config(&config, &path)
         .context("could not open the credential store")
         .map_err(CredentialWriteError::Store)?;

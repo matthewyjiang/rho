@@ -13,7 +13,7 @@ use crossterm::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::tui::InlinePromptInput;
+use crate::terminal_input::inline_prompt_input::InlinePromptInput;
 
 /// Which way a row is turned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

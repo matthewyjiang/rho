@@ -2,12 +2,13 @@
 //! and run with `cargo test -p rho-browser --test live_browser -- --ignored`.
 
 use pretty_assertions::assert_eq;
+use rho_browser::capture::{Capture, OpenRequest, Resource};
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
 use rho_browser::screencast::{Fit, Screencast};
-use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, Effect, LoadError, Step, StillLoading, Tab, Viewport};
 use rho_browser::{guard, proxy, Browser, CdpError, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -268,6 +269,73 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
     within(browser.close()).await.expect("the exit status");
 }
 
+// Covers: a page whose scripts or pictures never come holding up a wait to its
+// limit although its text, or its frame's, is there; or the wait not saying
+// what is missing.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            "/article" => format!(
+                "<p>{}</p><script defer src={HANG}></script>",
+                "word ".repeat(400)
+            ),
+            // Its only text is in a frame.
+            "/framed" => format!(
+                "<iframe src=/inside></iframe><img src={HANG}1><img src={HANG}2><img src={HANG}3>"
+            ),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let hanging = |resource, which: &str| OpenRequest {
+        resource,
+        url: format!("http://{server}{HANG}{which}"),
+    };
+    let cases = [
+        ("/article", vec![hanging(Resource::Script, "")]),
+        (
+            "/framed",
+            ["1", "2", "3"]
+                .map(|which| hanging(Resource::Image, which))
+                .to_vec(),
+        ),
+        ("/finishes", Vec::new()),
+    ];
+    for (path, requests) in cases {
+        let loaded = tab.load(&format!("http://{server}{path}"), LIMIT).await;
+        let expected = (!requests.is_empty()).then_some(StillLoading { requests });
+        assert_eq!(
+            (loaded, tab.take_still_loading()),
+            (Ok(()), expected),
+            "{path}"
+        );
+    }
+    within(browser.close()).await.expect("the exit status");
+}
+
 // Covers: a dialog a page opens is answered for it, so the tab still loads
 // and reads, and the caller learns what the dialog said.
 // Owner: tab, end to end
@@ -412,14 +480,14 @@ async fn the_browser_checks_every_page_it_loads() {
     within(browser.close()).await.expect("the exit status");
 }
 
-/// A path [`serve`] never answers, keeping the request open.
+/// How a path begins that [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 
 /// Serves HTTP on this machine, answering each request for a path with
 /// `respond(path)`, a whole response.
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
     serve_later(move |path| async move {
-        if path == HANG {
+        if path.starts_with(HANG) {
             return std::future::pending().await;
         }
         respond(&path)

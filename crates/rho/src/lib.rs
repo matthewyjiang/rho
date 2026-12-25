@@ -82,6 +82,7 @@ mod skills;
 mod sqlite_support;
 mod stdio;
 mod subagent;
+mod terminal_input;
 mod title;
 mod tls;
 mod toml_text;

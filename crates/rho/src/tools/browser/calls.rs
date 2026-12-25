@@ -8,12 +8,12 @@ use super::recipient::Asks;
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{captured, reads, view};
+use super::{captured, loading, reads, view};
 use crate::browser::config::BrowserConfig;
 use crate::browser::view::{acted_on, Placed};
 use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
-use rho_browser::tab::{LoadError, Step};
+use rho_browser::tab::{LoadError, Step, StillLoading};
 use rho_sdk::model::{ImageContent, ToolSpec};
 use rho_sdk::tool::{
     OperationKind, Tool, ToolAsset, ToolContext, ToolError, ToolFuture, ToolInvocation,
@@ -366,13 +366,26 @@ async fn navigate(
         with_tab_context(tabs, &held.context, &id, &mut text).await;
         return Ok(Reply::text(text));
     }
-    loaded.map_err(|error| navigation_failed(&target, error, unconnected, dialogs.as_deref()))?;
+    let still = open.tab().take_still_loading();
+    if let Err(error) = loaded {
+        let dialogs = dialogs.as_deref();
+        return Err(navigation_failed(
+            &target,
+            error,
+            unconnected,
+            still,
+            dialogs,
+        ));
+    }
     let id = open.id.clone();
     let url = match open.url().await {
         url if url.is_empty() => target,
         url => url,
     };
     let mut text = format!("Navigated to {}", text::url(&url));
+    if let Some(still) = still {
+        text.push_str(&format!(". {}", loading::is_loading("The page", &still)));
+    }
     if let Some(dialogs) = dialogs {
         text.push_str("\n\n");
         text.push_str(&dialogs);
@@ -432,17 +445,19 @@ async fn with_tab_context(tabs: &mut Tabs, context: &Context, id: &str, text: &m
 const UNCONNECTED: &str = "net::ERR_SOCKS_CONNECTION_FAILED";
 
 /// Why navigating to `target` failed. `unconnected` says why the browser
-/// could not connect, when that is why.
+/// could not connect, when that is why, and `still` what the page waited for.
 fn navigation_failed(
     target: &str,
     error: LoadError,
     unconnected: Option<String>,
+    still: Option<StillLoading>,
     dialogs: Option<&str>,
 ) -> ToolError {
     let mut message = match error {
         LoadError::TimedOut(limit) => format!(
-            "Navigation to {target} timed out after {} s, and its loading was stopped. Use screenshot or read_page to see what loaded.",
-            limit.as_secs()
+            "Navigation to {target} timed out after {} s, and its loading was stopped. Use screenshot or read_page to see what loaded.{}",
+            limit.as_secs(),
+            loading::was_missing(still)
         ),
         // Only the browser's check on each load refuses one this way.
         LoadError::Failed(reason) if reason == "net::ERR_BLOCKED_BY_CLIENT" => format!(

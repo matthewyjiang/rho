@@ -30,7 +30,7 @@ mod parser;
 #[path = "windows_input_records.rs"]
 mod windows_records;
 
-pub(super) struct TerminalEvents {
+pub(crate) struct TerminalEvents {
     /// Input read before the stream started, which goes first.
     read_ahead: VecDeque<io::Result<Event>>,
     #[cfg(not(windows))]
@@ -48,12 +48,12 @@ enum WindowsStream {
 }
 
 impl TerminalEvents {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::after(VecDeque::new())
     }
 
     /// Continues after `read_ahead`, input that was read without this reader.
-    pub(super) fn after(read_ahead: VecDeque<io::Result<Event>>) -> Self {
+    pub(crate) fn after(read_ahead: VecDeque<io::Result<Event>>) -> Self {
         Self {
             read_ahead,
             #[cfg(not(windows))]
@@ -68,13 +68,13 @@ impl TerminalEvents {
     /// Stops reading and returns what is left of the input it began with.
     /// Callers suspend right after handling a key or click other than Esc,
     /// when `lost_paste` holds nothing.
-    pub(super) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
+    pub(crate) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
         self.read_ahead
     }
 
     /// The next event. Dropping the future loses no input.
     #[cfg(not(windows))]
-    pub(super) async fn next(&mut self) -> io::Result<Event> {
+    pub(crate) async fn next(&mut self) -> io::Result<Event> {
         loop {
             if let Some(event) = self.lost_paste.pop() {
                 return Ok(event);
@@ -94,7 +94,7 @@ impl TerminalEvents {
     }
 
     #[cfg(windows)]
-    pub(super) async fn next(&mut self) -> io::Result<Event> {
+    pub(crate) async fn next(&mut self) -> io::Result<Event> {
         self.read().await
     }
 
@@ -132,7 +132,7 @@ impl TerminalEvents {
 /// wake-up, so the next read does: the cursor query would fail at once, and
 /// its late reply would answer the next query with an old position.
 #[cfg(not(windows))]
-pub(super) fn cursor_after_reader(
+pub(crate) fn cursor_after_reader(
     read_ahead: &mut VecDeque<io::Result<Event>>,
 ) -> Option<Position> {
     // Tripwire: `poll` returns at once, on waiting input or on the wake-up
@@ -151,7 +151,7 @@ pub(super) fn cursor_after_reader(
 
 /// Windows answers from the console, not from input.
 #[cfg(windows)]
-pub(super) fn cursor_after_reader(
+pub(crate) fn cursor_after_reader(
     _read_ahead: &mut VecDeque<io::Result<Event>>,
 ) -> Option<Position> {
     crossterm::cursor::position().ok().map(Position::from)

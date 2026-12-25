@@ -112,16 +112,15 @@ jobs:
             spectool --get-files --directory "$topdir/SOURCES" "$spec"
           fi
 
-          # _binary_payload pins Fedora's default (zstd level 19) so the size
-          # budget below stays tied to a known setting. Not yet measured for
-          # rho: makepkg's zstd level 3 left 2.19.0 at 26.8 MB and --ultra -20
-          # packed it to 20.1 MB, so level 19 should land near the latter.
+          # Fedora's default payload (zstd level 19) left 3.34.0 at 26,477,573
+          # bytes, over the size budget below. xz level 9 packed the Linux
+          # release binary 9.8% smaller; rpm has no stronger xz setting.
           #
           # CI already ran the full test suite. --nocheck skips %check so
           # packaging does not recompile the workspace under the test profile.
           rpmbuild -bb --nocheck \
             --define "_topdir $topdir" \
-            --define "_binary_payload w19.zstdio" \
+            --define "_binary_payload w9.xzdio" \
             "$spec"
 
           mkdir -p dist
@@ -150,6 +149,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
+          rpm -qp --qf '%{PAYLOADCOMPRESSOR} %{PAYLOADFLAGS}\n' dist/*.rpm
           dnf -y install dist/*.rpm
           rho --version
 

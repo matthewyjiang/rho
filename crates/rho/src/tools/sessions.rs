@@ -22,7 +22,7 @@ use crate::{
     app::peer_sessions::PeerInbox,
     session::{
         recall::{self, RecallRequest, RecallStore},
-        search::Request,
+        search::{Caller, Request},
     },
     session_environment::SessionEnvironment,
 };
@@ -299,15 +299,15 @@ impl Tool for Sessions {
             request
                 .validate(self.max_output_bytes)
                 .map_err(|error| invalid(error.to_string()))?;
-            let cwd = context
-                .workspace_root()
+            let workspace = context
+                .workspace()
                 .ok_or_else(|| {
                     ToolError::new(
                         ToolErrorKind::InvalidArguments,
                         "sessions requires a workspace",
                     )
                 })?
-                .to_path_buf();
+                .clone();
             let root = self
                 .root
                 .clone()
@@ -330,8 +330,11 @@ impl Tool for Sessions {
                         tokio::task::spawn_blocking(move || {
                             crate::session::search::execute(
                                 &root,
-                                &cwd,
-                                &current,
+                                Caller {
+                                    id: &current,
+                                    cwd: workspace.root(),
+                                    added_dirs: workspace.granted_roots(),
+                                },
                                 request,
                                 max_output_bytes,
                                 crate::app::row_locations,
@@ -409,7 +412,7 @@ impl Sessions {
 }
 
 /// What the history actions do.
-const HISTORY_SEARCH: &str = "History: `search` finds literal terms (all must match, stemmed, not regex) in earlier sessions of this repository, leaving out subagent and workflow sessions; `scope` is `repo` by default, `worktree`, `all`, or `current` for this conversation's own earlier turns. `read` expands a result's `anchor` under the same `scope`; page with `next_start` or `next_anchor`.";
+const HISTORY_SEARCH: &str = "History: `search` finds literal terms (all must match, stemmed, not regex) in earlier sessions of your repos, leaving out subagent and workflow sessions; `scope` is `repo` by default, `worktree`, `all`, or `current` for this conversation's own earlier turns. `read` expands a result's `anchor` under the same `scope`; page with `next_start` or `next_anchor`.";
 
 /// What recall does, where the tool offers it.
 const RECALL: &str =

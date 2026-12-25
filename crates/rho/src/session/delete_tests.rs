@@ -7,7 +7,7 @@ use super::{
     write_linked_run_for_tests, ChildSessionNotDeleted, RunNotFinished,
 };
 use crate::{
-    drafts::{DraftMessage, DraftOwner, DraftStore},
+    drafts::{DraftMessage, DraftOwner, DraftStore, Fingerprint, InputPlace, SurfaceInput},
     paths::drafts_database_path,
     session::{
         DeleteOptions, Session, SessionInUse, SessionOrigin, SessionProvenance, SessionTarget,
@@ -466,8 +466,8 @@ fn target_batch_does_not_delete_session_created_after_preview() {
 }
 
 // Covers: a batch keeps going past a session it cannot delete, and drops the
-// index rows and drafts of the ones it did delete even though that happens at
-// batch end.
+// index rows, drafts and surface input of the ones it did delete even though
+// that happens at batch end.
 // Owner: session deletion
 #[test]
 fn batch_delete_skips_blocked_session_and_drops_what_the_deleted_leave() {
@@ -491,6 +491,17 @@ fn batch_delete_skips_blocked_session_and_drops_what_the_deleted_leave() {
     for id in &ids {
         let owner = DraftOwner::session(id);
         drafts.save(&owner, &unsent, "a", &[]).unwrap();
+        let place = InputPlace {
+            surface: "board".into(),
+            path: "/a/store".parse().unwrap(),
+        };
+        let entered = SurfaceInput {
+            value: "file".into(),
+            replaced: Fingerprint::of(&serde_json::Value::Null),
+        };
+        drafts
+            .save_inputs(&owner, &[(place, Some(entered))].into())
+            .unwrap();
     }
     // An open session holds its active lease, which blocks its delete.
     let blocked = Session::open_by_id_in_root(&sessions, workspace.path(), ids[1])
@@ -528,10 +539,9 @@ fn batch_delete_skips_blocked_session_and_drops_what_the_deleted_leave() {
         .unwrap();
     assert_eq!(indexed, vec![ids[1].to_string()]);
     let kept = ids.map(|id| {
-        drafts
-            .take(&DraftOwner::session(id), |above, _| above)
-            .unwrap()
-            .is_some()
+        let owner = DraftOwner::session(id);
+        let draft = drafts.take(&owner, |above, _| above).unwrap();
+        (draft.is_some(), drafts.inputs(&owner).unwrap().len())
     });
-    assert_eq!(kept, [false, true, false]);
+    assert_eq!(kept, [(false, 0), (true, 1), (false, 0)]);
 }

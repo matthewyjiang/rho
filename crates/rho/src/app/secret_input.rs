@@ -5,7 +5,7 @@ use std::io::{self, IsTerminal, Read, Write};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
-use crate::tui::InlinePromptInput;
+use crate::terminal_input::inline_prompt_input::InlinePromptInput;
 
 /// Reads `label` hidden from the terminal; refuses without one.
 pub(super) async fn read(label: &str) -> anyhow::Result<String> {

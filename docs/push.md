@@ -51,10 +51,11 @@ Any agent can mark as much as it likes, so these hold it back:
 
 - **One for everything new.** What begins to wait during the grace period joins the same notification, which names the first and says how many more there are.
 - **Then none until you come back** to the session: you open it, prompt or steer it, answer a request, or act on a surface. Having the session on screen as its turn ends doesn't count: the daemon ignores a `rho/session/seen` that comes within about 5 seconds of the session's job changing `state` for this. It learns that you opened the session only from a client that says so each time ([seen sessions](/protocol#seen-sessions)).
+- **One that reaches no device doesn't count.** When the daemon can't read the registered devices, none is registered, or every one failed after the retries, the next thing that begins to wait sends a notification again. The lost one isn't sent again. What begins to wait while a notification is still being sent goes in one of its own, after a grace period, if that one fails or you came back to the session first.
 - **Only for something new.** A surface written again, a part that comes back under its id, a reload and a restart send nothing. The daemon remembers the last 256 parts of each session.
 - **Not for a session you put away:** one you snoozed, or marked done with nothing happening in it since.
 
-If the daemon stops during the grace period, the next one waits a whole one again and then sends. What begins to wait while push is off is never sent later.
+If the daemon stops during the grace period, the next one waits a whole one again and then sends. If it stops while sending, that notification counts as one that reached no device. What begins to wait while push is off is never sent later.
 
 ## Registering a device
 
