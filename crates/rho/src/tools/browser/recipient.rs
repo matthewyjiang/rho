@@ -381,7 +381,6 @@ impl<'a> Keyboard<'a> {
     }
 }
 
-// Site isolation is turned on by a shell script around the browser.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "recipient_live_tests.rs"]
 pub(super) mod live_tests;

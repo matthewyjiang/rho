@@ -50,6 +50,11 @@ impl LaunchOptions {
             // Only a full Chrome has a first run and a default-browser check.
             OsString::from("--no-first-run"),
             OsString::from("--no-default-browser-check"),
+            // Site isolation, which desktop Chrome has on and
+            // chrome-headless-shell only with this: a frame from another site
+            // gets a process of its own, so one that breaks into its process
+            // finds none of the page around it there.
+            OsString::from("--site-per-process"),
         ];
         match self.sandbox {
             Sandbox::Enabled => {}

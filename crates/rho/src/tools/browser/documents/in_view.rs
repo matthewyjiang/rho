@@ -269,7 +269,6 @@ fn linked(root: BackendNodeId, nodes: Vec<AxNode>) -> Option<Vec<AxNode>> {
     (!changed).then_some(tree)
 }
 
-// Its fixture turns site isolation on with a shell script.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "in_view_tests.rs"]
 mod tests;
