@@ -154,6 +154,7 @@ impl App {
                     messages,
                     replayed,
                 } => self.show_surface(call, surface, &messages, replayed),
+                DaemonView::ReplayEnded => self.finish_surface_replay(),
                 DaemonView::CompactionStarted { command } => {
                     if command {
                         self.begin_daemon_compact_turn();
@@ -402,7 +403,6 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     pub(super) async fn show_daemon_turn(&mut self, state: TurnState) {
-        self.finish_surface_replay();
         self.turn.set_queued(state == TurnState::Queued);
         // It follows from the last turn that finished, and an unfollowed
         // session cannot withdraw it.

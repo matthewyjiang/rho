@@ -165,20 +165,39 @@ impl Push {
     }
 
     /// Sends `notification` to the devices `context` names now, if push is
-    /// on.
-    pub(crate) async fn send(&self, notification: &Notification, context: &Arc<dyn PushContext>) {
+    /// on, and says whether any got it. Logs why one didn't.
+    pub(crate) async fn send(
+        &self,
+        notification: &Notification,
+        context: &Arc<dyn PushContext>,
+    ) -> Reach {
         let Some(sender) = self.sender() else {
-            return;
+            return Reach::Nobody;
         };
-        match read_targets(context).await {
-            Ok(targets) => {
-                send_to(notification, targets, sender.as_ref(), context).await;
-            }
+        let targets = match read_targets(context).await {
+            Ok(targets) => targets,
             Err(error) => {
                 tracing::warn!("could not read the devices registered for push: {error:#}");
+                return Reach::Nobody;
             }
+        };
+        if targets.is_empty() {
+            tracing::warn!("could not push a notification: no device is registered for push");
+        }
+        let deliveries = send_to(notification, targets, sender.as_ref(), context).await;
+        match deliveries.iter().any(|to| to.sent == Sent::Delivered) {
+            true => Reach::Device,
+            false => Reach::Nobody,
         }
     }
+}
+
+/// Whom a push reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// At least one device: Apple took it for that one.
+    Device,
+    Nobody,
 }
 
 /// One notification, before it is sealed to a device.

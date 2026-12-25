@@ -14,7 +14,6 @@ use rho_sdk::{
 use crate::{
     app::{
         agent_executor::AgentExecutor,
-        bootstrap::absolute_config_path,
         config_repository::ConfigRepository,
         policy::AppPolicy,
         session_runtime::UnattendedApprovals,
@@ -289,9 +288,7 @@ pub(crate) async fn execute_run(
             let execution = if use_tui {
                 let adapter =
                     RunnerTuiAdapter::start(Arc::clone(&runner), rho_home, run.clone(), recovery)?;
-                crate::tui::workflow::run(Box::new(adapter))
-                    .await
-                    .map(|_| false)
+                adapter.show().await.map(|()| false)
             } else {
                 drive_with_stream(Arc::clone(&runner), &run, recovery, presentation).await
             };
@@ -475,7 +472,7 @@ impl WorkflowRuntime {
     ) -> anyhow::Result<Self> {
         let cwd = cwd.canonicalize()?;
         let repository = ConfigRepository::new(config_path);
-        let config_path = absolute_config_path(&repository)?;
+        let config_path = repository.absolute_path()?;
         let mut config = repository.load()?;
         let custom_providers = config.providers.intern_names()?;
         let _scope =

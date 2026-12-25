@@ -30,7 +30,8 @@ use super::{
 /// makes the next draw paint every row.
 ///
 /// `cursor` is where that output ended. Query it while no event reader takes
-/// stdin, and with `terminal_events::cursor_after_reader` once one has.
+/// stdin, and with `terminal_input::terminal_events::cursor_after_reader` once
+/// one has.
 pub(crate) fn claim_main_screen(
     terminal: &mut DefaultTerminal,
     cursor: Option<Position>,

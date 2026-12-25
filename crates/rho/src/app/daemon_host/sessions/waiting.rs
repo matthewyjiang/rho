@@ -65,31 +65,39 @@ impl Sessions {
         let sessions = Arc::clone(self);
         let context = self.push_context();
         tokio::spawn(async move {
-            let grace = grace_period(&sessions.settings).await;
-            sessions.push_waiting(job, grace, context).await;
+            // Again for what began to wait while a push was sent.
+            loop {
+                let grace = grace_period(&sessions.settings).await;
+                match sessions.push_waiting(&job, grace, &context).await {
+                    Grace::Began => {}
+                    Grace::No => break,
+                }
+            }
         });
     }
 
     /// After `grace`, sends the push due for what waits on job `job`'s
     /// surfaces, unless nothing it is due for waits any more, push is off,
-    /// or the person put the session away.
+    /// or the person put the session away. Says whether what began to wait
+    /// while it was sent began a grace period.
     pub(super) async fn push_waiting(
         &self,
-        job: JobId,
+        job: &JobId,
         grace: Duration,
-        context: Arc<dyn PushContext>,
-    ) {
+        context: &Arc<dyn PushContext>,
+    ) -> Grace {
         tokio::time::sleep(grace).await;
-        let send = self.push.is_on() && !self.put_away(&job).await;
-        let Some(due) = self.jobs.end_grace(&job, send) else {
-            return;
+        let send = self.push.is_on() && !self.put_away(job).await;
+        let Some(due) = self.jobs.end_grace(job, send) else {
+            return Grace::No;
         };
         let notification = Notification::surfaces(
             rho_protocol::SessionId::new(due.session.as_str()),
             due.title.as_deref().unwrap_or_default(),
             &due.question,
         );
-        self.push.send(&notification, &context).await;
+        let reach = self.push.send(&notification, context).await;
+        self.jobs.push_ended(job, reach)
     }
 
     /// Whether the person snoozed job `job`'s session, or marked it done and

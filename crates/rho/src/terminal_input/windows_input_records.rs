@@ -1,4 +1,4 @@
-use crate::tui::terminal_events::parser::Parser;
+use crate::terminal_input::terminal_events::parser::Parser;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use termwiz::input::{InputEvent, Modifiers, MouseButtons, MouseEvent};
 use windows_sys::Win32::System::Console::*;

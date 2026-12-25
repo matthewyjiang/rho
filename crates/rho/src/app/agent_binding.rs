@@ -8,6 +8,7 @@ use crate::{
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
+    cli::Cli,
     config::{AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
@@ -100,6 +101,19 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         tools.insert(ToolCapability::Extension(
             crate::tools::tui_fixture::NAME.into(),
         ));
+    }
+    tools
+}
+
+/// The host tools a session of `role` gets under the launch flags in `cli`.
+pub(super) fn host_capabilities(cli: &Cli, config: &Config, role: AgentRole) -> AgentCapabilities {
+    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
+    if launch == LaunchTools::None {
+        return AgentCapabilities::default();
+    }
+    let mut tools = root_host_tools(config, launch);
+    if role != AgentRole::InteractiveRoot {
+        tools.remove(&ToolCapability::Questionnaire);
     }
     tools
 }

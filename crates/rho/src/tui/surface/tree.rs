@@ -103,6 +103,18 @@ pub(super) enum FieldKind {
     },
 }
 
+impl FieldKind {
+    /// What a `TextField` of `variant` takes.
+    pub(super) fn of_text(variant: Option<&str>) -> Self {
+        match variant {
+            Some("longText") => Self::Long,
+            Some("number") => Self::Number,
+            Some("obscured") => Self::Obscured,
+            _ => Self::Short,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ButtonVariant {
     Default,
@@ -321,6 +333,22 @@ pub(super) fn build(
     })
 }
 
+/// Where in the data model `property` of `target` is bound, for a two-way
+/// binding to write what the user enters. A literal or a computed value has
+/// no such place.
+pub(super) fn binding(
+    processor: &MessageProcessor,
+    surface: &str,
+    target: &Target,
+    property: &str,
+) -> Option<Pointer> {
+    let component = processor.surface(surface)?.component(&target.component)?;
+    let Property::Value(Expr::Path(path)) = component.properties().get(property)? else {
+        return None;
+    };
+    Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
+}
+
 struct Builder<'a> {
     processor: &'a MessageProcessor,
     surface: &'a str,
@@ -537,12 +565,7 @@ impl Builder<'_> {
                 failures,
             },
             "TextField" => {
-                let kind = match properties.literal("variant") {
-                    Some("longText") => FieldKind::Long,
-                    Some("number") => FieldKind::Number,
-                    Some("obscured") => FieldKind::Obscured,
-                    _ => FieldKind::Short,
-                };
+                let kind = FieldKind::of_text(properties.literal("variant"));
                 self.field(target, &properties, kind, failures)
             }
             "DateTimeInput" => {
@@ -717,18 +740,8 @@ impl Builder<'_> {
         self.focusables.len() - 1
     }
 
-    /// Where in the data model `property` of `target` is bound, for a
-    /// two-way binding to write what the user enters. A literal or a
-    /// computed value has no such place.
     fn binding(&self, target: &Target, property: &str) -> Option<Pointer> {
-        let component = self
-            .processor
-            .surface(self.surface)?
-            .component(&target.component)?;
-        let Property::Value(Expr::Path(path)) = component.properties().get(property)? else {
-            return None;
-        };
-        Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
+        binding(self.processor, self.surface, target, property)
     }
 
     /// The text of the component at `child` and of everything under it, on

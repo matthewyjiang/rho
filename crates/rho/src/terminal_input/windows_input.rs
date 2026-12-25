@@ -23,7 +23,7 @@ use windows_sys::Win32::{
 
 #[path = "windows_input_mode.rs"]
 mod mode;
-pub(in crate::tui) use mode::VtInput;
+pub(in crate::terminal_input) use mode::VtInput;
 #[path = "windows_input_records.rs"]
 mod records;
 

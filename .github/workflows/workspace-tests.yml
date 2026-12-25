@@ -22,8 +22,9 @@ on:
         # targets.
         type: string
         default: ''
-      docs-proof-plate:
-        # Needs a Unix PTY and the debug rho the test build leaves.
+      docs-checks:
+        # Runs the documentation tests and the docs TUI proof plate on what the
+        # test build leaves. The proof plate needs a Unix PTY.
         type: boolean
         default: false
 
@@ -40,6 +41,8 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -62,6 +65,7 @@ jobs:
           cargo nextest archive --workspace ${{ inputs.targets }}
           --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
       - name: Upload the test archive
+        id: archive
         uses: actions/upload-artifact@v7
         with:
           name: nextest-archive-${{ inputs.os }}-${{ inputs.suite }}
@@ -71,12 +75,19 @@ jobs:
           compression-level: 0
       - name: Check docs TUI proof plate
         # The archive build left debug/rho fresh; see --reuse-build in the script.
-        if: inputs.docs-proof-plate
+        if: inputs.docs-checks
         run: bash scripts/check_docs_ui_demo.sh --check --reuse-build
+      - name: Run documentation tests
+        # Here because the archive build has compiled all they link against. The
+        # shards wait for this job, so nothing that compiles more belongs here.
+        if: ${{ !cancelled() && inputs.docs-checks && steps.archive.outputs.artifact-id }}
+        run: cargo test --workspace --doc --all-features --locked
 
   test:
     name: tests ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: build
+    # A failed docs check must not hide the test results.
+    if: ${{ !cancelled() && needs.build.outputs.archive }}
     runs-on: ${{ inputs.os }}
     strategy:
       fail-fast: false
@@ -109,7 +120,7 @@ jobs:
         # Includes the native PTY suite (tui_pty_native): startup, multiline
         # Unicode paste, navigation and clean exit, through portable-pty's
         # ConPTY backend on Windows. Nextest runs every test in its own
-        # process; doctests run in ci.yml's SDK job. The archive extracts
+        # process; doctests run in the build job. The archive extracts
         # into this checkout, so target/ sits where the build put it and the
         # CARGO_BIN_EXE_rho path compiled into the tests resolves. Hash
         # partitions split Linux's suite into 81/84/83 s shards where slice

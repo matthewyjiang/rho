@@ -10,9 +10,12 @@ use serde_json::Value;
 
 use super::{
     focus::{is_focus_chord, EditKey, NavKey},
-    tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target},
+    store::SurfaceStore,
+    tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target, MAX_NODES},
+    unsent::TooLarge,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
+use crate::drafts::DraftOwner;
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
 
 impl App {
@@ -69,7 +72,8 @@ impl App {
     }
 
     /// Start the processor over, keeping expansion choices only within
-    /// the same followed session.
+    /// the same followed session. What was entered and not sent waits for
+    /// the replay's end in either case.
     pub(in crate::tui) fn clear_surfaces(&mut self) {
         if self.surfaces.session.is_some()
             && self.surfaces.session.as_deref() == self.info.session.daemon.id()
@@ -78,7 +82,46 @@ impl App {
             self.surfaces.live.clear();
             self.surfaces.focus = SurfaceFocus::Idle;
         } else {
-            self.surfaces = Surfaces::default();
+            let session = self.info.session.daemon.id().map(str::to_owned);
+            // One not opened yet has nothing to replay.
+            let store = session.as_deref().map(|id| {
+                let owner = DraftOwner::session(id);
+                SurfaceStore::with_unsent(self.drafts.entered(owner))
+            });
+            self.surfaces = Surfaces {
+                session,
+                store: store.unwrap_or_default(),
+                ..Surfaces::default()
+            };
+        }
+    }
+
+    /// Drops what `deleted`, which was followed, has entered on its surfaces.
+    pub(in crate::tui) fn forget_surface_input(&mut self, deleted: DraftOwner) {
+        let changes = self.surfaces.store.forget_unsent();
+        self.drafts.enter(deleted, changes);
+    }
+
+    /// Saves what changed of what the user entered on the followed session's
+    /// surfaces since the last frame.
+    pub(in crate::tui) fn keep_surface_input(&mut self) {
+        if let Some(TooLarge) = self.surfaces.store.take_too_large() {
+            self.insert_entry(&Entry::Notice(format!(
+                "what you enter on this surface is lost when you leave: it has more than {MAX_NODES} components"
+            )));
+        }
+        let changes = self.surfaces.store.take_input_changes();
+        let Some(session) = self
+            .surfaces
+            .session
+            .as_deref()
+            .filter(|_| !changes.is_empty())
+        else {
+            return;
+        };
+        // Else it was deleted, and what was entered with it.
+        if self.info.session.daemon.keeps_file() {
+            self.drafts.enter(DraftOwner::session(session), changes);
         }
     }
 
@@ -558,12 +601,12 @@ impl App {
                     .unwrap_or_default();
                 let value = Value::String(value);
                 let was_selected = selected.contains(&value);
-                if !multiple {
-                    selected = vec![value];
-                } else if was_selected {
+                if was_selected {
                     selected.retain(|other| *other != value);
-                } else {
+                } else if multiple {
                     selected.push(value);
+                } else {
+                    selected = vec![value];
                 }
                 self.surfaces
                     .store
@@ -658,9 +701,9 @@ impl App {
                         )
                         .await;
                     if accepted {
-                        self.surfaces
-                            .store
-                            .answered(surface, group.clone(), target.clone());
+                        let store = &mut self.surfaces.store;
+                        store.answered(surface, group.clone(), target.clone());
+                        store.sent(surface, target, action, &dispatched);
                         self.surfaces.focus = SurfaceFocus::Disarmed {
                             pressed: Some(Instant::now()),
                         };

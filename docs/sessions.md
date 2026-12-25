@@ -170,11 +170,19 @@ available through another tool call. Tool failures stay visible when collapsed.
 {"action":"search","query":"cancellation session index"}
 ```
 
-Search defaults to the same Git repository, including linked worktrees. Matches
-from the current worktree come first, then BM25 relevance with stable tie breaks.
-Use `"scope":"worktree"` for just this worktree or `"scope":"all"` to search
-across projects. Outside Git, the default scope is the exact working directory.
+Search defaults to `"scope":"repo"`: the Git repository of the working directory
+and those of the session's [additional directories](/tools-workspace), including
+linked worktrees. A session with neither, such as an orchestrator in a folder of
+its own, searches the repositories of the session that started it, or of the
+nearest one further up that has any. Outside Git, the exact working directory is
+searched too. Matches from the current worktree come first, then BM25 relevance
+with stable tie breaks. Use `"scope":"worktree"` for just this worktree (outside
+Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
+
+A `repo` or `worktree` search that finds nothing lists the folders whose
+sessions it covered in `searched`. That doesn't mean the topic never came up:
+`all` is wider.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
@@ -452,6 +460,8 @@ You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/se
 
 Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
 
+What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
+
 Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
 Rho refuses to leave while that would lose something, and says why:
@@ -467,7 +477,6 @@ Rho refuses to leave while that would lose something, and says why:
 
 Lost on leaving:
 
-- what you typed in a form an agent drew
 - `!!` commands and their output
 - `!` output in a new session, before its first message
 

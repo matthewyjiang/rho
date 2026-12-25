@@ -102,6 +102,7 @@ fn one_push_goes_until_the_person_comes_back() {
         Grace::Began
     );
     sent.extend(state.end_grace(/*send*/ true));
+    assert_eq!(state.push_ended(Reach::Device), Grace::No);
     for turn in 1..=20 {
         let now = NOW + turn * 60_000;
         let waiting = items([format!("turn {turn}")]);
@@ -169,6 +170,78 @@ fn a_grace_period_sends_only_what_began_in_it_and_still_waits() {
     }
 }
 
+// Covers: a push that reached no device must not silence the session, and
+// what happens while one is sent must neither be lost nor flood: what began
+// to wait meanwhile gets one push of its own, the lost item none
+// Owner: job registry (pure)
+#[test]
+fn a_push_holds_back_the_next_only_once_it_reached_a_device() {
+    #[derive(Debug)]
+    enum Step {
+        Shows(&'static str),
+        PersonComes,
+    }
+    use Step::{PersonComes, Shows};
+    // What happens during the send, how it ends, what that begins, and what
+    // the next push says once "next" waits too.
+    let cases: [(&[Step], Reach, Grace, Option<&str>); 8] = [
+        (&[], Reach::Nobody, Grace::No, Some("next")),
+        (
+            &[Shows("b")],
+            Reach::Nobody,
+            Grace::Began,
+            Some("b (and 1 more)"),
+        ),
+        (
+            &[Shows("b"), PersonComes],
+            Reach::Nobody,
+            Grace::No,
+            Some("next"),
+        ),
+        (
+            &[PersonComes, Shows("b"), PersonComes],
+            Reach::Nobody,
+            Grace::No,
+            Some("next"),
+        ),
+        (&[], Reach::Device, Grace::No, None),
+        (&[Shows("b")], Reach::Device, Grace::No, None),
+        (
+            &[Shows("b"), PersonComes],
+            Reach::Device,
+            Grace::No,
+            Some("next"),
+        ),
+        (
+            &[PersonComes, Shows("b")],
+            Reach::Device,
+            Grace::Began,
+            Some("b (and 1 more)"),
+        ),
+    ];
+    for (during, reach, begins, question) in cases {
+        let case = format!("{during:?}, reached {reach:?}");
+        let mut state = WaitingOnSurfaces::default();
+        let mut shown = vec!["a".to_owned()];
+        let mut show = |state: &mut WaitingOnSurfaces, name: Option<&str>| {
+            shown.extend(name.map(str::to_owned));
+            state.update(&items(shown.clone()), Found::New, Pushes::On, NOW)
+        };
+        assert_eq!(show(&mut state, None), Grace::Began, "{case}");
+        assert_eq!(state.end_grace(/*send*/ true).as_deref(), Some("a"));
+        for step in during {
+            match step {
+                Shows(name) => assert_eq!(show(&mut state, Some(name)), Grace::No, "{case}"),
+                PersonComes => assert!(state.person_came(), "{case}"),
+            }
+        }
+        assert_eq!(state.push_ended(reach), begins, "{case}");
+        let _ = show(&mut state, Some("next"));
+        let sent = state.end_grace(/*send*/ true);
+        assert_eq!(sent.as_deref(), question, "{case}");
+    }
+}
+
 // Covers: a client with the session on screen says so once per turn, and its
 // word of one turn's end may come after the next turn started, as when a
 // worker's report waited: it must not let another push go, but one that
@@ -195,6 +268,7 @@ fn a_client_that_sees_the_last_turn_end_during_the_next_is_no_one_back() {
     start();
     let first = show("a");
     assert!(registry.end_grace(&job, /*send*/ true).is_some());
+    assert_eq!(registry.push_ended(&job, Reach::Device), Grace::No);
     let (starter, word) = (StarterNotice::Nothing, WordChange::Keep);
     registry
         .end_turn(
@@ -299,8 +373,9 @@ fn what_it_remembers_is_bounded_and_keeps_what_waits() {
     assert_eq!(due.len(), REMEMBERED);
 }
 
-// Covers: what waits, and a push due for it, must outlive the daemon, and
-// of two ends of one grace period only one may send
+// Covers: what waits, and a push due for it, must outlive the daemon, of
+// two ends of one grace period only one may send, and a daemon that stops
+// while it sends must not leave the session silent
 // Owner: job registry
 #[test]
 fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
@@ -327,7 +402,18 @@ fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let due = later.end_grace(&job, /*send*/ true);
     assert_eq!(due.map(|due| due.question), Some("a".to_owned()));
     assert_eq!(later.end_grace(&job, /*send*/ true), None);
-    later.forget_waiting(&session);
+
+    // This one stops while it sends: what began to wait since is due, and
+    // what it was sending is not again.
+    let during = later.set_waiting(&job, &named(["a", "b"]), Found::New, Pushes::On);
+    assert_eq!(during, Grace::No);
+    drop(later);
+    let last = open();
+    assert_eq!(last.graces_left_open(), std::slice::from_ref(&job));
+    let due = last.end_grace(&job, /*send*/ true);
+    assert_eq!(due.map(|due| due.question), Some("b".to_owned()));
+
+    last.forget_waiting(&session);
     assert_eq!(
         open().get(&job).unwrap().waiting,
         WaitingOnSurfaces::default()

@@ -122,6 +122,9 @@ pub(super) enum DaemonView {
         messages: Vec<serde_json::Value>,
         replayed: bool,
     },
+    /// The replay of an attach is over: what follows is live, but for the
+    /// turn and the requests it ended with.
+    ReplayEnded,
     /// The session's pull requests changed: all of them.
     PullRequests(Box<rho_protocol::SessionPullRequests>),
     /// A compaction started: its card opens. `command` when a `/compact`
@@ -435,7 +438,8 @@ impl DaemonEvents {
     /// runs, then each request still open.
     pub(super) fn finish_attachment(&mut self) -> Vec<DaemonView> {
         let unavailable = std::mem::take(&mut self.awaiting_persistent);
-        let mut views = self.end_replay();
+        let mut views = vec![DaemonView::ReplayEnded];
+        views.extend(self.end_replay());
         if unavailable {
             views.push(DaemonView::PersistentReasoning(None));
         }

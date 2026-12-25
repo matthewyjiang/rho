@@ -35,7 +35,7 @@ impl Stream for WakingStream {
 
 // Covers: spurious outer polls (select! waking for other branches) must not
 // reach the terminal stream, and a real wake must still deliver every buffered
-// item. Owner: TUI terminal input polling.
+// item. Owner: terminal input polling.
 #[test]
 fn polls_inner_stream_only_after_it_wakes() {
     let mut gated = WakeGated::new(WakingStream::default());

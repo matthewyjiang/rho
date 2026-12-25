@@ -1,5 +1,6 @@
 use std::{collections::VecDeque, future::Future, io};
 
+use crate::terminal_input::terminal_events::TerminalEvents;
 use crate::tui::DefaultTerminal;
 use anyhow::{anyhow, Context};
 use crossterm::{
@@ -10,9 +11,7 @@ use crossterm::{
     terminal::{disable_raw_mode, Clear, ClearType, LeaveAlternateScreen},
 };
 
-use super::{
-    keyboard_modes, mouse_capture, synced_backend::TerminalScreen, terminal_events::TerminalEvents,
-};
+use super::{keyboard_modes, mouse_capture, synced_backend::TerminalScreen};
 
 pub(super) struct SuspendedRun<T> {
     pub(super) operation_result: anyhow::Result<T>,
@@ -153,7 +152,9 @@ impl TerminalSession {
             // Keep what the handed-off program printed, as leaving the
             // alternate screen would; the event reader is not back yet.
             TerminalScreen::Main => {
-                let cursor = super::terminal_events::cursor_after_reader(&mut self.read_ahead);
+                let cursor = crate::terminal_input::terminal_events::cursor_after_reader(
+                    &mut self.read_ahead,
+                );
                 crate::tui::synced_backend::claim_main_screen(&mut resumed, cursor)
                     .context("claim the main screen")?;
             }
