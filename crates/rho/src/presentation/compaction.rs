@@ -1,4 +1,4 @@
-//! The compact card every frontend and journal shows.
+//! The compact card the TUI and run journals show.
 //!
 //! Main-loop compact (`/compact`, pre-turn auto-compact) and in-run auto-compact
 //! both show this card. They differ only in who owns the session: idle work vs
