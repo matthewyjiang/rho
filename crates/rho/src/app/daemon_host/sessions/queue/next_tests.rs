@@ -164,10 +164,15 @@ async fn a_message_that_ran_reads_as_started_under_each_of_its_turns() {
     )
     .await;
     until(|| session.turn().active.is_none(), "the last turn to end").await;
-    let Entered::Started(_later) = take(&sessions, &session, &message("later", Owner::Person))
-    else {
+    // One that waited only for a slot, as its turn's message.
+    let later = message("later", Owner::Person);
+    let Entered::Started(started) = take(&sessions, &session, &later) else {
         panic!("an idle session starts the turn");
     };
+    let third = later.turn.clone();
+    let mut view = view_of(&session, started, later);
+    assert!(view.accept().is_ok());
+    view.runs_from_now();
 
     let next_daemon = Sessions::new(
         Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
@@ -181,15 +186,12 @@ async fn a_message_that_ran_reads_as_started_under_each_of_its_turns() {
             removed.unwrap().outcome
         };
         assert_eq!(
-            [
-                removal(&first),
-                removal(&second),
-                removal(&TurnId::new("no"))
-            ],
+            [&first, &second, &third, &TurnId::new("no")].map(removal),
             [
                 QueueRemoval::Started,
                 QueueRemoval::Started,
-                QueueRemoval::NotFound
+                QueueRemoval::Started,
+                QueueRemoval::NotFound,
             ]
         );
     }
@@ -457,7 +459,7 @@ async fn a_listed_command_never_waits() {
 
         for text in [
             "/compact",
-            " /compact keep the plan",
+            "/COMPACT keep the plan",
             "/prompt:review it\nall",
         ] {
             assert_eq!(waits(text), (Err(true), false), "{text:?}, {turn_runs}");

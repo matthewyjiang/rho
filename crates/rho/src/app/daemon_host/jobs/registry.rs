@@ -640,6 +640,17 @@ impl JobRegistry {
         Ok((self.wrote(record, was_in_progress), grant))
     }
 
+    /// Notes that the message of job `id`'s turn `turn` waits in the queue
+    /// from now on, as [`Self::turn_began`] then records. Not written: until
+    /// the turn began the message is in the queue's own file.
+    pub(in crate::app::daemon_host) fn turn_waits(&self, id: &JobId, turn: &rho_protocol::TurnId) {
+        let mut jobs = self.lock();
+        let current = jobs.get_mut(id).and_then(|record| record.turn.as_mut());
+        if let Some(current) = current.filter(|current| current.id == *turn) {
+            current.waited_as.push(turn.clone());
+        }
+    }
+
     /// Records that job `id`'s turn `turn` began, inserting `message` if
     /// it is known, so a later daemon still answers a prompt sent again
     /// with the turn's key instead of running it. Does nothing once it is

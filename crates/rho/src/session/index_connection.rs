@@ -16,7 +16,7 @@ use rusqlite::Connection;
 use super::{migrate_index, paths::RootSpelling};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
-const INDEX_FILE_NAME: &str = "index.sqlite3";
+pub(in crate::session) const INDEX_FILE_NAME: &str = "index.sqlite3";
 
 /// An open session index, with how its rows spell the session root.
 #[derive(Clone)]

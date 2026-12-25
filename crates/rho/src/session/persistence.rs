@@ -645,9 +645,12 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
 
 /// The transcripts under `root` of the sessions `ids`, by id. The index names
 /// only sessions it could read, so one it misses may still be there. Fails
-/// when that cannot be told, as when `root`, which holds the index, is gone.
+/// when that cannot be told, as when `root` no longer holds the index that
+/// was just read: its folder went away, and at most an empty one is there.
 fn left_on_disk(root: &Path, ids: &HashSet<&str>) -> anyhow::Result<HashMap<String, PathBuf>> {
     let looked = || format!("could not look for saved sessions in {}", root.display());
+    let index = root.join(index::INDEX_FILE_NAME);
+    fs::metadata(index).with_context(looked)?;
     let mut found = HashMap::new();
     for entry in fs::read_dir(root).with_context(looked)? {
         let dir = entry.with_context(looked)?.path();

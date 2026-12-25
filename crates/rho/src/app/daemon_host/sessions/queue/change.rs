@@ -73,6 +73,9 @@ impl LoadedSession {
         }
         self.save_file();
         self.change_queue(|queue| queue.add_starting(message))?;
+        if let Some(sessions) = self.queue.sessions.upgrade() {
+            sessions.jobs.turn_waits(&self.job, &message.turn);
+        }
         Ok(true)
     }
 

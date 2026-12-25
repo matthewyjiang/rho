@@ -787,7 +787,7 @@ A prompt's answer can be lost: the connection closes first, or the daemon begins
 
 ### A session's queue
 
-A daemon that names the feature `prompt_queue` keeps the messages a session gets while a turn runs. `rho/session/prompt` with `queue: true` starts its turn at once in a session with no turn under way. Otherwise the daemon saves the message, then answers with `queued: true` and the `turn` it will start, which names the message from then on. An earlier daemon ignores `queue` and refuses the prompt with `SessionBusy`.
+A daemon that names the feature `prompt_queue` keeps the messages a session gets while a turn runs. `rho/session/prompt` with `queue: true` starts its turn at once in a session with no turn under way and no [settings change](#changing-a-session-s-settings) waiting to apply. Otherwise the daemon saves the message, then answers with `queued: true` and the `turn` it will start, which names the message from then on. An earlier daemon ignores `queue` and refuses the prompt with `SessionBusy`.
 
 A prompt that starts with a `/` command the session lists in its `options`, such as `/compact`, is never kept: while a turn is under way it gets `SessionBusy` with `queue` too. Keep its text, and tell the person it can run once the turn ends. One that waits all the same, as when the session lists the command only since, runs as the command when its turn comes.
 

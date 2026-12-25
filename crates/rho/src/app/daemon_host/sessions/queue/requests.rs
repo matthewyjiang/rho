@@ -254,19 +254,25 @@ impl Sessions {
 }
 
 impl LoadedSession {
-    /// Whether `message` starts with a `/command` the session lists now. A
-    /// `$skill` it mentions is part of a message like any other.
+    /// Whether `message` starts with a `/command` the session lists now, as
+    /// [`session_commands::resolve`](crate::app::session_commands::resolve)
+    /// finds it: after any context, and in either case. A `$skill` it
+    /// mentions is part of a message like any other.
     fn lists_command(&self, message: &Message) -> bool {
-        let Some(ContentBlock::Text { text }) = message.content.first() else {
-            return false;
-        };
-        let word = text.split_whitespace().next();
-        let Some(name) = word.and_then(|word| word.strip_prefix('/')) else {
-            return false;
-        };
-        let commands = self.feed.options().commands;
-        commands
+        let mut said = message
+            .content
             .iter()
-            .any(|command| command.kind == CommandKind::Slash && command.name == name)
+            .filter(|block| !matches!(block, ContentBlock::Context { .. }));
+        let Some(ContentBlock::Text { text }) = said.next() else {
+            return false;
+        };
+        let Some(rest) = text.strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split(char::is_whitespace).next().unwrap_or(rest);
+        let commands = self.feed.options().commands;
+        commands.iter().any(|command| {
+            command.kind == CommandKind::Slash && command.name.eq_ignore_ascii_case(name)
+        })
     }
 }

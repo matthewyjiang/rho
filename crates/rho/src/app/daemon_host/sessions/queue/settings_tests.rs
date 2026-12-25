@@ -108,7 +108,7 @@ fn settings_outlive_the_daemon_with_the_messages() {
     let after_it = left();
     queue.mode_overtaken();
     let plan_approved = left();
-    queue.setting_done(&fast_mode);
+    queue.setting_done(&fast_mode, /*problem*/ None);
     let applied = left();
 
     let message = || vec!["waits".to_owned()];

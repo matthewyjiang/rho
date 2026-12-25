@@ -149,8 +149,9 @@ pub struct SessionPromptQuery {
     /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
     /// it in the session's queue ([`super::SessionQueue`]) before it
     /// answers, with [`super::SessionPromptAnswer::queued`] set. In a
-    /// session with no turn under way its turn starts at once. A daemon
-    /// that does not name [`super::DaemonFeature::PromptQueue`] ignores it.
+    /// session with no turn under way, nor a setting still to apply, its
+    /// turn starts at once. A daemon that does not name
+    /// [`super::DaemonFeature::PromptQueue`] ignores it.
     ///
     /// A prompt that starts with a [`super::CommandKind::Slash`] command the
     /// session lists ([`super::SessionOptions::commands`]) is never kept:

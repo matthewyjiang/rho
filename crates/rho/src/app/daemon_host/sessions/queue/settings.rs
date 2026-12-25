@@ -114,9 +114,15 @@ impl Queue {
         self.try_edit(|state| state.settings.push(Arc::clone(setting)))
     }
 
-    /// `setting` applied, or never will.
-    fn setting_done(&self, setting: &Arc<SessionChange>) {
-        self.edit(|state| state.settings.retain(|waits| !Arc::ptr_eq(waits, setting)));
+    /// `setting` applied, or never will for `problem`, which holds what
+    /// waits. In one step, so no message joins in between and runs.
+    fn setting_done(&self, setting: &Arc<SessionChange>, problem: Option<String>) {
+        self.edit(|state| {
+            state.settings.retain(|waits| !Arc::ptr_eq(waits, setting));
+            if problem.is_some() {
+                state.hold(problem);
+            }
+        });
     }
 
     pub(super) fn settings_wait(&self) -> bool {
@@ -230,8 +236,15 @@ impl Sessions {
             .collect();
         let session = Arc::clone(session);
         tokio::spawn(async move {
-            for (setting, counted) in counted {
-                let waits = SettingWaits::of(&sessions, session.id.clone(), setting);
+            // All of them first, so a panic in one ends those after it too.
+            let counted: Vec<_> = counted
+                .into_iter()
+                .map(|(setting, counted)| {
+                    let waits = SettingWaits::of(&sessions, session.id.clone(), setting);
+                    (waits, counted)
+                })
+                .collect();
+            for (waits, counted) in counted {
                 let applied = match counted {
                     Ok(counted) => sessions.apply_counted(&session, counted).await.map(drop),
                     Err(error) => Err(error),
@@ -250,15 +263,14 @@ impl Sessions {
         setting: &Arc<SessionChange>,
         error: Option<&RpcError>,
     ) {
-        if let Some(error) = error {
-            if error.error_code() == Some(ErrorCode::DaemonStopping) {
-                return;
-            }
-            let problem = format!("a setting did not apply: {}", error.message);
-            self.hold_queue_of(id, Some(problem));
+        if error.is_some_and(|error| error.error_code() == Some(ErrorCode::DaemonStopping)) {
+            return;
         }
+        let problem = error.map(|error| format!("a setting did not apply: {}", error.message));
         if let Some(queue) = self.queues.existing(id) {
-            queue.setting_done(setting);
+            self.may_hold(id, || {
+                self.change_queue_of(id, &queue, |queue| queue.setting_done(setting, problem));
+            });
         }
         let session = self.loaded().get(id).cloned();
         if let Some(session) = session {
