@@ -123,7 +123,7 @@ async fn until(holds: impl Fn() -> bool) {
 /// A record of `addresses`, on the file store, which is no keyring of this
 /// machine's.
 fn record(addresses: &[Value]) -> Value {
-    json!({"version": 1, "credential_store": "file", "addresses": addresses})
+    json!({"version": 2, "credential_store": "file", "addresses": addresses})
 }
 
 /// An entry for `address`, told from others on it by the host it allows.
@@ -277,7 +277,7 @@ async fn a_locked_bridge_record_does_not_hold_changes_up() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_record_that_does_not_read_changes_nothing() {
     let daemon = Daemon::new();
-    let unread = [r#"{"sEcret""#, r#"{"version": 2}"#];
+    let unread = [r#"{"sEcret""#, r#"{"version": 3}"#];
     std::fs::write(daemon.file(), unread[0]).unwrap();
     let status = daemon.apply().await;
     assert_eq!((listed(&status), status.problem.is_some()), (vec![], true));
@@ -409,7 +409,7 @@ async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
     let waits = Some(WAITS.to_owned());
     let on = |backend: &str, max_watches: u32, addresses: &[&Value]| {
         json!({
-            "version": 1,
+            "version": 2,
             "credential_store": backend,
             "mcp": {"name": "test", "max_depth": 1, "max_watches": max_watches},
             "addresses": addresses,

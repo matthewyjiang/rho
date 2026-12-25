@@ -18,8 +18,13 @@ use crate::{app::mcp_server::Settings, daemon};
 /// ([`crate::daemon::DaemonPaths::state_dir`]).
 const FILE: &str = "network.json";
 
-/// The version of the record this rho reads and writes.
-const VERSION: u32 = 1;
+/// The version of the record this rho reads and writes. A later optional
+/// field needs another only where an earlier rho, which refuses a field it
+/// does not know, would do worse than that.
+//
+// 1 was only ever read: no rho wrote it. The rhos that read it refuse what
+// was added since as damaged, but a later version as a newer rho's.
+const VERSION: u32 = 2;
 
 /// The record.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

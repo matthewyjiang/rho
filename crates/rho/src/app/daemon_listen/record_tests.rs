@@ -15,7 +15,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
 
     let record = parse(
         br#"{
-            "version": 1,
+            "version": 2,
             "credential_store": "file",
             "mcp": {"name": "rho-desk", "max_sessions": 3},
             "addresses": [
@@ -75,17 +75,18 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
 fn a_record_not_understood_is_refused_without_quoting_it() {
     let entry = |rest: &str| {
         format!(
-            r#"{{"version": 1, "addresses": [{{"address": "127.0.0.1:1", "serves": "bridge"{rest}}}]}}"#
+            r#"{{"version": 2, "addresses": [{{"address": "127.0.0.1:1", "serves": "bridge"{rest}}}]}}"#
         )
     };
     for malformed in [
-        r#"{"version": 1, "addresses": [], "sEcret": 1}"#.to_owned(),
-        r#"{"version": 1, "credential_store": "sEcret", "addresses": []}"#.to_owned(),
-        r#"{"version": 1, "mcp": {"sEcret": 1}, "addresses": []}"#.to_owned(),
-        r#"{"version": 1, "mcp": {"name": " "}, "addresses": []}"#.to_owned(),
-        r#"{"version": 1}"#.to_owned(),
+        r#"{"version": 2, "addresses": [], "sEcret": 1}"#.to_owned(),
+        r#"{"version": 2, "credential_store": "sEcret", "addresses": []}"#.to_owned(),
+        r#"{"version": 2, "mcp": {"sEcret": 1}, "addresses": []}"#.to_owned(),
+        r#"{"version": 2, "mcp": {"name": " "}, "addresses": []}"#.to_owned(),
+        r#"{"version": 2}"#.to_owned(),
         r#"{"addresses": []}"#.to_owned(),
         r#"{"version": 0, "addresses": []}"#.to_owned(),
+        r#"{"version": 1, "addresses": []}"#.to_owned(),
         r#"{"version": "sEcret", "addresses": []}"#.to_owned(),
         entry(r#", "sEcret": true"#),
         entry(r#", "url": "wss://sEcret@rho.example.com""#),
@@ -98,7 +99,7 @@ fn a_record_not_understood_is_refused_without_quoting_it() {
         assert!(matches!(refused, Unread::Malformed { .. }), "{malformed}");
         assert!(!refused.to_string().contains("sEcret"), "{refused}");
     }
-    let later = parse(br#"{"version": 2, "listeners": {}}"#).unwrap_err();
+    let later = parse(br#"{"version": 3, "listeners": {}}"#).unwrap_err();
     assert!(matches!(later, Unread::Newer), "{later}");
 }
 

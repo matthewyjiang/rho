@@ -47,7 +47,7 @@ pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str,
     daemon.wait().unwrap();
     std::fs::write(
         sandbox.isolated.rho_home().join("daemon/network.json"),
-        json!({"version": 1, "mcp": mcp, "addresses": addresses}).to_string(),
+        json!({"version": 2, "mcp": mcp, "addresses": addresses}).to_string(),
     )
     .unwrap();
 }
