@@ -10,9 +10,9 @@ use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
 use super::super::{
+    grant::OpenWith,
     inputs::Asker,
     job_record::SessionJobRecord,
-    open::OpenWith,
     pull_request_wake::watch_for_tests,
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},

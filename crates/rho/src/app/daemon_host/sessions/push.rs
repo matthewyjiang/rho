@@ -118,7 +118,7 @@ impl super::LoadedSession {
             move || {
                 waiting
                     .upgrade()
-                    .is_some_and(|session| session.feed.spell_waits(&started))
+                    .is_some_and(|session| session.feed.begin_push(&started))
             },
             move || titled.upgrade().and_then(|session| session.feed.name()),
         );

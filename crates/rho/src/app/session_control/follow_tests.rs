@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    AnswerStop, Ask, InputAsker, InputRequestId, Question, QuestionAsk, Resolution, Selection,
+    AnswerStop, ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotWork, InputAsker,
+    InputRequestId, Operation, PermissionMode, Question, QuestionAsk, Resolution, Selection,
 };
 
 use super::*;
@@ -144,13 +145,26 @@ fn activity(state: SessionActivity) -> SessionEvent {
 }
 
 // Covers: a turn waiting for input stops `wait` with the requests still
-// open, and one a person answered drops out.
+// open, and one a person answered drops out, and so does what the bot asks,
+// for which nobody waits.
 // Owner: session-control wait.
 #[test]
 fn a_turn_waiting_for_input_reports_its_open_requests() {
     let request = |id| question(id, InputAsker::Turn);
+    let work = BotWork::new("~/shop", "Fix it", PermissionMode::Bypass);
+    let of_bot = Ask::Approval(ApprovalAsk {
+        source: ApprovalSource::Rho,
+        operation: Operation::Bot(BotApproval::new(BotAction::StartWork(work), None)),
+        reason: String::new(),
+    });
     let mut watching = watch(JobState::Running, "t1");
     for event in [
+        SessionEvent::InputRequested {
+            request: Box::new(InputRequest {
+                ask: of_bot,
+                ..question(3, InputAsker::Session)
+            }),
+        },
         SessionEvent::InputRequested {
             request: Box::new(request(1)),
         },

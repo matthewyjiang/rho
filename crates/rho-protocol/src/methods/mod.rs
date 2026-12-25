@@ -249,6 +249,7 @@ mod agents;
 mod auth;
 mod background;
 mod bot;
+mod bot_approval;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -263,7 +264,7 @@ mod device_join;
 mod device_revoke;
 mod entries;
 mod event;
-mod forge;
+pub(crate) mod forge;
 mod fs;
 mod git;
 mod git_head;
@@ -319,6 +320,7 @@ mod session_commands;
 mod session_control;
 mod session_evidence;
 mod session_hooks;
+mod session_new;
 mod setup;
 mod shared_setup;
 mod shell;
@@ -341,6 +343,7 @@ pub use agents::*;
 pub use auth::*;
 pub use background::*;
 pub use bot::*;
+pub use bot_approval::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -411,6 +414,7 @@ pub use session_commands::*;
 pub use session_control::*;
 pub use session_evidence::*;
 pub use session_hooks::*;
+pub use session_new::*;
 pub use setup::*;
 pub use shared_setup::*;
 pub use shell::*;
@@ -560,11 +564,11 @@ protocol! {
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
         MeshSharedExchange = MESH_SHARED_EXCHANGE: SharedExchange => SharedExchange,
-        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
@@ -578,9 +582,9 @@ protocol! {
         SessionControlAct = SESSION_CONTROL_ACT: SessionControlActParams => SessionControlActResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
         SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
         SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
@@ -757,6 +761,7 @@ protocol! {
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
+        ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,

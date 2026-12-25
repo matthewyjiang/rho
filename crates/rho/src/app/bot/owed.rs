@@ -88,11 +88,12 @@ impl Channel {
             .extend(self.talk.take().map(|talk| talk.session));
     }
 
-    /// `account` is owed no answer any more.
+    /// `account` is owed no answer any more, nor work.
     pub(super) fn owes_nobody(&mut self, account: AccountId) {
         self.waiting.retain(|ask| ask.asker != account);
         self.answered(|ask| ask.asker == account);
         self.to_say.retain(|say| say.ask.asker != account);
+        self.withdraw_work(account);
     }
 
     /// The asker of the @ that `is_it` has his answer.

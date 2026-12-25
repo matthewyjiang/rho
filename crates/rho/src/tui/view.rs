@@ -194,8 +194,16 @@ impl App {
             history_count,
             &live_history.lines,
         );
-        let visible_images =
+        let mut visible_images =
             self.visible_history_image_placements(width, settings, history_start, history_count);
+        let live_start = self.history_static_len(width, settings);
+        let window = history_start..history_start + history_count;
+        visible_images.extend(
+            live_history
+                .pictures
+                .iter()
+                .filter_map(|picture| picture.visible(live_start, &window)),
+        );
         let selection = self.history.text_selection().map(|selection| {
             let gutters: Vec<_> = history_visible
                 .iter()
@@ -862,7 +870,8 @@ impl App {
                     });
                 });
         }
-        self.surfaces.append_live(&mut live, width);
+        self.surfaces
+            .append_live(&mut live, width, max_image_height);
         if let Some(kind) = self
             .streams
             .live_stream_preview

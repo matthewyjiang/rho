@@ -5,19 +5,37 @@
 //! request: a process's environment, output limit, and timeout stay in the
 //! daemon, so its details show only what the ask says rather than guess.
 
-use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
+use rho_protocol::{ApprovalAsk, ApprovalSource, BotAction, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
 use crate::agent::AgentRuntime;
 
-use super::render::{
-    format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
-    Actor, ApprovalDetails, ApprovalPrompt,
+use super::{
+    render::{
+        format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
+        Actor, ApprovalDetails, ApprovalPrompt,
+    },
+    Offer,
 };
 
 impl ApprovalPrompt {
     /// The prompt for a daemon session's approval ask.
     pub(in crate::tui) fn of_daemon_ask(ask: &ApprovalAsk) -> Self {
+        if let Operation::Bot(approval) = &ask.operation {
+            let allow = match &approval.action {
+                BotAction::StartWork(_) => "Start",
+                _ => "Allow",
+            };
+            return Self {
+                title: format!("{allow} this?"),
+                details: ApprovalDetails {
+                    primary: ask.reason.lines().map(sanitize_controls).collect(),
+                    meta: Vec::new(),
+                },
+                reason: String::new(),
+                offer: Offer::Bot { allow },
+            };
+        }
         let actor = match &ask.source {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
@@ -40,7 +58,8 @@ impl ApprovalPrompt {
         Self {
             title,
             details: details(&ask.operation),
-            reason: ask.reason.clone(),
+            reason: sanitize_controls(ask.reason.trim()),
+            offer: Offer::Capability,
         }
     }
 }

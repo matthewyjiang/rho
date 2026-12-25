@@ -12,6 +12,7 @@ use rho_protocol as wire;
 use rho_sdk::CancellationToken;
 
 use super::{message_text, Feed, FeedState};
+use crate::app::bot::asked_by_bot;
 
 /// How many of the person's messages a suggestion is asked for with, the
 /// number the instruction was tried with (#2916).
@@ -85,7 +86,10 @@ impl Feed {
         let rests = state.closed.is_none()
             && !state.job.in_progress()
             && state.turn.as_ref() == Some(turn)
-            && state.inputs.is_empty();
+            && state
+                .inputs
+                .values()
+                .all(|request| asked_by_bot(&request.ask).is_some());
         if !rests {
             return None;
         }

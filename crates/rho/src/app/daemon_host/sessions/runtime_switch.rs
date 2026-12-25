@@ -24,7 +24,7 @@ use super::{
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
-    open::OpenWith,
+    grant::OpenWith,
     open_agent::bind_session_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
@@ -42,6 +42,7 @@ use crate::{
     },
     caller_context::CallerContext,
     display_transcript::side_label,
+    hooks::Presence,
     permission::PermissionMode,
 };
 
@@ -311,7 +312,11 @@ impl Sessions {
             rho.shutdown().await;
         }
         // To its clients it never closed.
-        let with = OpenWith::of_open(session, grant);
+        // The person who switches it is there.
+        let with = OpenWith {
+            watch: session.environment.watch().reopened(Presence::PersonThere),
+            ..OpenWith::of_open(session, grant)
+        };
         let reopened = self
             .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
             .await;

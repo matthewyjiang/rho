@@ -7,7 +7,6 @@ use super::{
     StoredCompactionFacts, StoredDisplayMessage,
 };
 use crate::session::settled_turn::TurnEnd;
-use rho_protocol::MessageOrigin;
 
 /// What a [`SessionTreeItem`] row is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,17 +90,6 @@ impl SessionTree {
             })
     }
 
-    /// What whoever asked wrote in `prompt`. One from Discord holds notes for
-    /// the model and what others wrote too, which don't tell turns apart.
-    fn prompt_text(prompt: &StoredDisplayMessage) -> Option<String> {
-        match &prompt.message_origin {
-            Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
-                messages.last().map(|asked| asked.text.clone())
-            }
-            _ => super::super::persistence::user_message_text(&prompt.message),
-        }
-    }
-
     /// Whether `node` carries on the turn of the node before it: a commit
     /// that shows no user message.
     fn continues_turn(node: &RestoredNode) -> bool {
@@ -116,7 +104,7 @@ impl SessionTree {
         let mut at = self.node(node);
         while let Some(node) = at {
             if let Some((_, prompt)) = Self::first_prompt(node) {
-                return Self::prompt_text(prompt);
+                return prompt.user_text();
             }
             at = node.parent_id().and_then(|parent| self.node(parent));
         }
@@ -210,7 +198,7 @@ impl SessionTree {
                             row,
                         },
                         key: stored.key.clone(),
-                        text: Self::prompt_text(stored),
+                        text: stored.user_text(),
                     }),
                     // A turn that compacts part way saves its later steps
                     // after the compaction's node, on its row, which a

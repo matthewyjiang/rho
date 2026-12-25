@@ -2,7 +2,8 @@
 //! it tells the user each request the turn waits for and, while lines can
 //! be read, answers the open requests one at a time, oldest first. A line
 //! typed while nothing is asked steers the running turn; `/cancel` cancels
-//! it at any point.
+//! it at any point. The turn doesn't wait for what the bot asks, so that comes
+//! last, and a line that doesn't answer it steers.
 //!
 //! A line means what was on screen when it was typed: one typed before the
 //! request now asked was shown, or before the one it was typed for closed,
@@ -23,7 +24,10 @@ use rho_protocol::{
 };
 
 use super::prompt::{Prompt, Reply};
-use crate::control_chars::{escape_controls, LineBreaks};
+use crate::{
+    app::bot::asked_by_bot,
+    control_chars::{escape_controls, LineBreaks},
+};
 
 /// What the console asks of the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,8 +123,8 @@ impl<E: Write> Console<E> {
         }
         if let (Replay::Reset, Input::Answering(prompt)) = (replay, &self.input) {
             let text = format!(
-                "rho: the turn waits for {}\n{}",
-                asked(&self.open[&prompt.id()].ask),
+                "rho: {}\n{}",
+                waits_for(&self.open[&prompt.id()].ask),
                 // Whole, a plan approval's plan included: the screen was
                 // written again without it.
                 prompt.opening()
@@ -208,20 +212,10 @@ impl<E: Write> Console<E> {
             }
             return Ok(Vec::new());
         }
+        let asks_for_bot = self.asks_for_bot();
         match &mut self.input {
             Input::Closed => Ok(Vec::new()),
-            Input::Free => match line {
-                "" => Ok(Vec::new()),
-                // A slip of a command, such as `/cancle`, is not sent to the
-                // model; a path, which has more than one word, is.
-                command if is_command(command) => {
-                    self.tell(&format!(
-                        "{command} is not a command here; /cancel cancels the turn"
-                    ))?;
-                    Ok(Vec::new())
-                }
-                text => Ok(vec![Action::Steer(text.to_owned())]),
-            },
+            Input::Free => self.steer(line),
             Input::Answering(prompt) => {
                 let id = prompt.id();
                 if line == "/hold" {
@@ -239,6 +233,7 @@ impl<E: Write> Console<E> {
                         self.say(&asking)?;
                         Ok(self.stop_timeout(id).into_iter().collect())
                     }
+                    Reply::Retry(_) if asks_for_bot => self.steer(line),
                     Reply::Retry(why) => {
                         let asking = prompt.asking();
                         self.say(&format!("rho: {why}\n{asking}"))?;
@@ -246,6 +241,22 @@ impl<E: Write> Console<E> {
                     }
                 }
             }
+        }
+    }
+
+    /// Takes a `line` typed for the turn.
+    fn steer(&mut self, line: &str) -> io::Result<Vec<Action>> {
+        match line {
+            "" => Ok(Vec::new()),
+            // A slip of a command, such as `/cancle`, is not sent to the
+            // model; a path, which has more than one word, is.
+            command if is_command(command) => {
+                self.tell(&format!(
+                    "{command} is not a command here; /cancel cancels the turn"
+                ))?;
+                Ok(Vec::new())
+            }
+            text => Ok(vec![Action::Steer(text.to_owned())]),
         }
     }
 
@@ -318,6 +329,12 @@ impl<E: Write> Console<E> {
         matches!(&self.input, Input::Answering(prompt) if prompt.id() == id)
     }
 
+    /// Whether a question of the bot is being answered.
+    fn asks_for_bot(&self) -> bool {
+        matches!(&self.input, Input::Answering(prompt)
+            if self.open.get(&prompt.id()).is_some_and(|open| asked_by_bot(&open.ask).is_some()))
+    }
+
     /// Starts `input` at `now_ms`.
     fn enter(&mut self, input: Input, now_ms: u64) {
         self.input = input;
@@ -328,13 +345,16 @@ impl<E: Write> Console<E> {
     /// answered, otherwise told, with when the daemon answers it itself.
     fn arrived(&mut self, request: InputRequest, now_ms: u64) -> io::Result<()> {
         let id = request.id;
+        if self.asks_for_bot() && asked_by_bot(&request.ask).is_none() {
+            self.enter(Input::Free, now_ms);
+        }
         self.open.insert(id, request);
         self.advance(now_ms)?;
         if self.answering(id) {
             return Ok(());
         }
         let request = &self.open[&id];
-        let mut text = format!("rho: the turn waits for {}\n", asked(&request.ask));
+        let mut text = format!("rho: {}\n", waits_for(&request.ask));
         if Prompt::new(request).is_none() {
             text.push_str("rho: this rho cannot answer it; answer it from another client\n");
         } else if matches!(self.input, Input::Closed) {
@@ -368,32 +388,25 @@ impl<E: Write> Console<E> {
         if self.answering(id) {
             self.enter(Input::Free, now_ms);
         }
-        let asked = asked(&request.ask);
-        self.say(&format!(
-            "rho: the turn no longer waits for {asked} ({how})\n"
-        ))
+        let (who, asked) = (waiting(&request.ask), asked(&request.ask));
+        self.say(&format!("rho: {who} no longer waits for {asked} ({how})\n"))
     }
 
     /// Shows the oldest open request this console can answer when nothing
-    /// is being answered.
+    /// is being answered, those of the bot last.
     fn advance(&mut self, now_ms: u64) -> io::Result<()> {
         if !matches!(self.input, Input::Free) {
             return Ok(());
         }
-        let Some(prompt) = self
-            .open
-            .values()
-            .filter(|request| !self.answered.contains(&request.id))
-            .find_map(Prompt::new)
-        else {
+        let unanswered = self.open.values();
+        let unanswered = unanswered.filter(|request| !self.answered.contains(&request.id));
+        let (of_bot, of_turn): (Vec<_>, Vec<_>) =
+            unanswered.partition(|request| asked_by_bot(&request.ask).is_some());
+        let Some(prompt) = of_turn.into_iter().chain(of_bot).find_map(Prompt::new) else {
             return Ok(());
         };
         let request = &self.open[&prompt.id()];
-        let mut text = format!(
-            "rho: the turn waits for {}\n{}",
-            asked(&request.ask),
-            prompt.opening()
-        );
+        let mut text = format!("rho: {}\n{}", waits_for(&request.ask), prompt.opening());
         if let Some(timeout) = &request.timeout {
             text.push_str(&match timeout.running_deadline_ms() {
                 Some(deadline_ms) => countdown(deadline_ms, &timeout.reason, now_ms),
@@ -437,11 +450,26 @@ fn seconds_left(deadline_ms: u64, now_ms: u64) -> u64 {
     deadline_ms.saturating_sub(now_ms).div_ceil(1000)
 }
 
+/// Who waits for the answer to `ask`.
+fn waiting(ask: &Ask) -> &'static str {
+    match asked_by_bot(ask) {
+        Some(_) => "the bot",
+        None => "the turn",
+    }
+}
+
+/// That `ask` waits, for a notice.
+fn waits_for(ask: &Ask) -> String {
+    format!("{} waits for {}", waiting(ask), asked(ask))
+}
+
 /// What `ask` waits for, for a notice. An approval names its operation in
 /// full, since mode policies leave the reason empty for ordinary writes and
 /// commands: what the user allows is the operation.
 fn asked(ask: &Ask) -> String {
     match ask {
+        // Its reason, below, says what.
+        Ask::Approval(_) if asked_by_bot(ask).is_some() => "a yes".to_owned(),
         Ask::Approval(approval) => {
             let mut text = format!("an approval to {}", operation(&approval.operation));
             if !approval.reason.is_empty() {

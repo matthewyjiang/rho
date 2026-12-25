@@ -9,7 +9,7 @@
 //! held comes back to the person as the holder's turn ends unanswered or
 //! the holder goes. It ends once none is left, or once its push told no one,
 //! as it reached no device or its request was answered first: then the next
-//! request whose push was not lost starts another. The feed, which keeps the
+//! request whose push has not gone starts another. The feed, which keeps the
 //! session's open requests, decides each change under its own lock from the
 //! requests open before and after and from whether the last push told anyone,
 //! and names the request that started the spell, so nothing here can drift
@@ -24,6 +24,8 @@
 //! push tells no one.
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
+
+use crate::app::bot::asked_by_bot;
 
 /// A push that is due once its grace period passes, if its spell is still
 /// under way and its request still waits on the person then.
@@ -65,9 +67,12 @@ impl Category {
 /// knows push is on, off the feed's lock, as it fingerprints the ask.
 pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due {
     let (category, question, choices) = match &request.ask {
+        // It shows a line of what a yes must be to all of, so it only opens
+        // the app: the category, too, has no buttons.
+        ask if asked_by_bot(ask).is_some() => (Category::Question, "Needs you".to_owned(), None),
         wire::Ask::Approval(approval) => (
             Category::Approval,
-            operation(&approval.operation),
+            asked(approval),
             Some(vec!["Allow once".to_owned(), "Deny".to_owned()]),
         ),
         // No lock-screen choices: approving a plan names the permission
@@ -103,7 +108,17 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
     }
 }
 
-/// What an approval asks to do, in a line. A network target names only its
+/// What an approval asks to do, then its reason when it has one, such as the
+/// schedule a command will run on.
+fn asked(approval: &wire::ApprovalAsk) -> String {
+    let operation = operation(&approval.operation);
+    match first_line(&approval.reason).as_str() {
+        "" => operation,
+        reason => format!("{operation} ({reason})"),
+    }
+}
+
+/// What an operation does, in a line. A network target names only its
 /// host: a URL's userinfo and query can hold tokens.
 fn operation(operation: &wire::Operation) -> String {
     match operation {

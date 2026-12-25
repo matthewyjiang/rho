@@ -163,7 +163,7 @@ pub enum RhoNotice {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
 ///
 /// `SessionPromptParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -203,6 +203,11 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<super::SessionAddress>,
+    /// As [`super::SessionNewQuery::unattended`], for a session this prompt
+    /// reopens. One that is loaded runs as it is, and one another session
+    /// prompts follows that session instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
 }
 
 impl SessionPromptQuery {
@@ -228,8 +233,19 @@ impl SessionPromptQuery {
             params,
             from: None,
             from_address: None,
+            unattended: false,
             frontend: false,
             role: None,
+        }
+    }
+
+    /// The prompt, from a client that shows no warning
+    /// ([`Self::unattended`]).
+    #[must_use]
+    pub fn unattended(self) -> Self {
+        Self {
+            unattended: true,
+            ..self
         }
     }
 

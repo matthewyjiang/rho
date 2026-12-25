@@ -57,6 +57,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Test validation scripts
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Check that the protocol only adds to the last release's
@@ -118,6 +120,8 @@ jobs:
         with:
           shared-key: sdk-msrv-${{ steps.msrv.outputs.sdk }}-${{ steps.msrv.outputs.app }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -156,6 +160,8 @@ jobs:
         with:
           shared-key: package
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Check the release binary compiles
         run: cargo check --release --locked --bin rho
       - name: Test crate publish prep fixture

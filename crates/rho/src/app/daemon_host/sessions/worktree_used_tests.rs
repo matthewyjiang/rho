@@ -98,6 +98,22 @@ impl Fixture {
         path
     }
 
+    /// Removes the worktree and adds the checkout a read of its session gets
+    /// when its branch is checked out elsewhere: the commit, on no branch.
+    /// Gives the session's job.
+    async fn read_checkout(&self) -> JobRecord {
+        self.prune(Prune::Now).await;
+        let mut owner = self.sessions.jobs.get(&self.owner.id).unwrap();
+        let branch = &self.owner.worktree.as_ref().unwrap().branch;
+        git(&self.repository, &["checkout", "--quiet", branch]);
+        let read = self
+            .sessions
+            .restore_worktree(&mut owner, Restore::Reading)
+            .await;
+        assert_eq!(read.unwrap(), Restored::ForReading);
+        owner
+    }
+
     async fn prune(&self, prune: Prune) {
         let pass = Pass {
             prune,
@@ -118,13 +134,23 @@ fn set_age(file: &Path, ago: u64) {
     file.set_modified(then).unwrap();
 }
 
+/// Commits a file at `at`, the same one wherever, and gives the commit.
+fn commit_file(at: &Path) -> String {
+    std::fs::write(at.join("work.txt"), "work\n").unwrap();
+    git(at, &["add", "work.txt"]);
+    let message = format!("work in {}", at.display());
+    git(at, &["commit", "--quiet", "-m", &message]);
+    git(at, &["rev-parse", "HEAD"])
+}
+
 /// What another session left of its work in the worktree.
 type Other = fn(&Fixture);
 
 // Covers: a worktree whose own session is long unused, or deleted, stays with
 // its ignored files while another session worked in it within a day, one only
-// saved too, as `rho run` leaves, or when that can't be told. It goes once
-// that is longer ago, and when a person asks for the cleanup.
+// saved too, as `rho run` leaves, or when that can't be told, and while it has
+// commits that no branch has, though main has their changes. It goes once the
+// work is longer ago, and when a person asks for the cleanup.
 // Owner: daemon worktree cleanup (what keeps a folder from the daemon's own).
 #[tokio::test]
 async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
@@ -135,7 +161,14 @@ async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
         };
         fixture.sessions.jobs.register(record).unwrap();
     };
-    let cases: [(&str, Other, bool); 7] = [
+    let squashed: Other = |fixture| {
+        git(&fixture.path, &["checkout", "--quiet", "--detach"]);
+        for at in [&fixture.path, &fixture.repository] {
+            commit_file(at);
+        }
+    };
+    let cases: [(&str, Other, bool); 8] = [
+        ("commits on no branch, squash-merged", squashed, true),
         ("none", |_| {}, false),
         ("a job", job, true),
         ("saved", |fixture| drop(fixture.saved(HOUR)), true),
@@ -163,6 +196,8 @@ async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
             true,
         ),
     ];
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
     for (case, other, stays) in cases {
         for owner_deleted in [false, true] {
             let fixture = Fixture::new().await;
@@ -172,12 +207,14 @@ async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
             other(&fixture);
 
             fixture.prune(Prune::Unasked).await;
-            assert_eq!(fixture.is_whole(), stays, "{case}, {owner_deleted}");
-
+            let after_its_own = fixture.is_whole();
             fixture.prune(Prune::Now).await;
-            assert!(!fixture.path.exists(), "{case}, {owner_deleted}");
+            let after_a_persons = fixture.path.exists();
+            found.push((case, owner_deleted, after_its_own, after_a_persons));
+            expected.push((case, owner_deleted, stays, false));
         }
     }
+    assert_eq!(found, expected);
 }
 
 // Covers: a session dropped with nothing saved takes its new worktree with it
@@ -230,32 +267,62 @@ async fn a_checkout_for_a_read_stays_with_another_session_in_it() {
         ("works", works, true),
         ("opens", opens, true),
     ];
-    for (case, other, stays) in cases {
+    let mut found = Vec::new();
+    for (case, other, _) in cases {
         let fixture = Fixture::new().await;
-        let sessions = &fixture.sessions;
         fixture.saved(HOUR);
-        fixture.prune(Prune::Now).await;
-        let mut owner = sessions.jobs.get(&fixture.owner.id).unwrap();
-        // Its branch is checked out elsewhere, so a read gets its commit.
-        let branch = &fixture.owner.worktree.as_ref().unwrap().branch;
-        git(&fixture.repository, &["checkout", "--quiet", branch]);
-        let read = sessions
-            .restore_worktree(&mut owner, Restore::Reading)
-            .await
-            .unwrap();
-        assert_eq!(read, Restored::ForReading, "{case}");
+        let mut owner = fixture.read_checkout().await;
         fixture.ignore_a_file();
         other(&fixture);
 
+        let sessions = &fixture.sessions;
         sessions.end_read_checkout(&owner).await;
-        assert_eq!(fixture.is_whole(), stays, "{case}");
-
+        let after_the_read = fixture.is_whole();
         git(&fixture.repository, &["checkout", "--quiet", "main"]);
         let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
-        assert_eq!(
-            (opened.is_err(), fixture.is_whole()),
-            (stays, stays),
-            "{case}"
-        );
+        found.push((case, after_the_read, opened.is_err(), fixture.is_whole()));
     }
+    let expected = cases.map(|(case, _, stays)| (case, stays, stays, stays));
+    assert_eq!(found, expected);
+}
+
+// Covers: commits another session made in the checkout added for a read,
+// which are on no branch, outlast the day its work keeps the checkout: the
+// session's next opening is refused, and names the commit. Once a branch has
+// it, the session opens.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[tokio::test]
+async fn commits_in_a_checkout_for_a_read_are_not_lost() {
+    let fixture = Fixture::new().await;
+    let mut owner = fixture.read_checkout().await;
+    let commit = commit_file(&fixture.path);
+    let other = fixture.saved(0);
+    fixture.sessions.end_read_checkout(&owner).await;
+    git(&fixture.repository, &["checkout", "--quiet", "main"]);
+    // Two days pass.
+    set_age(&other, 48 * HOUR);
+    set_age(&fixture.path.join(".git"), 48 * HOUR);
+
+    let refused = fixture
+        .sessions
+        .restore_worktree(&mut owner, Restore::Turns)
+        .await
+        .unwrap_err();
+    let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        (
+            refused.error_code(),
+            refused.message.contains(&commit),
+            fixture.path.exists(),
+            listed.contains(&commit),
+        ),
+        (Some(ErrorCode::SessionOpenFailed), true, true, true)
+    );
+
+    git(&fixture.repository, &["branch", "kept", &commit]);
+    let opened = fixture
+        .sessions
+        .restore_worktree(&mut owner, Restore::Turns)
+        .await;
+    assert_eq!(opened.unwrap(), Restored::OnBranch);
 }

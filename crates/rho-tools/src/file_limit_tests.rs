@@ -8,13 +8,13 @@ use rho_sdk::{ScopedWorkspacePolicy, ToolHost, ToolHostCall, Workspace};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use super::ReadLimit;
+use super::FileLimit;
 use crate::{coding_tool, workspace_walk::lists, CodingToolKind, CodingToolOptions};
 
 /// Shares one folder.
 struct Shares(PathBuf);
 
-impl ReadLimit for Shares {
+impl FileLimit for Shares {
     fn allows(&self, path: &Path) -> bool {
         lists(&self.0, path)
     }
@@ -46,7 +46,7 @@ fn host(dir: &TempDir) -> ToolHost {
     for (to, link) in [("secret.txt", "shared/file"), ("", "shared/folder")] {
         std::os::unix::fs::symlink(root.join(to), root.join(link)).unwrap();
     }
-    let options = CodingToolOptions::new().read_limit(Arc::new(Shares(shared)));
+    let options = CodingToolOptions::new().file_limit(Arc::new(Shares(shared)));
     [
         CodingToolKind::ReadFile,
         CodingToolKind::Grep,

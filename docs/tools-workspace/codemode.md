@@ -88,7 +88,8 @@ applies to the next model request and saves the preference. `/codemode status`
 
 Codemode is not a permission level. Each nested call goes through the same
 [permission mode](/configuration/permissions), hooks, and approval session as a
-direct call. A call that needs approval pauses the script until you allow or deny
+direct call. [MCP and OpenAPI tools](/integrations/mcp#what-holds-these-tools)
+are held by less than Rho's own. A call that needs approval pauses the script until you allow or deny
 it, and approvals you already gave apply to nested calls too. Questions from a
 nested tool reach you through the parent `codemode` call. Cancelling the parent
 call cancels the nested call that is running.

@@ -38,8 +38,9 @@ use rho_protocol::{
 };
 
 use super::{
-    capabilities, grant,
-    open::{config_for_new, open_session, OpenWith, OpenedSession, Opening, OpensUnder},
+    capabilities,
+    grant::{self, OpenWith},
+    open::{config_for_new, open_session, OpenedSession, Opening, OpensUnder},
     reopen::FirstTurn,
     reopen::{parse_session, saved_session, SavedFor},
     Admission, JobId, JobRecord, Keeping, Opener, SessionJobRecord, Sessions,
@@ -93,7 +94,10 @@ impl Sessions {
             .unwrap_or(AgentRuntime::Rho);
         capabilities::require(runtime.into(), SessionCapability::SideChat)?;
         let opening = grant::opening(grant::asked(None, &environment)?, None);
-        let with = OpenWith::under(opening, &environment, setup)?;
+        let mut with = OpenWith::under(opening, &environment, setup)?;
+        if let Some(source) = self.loaded().get(&source) {
+            with = with.told_in(source);
+        }
         let global = config_for_new(&self.settings).await?;
         let job = JobId::generate();
         // Until its job names the folder.

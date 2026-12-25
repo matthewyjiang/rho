@@ -138,9 +138,9 @@ struct FeedState {
     /// Whether the push of the last spell told no one, which ended it
     /// though requests may still wait.
     last_push_missed: bool,
-    /// The requests whose push reached no device, since the person last had
-    /// none waiting: none of them starts a spell again.
-    lost: BTreeSet<wire::InputRequestId>,
+    /// The requests that wait on the person and whose push went, whether or
+    /// not it arrived: none starts a spell again.
+    pushed: BTreeSet<wire::InputRequestId>,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -320,7 +320,7 @@ impl Feed {
                 inputs: BTreeMap::new(),
                 spells: 0,
                 last_push_missed: false,
-                lost: BTreeSet::new(),
+                pushed: BTreeSet::new(),
                 title,
                 first_message: None,
                 options,

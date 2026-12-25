@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use super::{ask, job_of, native, started};
 use crate::{
     devices::{serve_bridge_at, serve_restartable_bridge},
+    gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
@@ -139,7 +140,10 @@ impl Linked {
         let b_id = named(&b_client, "b").await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = a.start_daemon("tool-call").await;
+        // Its log says which calls it took.
+        let mut a_daemon = a.rho("tool-call");
+        a_daemon.env("RHO_LOG", "info,rho_coding_agent=debug");
+        let (_, a_client) = a.spawn_daemon(a_daemon, &[]).await;
         let a_id = named(&a_client, "a").await;
         rho_providers::ensure_rustls_ring_provider();
         let code = b_client
@@ -265,7 +269,6 @@ mod notices;
 mod servers;
 #[path = "daemon_mcp_native_mesh_switch.rs"]
 mod switch;
-use switch::Gate;
 
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {

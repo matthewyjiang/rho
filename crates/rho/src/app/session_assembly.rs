@@ -401,7 +401,14 @@ where
     let hooks = match hook_start {
         HookStart::Start => crate::hooks::start_for_cwd(&workspace_root, environment),
         HookStart::Gate => crate::hooks::start_gate_for_cwd(&workspace_root, environment),
-        HookStart::Skip => None,
+        HookStart::Skip => Ok(None),
+    };
+    let hooks = match hooks {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            teardown_startup(None, tool_set).await;
+            return Err(error.into());
+        }
     };
     if let Some(hooks) = hooks.as_ref() {
         diagnostics.attach_hooks(hooks);

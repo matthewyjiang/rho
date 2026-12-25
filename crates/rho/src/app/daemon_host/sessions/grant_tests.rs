@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::caller_context::{Access, Scope, Workspaces};
+use crate::{
+    caller_context::{Access, Scope, Workspaces},
+    hooks::{Presence, Watch},
+};
 
 fn grant(depth: u32, access: Access, roots: Option<&[&str]>) -> CallerContext {
     CallerContext {
@@ -87,6 +90,7 @@ fn an_opening_knows_whether_rho_withheld_its_hooks_trust() {
             environment: Ambient::client(&[]),
             hooks: said,
             setup: SessionSetup::default(),
+            watch: Watch::new(Presence::NobodyThere),
             grant: CallerContext::ROOT,
         };
         assert_eq!(

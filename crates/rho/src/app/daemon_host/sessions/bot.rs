@@ -11,8 +11,9 @@ use super::{
     super::jobs::JobRegistry,
     engine::Engine,
     errors::stopping,
+    grant::OpenWith,
     new::Opener,
-    open::{OpenWith, Opening},
+    open::Opening,
     reopen::{parse_session, FirstTurn},
     ForgeRegistry, LoadedSession, Sessions,
 };
@@ -24,6 +25,7 @@ use crate::{
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
+    hooks::{Presence, Watch},
     paths::{bot_place, BotPlace},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
@@ -94,7 +96,8 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
-        runtime.set_host_prompt(bot.host_prompt())
+        let prompt = bot.host_prompt(runtime.seen_files());
+        runtime.set_host_prompt(prompt)
     }
 }
 
@@ -136,10 +139,13 @@ impl Sessions {
 
     /// The session of the bot that talks in `place`, loaded: the one that
     /// did, or a new one, if that is gone or gives its place to another.
+    /// `presence` says who sees what hooks it misses as it opens; in a
+    /// channel's, nobody ever does (see `open_session`).
     pub(super) async fn bot_session(
         &self,
         bot: &Bots,
         place: BotPlace,
+        presence: Presence,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         self.refuse_when_stopping()?;
         // Before the lock: a login shell may be slow.
@@ -164,6 +170,7 @@ impl Sessions {
         if let Some(session) = bot.talks_in(place)? {
             let with = OpenWith {
                 hooks: NO_HOOKS,
+                watch: Watch::new(presence),
                 ..OpenWith::under(CallerContext::ROOT, &environment, setup.clone())?
             };
             let session = wire::SessionId::new(session);
@@ -186,6 +193,7 @@ impl Sessions {
             worktree: false,
         });
         query.permission_mode = mode;
+        query.unattended = presence == Presence::NobodyThere;
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.open_new_for(query, Opener::Bot(place))).await?;
         let id = parse_session(&opened.session)?;
@@ -223,13 +231,14 @@ impl Sessions {
         Ok(done.ok_or_else(stopping)??)
     }
 
-    /// Keeps the bot connected, and its channels answered, until the daemon
-    /// starts stopping.
+    /// Keeps the bot connected, its channels answered and what it asks
+    /// open, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
         if let Some(bot) = &self.bot {
             tokio::join!(
                 bot.run(self.stopping.cancelled()),
                 self.answer_channels(bot),
+                self.show_bot_approvals(bot),
             );
         }
     }
