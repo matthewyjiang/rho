@@ -872,6 +872,16 @@ fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
 }
 
+// Covers: a wrong entry that blocks tools is said before the first prompt,
+// with a warning that stays after a turn and goes once `/hooks` loads the
+// corrected file.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn a_missing_hook_is_warned_of_until_it_loads() {
+    assert_pass("missing_hook");
+}
+
 // Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
 // runs their commands outside the sandbox, only with the answer that says
 // so: no paste and no number of Enters gives it. A session opened after that

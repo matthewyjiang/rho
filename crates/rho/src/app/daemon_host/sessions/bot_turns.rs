@@ -26,10 +26,10 @@ use super::{
     },
     bot::NO_HOOKS,
     errors::stopping,
+    grant::OpenWith,
     hold::Hold,
     marks,
     new::Opener,
-    open::OpenWith,
     prompt_keys::PromptMessage,
     reopen::parse_session,
     start::Entered,
@@ -44,6 +44,7 @@ use crate::{
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
     config::searches_x,
+    hooks::Presence,
     paths::BotPlace,
 };
 
@@ -149,7 +150,9 @@ impl Sessions {
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
-        let session = self.bot_session(self.bot()?, place).await?;
+        let session = self
+            .bot_session(self.bot()?, place, Presence::NobodyThere)
+            .await?;
         Ok(session_to_wire(session.id.clone()))
     }
 
@@ -206,7 +209,7 @@ impl Sessions {
         let Some(ask) = next else {
             return Ok(false);
         };
-        let session = match self.bot_session(bot, place).await {
+        let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
@@ -266,6 +269,7 @@ impl Sessions {
             environment: session.environment.current(),
             setup: SessionSetup::default(),
             hooks: NO_HOOKS,
+            watch: session.environment.watch().clone(),
             grant,
         };
         let turn = {

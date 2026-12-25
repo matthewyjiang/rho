@@ -31,7 +31,7 @@ pub(super) async fn scan<T>(
     let mut cursor = None;
     loop {
         let page = daemon
-            .request::<SessionList>(&SessionListParams {
+            .read::<SessionList>(&SessionListParams {
                 cwd: cwd.map(Path::to_path_buf),
                 cursor,
                 limit: std::num::NonZeroU32::new(PAGE),

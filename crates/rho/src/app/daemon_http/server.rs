@@ -6,7 +6,6 @@
 //! with this one ([`super::peer`]).
 
 use std::{
-    convert::Infallible,
     future::Future,
     net::{IpAddr, SocketAddr},
     path::Path,
@@ -18,7 +17,7 @@ use std::{
 use anyhow::Context;
 use bytes::Bytes;
 use futures_util::FutureExt as _;
-use http_body_util::{combinators::BoxBody, BodyExt, Full};
+use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rho_protocol::{BridgeUrl, ClientEnvironment, DaemonIdentity};
@@ -41,13 +40,13 @@ use super::{
     tokens::DaemonTokenSet,
 };
 use crate::{
-    accept::Accepting,
     app::{
+        http_connection::{self, Body, HalfSent},
         http_guard::{
             bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
             AllowedOrigin, Refusal, LOOPBACK_HOSTS,
         },
-        http_newcomers::{self, Newcomers, Progress},
+        http_newcomers::{Newcomers, Progress},
         http_refusal_log::RefusalLog,
         http_upgrade::{adopted_listener, Drain, Upgrade},
         mcp_server::{shared_reads::SharedReads, token_store::Accounts},
@@ -104,7 +103,6 @@ pub(crate) struct HttpOptions {
     pub(crate) recording: bridge_store::Recording,
 }
 
-pub(super) type Body = BoxBody<Bytes, Infallible>;
 pub(super) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// How the HTTP server opens a fresh raw stream to the local daemon for each
@@ -160,14 +158,14 @@ pub(super) const LAST_SEEN_INTERVAL: Duration = Duration::from_secs(60);
 // set took 16 µs from the file credential store and 0.52 ms from the OS
 // one through gnome-keyring (200 reads each, one Linux machine), so a
 // hundred open WebSockets spend about 10 ms a second on it at most.
-pub(super) const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Production loader: reads rho's credential store fresh each time, since
 /// `rho daemon token` changes it from another process, which tells this
 /// one nothing.
 pub(super) struct StoreTokenLoader {
     accounts: Accounts,
-    tokens: Arc<SharedReads<DaemonTokenSet>>,
+    pub(super) tokens: Arc<SharedReads<DaemonTokenSet>>,
     links: Arc<SharedReads<LinkSet>>,
 }
 
@@ -392,20 +390,21 @@ pub(super) struct Shared<C, T> {
     /// Counts each connection, each open WebSocket and each redeem's store
     /// work as under way, and tells each connection and WebSocket to close
     /// once the server stops or upgrades.
-    pub(super) drain: Drain,
+    pub(super) drain: Arc<Drain>,
 }
 
 impl<C: DaemonConnector, T: TokenLoader> Shared<C, T> {
     /// A server whose tokens `tokens` reads and `accounts` redeems codes
-    /// into, for the daemon whose state is in `state_dir`.
+    /// into, for the daemon whose state is in `state_dir`, which ends as
+    /// `drain` begins.
     pub(super) fn new(
         runs_in: RunsIn,
         connector: C,
         tokens: T,
         accounts: Accounts,
         state_dir: std::path::PathBuf,
+        drain: Arc<Drain>,
     ) -> Arc<Self> {
-        let drain = Drain::new();
         Arc::new(Self {
             runs_in,
             connector,
@@ -564,6 +563,7 @@ pub(crate) async fn serve_http(
         StoreTokenLoader::new(LOG, accounts.clone()),
         accounts,
         state_dir,
+        Arc::new(Drain::new()),
     );
     let state = ServerState::new(allowed, environment, shared);
     let newcomers = Newcomers::new(LOG);
@@ -605,19 +605,13 @@ async fn stop(drain: &Drain) {
 }
 
 /// Serves each connection `listener` accepts until `until` resolves, and
-/// returns its output. `newcomers` limits those that have not signed in.
+/// returns its output, for a bridge of its own process.
 ///
-/// Once `state.drain` begins, a connection closes after the request it
-/// serves, and an idle one at once. One that sent only part of a request
-/// holds the drain until it sends the rest or the drain's limit runs out,
-/// but closes at once where the server runs in the daemon.
-///
-/// The drain counts each connection from here until it closes or becomes a
-/// WebSocket, which is counted itself. Counting a redeem only until its
-/// store work ends would let the server exit with the code spent and the
-/// token it bought not yet written to the client.
+/// Counting a redeem in the drain only until its store work ends would let
+/// the server exit with the code spent and the token it bought not yet
+/// written to the client; the connection it came on is counted instead.
 pub(super) async fn accept_until<C, T, U>(
-    mut listener: &TcpListener,
+    listener: &TcpListener,
     newcomers: &Newcomers,
     state: &Arc<ServerState<C, T>>,
     until: impl Future<Output = U>,
@@ -626,62 +620,21 @@ where
     C: DaemonConnector,
     T: TokenLoader,
 {
-    let mut accepting =
-        Accepting::new(|notice| state.shared.runs_in.log().warn(format_args!("{notice}")));
-    tokio::pin!(until);
-    loop {
-        let (stream, peer) = tokio::select! {
-            // First, so a connection made as the server ends waits for its
-            // successor on the socket it hands on.
-            biased;
-            ended = &mut until => return Ok(ended),
-            accepted = accepting.next(&mut listener) => accepted?,
-        };
-        // Each daemon message goes out as its own small frame (a text
-        // delta is about 250 bytes). Nagle would hold each one while an
-        // earlier one is unacknowledged: up to a round trip per frame.
-        if let Err(error) = stream.set_nodelay(true) {
-            tracing::debug!(%error, "could not set TCP_NODELAY on a daemon HTTP connection");
-        }
-        let newcomer = newcomers.admit(peer).await;
-        let progress = newcomer.progress();
-        let sending = progress.clone();
-        let runs_in = state.shared.runs_in;
-        let state = Arc::clone(state);
-        let began = state.shared.drain.began();
-        let call = state.shared.drain.calls().enter();
-        tokio::spawn(async move {
-            let _call = call;
-            let handler = hyper::service::service_fn(move |request| {
-                let (state, progress) = (Arc::clone(&state), progress.clone());
-                async move {
-                    let handling = handle(state, request, peer, &progress);
-                    Ok::<_, Infallible>(progress.until_answered(handling).await)
-                }
-            });
-            let connection = http_newcomers::http1()
-                .serve_connection(TokioIo::new(newcomer.watch(stream)), handler)
-                .with_upgrades();
-            let serving = async move {
-                tokio::pin!(connection);
-                tokio::select! {
-                    ended = connection.as_mut() => ended,
-                    () = began => {
-                        // Nothing was done for a request still arriving, so
-                        // whoever sends one slowly holds up no daemon.
-                        if runs_in == RunsIn::Daemon && sending.is_arriving() {
-                            return Ok(());
-                        }
-                        connection.as_mut().graceful_shutdown();
-                        connection.await
-                    }
-                }
-            };
-            if let Some(Err(error)) = newcomer.serve(serving).await {
-                tracing::debug!(%error, "daemon HTTP connection ended");
-            }
-        });
-    }
+    let shared = &state.shared;
+    let state = Arc::clone(state);
+    http_connection::accept_until(
+        listener,
+        newcomers,
+        &shared.drain,
+        HalfSent::Awaited,
+        shared.runs_in.log(),
+        move |request, peer, progress| {
+            let state = Arc::clone(&state);
+            async move { handle(state, request, peer, &progress).await }
+        },
+        until,
+    )
+    .await
 }
 
 /// What the bridge serves at a path.
@@ -723,7 +676,8 @@ impl Route {
     }
 }
 
-async fn handle<C: DaemonConnector, T: TokenLoader>(
+/// Answers `request`, sent by `peer`.
+pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
     state: Arc<ServerState<C, T>>,
     request: Request<Incoming>,
     peer: SocketAddr,

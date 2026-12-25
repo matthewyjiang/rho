@@ -12,7 +12,7 @@ const USER_FILE: &str = "/home/rho/.rho/hooks.toml";
 /// independent of which binaries a platform ships under `/bin`.
 const PROGRAM: &str = "rho-hook-fixture";
 
-fn parse_user(contents: &str) -> Result<Vec<HookDefinition>, HookConfigError> {
+fn read_user(contents: &str) -> Result<ParsedHooks, HookConfigError> {
     parse_hooks_file(
         Path::new(USER_FILE),
         contents,
@@ -20,6 +20,18 @@ fn parse_user(contents: &str) -> Result<Vec<HookDefinition>, HookConfigError> {
         None,
         crate::tools::canonical_tool_names(),
     )
+}
+
+/// The hooks of a file with no wrong entry, else its first error.
+fn all_right(parsed: ParsedHooks) -> Result<Vec<HookDefinition>, HookConfigError> {
+    match parsed.wrong.into_iter().next() {
+        Some(error) => Err(error),
+        None => Ok(parsed.hooks),
+    }
+}
+
+fn parse_user(contents: &str) -> Result<Vec<HookDefinition>, HookConfigError> {
+    read_user(contents).and_then(all_right)
 }
 
 fn parse_project(contents: &str, root: &Path) -> Result<Vec<HookDefinition>, HookConfigError> {
@@ -30,6 +42,7 @@ fn parse_project(contents: &str, root: &Path) -> Result<Vec<HookDefinition>, Hoo
         Some(root),
         crate::tools::canonical_tool_names(),
     )
+    .and_then(all_right)
 }
 
 fn error(contents: &str) -> HookConfigError {
@@ -284,6 +297,12 @@ fn an_invalid_hook_is_rejected_at_its_field() {
             "tools",
         ),
         (
+            "an MCP tool",
+            hook("mcp", "before_tool_use", "tools = [\"mcp__files__write\"]\n"),
+            Some("mcp"),
+            "tools",
+        ),
+        (
             "tool outside the canonical list",
             hook("unknown-tool", "before_tool_use", "tools = [\"shell\"]\n"),
             Some("unknown-tool"),
@@ -298,6 +317,49 @@ fn an_invalid_hook_is_rejected_at_its_field() {
             assert_eq!(error.hook_id.as_deref(), Some(hook_id), "{case}");
         }
     }
+}
+
+// Covers: a wrong entry costs only itself, and each says whether a blocking
+// hook may be missing: not for one that only observes or that its file turns
+// off, but for one whose event cannot be told.
+// Owner: hook config validation.
+#[test]
+fn a_wrong_entry_leaves_the_others_and_says_what_may_be_missing() {
+    let entry = |id: &str, on: &str, rest: &str| {
+        format!("[[hook]]\nid = \"{id}\"\non = \"{on}\"\ncommand = [\"{PROGRAM}\"]\n{rest}\n")
+    };
+    const RIGHT: &str = "timeout = \"1s\"";
+    let contents = [
+        "version = 1\n".to_owned(),
+        entry("observes", "after_tool_use", ""),
+        entry("guard", "before_tool_use", RIGHT),
+        entry("blocks", "before_tool_use", ""),
+        entry("off", "before_tool_use", "enabled = false"),
+        entry("unclear", "before_tool", RIGHT),
+        entry("log", "after_tool_use", RIGHT),
+    ]
+    .concat();
+
+    let parsed = read_user(&contents).unwrap();
+
+    let ids: Vec<_> = parsed.hooks.iter().map(|hook| hook.id.as_str()).collect();
+    let wrong: Vec<_> = parsed
+        .wrong
+        .iter()
+        .map(|error| (error.hook_id.as_deref(), error.missing))
+        .collect();
+    assert_eq!(
+        (ids, wrong),
+        (
+            vec!["guard", "log"],
+            vec![
+                (Some("observes"), MissingHook::Observing),
+                (Some("blocks"), MissingHook::MayBlock),
+                (Some("off"), MissingHook::Observing),
+                (Some("unclear"), MissingHook::MayBlock),
+            ]
+        )
+    );
 }
 
 // Covers: an error about `hooks.toml` never holds a value of the file, nor a

@@ -26,10 +26,11 @@ use tokio::sync::Semaphore;
 use super::{
     device_origins::{DeviceOrigins, Origin, Vouch},
     pairing_codes::{CodeRefused, DeviceName, PairingCodeSet, TakenCode},
-    server::{refusal, Body},
+    server::refusal,
     tokens::{unix_now, DaemonTokenSet},
 };
 use crate::app::{
+    http_connection::Body,
     http_guard::{sha256_hex, NAME_MAX},
     http_refusal_log::RefusalLog,
     http_upgrade::InFlight,

@@ -22,7 +22,7 @@ use crate::{
         daemon_host::{
             jobs::{unix_now, JobId, JobRegistry, JobStore, RemovedWorktree},
             sessions::{
-                open::OpenWith,
+                grant::OpenWith,
                 reopen::FirstTurn,
                 test_sessions::{files, isolated_delete_home},
                 Pass, Prune,

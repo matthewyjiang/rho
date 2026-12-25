@@ -37,6 +37,7 @@ pub(crate) struct DaemonControl {
     daemon: Arc<Daemon>,
     /// The daemon only while it runs, which [`Self::running_only`] asks.
     running: Arc<Daemon>,
+    reach: Reach,
 }
 
 /// Why a call through the daemon failed. Its `Display` is what the caller
@@ -91,10 +92,24 @@ impl DaemonControl {
     /// Session control through this rho home's daemon, which a call starts
     /// when none runs.
     pub(crate) fn new() -> Self {
+        let reach = Reach::StartIfNeeded;
         Self {
-            daemon: Arc::new(Daemon::reaching(Reach::StartIfNeeded, ConnectAs::Agent)),
+            daemon: Arc::new(Daemon::reaching(reach, ConnectAs::Agent)),
             running: Arc::new(Daemon::reaching(Reach::Running, ConnectAs::Agent)),
+            reach,
         }
+    }
+
+    /// Session control through the daemon this process is, over its own
+    /// socket as an agent, as its sessions' `sessions` tool reaches it. It
+    /// starts none, which a call that comes as the daemon stops would.
+    pub(crate) fn within_daemon() -> Self {
+        Self::new().running_only()
+    }
+
+    /// Whether a call may start the daemon.
+    pub(crate) fn reach(&self) -> Reach {
+        self.reach
     }
 
     /// This handle, asking only a daemon already running: for a check
@@ -103,6 +118,7 @@ impl DaemonControl {
         Self {
             daemon: self.running.clone(),
             running: self.running.clone(),
+            reach: Reach::Running,
         }
     }
 

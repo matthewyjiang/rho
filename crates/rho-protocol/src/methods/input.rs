@@ -294,7 +294,8 @@ pub struct ApprovalAsk {
     pub source: ApprovalSource,
     /// What it would do.
     pub operation: Operation,
-    /// Why the policy asks, in its words.
+    /// Why it asks: what the tool says it is for, or the policy's own reason.
+    /// Empty when neither says.
     pub reason: String,
 }
 

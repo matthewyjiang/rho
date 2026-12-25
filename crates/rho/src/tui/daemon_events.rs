@@ -202,6 +202,8 @@ pub(super) enum DaemonView {
         report: rho_protocol::SessionReport,
         result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
+    /// The hooks the session runs without, all of them.
+    MissingHooks(Vec<crate::hooks::MissingHookView>),
     /// The daemon answered `/hooks`' reload: `refused` says why the session
     /// keeps the hooks it had. The hooks report follows.
     HooksReloaded {
@@ -351,6 +353,9 @@ pub(super) enum Rest {
 #[derive(Default)]
 pub(super) struct DaemonEvents {
     pub(super) awaiting_persistent: bool,
+    /// The hooks the session runs without, as its attach answered, for once
+    /// the replay is over.
+    pub(super) missing_hooks: Vec<rho_protocol::MissingHook>,
     /// The message the last text chunk extended, and its kind.
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
@@ -460,6 +465,12 @@ impl DaemonEvents {
         views.extend(self.end_replay());
         if unavailable {
             views.push(DaemonView::PersistentReasoning(None));
+        }
+        // None is left to the hooks report: an earlier daemon says nothing.
+        let missing = std::mem::take(&mut self.missing_hooks);
+        if !missing.is_empty() {
+            let missing = missing.iter().map(Into::into).collect();
+            views.push(DaemonView::MissingHooks(missing));
         }
         views
     }

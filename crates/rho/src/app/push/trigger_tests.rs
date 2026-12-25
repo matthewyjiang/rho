@@ -111,6 +111,31 @@ fn a_spells_request_becomes_its_push() {
     );
 }
 
+// Covers: a command allowed from the lock screen by a person who isn't told
+// that it will run again and again
+// Owner: push trigger (pure).
+#[test]
+fn an_approval_says_its_reason() {
+    let check = requested(
+        1,
+        wire::Ask::Approval(wire::ApprovalAsk {
+            source: wire::ApprovalSource::Rho,
+            operation: wire::Operation::RunProcess {
+                program: "bash".into(),
+                args: vec!["-lc".to_owned()],
+                shell_command: Some("ci".to_owned()),
+                cwd: "/work".into(),
+            },
+            reason: "Every hour, as trigger q: say hello".to_owned(),
+        }),
+        /*held_by*/ None,
+    );
+    assert_eq!(
+        due(&check).question,
+        "Run ci (Every hour, as trigger q: say hello)"
+    );
+}
+
 // Covers: content cut to fit keeps the session, request and choices, and
 // a network approval names only the host, never the URL's path or query,
 // which can carry tokens.

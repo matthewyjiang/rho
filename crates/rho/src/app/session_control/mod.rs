@@ -177,6 +177,11 @@ pub(crate) enum ControlError {
     Machine(#[from] MachineError),
     #[error(transparent)]
     Daemon(#[from] DaemonError),
+    /// The daemon was asked to end while a linked machine kept a read
+    /// waiting ([`router::unless_ending`]). A call that changes something
+    /// fails so only for a read before it was sent, so trying again is safe.
+    #[error("the daemon you are connected to is stopping; try again")]
+    Stopping,
 }
 
 impl ControlError {
@@ -195,7 +200,8 @@ impl ControlError {
             | Self::NotSteerable(_)
             | Self::PeerConversationLimit { .. }
             | Self::Machine(_)
-            | Self::Daemon(_) => false,
+            | Self::Daemon(_)
+            | Self::Stopping => false,
         }
     }
 
@@ -238,7 +244,7 @@ impl ControlError {
                 ControlFailureKind::MachineUnavailable
             }
             Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
-            Self::Folder(_) | Self::Daemon(_) => ControlFailureKind::Daemon,
+            Self::Folder(_) | Self::Daemon(_) | Self::Stopping => ControlFailureKind::Daemon,
         }
     }
 }
@@ -686,7 +692,8 @@ impl SessionControl {
     /// Which of `driven` still run a turn: this machine's as its job list
     /// says, another machine's as that machine's says, or all of a machine
     /// that cannot be asked now, which so keep counting. A machine no
-    /// longer linked runs none of them, as none can be driven again.
+    /// longer linked runs none of them, as none can be driven again. Fails
+    /// once this daemon stops, so that no start it admits is still sent.
     async fn running_of(
         &self,
         driven: &HashSet<Addressed>,
@@ -709,12 +716,12 @@ impl SessionControl {
         // `PEER_TIMEOUT` at most.
         let there: HashMap<&DaemonId, Option<HashSet<SessionId>>> =
             join_all(machines.into_iter().map(async |machine| {
-                let running = self.running_on(machine).await.map(in_progress);
-                (machine, running)
+                let running = self.running_on(machine).await?.map(in_progress);
+                Ok::<_, ControlError>((machine, running))
             }))
             .await
             .into_iter()
-            .collect();
+            .collect::<Result<_, _>>()?;
         Ok(driven
             .iter()
             .filter(|session| match session {
@@ -729,13 +736,25 @@ impl SessionControl {
     }
 
     /// Linked machine `machine`'s jobs, none once it is no longer linked,
-    /// or `None` while it cannot be asked.
-    async fn running_on(&self, machine: &DaemonId) -> Option<Vec<JobSummary>> {
-        let Some(peer) = MeshReach::get()?.links.find(machine.as_str()) else {
-            return Some(Vec::new());
+    /// or `None` while it cannot be asked. Fails only as this daemon stops.
+    async fn running_on(
+        &self,
+        machine: &DaemonId,
+    ) -> Result<Option<Vec<JobSummary>>, ControlError> {
+        let Some(reach) = MeshReach::get() else {
+            return Ok(None);
         };
-        let reached = self.reached(&Target::Peer(peer)).ok()?;
-        jobs_of(&reached).await.ok()
+        let Some(peer) = reach.links.find(machine.as_str()) else {
+            return Ok(Some(Vec::new()));
+        };
+        let Ok(reached) = self.reached(&Target::Peer(peer)) else {
+            return Ok(None);
+        };
+        match jobs_of(&reached).await {
+            Ok(jobs) => Ok(Some(jobs)),
+            Err(ControlError::Stopping) => Err(ControlError::Stopping),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The workspace of the session `at` names, which must be one its
@@ -915,7 +934,7 @@ fn session_job(jobs: Vec<JobSummary>, session: &SessionId) -> Option<JobSummary>
 }
 
 async fn jobs_of(daemon: &Reached<'_>) -> Result<Vec<JobSummary>, ControlError> {
-    Ok(daemon.request::<JobList>(&JobListParams {}).await?.jobs)
+    Ok(daemon.read::<JobList>(&JobListParams {}).await?.jobs)
 }
 
 /// Where a session works: its workspace, and the project it works for,

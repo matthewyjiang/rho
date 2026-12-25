@@ -27,8 +27,9 @@ use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    grant::OpenWith,
     keyed_locks::{KeyGuard, KeyedLocks},
-    open::{config_for_saved, open_session, OpenWith, Opening, OpensUnder},
+    open::{config_for_saved, open_session, Opening, OpensUnder},
     open_failed,
     store::{store_blocking, store_failed},
     worktree::{Restore, Restored},

@@ -161,6 +161,12 @@ impl ProjectTrusts {
         }
     }
 
+    /// The variables that grant any trust, in the order the struct lists the
+    /// features.
+    pub(crate) fn variables() -> [&'static str; 4] {
+        Self::UNTRUSTED.by_variable().map(|(variable, _)| variable)
+    }
+
     /// Each feature's trust beside the variable that grants it, in the
     /// order the struct lists them.
     fn by_variable(self) -> [(&'static str, ProjectTrust); 4] {

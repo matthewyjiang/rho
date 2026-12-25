@@ -50,6 +50,13 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
     }
 }
 
+/// What a person who allows `trigger` allows: `Every hour, as trigger
+/// ci-main: Look at CI.`
+pub(crate) fn in_full(trigger: &Trigger) -> String {
+    let time = when(trigger.when.as_ref());
+    format!("{time}, as trigger {}: {}", trigger.name, trigger.prompt)
+}
+
 fn every(seconds: u64) -> String {
     for (unit, name) in [(24 * 60 * 60, "day"), (60 * 60, "hour"), (60, "minute")] {
         if seconds == unit {

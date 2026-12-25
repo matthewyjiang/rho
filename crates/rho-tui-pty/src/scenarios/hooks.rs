@@ -132,6 +132,54 @@ const HOOK_FAILURE_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
+pub(super) const MISSING_HOOK_SCENARIO: Scenario = Scenario::new(
+    "missing_hook",
+    "Warn for as long as a hook that blocks tools is wrong",
+    PtySize {
+        rows: 32,
+        cols: 120,
+    },
+    MISSING_HOOK_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_missing_hook);
+
+const MISSING_HOOK_STEPS: &[Step] = &[
+    Step::Phase("before_the_first_prompt"),
+    Step::WaitText {
+        text: "hook missing · /hooks",
+        timeout: STARTUP,
+    },
+    Step::AssertText("error: a hook that can block tools may not run"),
+    Step::Phase("after_a_turn"),
+    Step::SubmitText("fixture tool"),
+    Step::WaitText {
+        text: "tool lifecycle complete",
+        timeout: STREAM,
+    },
+    TURN_IDLE,
+    Step::AssertText("hook missing · /hooks"),
+    Step::Phase("fixed"),
+    Step::SubmitText(
+        "!!f=\"$HOME/.rho/hooks.toml\"; echo 'command = [\"/bin/true\"]' >> \"$f\" && printf hook-%s fixed",
+    ),
+    Step::WaitText {
+        text: "hook-fixed",
+        timeout: SETTLE,
+    },
+    Step::SubmitText("/hooks"),
+    Step::WaitText {
+        text: "user:guard",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "hook missing · /hooks",
+        timeout: SETTLE,
+    },
+    Step::ExitCommand,
+];
+
 /// Leaves the hooks overlay open on `needle`. An observing hook runs beside
 /// the turn, so the overlay, which shows one moment, may open before the hook
 /// ended: then it is opened again.
@@ -246,4 +294,19 @@ timeout = "10s"
     )
     .context("failed to write the isolated hooks.toml")?;
     Ok(())
+}
+
+/// A hook that blocks tools, without its command.
+fn setup_missing_hook(home: &IsolatedHome) -> Result<()> {
+    fs::write(
+        home.home.join(".rho/hooks.toml"),
+        r#"version = 1
+
+[[hook]]
+id = "guard"
+on = "before_tool_use"
+timeout = "2s"
+"#,
+    )
+    .context("failed to write the isolated hooks.toml")
 }

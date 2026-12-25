@@ -68,7 +68,7 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
         ask if asked_by_bot(ask).is_some() => (Category::Question, "Needs you".to_owned(), None),
         wire::Ask::Approval(approval) => (
             Category::Approval,
-            operation(&approval.operation),
+            asked(approval),
             Some(vec!["Allow once".to_owned(), "Deny".to_owned()]),
         ),
         // No lock-screen choices: approving a plan names the permission
@@ -104,7 +104,17 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
     }
 }
 
-/// What an approval asks to do, in a line. A network target names only its
+/// What an approval asks to do, then its reason when it has one, such as the
+/// schedule a command will run on.
+fn asked(approval: &wire::ApprovalAsk) -> String {
+    let operation = operation(&approval.operation);
+    match first_line(&approval.reason).as_str() {
+        "" => operation,
+        reason => format!("{operation} ({reason})"),
+    }
+}
+
+/// What an operation does, in a line. A network target names only its
 /// host: a URL's userinfo and query can hold tokens.
 fn operation(operation: &wire::Operation) -> String {
     match operation {

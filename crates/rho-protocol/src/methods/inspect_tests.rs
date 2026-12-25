@@ -88,6 +88,12 @@ fn every_typed_report_round_trips_through_its_wire_form() {
                     path: "/home/me/.rho/hooks.toml".into(),
                     error: "missing field `on`".into(),
                 }),
+                missing: vec![MissingHook::new(
+                    "/home/me/.rho/hooks.toml".into(),
+                    Some("guard".into()),
+                    "hook 'guard': missing field `timeout`".into(),
+                    /*may_block*/ true,
+                )],
                 hooks: vec![HookContract {
                     id: "user:fmt".into(),
                     status: HookStatus::Active,
@@ -128,6 +134,12 @@ fn every_typed_report_round_trips_through_its_wire_form() {
                 "files": ["/home/me/.rho/hooks.toml"],
                 "skipped_untrusted": {"path": "/work/.rho/hooks.toml"},
                 "invalid": {"path": "/home/me/.rho/hooks.toml", "error": "missing field `on`"},
+                "missing": [{
+                    "path": "/home/me/.rho/hooks.toml",
+                    "hook": "guard",
+                    "error": "hook 'guard': missing field `timeout`",
+                    "may_block": true,
+                }],
                 "hooks": [{
                     "id": "user:fmt",
                     "status": "active",

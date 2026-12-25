@@ -66,11 +66,6 @@ pub(crate) fn load<S: StoredSet>(store: &dyn CredentialStore) -> anyhow::Result<
     })
 }
 
-/// [`Accounts::load_fresh`] from the store rho opened.
-pub(crate) async fn load_fresh<S: StoredSet + Send + 'static>() -> anyhow::Result<S> {
-    Accounts::rho().load_fresh().await
-}
-
 pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow::Result<()> {
     let encoded = serde_json::to_string(set)?;
     store

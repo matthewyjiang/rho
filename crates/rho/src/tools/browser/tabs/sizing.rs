@@ -48,8 +48,9 @@ impl Tabs {
 }
 
 impl SessionTabs {
-    /// Fits the tabs to the viewport the session's browser is sized for,
-    /// once no call holds them. Tabs of a context the browser no longer
+    /// Fits the tabs to the viewport the session's browser is sized for, and
+    /// lets go of what a person whose turn ended held down in them, once no
+    /// call holds them. Tabs of a context the browser no longer
     /// has are left for the next call, which forgets them.
     pub(in crate::tools::browser) async fn fit_running(&self) {
         let mut tabs = self.tabs.lock().await;
@@ -57,6 +58,7 @@ impl SessionTabs {
             return;
         };
         if tabs.context.as_ref() == Some(context.id()) {
+            tabs.let_go(&self.browser).await;
             tabs.fit(self.browser.viewport()).await;
         }
     }

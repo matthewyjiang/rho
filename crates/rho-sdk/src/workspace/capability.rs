@@ -511,15 +511,34 @@ impl SessionControlTarget {
 }
 
 /// Security-sensitive authority requested by a tool or prompt adapter.
+///
+/// Every part is the request's identity, so an approval remembered for the
+/// session covers only the same operation, from the same source, for the same
+/// [`Self::purpose`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapabilityRequest {
     operation: CapabilityOperation,
     source: CapabilitySource,
+    purpose: Option<String>,
 }
 
 impl CapabilityRequest {
     pub fn new(operation: CapabilityOperation, source: CapabilitySource) -> Self {
-        Self { operation, source }
+        Self {
+            operation,
+            source,
+            purpose: None,
+        }
+    }
+
+    /// Says what the operation is for, when it does more than its own facts
+    /// show, such as a command that a schedule will run again and again. An
+    /// approval's [`reason`](super::ApprovalRequest::reason) says it.
+    pub fn with_purpose(self, purpose: impl Into<String>) -> Self {
+        Self {
+            purpose: Some(purpose.into()),
+            ..self
+        }
     }
 
     pub fn read_path(path: impl Into<PathBuf>, scope: PathScope, source: CapabilitySource) -> Self {
@@ -588,6 +607,11 @@ impl CapabilityRequest {
 
     pub fn source(&self) -> &CapabilitySource {
         &self.source
+    }
+
+    /// What the operation is for, if the source says.
+    pub fn purpose(&self) -> Option<&str> {
+        self.purpose.as_deref()
     }
 
     pub fn kind(&self) -> CapabilityKind {

@@ -3,10 +3,8 @@
 //! session, runtime, or activity.
 //!
 //! Each file is read as [`HookCatalog::discover`](super::HookCatalog::discover)
-//! reads it ([`HooksFileRead`]). Where `discover` stops at the first file a
-//! session cannot load, since a session then runs no hooks, this reads
-//! every file, so one file's error does not hide the other's hooks, and
-//! marks the file that would load `disabled`.
+//! reads it ([`HooksFileRead`]), with its wrong entries beside the hooks that
+//! load.
 
 use std::path::Path;
 
@@ -14,8 +12,8 @@ use rho_protocol::{HookStatus, HooksFile, HooksFileScope, HooksFileStatus, Hooks
 
 use super::{
     catalog::{spawn_contract, HooksFileOutcome, HooksFileRead},
-    config::HookDefinition,
-    diagnostics::contract,
+    config::ParsedHooks,
+    diagnostics::{contract, missing_hook},
     HookConfigError,
 };
 use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
@@ -43,23 +41,14 @@ pub(crate) fn configured_files(
             HooksFileRead::project(root, trust),
         )
     });
-    let files = user
-        .into_iter()
+    user.into_iter()
         .chain(project)
         .map(|(scope, trust, mut file)| {
             file.path = without_verbatim_prefix(file.path);
             (scope, trust, file)
         })
-        .collect::<Vec<_>>();
-    // The first invalid file is the one a session fails on.
-    let invalid = files
-        .iter()
-        .find(|(_, _, file)| matches!(file.outcome, HooksFileOutcome::Invalid(_)))
-        .map(|(_, _, file)| file.path.clone());
-    files
-        .into_iter()
         .map(|(scope, trust, file)| {
-            let listed = listed(scope, file, invalid.as_deref());
+            let listed = listed(scope, file);
             match trust {
                 Some(trust) => listed.with_trust(trust),
                 None => listed,
@@ -68,68 +57,45 @@ pub(crate) fn configured_files(
         .collect()
 }
 
-/// `file` as `rho/hooks/list` lists it, `disabled` by the file at
-/// `invalid` when it would load. An error leaves out the path, which the
-/// listing gives on its own, as the session hooks report does.
-fn listed(scope: HooksFileScope, file: HooksFileRead, invalid: Option<&Path>) -> HooksFile {
-    let (status, definitions, listing) = match file.outcome {
-        HooksFileOutcome::Absent => (HooksFileStatus::Absent, Vec::new(), Listing::Loads),
-        HooksFileOutcome::Loaded(hooks) => match invalid {
-            None => (HooksFileStatus::Loaded, hooks, Listing::Loads),
-            Some(by) => (
-                HooksFileStatus::Disabled {
-                    by: by.to_path_buf(),
-                },
-                hooks,
-                Listing::Disabled,
-            ),
-        },
+/// `file` as `rho/hooks/list` lists it. An error leaves out the path, which
+/// the listing gives on its own, as the session hooks report does.
+fn listed(scope: HooksFileScope, file: HooksFileRead) -> HooksFile {
+    let (status, hooks, wrong) = match file.outcome {
+        HooksFileOutcome::Absent => (HooksFileStatus::Absent, Vec::new(), Vec::new()),
+        HooksFileOutcome::Loaded(ParsedHooks { hooks, wrong }) => {
+            let hooks = hooks
+                .iter()
+                .map(|hook| {
+                    let status = match hook.enabled {
+                        true => HookStatus::Active,
+                        false => HookStatus::Off,
+                    };
+                    contract(&spawn_contract(hook), status)
+                })
+                .collect();
+            (HooksFileStatus::Loaded, hooks, wrong)
+        }
+        // Untrusted wins over a hook's own `enabled`.
         HooksFileOutcome::Untrusted { definitions, error } => (
             HooksFileStatus::Untrusted {
                 error: error.as_ref().map(HookConfigError::detail),
             },
-            definitions,
-            Listing::Untrusted,
+            definitions
+                .iter()
+                .map(|hook| contract(&spawn_contract(hook), HookStatus::Untrusted))
+                .collect(),
+            Vec::new(),
         ),
         HooksFileOutcome::Invalid(error) => (
             HooksFileStatus::Invalid {
                 error: error.detail(),
             },
             Vec::new(),
-            Listing::Loads,
+            Vec::new(),
         ),
     };
-    let hooks = definitions
-        .iter()
-        .map(|hook| contract(&spawn_contract(hook), listing.status(hook)))
-        .collect();
     HooksFile::new(file.path, scope, status, hooks)
-}
-
-/// How the hooks of one listed file are listed. The file's status wins over
-/// a hook's own `enabled`: an untrusted or disabled file's hooks are listed
-/// so whether or not they are on.
-#[derive(Clone, Copy)]
-enum Listing {
-    /// A session loads the file: each hook is active, or off when its file
-    /// sets `enabled = false`.
-    Loads,
-    /// The file would load, but another file stops a session loading any.
-    Disabled,
-    /// The project's file, which the session does not trust.
-    Untrusted,
-}
-
-impl Listing {
-    /// How `hook`, one of the file's, is listed.
-    fn status(self, hook: &HookDefinition) -> HookStatus {
-        match self {
-            Self::Loads if hook.enabled => HookStatus::Active,
-            Self::Loads => HookStatus::Off,
-            Self::Disabled => HookStatus::Disabled,
-            Self::Untrusted => HookStatus::Untrusted,
-        }
-    }
+        .with_missing(wrong.iter().map(missing_hook).collect())
 }
 
 #[cfg(test)]
