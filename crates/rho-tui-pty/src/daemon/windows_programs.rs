@@ -101,7 +101,7 @@ fn programs_in(folder: &OsStr) -> Vec<(u32, PathBuf, OwnedHandle)> {
             let process = open(pid, access).ok()??;
             let program = program(&process)?;
             let inside = program.iter().any(|part| part == folder);
-            (inside && !exited_within(&process, 0)).then_some((pid, program, process))
+            (inside && !exited_within(&process, /*millis*/ 0)).then_some((pid, program, process))
         })
         .collect()
 }
