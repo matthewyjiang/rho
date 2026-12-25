@@ -31,12 +31,12 @@ use super::{
     },
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
-    user_login::UserLogin,
 };
 use crate::{
     cli::ForgeCommand,
     config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
+    daemon::user_login::UserLogin,
 };
 
 /// A branch no repository has, whose lookup must answer `null`.

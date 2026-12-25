@@ -161,8 +161,7 @@
         ["::", "app"],
         ["app", "as"]
       ],
-      "allow": ["crates/rho/src/credential_command.rs"],
-      "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app. credential_command.rs is the one exception: it finds programs with app::user_login"
+      "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app"
     }
   ]
 }

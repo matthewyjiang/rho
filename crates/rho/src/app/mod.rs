@@ -96,7 +96,6 @@ mod tools_prompt;
 pub(crate) mod triggers;
 mod triggers_cli;
 mod uninstall;
-pub(crate) mod user_login;
 pub(crate) mod workflow_cli;
 pub(crate) mod workflow_runtime;
 mod worktrees_cli;

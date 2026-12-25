@@ -16,8 +16,8 @@ use super::{
     model::GITHUB,
 };
 use crate::{
-    app::user_login::UserLogin,
     config::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig},
+    daemon::user_login::UserLogin,
 };
 
 /// Reads `[forges]` as `config.toml` has it now, or as it last had it while

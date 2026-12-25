@@ -42,9 +42,8 @@ use crate::{
         daemon_listen::NetworkState,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
-        user_login::UserLogin,
     },
-    daemon::{Ending, Shutdown},
+    daemon::{user_login::UserLogin, Ending, Shutdown},
 };
 
 mod agents;
