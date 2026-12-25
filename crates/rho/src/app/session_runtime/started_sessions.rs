@@ -8,6 +8,7 @@ use rho_sdk::{ReasoningLevel, SessionSnapshot};
 use super::{SessionRuntime, SettingChangeError};
 use crate::{
     agent::{configured_model, configured_model::ConfiguredModel, AgentRuntime, ModelPolicy},
+    blocking,
     permission::PermissionMode,
     session::Session as StoredSession,
 };
@@ -210,15 +211,20 @@ impl SharedChoice {
         }
     }
 
+    /// Runs `save`, which waits for the disk, with the choice added to
+    /// `snapshot`. The calling task waits; its worker's other tasks move to
+    /// another thread.
     pub(super) fn commit<T>(
         &self,
         snapshot: SessionSnapshot,
         save: impl FnOnce(&SessionSnapshot) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut state = self.state();
-        let result = save(&state.local.saved().decorate(snapshot))?;
-        state.initial = None;
-        Ok(result)
+        blocking::in_place(|| {
+            let mut state = self.state();
+            let result = save(&state.local.saved().decorate(snapshot))?;
+            state.initial = None;
+            Ok(result)
+        })
     }
 }
 

@@ -10,9 +10,10 @@ use super::super::loaded_history::active_display_from_tree;
 use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
-    SessionTree, SessionTreeItemContent, ShownOutput, StoredStateTransition,
+    SessionTree, SessionTreeItemContent, ShownOutput, StoredCompactionFacts, StoredStateTransition,
 };
 use super::super::Session;
+use super::NodeMarks;
 
 pub(in crate::session) fn snapshot(
     session: &Session,
@@ -273,6 +274,57 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
             Some(&prompt)
         )
     );
+    Ok(())
+}
+
+// Covers: a quiet session's compaction moving its `updated_at`, by which the
+// lists sort it and `rho -c` picks it, or another compaction not moving it,
+// as the transcript reads back.
+// Owner: session tree projection
+#[test]
+fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
+    const HOUR: u64 = 3600;
+    for (quiet, moves_by) in [(true, 0), (false, HOUR)] {
+        let (_root, cwd, session) = create_session();
+        let prompt = [Message::user_text("prompt")];
+        let before = session
+            .save_snapshot_mirrored_record(&snapshot(&session, 1, prompt.to_vec()), &prompt)?;
+        let compacted = CompactionState::from_parts(1, 1, Some(Revision::from_u64(2)));
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
+                previous_messages: 1,
+                current_messages: 1,
+                previous_tokens: 0,
+                current_tokens: 0,
+                cost_usd_micros: None,
+                handoff: None,
+                instructions: None,
+                quiet,
+            }),
+            ..NodeMarks::default()
+        };
+        let summary = vec![Message::user_text("summary")];
+        session.save_node(
+            &compacted_snapshot(&session, 2, summary, compacted),
+            &[],
+            marks,
+        )?;
+        // The compaction's record, as if it ran an hour later.
+        let text = std::fs::read_to_string(session.path())?;
+        let (earlier, last) = text.trim_end().rsplit_once('\n').unwrap();
+        let mut last: serde_json::Value = serde_json::from_str(last)?;
+        last["timestamp"] = (before.summary.updated_at + HOUR).to_string().into();
+        std::fs::write(session.path(), format!("{earlier}\n{last}\n"))?;
+
+        let after =
+            SessionTree::load(session.path())?.summary_record(session.path(), cwd.path())?;
+
+        assert_eq!(
+            after.summary.updated_at - before.summary.updated_at,
+            moves_by,
+            "quiet: {quiet}"
+        );
+    }
     Ok(())
 }
 

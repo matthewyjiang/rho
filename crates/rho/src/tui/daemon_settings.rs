@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use rho_protocol::{
     Applies, ClientName, ConfigChangedParams, ConfigError, ConfigGetResponse, ConfigNamespace,
     ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelChoice, ModelList, ModelRuntime,
-    ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
+    ModelSelection, SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec,
+    SettingValue, ValueSource,
 };
 
 use crate::app::machines_sync::View;
@@ -100,6 +101,8 @@ pub(crate) struct DaemonSettings {
     schema: ConfigSchema,
     /// The agent settings that also take [`SettingValue::UNLIMITED`].
     unlimited: Vec<SettingKey>,
+    /// The agent settings rho chooses a value for while they are unset.
+    automatic: Vec<SettingKey>,
     tui_specs: Vec<SettingSpec>,
     agent: NamespaceValues,
     tui: NamespaceValues,
@@ -131,17 +134,21 @@ impl DaemonSettings {
         let ConfigSchemaAnswer {
             mut schema,
             unlimited,
+            automatic,
             ..
         } = answer;
         // `/config` leaves out what `rho/config/set` refuses, such as the
         // credential store, which `rho credential-store set` and the login
-        // question change through `rho/auth/choose_store`.
-        schema
-            .settings
-            .retain(|spec| !spec.read_only && spec.key.as_str() != PRE_READ_ONLY_REFUSED);
+        // question change through `rho/auth/choose_store`; but for the trust
+        // in projects' hooks, which `hooks_trust` changes.
+        schema.settings.retain(|spec| match spec.key.as_str() {
+            super::hooks_trust::KEY => true,
+            key => !spec.read_only && key != PRE_READ_ONLY_REFUSED,
+        });
         Self {
             schema,
             unlimited,
+            automatic,
             tui_specs,
             agent,
             tui,
@@ -255,6 +262,30 @@ impl DaemonSettings {
             SettingsNamespace::Agent => self.unlimited.contains(key),
             SettingsNamespace::Tui => false,
         }
+    }
+
+    /// Whether rho chooses `key`'s value while it is unset.
+    pub(super) fn is_automatic(&self, namespace: SettingsNamespace, key: &SettingKey) -> bool {
+        match namespace {
+            SettingsNamespace::Agent => self.automatic.contains(key),
+            SettingsNamespace::Tui => false,
+        }
+    }
+
+    /// The value the automatic setting `key` has on this machine once it is
+    /// reset; `None` when that is not one value.
+    pub(super) fn automatic_value(&self, key: &SettingKey) -> Option<SettingValue> {
+        let set: Vec<_> = (self.automatic.iter())
+            .filter_map(|key| {
+                let entry = self.agent.values.get(key)?;
+                (entry.source == ValueSource::Global).then_some(())?;
+                Some(SettingChange::Set {
+                    key: key.clone(),
+                    value: entry.value.clone()?,
+                })
+            })
+            .collect();
+        crate::config::unset_value(key, &set)
     }
 
     /// The value `key` has now; `None` for an unset optional setting.
@@ -395,7 +426,7 @@ impl DaemonSettings {
         key: &SettingKey,
     ) -> Option<Vec<PickerItem>> {
         let from_file = (self.values(namespace).values.get(key))
-            .is_some_and(|entry| entry.source == rho_protocol::ValueSource::Global);
+            .is_some_and(|entry| entry.source == ValueSource::Global);
         self.value_rows_at(namespace, key, self.value(namespace, key), from_file)
     }
 
@@ -519,7 +550,7 @@ impl DaemonSettings {
 
     /// `value` as a row's badge says it.
     pub(super) fn display_value(&self, spec: &SettingSpec, value: Option<&SettingValue>) -> String {
-        crate::config::setting_value_text(spec, value, self.models())
+        crate::config::setting_value_text(spec, value, &self.automatic, self.models())
     }
 }
 

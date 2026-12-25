@@ -297,14 +297,16 @@ impl SessionRuntime {
         checkpoint: &TurnCheckpoint,
         prompt: &PromptScope,
     ) -> anyhow::Result<InsertedMessage> {
-        let mut display = checkpoint.0.lock_display();
-        let Some(user) = display.unsaved_user.clone() else {
-            return Ok(InsertedMessage::Unreplayed);
+        let (user, origin) = {
+            let display = checkpoint.0.lock_display();
+            let Some(user) = display.unsaved_user.clone() else {
+                return Ok(InsertedMessage::Unreplayed);
+            };
+            (user, display.user_origin.clone())
         };
-        let origin = display.user_origin.clone();
         let (inserted, []) =
             self.save_user_rows(UserRow::Prompt, user, origin, prompt.take_user_key(), [])?;
-        display.mark_user_written();
+        checkpoint.0.lock_display().mark_user_written();
         Ok(inserted)
     }
 
@@ -323,9 +325,9 @@ impl SessionRuntime {
             return Ok(());
         };
         let store = &checkpoint.0;
-        let mut display = store.lock_display();
-        let mut pending = store.pending_rows(&display, snapshot.history(), SaveScope::Settle);
-        if !display.follows(snapshot.history()) {
+        let mut pending =
+            store.pending_rows(&store.lock_display(), snapshot.history(), SaveScope::Settle);
+        if pending.followed == Followed::Lost {
             // After the marked rows, so their places stand.
             pending.rows.extend(
                 assistant_text
@@ -333,12 +335,12 @@ impl SessionRuntime {
                     .map(Message::assistant_text),
             );
         }
-        let turn = TurnMark::settling(display.next_save, settled);
+        let turn = TurnMark::settling(store.lock_display().next_save, settled);
         let marks = std::mem::take(&mut pending.marks);
         self.started_sessions.commit(snapshot, |snapshot| {
             stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
-        display.mark_written(pending);
+        store.lock_display().mark_written(pending);
         Ok(())
     }
 
@@ -595,6 +597,9 @@ struct CheckpointStore {
     /// starter. The run saves each model reply as it is complete, before
     /// anything makes the turn go on past it.
     report: Option<StarterReport>,
+    /// Never held while a save writes: the run's pump and whoever steers the
+    /// turn take it on async workers. So only the turn's order keeps its
+    /// saves one at a time, and two at once would write the same rows.
     display: Mutex<TurnDisplay>,
 }
 
@@ -614,14 +619,14 @@ impl CheckpointStore {
         }
         let snapshot = self.state.decorate(snapshot);
         if let Some(stored) = &self.stored {
-            let mut display = self.lock_display();
-            let mut pending = self.pending_rows(&display, snapshot.history(), SaveScope::Step);
-            let turn = display.next_save.into();
+            let mut pending =
+                self.pending_rows(&self.lock_display(), snapshot.history(), SaveScope::Step);
+            let turn = self.lock_display().next_save.into();
             let marks = std::mem::take(&mut pending.marks);
             self.state.started_sessions.commit(snapshot, |snapshot| {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
-            display.mark_written(pending);
+            self.lock_display().mark_written(pending);
         }
         Ok(())
     }
@@ -734,7 +739,8 @@ enum Followed {
     /// History extends this turn; this many of its rows are written,
     /// with `counted` replies and steers among them.
     Tracking { written: usize, counted: Counted },
-    /// History stopped extending this turn.
+    /// History stopped extending this turn, so its reply must be shown from
+    /// the run outcome instead.
     Lost,
 }
 
@@ -757,6 +763,9 @@ struct PendingRows {
     /// are `agent` call results.
     marks: DisplayMarks,
     applied_written: usize,
+    /// How many outputs the display held as the save took its own from
+    /// them.
+    outputs_recorded: usize,
     followed: Followed,
     /// The first of the turn's rows in history, once it has one, for an
     /// [`Anchor::Empty`] turn that has yet to hold to it.
@@ -814,6 +823,7 @@ impl TurnDisplay {
                 // History no longer shows which reply is which.
                 marks,
                 applied_written,
+                outputs_recorded: self.outputs.recorded(),
                 followed: Followed::Lost,
                 first: None,
             };
@@ -862,6 +872,7 @@ impl TurnDisplay {
             rows,
             marks,
             applied_written: self.applied.len() - applied.len(),
+            outputs_recorded: self.outputs.recorded(),
             followed: Followed::Tracking {
                 written: written + taken,
                 counted,
@@ -900,7 +911,8 @@ impl TurnDisplay {
     fn mark_written(&mut self, pending: PendingRows) {
         self.next_save = TurnSave::Step;
         self.unsaved_user = None;
-        self.outputs.mark_written(&pending.rows);
+        self.outputs
+            .mark_written(&pending.rows, pending.outputs_recorded);
         self.applied.drain(..pending.applied_written);
         self.followed = pending.followed;
         if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {
@@ -930,12 +942,6 @@ impl TurnDisplay {
                 })
             })
             .then_some(start)
-    }
-
-    /// Whether `history` still extends this turn. When it does not, the
-    /// turn's reply must be shown from the run outcome instead.
-    fn follows(&self, history: &[Message]) -> bool {
-        self.appended(history).is_some()
     }
 
     /// The turn's rows that no save has written, how many

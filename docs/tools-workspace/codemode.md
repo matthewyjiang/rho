@@ -122,8 +122,12 @@ for _ in range(20):
 | `describe_tool(name)` | Full catalog entry: the `parameters` schema and the `returns` schema of a successful result's `data` (`None` for text-only tools) |
 | `print(...)` | Captures a line of output |
 
-Pass the exact tool name and an argument dictionary to `call_tool`, or batch
+Pass a tool name and an argument dictionary to `call_tool`, or batch
 independent calls with `call_tools`. There is no `tools.<name>` namespace.
+Names are the ones `list_tools()` returns, such as `bash`, `read_file`, or the
+full `mcp__<server>__<tool>` for an MCP tool. A proxy in front of the model may
+declare a built-in tool under a longer name, even one that looks like an MCP
+name; scripts still use the `list_tools()` name.
 `call_tool`, `call_tools`, and `describe_tool` also accept another harness's
 spelling of an MCP tool name, such as T3 Code's `mcp__t3_code__task_status` for
 `mcp__t3-code__task_status`, when it names exactly one tool. See

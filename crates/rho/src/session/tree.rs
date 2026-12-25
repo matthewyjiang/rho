@@ -158,6 +158,11 @@ pub(crate) struct StoredCompactionFacts {
     /// rho ignores them and runs on the header's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) instructions: Option<crate::agent::PromptPolicy>,
+    /// Whether Rho compacted the quiet session by itself, which is no
+    /// activity of it ([`SessionNode::active_at`]). An older rho ignores it
+    /// and counts it as one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) quiet: bool,
 }
 
 impl StoredCompactionFacts {
@@ -221,6 +226,16 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
 pub(crate) type LoadedNode = SessionNode<StoredDisplayMessage>;
 
 impl SessionNode {
+    /// When the session was active, as this save says; `None` when it says
+    /// nothing of that.
+    pub(super) fn active_at(&self) -> Option<&str> {
+        let quiet = self
+            .compaction_facts
+            .as_ref()
+            .is_some_and(|facts| facts.quiet);
+        (!quiet).then_some(self.timestamp.as_str())
+    }
+
     /// Resolves stored rows against this node's own transition; `format`
     /// comes from the file header.
     pub(crate) fn resolve_display(self, format: DisplayRowFormat) -> anyhow::Result<LoadedNode> {
@@ -675,7 +690,7 @@ impl SessionTree {
 
     pub(crate) fn apply_explicit_node(&mut self, node: SessionNode) -> anyhow::Result<()> {
         self.require_header("node")?;
-        if let Some(ts) = parse_timestamp(&node.timestamp) {
+        if let Some(ts) = node.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
         }
         // A delta node leaves its state as a pending replay: materializing
@@ -807,7 +822,7 @@ impl SessionTree {
         entry: SessionEntry,
         expected_session_id: Option<&str>,
     ) -> anyhow::Result<()> {
-        if let Some(ts) = parse_timestamp(entry.event_timestamp()) {
+        if let Some(ts) = entry.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
         }
         match entry {
