@@ -4,9 +4,11 @@
 //! queue, and nothing shows its answer.
 
 use anyhow::Context as _;
-use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
-use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange};
+use crate::{
+    app::daemon_client,
+    tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange},
+};
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -37,20 +39,13 @@ impl DaemonSession {
     }
 
     /// Tells the daemon the person saw the session, which stops other
-    /// clients from listing it as unread. A failure is not worth showing,
-    /// and a reattach says the session rests again.
+    /// clients from listing it as unread. After a failure, a reattach says
+    /// the session rests again.
     pub(in crate::tui) fn mark_seen(&self) {
         let Target::Attached { link, session } = self.target.borrow().clone() else {
             return;
         };
-        if !link.names(DaemonFeature::SessionSeen) {
-            return;
-        }
-        tokio::spawn(async move {
-            let _ = link
-                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
-                .await;
-        });
+        tokio::spawn(async move { daemon_client::mark_seen(link.client(), session).await });
     }
 
     /// Request live inventory without waiting for the active turn.
