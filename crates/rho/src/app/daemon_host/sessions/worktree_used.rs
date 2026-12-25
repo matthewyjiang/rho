@@ -21,13 +21,14 @@ use rho_protocol::{
 use super::{
     store::store_blocking,
     worktree::{failed, kept_by, kept_by_failing, QUIET_BEFORE_DAILY},
+    worktree_delete::refusal,
     worktree_folder::kept_by_changes,
     Sessions,
 };
 use crate::{
     app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
     session::Session as StoredSession,
-    worktree::{on_no_branch, Folder, Head},
+    worktree::{identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, Unfit},
 };
 
 /// From when on work in a folder keeps it, in Unix seconds.
@@ -88,6 +89,31 @@ impl Sessions {
                 Some(failed(error.message))
             }
         }
+    }
+
+    /// The verdict that keeps what was `made` for a session that was refused
+    /// once it had opened and is deleted again: another is open there, or
+    /// there are changes or commits, which the undo would delete with its
+    /// branches. Processes don't keep it: the session's own may still be
+    /// ending.
+    pub(super) async fn keeps_opened(&self, made: &Made) -> Option<WorktreeVerdict> {
+        let path = &made.worktree.path;
+        // In this order: a session is loaded before it stops opening.
+        if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
+            return Some(WorktreeVerdict::InUse);
+        }
+        let surveyed = async {
+            let mut folder = identify(path).await?;
+            let loss = survey(path, &mut folder).await?.loss;
+            Ok::<_, Unfit>((folder, loss, made.has_commits().await?))
+        };
+        let (folder, loss, committed) = match surveyed.await {
+            Ok(surveyed) => surveyed,
+            Err(unfit) => return Some(kept_by(&refusal(unfit))),
+        };
+        kept_by_changes(&loss)
+            .or_else(|| kept_by_commits(&folder, &loss, /*recorded*/ None))
+            .or_else(|| committed.then(|| failed("its branch has commits")))
     }
 
     /// Removes the checkout a read of `record`'s session had added
@@ -218,8 +244,26 @@ fn added_at(path: &Path) -> Option<u64> {
 /// Why a session's worktree can't be added back at `path` while the checkout
 /// there is `kept`.
 pub(super) fn in_the_way(path: &Path, kept: WorktreeVerdict) -> RpcError {
-    let why = match kept {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!(
+            "could not add back the session's worktree at {}: {}",
+            path.display(),
+            why_kept(kept)
+        ),
+    )
+}
+
+/// What keeps the checkout in a session's place, for its refusal.
+pub(super) fn why_kept(kept: WorktreeVerdict) -> String {
+    match kept {
         WorktreeVerdict::Failed { error } => error,
+        WorktreeVerdict::InWorktree { path, why } => {
+            format!("{}: {}", path.display(), why_kept(why.into()))
+        }
+        WorktreeVerdict::LooseFiles { .. } => {
+            "there are files outside the worktrees there".to_owned()
+        }
         WorktreeVerdict::Recent => {
             "another session worked there within the last day; open that one, or try again later"
                 .to_owned()
@@ -229,14 +273,7 @@ pub(super) fn in_the_way(path: &Path, kept: WorktreeVerdict) -> RpcError {
         WorktreeVerdict::Locked => "`git worktree lock` locked the checkout there".to_owned(),
         WorktreeVerdict::Dirty => "the checkout there has changes".to_owned(),
         _ => "rho can't tell what removing the checkout there would lose".to_owned(),
-    };
-    RpcError::new(
-        ErrorCode::SessionOpenFailed,
-        format!(
-            "could not add back the session's worktree at {}: {why}",
-            path.display()
-        ),
-    )
+    }
 }
 
 #[cfg(test)]

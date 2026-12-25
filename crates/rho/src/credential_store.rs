@@ -7,9 +7,9 @@ use std::{
 };
 
 use rho_providers::credentials::{
-    load_web_search_api_key, open_credential_store, probe_credential_store,
-    save_web_search_api_key, CredentialError, CredentialResult, CredentialStore,
-    CredentialStoreBackend, CredentialStoreProbe, OsCredentialStore, WebSearchCredential,
+    load_web_search_api_key, probe_credential_store, save_web_search_api_key, CredentialError,
+    CredentialResult, CredentialStore, CredentialStoreBackend, CredentialStoreProbe,
+    OsCredentialStore, WebSearchCredential,
 };
 
 use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
@@ -18,6 +18,7 @@ mod client;
 mod read_worker;
 mod selection;
 mod startup_notice;
+pub(crate) mod under_way;
 pub(crate) mod wire;
 pub(crate) use client::ClientCredentialStore;
 pub(crate) use read_worker::read_off_workers;
@@ -219,7 +220,7 @@ impl DaemonCredentialStore {
         let saved = saved_policy_backend(None).map_err(|error| {
             CredentialError::StoreUnavailable(format!("the daemon's config: {error:#}"))
         })?;
-        open_credential_store(StoreSelection::resolve(None, saved).backend)
+        under_way::open(StoreSelection::resolve(None, saved).backend)
     }
 }
 
@@ -275,7 +276,7 @@ pub(crate) fn save_migrated_web_search_keys(
     config_backend: Option<CredentialStoreBackend>,
     keys: &[(WebSearchCredential, String)],
 ) -> anyhow::Result<Vec<WebSearchCredential>> {
-    let store = open_credential_store(resolve_backend(chosen_backend(config_backend)?)?)?;
+    let store = under_way::open(resolve_backend(chosen_backend(config_backend)?)?)?;
     let mut kept = Vec::new();
     for (credential, key) in keys {
         match load_web_search_api_key(store.as_ref(), *credential)? {
@@ -507,7 +508,7 @@ fn resolve_backend(
 }
 
 fn activate(backend: CredentialStoreBackend) -> CredentialResult<()> {
-    let store = notifying_store(open_credential_store(backend)?, backend);
+    let store = notifying_store(under_way::open(backend)?, backend);
     let mut guard = process_state()
         .lock()
         .unwrap_or_else(|error| error.into_inner());

@@ -7,20 +7,14 @@
 //! while an approval, plan approval, or question is open, `running`
 //! otherwise. A request is never denied because no client is attached.
 
-use std::{
-    future::Future,
-    sync::{Arc, Weak},
-};
+use std::{future::Future, sync::Arc};
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
 use tokio::task::JoinHandle;
 
 use super::{
-    super::{
-        jobs::{JobId, JobRegistry, TurnEnd},
-        wire::state_event,
-    },
+    super::{jobs::TurnEnd, wire::state_event},
     budget::{self, Lending},
     cost,
     engine::Engine,
@@ -29,6 +23,7 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    pull_request_wake::AtTurnEnd,
     start::StartedTurn,
     suggestion::PersonTurn,
     LoadedSession,
@@ -37,15 +32,15 @@ use crate::{
     app::{
         bot::Asker,
         prompt_content::Prompt,
-        pull_requests::{unix_ms, PullRequests},
+        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
             model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
-            PromptScope, SavedCompaction, SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome,
-            TurnStart, UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
+            PromptScope, SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
+            UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -151,7 +146,7 @@ pub(super) struct TurnTask {
     /// The daemon's pull request service, which the turn's end reads the
     /// session's links from (see [`marks::turn_ended`]), whether or not its
     /// tools hold an inbox.
-    pub(super) pull_requests: PullRequests,
+    pub(super) pull_requests: AtTurnEnd,
 }
 
 impl TurnTask {
@@ -561,40 +556,6 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
             .into(),
     });
     session.feed.publish(usage.into_iter().chain(unread));
-}
-
-/// Runs `title`, the job naming `session`, beside its turn (see
-/// [`report_title`]).
-pub(super) fn spawn_title(session: &Arc<LoadedSession>, title: TitleJob) {
-    tokio::spawn(report_title(
-        Arc::downgrade(session),
-        Arc::clone(&session.jobs),
-        session.job.clone(),
-        title,
-    ));
-}
-
-/// Generates the title the session's first prompt asked for, which saves
-/// it, and tells the session's clients (#1670). It runs beside the turn
-/// and lands seconds into it; a session the daemon unloaded by then is
-/// titled all the same, with no clients to tell, and its job `job` in
-/// `jobs` records the title for the job list. Holds the session weakly, so
-/// a pending title never keeps an unloaded session's feed alive; a session
-/// reloaded once the title saved starts its feed with it, and reports it on
-/// attach.
-async fn report_title(
-    session: Weak<LoadedSession>,
-    jobs: Arc<JobRegistry>,
-    job: JobId,
-    title: TitleJob,
-) {
-    let Some(title) = title.generate().await else {
-        return;
-    };
-    match session.upgrade() {
-        Some(session) => session.retitle(title),
-        None => jobs.set_title(&job, &title),
-    }
 }
 
 /// Wake an out-of-provider wait too, draining the run through the normal

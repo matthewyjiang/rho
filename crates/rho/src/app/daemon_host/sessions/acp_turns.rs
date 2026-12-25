@@ -53,7 +53,7 @@ use super::{
     last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
-    turn::{spawn_title, DaemonView, Ran},
+    turn::{DaemonView, Ran},
     LoadedSession,
 };
 use crate::{
@@ -75,7 +75,7 @@ use crate::{
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{
         tree::{MessageKey, ProjectedMessage},
-        Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
+        DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
@@ -341,7 +341,7 @@ impl AcpTurns {
         let id = self.id.clone();
         // Its lease goes with it, so the delete takes the file.
         drop(self);
-        if let Err(error) = StoredSession::delete_exact(id.as_str()) {
+        if let Err(error) = StoredSession::delete_exact(id.as_str(), DeleteOptions::default()) {
             tracing::warn!(
                 session = %id,
                 error = format!("{error:#}"),
@@ -526,7 +526,7 @@ impl AcpTurns {
         // A person's prompt, saved: the session's name comes from its first.
         if matches!(save, PromptSave::First(_)) {
             if let Some(title) = self.request_title(&view.session).await {
-                spawn_title(&view.session, title);
+                view.name_session(title);
             }
         }
         let RunEnd { prompted, ended } = self

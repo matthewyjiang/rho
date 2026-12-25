@@ -163,6 +163,12 @@ pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
     canonical(Path::new(&succeeded(path, "rev-parse", args).await?))
 }
 
+/// The `.git` file that `admin`, git's record of a worktree, says is its.
+pub(super) fn dot_git_named_by(admin: &Path) -> Option<PathBuf> {
+    let named = crate::git::read_small(&admin.join("gitdir"))?;
+    Some(admin.join(named.trim_end_matches(['\r', '\n'])))
+}
+
 /// Whether the repository at `origin` lists a worktree at `path`, on disk
 /// or not.
 pub(crate) async fn lists(origin: &Path, path: &Path) -> Result<bool, WorktreeError> {

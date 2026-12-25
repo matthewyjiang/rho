@@ -140,18 +140,23 @@ impl Bots {
         })
     }
 
-    /// `session` was deleted: if it was the private chat's, the next one
-    /// that is opened is new.
-    pub(crate) fn forget_chat(&self, session: &SessionId) {
+    /// `session` was deleted: the place it talked in, if any, gets a new one.
+    pub(crate) fn forget_session(&self, session: &SessionId) {
+        let session = session.as_str();
         let forgotten = self.change(|record, _| {
-            let bot = record.bot.as_mut();
-            if let Some(bot) = bot.filter(|bot| bot.chat.as_deref() == Some(session.as_str())) {
-                bot.chat = None;
+            let Some(bot) = &mut record.bot else {
+                return Ok(());
+            };
+            bot.chat.take_if(|chat| chat == session);
+            let discord = bot.discord.iter_mut();
+            for channel in discord.flat_map(|discord| discord.channels.values_mut()) {
+                channel.talk.take_if(|talk| talk.session == session);
+                channel.earlier.retain(|earlier| earlier != session);
             }
             Ok(())
         });
         if let Err(error) = forgotten {
-            tracing::warn!(%error, "could not save that the bot's chat was deleted");
+            tracing::warn!(%error, "could not save that a session of the bot was deleted");
         }
     }
 

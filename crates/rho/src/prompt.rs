@@ -194,6 +194,7 @@ fn system_prompt_template_with_home_and_plugin_skills(
     text.push_str(CWD_PROMPT_LABEL);
     text.push_str(&crate::paths::prompt_data(cwd));
     text.push('\n');
+    text.push_str(&crate::worktree::prompt_lines(cwd).unwrap_or_default());
     let before_model = std::mem::take(&mut text);
     // The advisor's model belongs here rather than on the `advisor` tool
     // description, which must stay fixed once written: `/advisor` can change the

@@ -141,19 +141,15 @@ fn plan_exit_queued_cycle() {
 fn smoke_startup_stream_exit() {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let wrapper = directory.path().join("rho-windows-stack");
         let binary = env!("CARGO_BIN_EXE_rho").replace('\'', "'\\''");
         // Linux normally gives main 8 MiB, hiding overflows of Windows' default
         // 1 MiB reserve. Limit only the exec'd Rho process, not the test runner.
-        fs::write(
+        rho_tui_pty::write_program(
             &wrapper,
-            format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+            &format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
+        );
         let runner = ScenarioRunner::new(wrapper)
             .with_artifacts(std::env::temp_dir().join("rho-pty-test-artifacts"));
         let outcome = run_named(&runner, "startup_stream_exit").expect("scenario runner error");
@@ -345,6 +341,16 @@ fn vim_mode_edits_and_undoes_in_the_composer() {
 #[test]
 fn remember_appends_instructions_without_model_turn() {
     assert_pass("remember_instruction");
+}
+
+// Covers: in a folder of worktrees made for another folder, whose AGENTS.md
+// applies there, `/remember` says so and writes none; `/remember global`
+// still works. Otherwise it reports an instruction as saved that no later
+// session reads, in a file that keeps the folder from cleanup.
+// Owner: interactive TUI command lifecycle and filesystem effects.
+#[test]
+fn remember_refuses_where_another_folders_instructions_apply() {
+    assert_pass("remember_refused");
 }
 
 // Covers: model-scoped prompt switches are visible and invalid files do not

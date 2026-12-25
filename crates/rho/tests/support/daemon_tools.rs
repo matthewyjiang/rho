@@ -598,8 +598,6 @@ fn client_environment_with_bin(
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_mcp_servers_and_hooks_see_its_clients_environment() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     // Only clients have this directory on their `PATH`.
@@ -614,12 +612,10 @@ async fn a_sessions_mcp_servers_and_hooks_see_its_clients_environment() {
     // Records what it was started with, then exits: the session goes on
     // without its tools.
     let server = bin.join("probe-mcp-1659");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &server,
-        format!("#!/bin/sh\n{}\n", record("mcp.txt", "${TOKEN-unset}")),
-    )
-    .unwrap();
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\n{}\n", record("mcp.txt", "${TOKEN-unset}")),
+    );
     sandbox.set_config(
         "bypass",
         r#"
@@ -684,8 +680,6 @@ timeout = "10s"
 // Owner: MCP stored secrets, daemon user path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     let bin = root.join("client-bin-2103");
@@ -694,15 +688,13 @@ async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
     // Records what it was started with, then exits: the session goes on
     // without its tools.
     let server = bin.join("probe-mcp-2103");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &server,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"${{TOKEN-unset}}\" >> {}\n",
             log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     sandbox.set_config(
         "bypass",
         r#"
@@ -838,8 +830,6 @@ timeout = "30s"
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_cli_agents_and_workflow_commands_see_its_clients_environment() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     // Only clients have this directory on their `PATH`.
@@ -849,8 +839,7 @@ async fn a_sessions_cli_agents_and_workflow_commands_see_its_clients_environment
     // included.
     let install = |name: &str, contents: String| {
         let path = bin.join(name);
-        std::fs::write(&path, contents).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&path, &contents);
     };
     let record = |file: &str| {
         format!(

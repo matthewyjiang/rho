@@ -6,7 +6,8 @@
 //! before its first file until rho knows that git is done. One still locked
 //! so is taken away and made again, but only when no process works there,
 //! as a git that outlived its daemon does, and when it holds nothing but
-//! files as the commit has them, and no commits of its own.
+//! files as the commit has them, and git's record of it no work of its own.
+//! In doubt, or when git gives no answer, both stay.
 
 use std::{
     ffi::OsString,
@@ -51,21 +52,13 @@ impl ToBringBack<'_> {
         self.git("rev-parse", ["rev-parse", "--git-dir"]).await?;
         self.refuse_links()?;
         let kept = self.kept()?;
-        if let Some(linked) = kept.as_ref().filter(|linked| !is_adding(linked)) {
+        let whole = |linked: &Linked| {
             let named = admin_named_by(&at).ok().flatten();
-            let there = named.as_ref() == Some(&linked.admin);
-            if there && linked.admin.join("index").is_file() {
-                return Ok(());
-            }
-            // The command deletes whatever is there.
-            let first = match present(&at)? {
-                true => "move away what is there, then run",
-                false => "run",
-            };
-            return Err(self.failed(&format!(
-                "git has a worktree at {at}, but it isn't there whole; if you moved it, move it back, else {first} `git worktree remove --force --force {at}` in the repository",
-                at = at.display()
-            )));
+            named.as_ref() == Some(&linked.admin) && linked.admin.join("index").is_file()
+        };
+        let adding = kept.as_ref().is_none_or(is_adding);
+        if !adding && kept.as_ref().is_some_and(whole) {
+            return Ok(());
         }
         let checkout = match self.branch {
             Some(_) => Checkout::Branch,
@@ -81,52 +74,31 @@ impl ToBringBack<'_> {
             checkout,
         )
         .await?;
-        if kept.is_some() {
-            self.refuse_worked_in().await?;
-        }
-        // Also when its folder is gone: git's record of it names them.
-        if let Some(linked) = &kept {
-            if let Some(own) = own_commit(linked, &add.commit).await? {
-                return Err(self.failed(&format!(
-                    "the checkout at {} {}",
-                    at.display(),
-                    on_no_branch(&own)
-                )));
-            }
-        }
-        // Empty folders are in nobody's way, such as those of a read cut
-        // short.
-        let in_the_way = present(&at)? && !remove_empty_folders(&at);
         match &kept {
-            Some(linked)
-                if in_the_way
-                    && may_be(linked, &at)
-                    && lacks_only(self.git_dir, &at, &add.commit).await? =>
-            {
-                self.take_away(linked, &at, left).await?;
+            Some(linked) if adding => self.take_away(linked, &at, &add.commit, left).await?,
+            Some(linked) => return Err(self.not_whole(linked, &at, &add.commit).await?),
+            // Empty folders are in nobody's way, such as those of a read cut
+            // short.
+            None if present(&at)? && !remove_empty_folders(&at) => {
+                return Err(self.failed(&format!("{}; move it away first", other_files(&at))));
             }
-            _ if in_the_way => {
-                return Err(self.failed(&format!(
-                    "{} holds files that aren't as the commit has them; move it away first",
-                    at.display()
-                )));
-            }
-            Some(linked) => linked.forget_locked(&at).await?,
             None => {}
         }
-        let added = self.add(&at, add.args).await;
-        if added.is_err() {
-            // Git keeps one whose hook failed. Nothing but the hook has been
-            // in it.
-            if let Some(linked) = self.kept()?.filter(is_adding) {
-                if let Err(error) = self.take_away(&linked, &at, left).await {
-                    tracing::warn!(path = %at.display(), %error, "could not take away a worktree git did not finish");
-                }
-            }
-            // Made for git to run in.
-            let _ = std::fs::remove_dir(self.folder);
-        }
-        added
+        let Err(error) = self.add(&at, add.args).await else {
+            return Ok(());
+        };
+        // Git keeps one whose hook failed. That may have run for long, with
+        // someone at work in the checkout.
+        let taken = match self.kept()?.filter(is_adding) {
+            Some(linked) => self.take_away(&linked, &at, &add.commit, left).await,
+            None => Ok(()),
+        };
+        // Made for git to run in.
+        let _ = std::fs::remove_dir(self.folder);
+        Err(match taken {
+            Ok(()) => error,
+            Err(stays) => self.failed(&format!("{}; {}", detail(error), detail(stays))),
+        })
     }
 
     /// Adds it at `at`, locked until git and its hook are done.
@@ -218,13 +190,42 @@ impl ToBringBack<'_> {
     }
 
     /// Takes the checkout at `at`, which git has as `linked`, from its place
-    /// and has git forget it.
+    /// and has git forget it, for `commit` to be checked out there again.
+    /// Refuses when that may lose work.
     async fn take_away(
         &self,
         linked: &Linked,
         at: &Path,
+        commit: &str,
         left: &mut Vec<PathBuf>,
     ) -> Result<(), WorktreeError> {
+        self.refuse_worked_in().await?;
+        let mut work = own_work(linked, commit).await;
+        let there = present(at)? && !remove_empty_folders(at);
+        let other = match there && may_be(linked, at) {
+            true => match lacks_only(self.git_dir, at, commit).await {
+                Ok(lacks_only) => !lacks_only,
+                Err(error) => {
+                    work.push(error.to_string());
+                    false
+                }
+            },
+            false => there,
+        };
+        if other || !work.is_empty() {
+            let what = match (other, there) {
+                (true, _) => other_files(at),
+                (false, true) => format!("the checkout at {} is not finished", at.display()),
+                (false, false) => {
+                    format!("git still has the worktree that was at {}", at.display())
+                }
+            };
+            let steps = match work.is_empty() {
+                true => vec!["move it away first".to_owned()],
+                false => steps(linked, at, work)?,
+            };
+            return Err(self.failed(&format!("{what}; {}", steps.join("; "))));
+        }
         if present(at)? {
             let (root, name) = self.folder_in_root()?;
             // The next try has git forget it, if this one doesn't get to.
@@ -237,6 +238,22 @@ impl ToBringBack<'_> {
             left.push(aside);
         }
         linked.forget_locked(at).await
+    }
+
+    /// Why the worktree git has at `at` as `linked`, which rho was not
+    /// adding, keeps `commit` from being checked out there.
+    async fn not_whole(
+        &self,
+        linked: &Linked,
+        at: &Path,
+        commit: &str,
+    ) -> Result<WorktreeError, WorktreeError> {
+        let work = own_work(linked, commit).await;
+        Ok(self.failed(&format!(
+            "git has a worktree at {}, but it isn't there whole; {}",
+            at.display(),
+            steps(linked, at, work)?.join("; ")
+        )))
     }
 
     /// The worktree directory, and the folder's name there.
@@ -280,16 +297,139 @@ pub(crate) fn on_no_branch(commit: &str) -> String {
     )
 }
 
-/// The commit that `linked`, being added at `commit`, has checked out instead
-/// when no branch or tag has it. A `HEAD` git can't read is most likely one it
-/// had not written yet.
-async fn own_commit(linked: &Linked, commit: &str) -> Result<Option<String>, WorktreeError> {
-    match linked.head().await {
-        Ok(head) if head.branch().is_none() && head.commit() != commit => {
-            let commits = linked.commits(&head).await?;
-            Ok((commits > 0).then(|| head.commit().to_owned()))
+/// Everything git's record of `linked` has, or may have when git doesn't say,
+/// that goes with it when `commit` is checked out there again, and what to do
+/// about each.
+async fn own_work(linked: &Linked, commit: &str) -> Vec<String> {
+    let checked = match never_had_head(linked).await {
+        Ok(true) => return Vec::new(),
+        Ok(false) => {
+            let unfinished = linked.refuse_unfinished().await;
+            vec![
+                refuse_staged(linked, &unfinished).await,
+                unfinished,
+                refuse_own_commit(linked, commit).await,
+                linked.refuse_submodules(),
+                linked.refuse_own_refs().await,
+            ]
         }
-        Ok(_) | Err(_) => Ok(None),
+        Err(error) => vec![Err(error.into())],
+    };
+    let found = checked.into_iter().filter_map(Result::err);
+    let words = found.map(|unfit| match unfit {
+        Unfit::Unreadable(why) => why,
+        // The folder, as there may be more of them.
+        Unfit::HoldsRepository(_) | Unfit::InWorktree(..) => format!(
+            "the submodules' repositories in {} may hold commits nothing else has; save what you need of them, then delete that folder",
+            linked.admin.join("modules").display()
+        ),
+    });
+    words.collect()
+}
+
+/// Refuses a worktree with a commit checked out that isn't `commit` and that
+/// no branch or tag has.
+async fn refuse_own_commit(linked: &Linked, commit: &str) -> Result<(), Unfit> {
+    let head = linked.head().await?;
+    let own = head.branch().is_none() && head.commit() != commit;
+    if own && linked.commits(&head).await? > 0 {
+        return Err(Unfit::Unreadable(format!(
+            "it {}",
+            on_no_branch(head.commit())
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses a worktree with anything else staged than it has checked out: the
+/// files there may not have it. `unfinished` is an operation under way in it.
+async fn refuse_staged(linked: &Linked, unfinished: &Result<(), Unfit>) -> Result<(), Unfit> {
+    // Written last: without it git was still at work.
+    if !present(&linked.admin.join("index"))? {
+        return Ok(());
+    }
+    let staged = [
+        "diff-index",
+        "--cached",
+        "--quiet",
+        "--ignore-submodules=none",
+        "HEAD",
+    ];
+    let staged = in_git_dir(&linked.admin, staged);
+    match answered(&linked.admin, "diff-index", staged).await? {
+        Some(_) => Ok(()),
+        // Not to be committed unseen: that takes back what a branch that
+        // moved got since. Told where git's record is, git needs no checkout.
+        None => {
+            let admin = linked.admin.display();
+            let unstage = match unfinished {
+                Ok(()) => format!(", then unstage it with `git --git-dir {admin} reset`"),
+                // That would end a merge.
+                Err(_) => String::new(),
+            };
+            Err(Unfit::Unreadable(format!(
+                "what is staged in it isn't what it has checked out, because someone staged changes or its branch moved; look at it with `git --git-dir {admin} diff --cached --ignore-submodules=none`; save what you need of it{unstage}"
+            )))
+        }
+    }
+}
+
+/// Whether git was stopped before it wrote the `HEAD` of `linked`, so nobody
+/// can have worked there. It writes the index only after that. Until then
+/// `HEAD` is missing or, by git's version and how it stores refs, names no
+/// commit.
+async fn never_had_head(linked: &Linked) -> Result<bool, WorktreeError> {
+    let head = linked.admin.join("HEAD");
+    if present(&linked.admin.join("index"))? {
+        return Ok(false);
+    }
+    if !present(&head)? {
+        return Ok(true);
+    }
+    let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    let verify = in_git_dir(&linked.admin, verify);
+    let commit = answered(&linked.admin, "rev-parse", verify).await?;
+    Ok(commit.is_none())
+}
+
+fn other_files(at: &Path) -> String {
+    format!(
+        "{} holds files that aren't as the commit has them",
+        at.display()
+    )
+}
+
+/// How a person gets past `linked`, which git has at `at`, step by step, when
+/// it may hold `work`.
+fn steps(linked: &Linked, at: &Path, work: Vec<String>) -> Result<Vec<String>, WorktreeError> {
+    let there = present(at)?;
+    let is_its = matches!(admin_named_by(at), Ok(Some(admin)) if admin == linked.admin);
+    // First, as a checkout that is only elsewhere needs none of the rest.
+    let back = match (is_its, there) {
+        (true, _) => None,
+        (false, true) => Some(
+            "if you moved it, move away what is there, move it back and try again; else do this",
+        ),
+        (false, false) => Some("if you moved it, move it back and try again; else do this"),
+    };
+    // The command deletes whatever is there.
+    let away = match there {
+        true => "move away what is there, then ",
+        false => "",
+    };
+    let last = format!(
+        "once you have all you need of it, {away}run `git worktree remove --force --force {}` in the repository, which deletes all git has of it",
+        at.display()
+    );
+    let back = back.map(str::to_owned).into_iter();
+    Ok(back.chain(work).chain([last]).collect())
+}
+
+/// What went wrong, without which command it was and where.
+fn detail(error: WorktreeError) -> String {
+    match error {
+        WorktreeError::Git { detail, .. } => detail,
+        other => other.to_string(),
     }
 }
 

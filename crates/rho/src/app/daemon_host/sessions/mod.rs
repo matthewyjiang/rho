@@ -80,7 +80,10 @@ mod background_history;
 mod bot;
 mod bot_approvals;
 mod bot_chat;
+mod bot_hooks;
+mod bot_removal;
 mod bot_turns;
+mod bot_work;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -94,6 +97,7 @@ mod catalog;
 mod child_feeds;
 mod child_questions;
 mod choices;
+mod clear;
 mod commands_refresh;
 mod configure;
 mod cost;
@@ -120,11 +124,13 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod kept_loaded;
 mod keyed_locks;
 mod last_turn;
 mod limit;
 mod line;
 mod locate;
+mod lost_wake;
 mod marks;
 mod mcp;
 mod mcp_reload;
@@ -134,6 +140,7 @@ mod next_turn;
 mod observe;
 mod open;
 mod open_agent;
+mod open_count;
 mod open_failed;
 mod opening;
 mod options;
@@ -176,6 +183,7 @@ mod test_events;
 mod test_push;
 #[cfg(test)]
 mod test_sessions;
+mod titling;
 mod tool_output;
 mod tool_sources;
 mod transcript;
@@ -237,6 +245,8 @@ pub(super) struct Sessions {
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
     choices: choices::Transactions,
+    /// The sessions being opened (see [`open_count`]).
+    open_count: open_count::OpenCount,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
@@ -293,9 +303,13 @@ pub(super) struct Sessions {
     bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
+    /// Told as a person sets whether projects' hooks are trusted.
+    hooks_trust_set: tokio::sync::Notify,
     /// Told when sessions may be gone that the daemon did not forget (see
     /// [`forget`]).
     deleted_elsewhere: tokio::sync::Notify,
+    /// Told when deleted sessions may have text to clear (see [`clear`]).
+    to_clear: tokio::sync::Notify,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
@@ -462,6 +476,8 @@ struct TurnSlot {
     /// Whether the session is in use, idle, or unloaded, as the idle unload
     /// tracks it.
     residency: Residency,
+    /// What keeps it loaded, as the idle unload's sweeps found it.
+    kept: kept_loaded::KeptLoaded,
     /// What holds the session, if anything: neither a delete nor the idle
     /// unload takes a held session. Set and freed by [`Held`].
     hold: Option<Hold>,
@@ -617,6 +633,7 @@ impl LoadedSession {
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,
+                kept: kept_loaded::KeptLoaded::default(),
                 hold: None,
                 plan_switches: 0,
                 prompts: 0,
@@ -658,6 +675,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Before the job says it ended, which lets a trigger's next run start.
+        self.background.tell_triggers(&turn, &end);
         // First, so a client that hears of the end has the count that stays.
         self.recount_waiting();
         // Where the questions this session holds go up, should it report
@@ -767,6 +786,7 @@ impl Sessions {
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),
+            open_count: open_count::OpenCount::default(),
             reopening: ReopenLocks::default(),
             tree_reads: Default::default(),
             uploads: uploads::Batches::default(),
@@ -784,9 +804,11 @@ impl Sessions {
             login,
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
+            to_clear: tokio::sync::Notify::new(),
             background_history: background_history::BackgroundHistory::open(
                 &rho_home.join("daemon"),
             ),
+            hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
             index_build: search::IndexBuild::default(),
             push: Arc::default(),
@@ -804,6 +826,7 @@ impl Sessions {
             pull_requests: &self.pull_requests,
             triggers: &self.triggers,
             bot: self.bot.as_ref(),
+            background_history: &self.background_history,
             browsers: self.browsers.as_ref(),
         }
     }
@@ -872,6 +895,8 @@ impl Sessions {
             &self.settings,
         );
         entry.feed.seed_spend(spend);
+        // Before its idle watcher starts.
+        self.let_lost_wake(&entry).await;
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {
@@ -930,6 +955,7 @@ impl Sessions {
             }
         };
         drop(choices);
+        self.background_history.wake_failed(&entry.id);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

@@ -9,7 +9,7 @@ use crate::{
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
     cli::Cli,
-    config::{AuthOrigin, Config, ConversationModel},
+    config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
 
@@ -409,6 +409,7 @@ impl AgentBinder {
                     reasoning,
                     host_config,
                     model_override,
+                    invocation.role,
                     store,
                 )?;
                 // Every Rho session, root or child, binds here, so none
@@ -621,6 +622,7 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         reasoning,
         host_config,
         /*model_override*/ None,
+        AgentRole::InteractiveRoot,
         store,
     )
     .unwrap_or_else(|_| host_config.clone())
@@ -632,13 +634,14 @@ fn bind_rho_config(
     reasoning: Option<ReasoningLevel>,
     host_config: &Config,
     model_override: Option<ModelOverride<'_>>,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<Config> {
     let mut config = match model_override {
         Some(reference) => model_override::bind_config(agent_id, reference, host_config, store)?,
         None => {
             let mut config = host_config.clone();
-            apply_rho_model_policy(agent_id, model, &mut config, store)?;
+            apply_rho_model_policy(agent_id, model, &mut config, role, store)?;
             config
         }
     };
@@ -691,6 +694,7 @@ fn apply_rho_model_policy(
     agent_id: &str,
     model: &ModelPolicy,
     config: &mut Config,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<()> {
     match model {
@@ -716,7 +720,7 @@ fn apply_rho_model_policy(
             let provider = resolved.provider.or_else(|| selection.provider.clone());
             let bound = bound_provider_auth(
                 agent_id,
-                config.conversation_model.as_ref(),
+                config,
                 provider.as_deref(),
                 selection.auth.as_deref(),
                 store,
@@ -735,13 +739,25 @@ fn apply_rho_model_policy(
             // host; a pin replaces the provider after both.
             crate::config::ensure_serves_chat(&provider)
                 .map_err(|error| anyhow::anyhow!("agent '{agent_id}': {error}"))?;
-            config.conversation_model = Some(ConversationModel {
+            let mut chosen = ConversationModel {
                 provider,
                 model: resolved.model,
                 auth,
                 auth_origin,
                 alias: resolved.alias,
-            });
+            };
+            if chosen.auth_origin == AuthOrigin::Inferred {
+                let available = provider_auths_with_credentials(&chosen.provider, store);
+                match role {
+                    AgentRole::Delegated => chosen.settle_parents_auth(&available),
+                    // No parent: a filled-in auth is only the default.
+                    AgentRole::InteractiveRoot
+                    | AgentRole::DaemonRoot
+                    | AgentRole::AutomationRoot
+                    | AgentRole::Workflow => chosen.settle_inferred_auth(&available),
+                }
+            }
+            config.conversation_model = Some(chosen);
             Ok(())
         }
     }
@@ -755,17 +771,19 @@ struct BoundProviderAuth {
 }
 
 /// Applies optional provider/auth pins from an agent definition over the
-/// host's conversation model, `host`; `None` when neither names a provider.
+/// host's conversation model in `config`; `None` when neither names a
+/// provider.
 ///
 /// - Explicit `auth` wins and must resolve to a known profile. When `provider` is
 ///   also set, it must accept that auth.
-/// - Provider without `auth` keeps compatible host auth; otherwise it selects
-///   an available target-provider login using the catalog's preference order,
+/// - Provider without `auth` keeps compatible host auth, or takes the auth
+///   `config` names for it when that has credentials; otherwise it selects an
+///   available target-provider login using the catalog's preference order,
 ///   falling back to the provider default when none is available.
 /// - Auth without `provider` sets both from the auth profile.
 fn bound_provider_auth(
     agent_id: &str,
-    host: Option<&ConversationModel>,
+    config: &Config,
     provider: Option<&str>,
     auth: Option<&str>,
     store: &dyn CredentialStore,
@@ -780,6 +798,7 @@ fn bound_provider_auth(
         auth: auth.to_string(),
         auth_origin: AuthOrigin::Configured,
     };
+    let host = config.conversation_model.as_ref();
     match (provider, auth) {
         (None, None) => Ok(host.map(|host| BoundProviderAuth {
             provider: host.provider.clone(),
@@ -806,6 +825,12 @@ fn bound_provider_auth(
                         auth_origin: host.auth_origin,
                     }));
                 }
+            }
+            let named = config.named_auth(provider).filter(|auth| {
+                rho_providers::credentials::auth_has_credentials(store, auth).unwrap_or(false)
+            });
+            if let Some(named) = named {
+                return Ok(Some(chosen(provider, named)));
             }
             // A retired name such as `xai-oauth` chose its auth. Otherwise
             // it is picked with credentials now; a session settles it again.

@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::prompt::{Prompt, Reply};
 use crate::{
-    app::bot::asked_by_bot,
+    app::{asked_act::asked_act, bot::asked_by_bot},
     control_chars::{escape_controls, LineBreaks},
 };
 
@@ -475,6 +475,13 @@ fn asked(ask: &Ask) -> String {
             if !approval.reason.is_empty() {
                 text.push_str(&format!(" ({})", one_line(&approval.reason)));
             }
+            // After the reason, as an agent writes it at any length.
+            if let Operation::ControlSession {
+                text: Some(sent), ..
+            } = &approval.operation
+            {
+                text.push_str(&format!(": {}", one_line(sent)));
+            }
             text
         }
         Ask::PlanApproval(_) => "its plan to be approved".to_owned(),
@@ -536,18 +543,12 @@ fn operation(operation: &Operation) -> String {
             action,
             session,
             workspace,
+            // `asked` says the text itself.
             text,
         } => format!(
-            "{} session{} in {}{}",
-            action.as_str(),
-            session
-                .as_ref()
-                .map(|session| format!(" {}", one_line(session.as_str())))
-                .unwrap_or_default(),
+            "{} in {}",
+            one_line(&asked_act(*action, session.as_ref(), text.as_deref())),
             one_line(&workspace.to_string_lossy()),
-            text.as_deref()
-                .map(|text| format!(": {}", one_line(text)))
-                .unwrap_or_default()
         ),
         Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),
         // `Operation` is non-exhaustive.

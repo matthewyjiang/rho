@@ -260,6 +260,7 @@ impl Sessions {
                         // A turn the daemon starts may still queue behind
                         // a switch, which refuses to move past it.
                         if !sent_again {
+                            session.check_chat_prompt(prompted_by, unattended)?;
                             Hold::admits_prompt(turn.hold)?;
                         }
                         let tally = if sent_again {
@@ -277,6 +278,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.background_history.prompted(&session.id);
+                            }
                             if let Some(by) = speaker {
                                 self.triggers.spoke(by, &params.session);
                             }
@@ -285,6 +289,9 @@ impl Sessions {
                                 && params.author == PromptAuthor::Person
                             {
                                 session.feed.person_prompt(&params.content);
+                            }
+                            if prompted_by == PromptedBy::Person {
+                                self.person_wrote_in(&session.id);
                             }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);
@@ -304,7 +311,7 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
                     .spawn(
                         prompt,

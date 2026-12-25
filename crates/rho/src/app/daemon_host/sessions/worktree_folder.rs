@@ -7,8 +7,9 @@
 //! They are added back one after another, and the job keeps saying that they
 //! are removed until the last is there. When one can't be, those before it
 //! stay, and the next try goes on from there (see
-//! [`crate::worktree::ToBringBack`]). Until then nothing forks the session or
-//! reopens a fork of it there ([`Sessions::refuse_half_back`]).
+//! [`crate::worktree::ToBringBack`]). Until then nothing forks the session,
+//! reopens a fork of it, or opens a new session there
+//! ([`Sessions::refuse_half_back`]).
 //!
 //! Reading a session adds none of them back: it only needs its directory,
 //! which is made empty for the read and removed after.
@@ -273,9 +274,9 @@ impl Sessions {
 
     /// Refuses to open a session in `cwd` while it is in a folder whose
     /// worktrees aren't all back, for a session other than the one that gets
-    /// them back: a fork of that one, which would work on half of them. Once
-    /// that one is deleted nothing brings the rest back, so what is there is
-    /// all there is.
+    /// them back: a fork of that one, or a new one, which would work on half of
+    /// them. Once that one is deleted nothing brings the rest back, so what is
+    /// there is all there is.
     pub(super) fn refuse_half_back(&self, cwd: &Path) -> Result<(), RpcError> {
         let half_back = self.jobs.list().into_iter().find(|job| {
             job.presence != Presence::Deleted

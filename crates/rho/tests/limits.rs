@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{fs, io::Write, path::Path, process::Command};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -8,13 +8,14 @@ use rho_protocol::{
     Client, ClientHello, ClientInfo, ErrorCode, LimitsReadParams, LimitsScope, LimitsSectionId,
     ModelListParams,
 };
-use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+use rho_tui_pty::{
+    write_program, IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout,
+};
 use tokio::net::UnixStream;
 
 fn install(directory: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n"))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    write_program(&path, &format!("#!/bin/sh\nset -eu\n{body}\n"));
     Ok(())
 }
 

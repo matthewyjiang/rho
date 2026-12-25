@@ -9,10 +9,7 @@ use std::collections::BTreeMap;
 use rho_protocol::{self as wire, InputAnswer, InputRequestId, Resolution, RpcError};
 
 use super::{invalid, not_open, resolved, Inputs};
-use crate::app::{
-    bot::{approval_ask, Ended},
-    self_questions::QuestionId,
-};
+use crate::app::{bot::approval_ask, self_questions::QuestionId};
 
 /// A question of the bot, open under a request's id.
 pub(super) struct Open {
@@ -26,15 +23,16 @@ pub(super) struct Open {
 pub(in super::super) struct Answered {
     pub(in super::super) question: QuestionId,
     pub(in super::super) approval: wire::BotApproval,
-    pub(in super::super) ended: Ended,
+    pub(in super::super) allowed: bool,
 }
 
 impl Inputs {
     /// Has just `asks` of the bot open: opens those that are new, and
-    /// withdraws each other, which it returns.
+    /// withdraws each other, which it returns. `here` is this machine's name.
     pub(in super::super) fn show_bot_approvals(
         &mut self,
         asks: Vec<(QuestionId, wire::BotApproval)>,
+        here: &str,
     ) -> Vec<wire::BotApproval> {
         let (open, gone) = std::mem::take(&mut self.bot_approvals)
             .into_iter()
@@ -53,7 +51,7 @@ impl Inputs {
             }
             let id = self.next;
             self.next = InputRequestId(id.0 + 1);
-            let ask = wire::Ask::Approval(approval_ask(approval.clone()));
+            let ask = wire::Ask::Approval(approval_ask(approval.clone(), here));
             self.events.push(wire::SessionEvent::InputRequested {
                 request: Box::new(wire::InputRequest {
                     id,
@@ -86,11 +84,10 @@ impl Inputs {
         self.bot_approvals.contains_key(&id)
     }
 
-    /// Takes request `id` out with the person's `answer`, if it is a
-    /// question of the bot. The caller settles it before it lets go of the
-    /// requests, so that none opens anew meanwhile.
+    /// The person's `answer` to request `id`, if it is a question of the
+    /// bot. It stays open until [`Self::close_bot_approval`].
     pub(in super::super) fn answer_bot_approval(
-        &mut self,
+        &self,
         id: InputRequestId,
         answer: &InputAnswer,
         fingerprint: Option<&wire::AskFingerprint>,
@@ -99,18 +96,29 @@ impl Inputs {
             return Ok(None);
         }
         self.check_fingerprint(id, fingerprint)?;
-        let ended = match answer {
-            InputAnswer::AllowOnce => Ended::Allowed,
-            InputAnswer::Deny { .. } => Ended::Refused,
+        let allowed = match answer {
+            InputAnswer::AllowOnce => true,
+            InputAnswer::Deny { .. } => false,
             _ => return Err(invalid("you can only allow this once or deny it")),
         };
-        let open = self.bot_approvals.remove(&id).ok_or_else(|| not_open(id))?;
-        self.events.push(resolved(id, Resolution::Answered));
+        let open = self.bot_approvals.get(&id).ok_or_else(|| not_open(id))?;
         Ok(Some(Answered {
-            approval: open.approval,
-            question: open.question,
-            ended,
+            approval: open.approval.clone(),
+            question: open.question.clone(),
+            allowed,
         }))
+    }
+
+    /// Request `id`, a question of the bot, ended so. The record says so by
+    /// now, under the same lock, or the question would count as withdrawn.
+    pub(in super::super) fn close_bot_approval(
+        &mut self,
+        id: InputRequestId,
+        resolution: Resolution,
+    ) {
+        if self.bot_approvals.remove(&id).is_some() {
+            self.events.push(resolved(id, resolution));
+        }
     }
 
     /// What open request `id` asks.

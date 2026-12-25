@@ -5,7 +5,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -44,8 +43,7 @@ impl Install {
     /// script of `body`.
     fn replace(&self, body: &str) {
         let staged = self.beside("rho.new");
-        fs::write(&staged, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&staged, &format!("#!/bin/sh\n{body}\n"));
         fs::rename(&staged, &self.rho).unwrap();
     }
 

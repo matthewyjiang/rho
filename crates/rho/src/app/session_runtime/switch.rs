@@ -16,7 +16,7 @@ use crate::{
         apply_conversation_switch, resolve_model_switch_reasoning, ConversationSwitch,
     },
     compaction::CompactionConfig,
-    config::{settled_inferred_auth, AuthOrigin, Config},
+    config::{unchosen_auth, AuthOrigin, Config},
     credential_store::{
         build_provider_from_config_ensuring_catalog, AppCredentialStore, CredentialGeneration,
     },
@@ -38,8 +38,9 @@ impl SessionRuntime {
     /// [`crate::config::ConversationModel::settle_inferred_auth`]), as a credential write calls for:
     /// only while it follows its config and that config, as bound for the
     /// session's agent, chose no auth, and only when the rules now pick
-    /// another: off an auth that lost its credentials, or off keyless
-    /// access once a key is saved. A session a host changed a setting of
+    /// another: off an auth that lost its credentials, off keyless access
+    /// once a key is saved, or, before its first prompt, off a key once
+    /// someone signs in. A session a host changed a setting of
     /// keeps what it runs on.
     pub(crate) async fn follow_credentials(
         &mut self,
@@ -50,20 +51,24 @@ impl SessionRuntime {
             return Ok(());
         }
         let current = self.current_model();
-        let settled = settled_inferred_auth(&current.provider, &current.auth, available);
-        if settled == current.auth {
+        // One nobody prompted is still a new conversation.
+        let ran_on = self.has_conversation().then_some(current.auth.as_str());
+        let settled = unchosen_auth(&current.provider, &current.model, ran_on, available);
+        let Some(settled) = settled.filter(|auth| *auth != current.auth) else {
             return Ok(());
-        }
+        };
         let selection = ModelSelection {
             provider: current.provider,
             model: current.model,
-            auth: settled,
+            auth: settled.into(),
             from_catalog: false,
         };
-        self.switch_model(&selection, process_config).await
+        self.switch_model(&selection, AuthOrigin::Inferred, process_config)
+            .await
     }
 
-    /// Switches the session to `selection`'s model and auth, keeping its
+    /// Switches the session to `selection`'s model and its auth, which came
+    /// from `origin`, keeping its
     /// reasoning level, then saves a call override's new selection. The host
     /// holds the runtime between prompts, so none is in flight. A new model
     /// that cannot keep the reasoning level is
@@ -73,9 +78,12 @@ impl SessionRuntime {
     pub(crate) async fn switch_model(
         &mut self,
         selection: &ModelSelection,
+        origin: AuthOrigin,
         process_config: &Config,
     ) -> Result<(), SettingChangeError> {
-        let switch = self.prepare_model_switch(selection, process_config).await?;
+        let switch = self
+            .prepare_model_switch(selection, origin, process_config)
+            .await?;
         self.apply_model_switch(switch)
     }
 
@@ -85,6 +93,7 @@ impl SessionRuntime {
     pub(crate) async fn prepare_model_switch(
         &self,
         selection: &ModelSelection,
+        origin: AuthOrigin,
         process_config: &Config,
     ) -> Result<ModelSwitch, SettingChangeError> {
         let current = self.current_model();
@@ -97,7 +106,9 @@ impl SessionRuntime {
             provider,
             config,
             read,
-        } = self.build_selection(selection, process_config).await?;
+        } = self
+            .build_selection(selection, origin, process_config)
+            .await?;
         let next = self
             .next_provider(provider, config, read)
             .map_err(SettingChangeError::Apply)?;
@@ -114,6 +125,7 @@ impl SessionRuntime {
     pub(super) async fn build_selection(
         &self,
         selection: &ModelSelection,
+        origin: AuthOrigin,
         process_config: &Config,
     ) -> Result<BuiltSelection, SettingChangeError> {
         let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
@@ -132,11 +144,13 @@ impl SessionRuntime {
                 .require_proxy_model(self.installed_proxy_base(), &selection.model)
                 .map_err(SettingChangeError::Apply)?;
         }
-        config.run_conversation_on(
-            selection.provider.clone(),
-            selection.model.clone(),
-            selection.auth.clone(),
-        );
+        config
+            .run_conversation_on(
+                selection.provider.clone(),
+                selection.model.clone(),
+                selection.auth.clone(),
+            )
+            .auth_origin = origin;
         config.reasoning = reasoning;
         self.validate_model_override_switch(&config)
             .map_err(SettingChangeError::Apply)?;
@@ -261,7 +275,7 @@ impl SessionRuntime {
             previous_provider: Arc::clone(&self.built.provider),
             new_provider: Arc::clone(&provider),
             new_reasoning: config.reasoning,
-            auth: &next.auth,
+            running_on: next,
             compaction: CompactionConfig::from(&config),
             context_window,
             previous_context_window,

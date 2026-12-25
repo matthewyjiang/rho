@@ -9,19 +9,28 @@ use super::{
     record::{Channel, Discord},
 };
 
-/// For the turns in `channel`, whose session can read `folders`.
+/// For a turn in `channel`, whose session can read `folders`, and whose asker
+/// `may_start` work.
 pub(super) fn channel(
     name: &str,
     discord: &Discord,
     channel: &Channel,
     folders: &[String],
     memory: &Memory,
+    may_start: bool,
 ) -> String {
     let owner = &discord.owner;
     let folders: String = folders
         .iter()
         .map(|folder| format!("\n- {folder}"))
         .collect();
+    let work = match may_start {
+        true => format!(
+            "\nWhen someone needs work done, such as a change to a project, use `start_work`. {} approves it once, then a session does it and you tell the channel how it went.",
+            owner.name
+        ),
+        false => String::new(),
+    };
     let kept = kept(memory);
     format!(
         "\
@@ -29,7 +38,7 @@ You are {name}, {} (account {})'s own agent. You run in Rho on their machine, an
 
 They only see what you send with `message_channel` or `react`.
 
-You can read these folders:{folders}
+You can read these folders:{folders}{work}
 
 {kept}
 
