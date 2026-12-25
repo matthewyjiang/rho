@@ -739,7 +739,7 @@ impl PullRequests {
                 "{} is not a repository on a branch in this session's folder{}",
                 folder.display(),
                 if look.cut_short.is_some() {
-                    ", as far as its search got before its time limit"
+                    ", as far as rho could read it"
                 } else {
                     ""
                 }

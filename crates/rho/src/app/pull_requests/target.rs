@@ -98,7 +98,8 @@ async fn by_form(
         Ok(pr) => Some(pr),
         Err(_) => None,
     };
-    let origin = origin(forges, workspace).await;
+    // Without git's answer a full link still names its pull request.
+    let origin = origin(forges, workspace).await.unwrap_or_default();
     if let Some(origin) = &origin {
         if !target.contains("://") && forges.adapter(&origin.host).await.is_some() {
             return shorthand(target, origin).ok_or_else(|| invalid(SHORT_FORMS));

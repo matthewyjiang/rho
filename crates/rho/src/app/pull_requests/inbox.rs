@@ -10,7 +10,7 @@ use rho_sdk::SessionId;
 
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
-    checkout::{self, Checkout, Worktree},
+    checkout::{self, Checkout, Unanswered, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
     news,
@@ -319,18 +319,27 @@ impl PullRequestInbox {
     /// the session's own, and links the pull request it finds as a tick's
     /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
     /// a shared checkout, or one on no branch to look up.
-    pub(crate) async fn look_up_own_branch(&self, worktree: Worktree, now: u64) {
-        let checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await;
-        let Checkout::Branch {
-            worktree: Worktree::Own { added_at },
-            ..
-        } = checkout
-        else {
-            return;
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] when git did not say what the session's own worktree
+    /// has checked out, so there may be a pull request nothing links.
+    pub(crate) async fn look_up_own_branch(
+        &self,
+        worktree: Worktree,
+        now: u64,
+    ) -> Result<(), Unanswered> {
+        let Worktree::Own { added_at } = worktree else {
+            return Ok(());
         };
+        let checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await?;
+        if !matches!(checkout, Checkout::Branch { .. }) {
+            return Ok(());
+        }
         self.shared
             .look_up_own_branch(&self.session, checkout, added_at, now)
             .await;
+        Ok(())
     }
 
     /// The PR `target` names in the session's workspace, as
