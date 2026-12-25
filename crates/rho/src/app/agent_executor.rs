@@ -640,7 +640,7 @@ impl AgentExecutor {
             .expect("delegated host MCP lock")
             .clone();
         let config_path = self.config_path.clone();
-        let environment = self.environment.clone();
+        let environment = self.environment.of_started();
         let host_input = self.host_input.clone();
         let notices = self.notices.clone();
         let persisted_output = output_file.clone();

@@ -256,6 +256,7 @@ impl App {
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
+                DaemonView::MissingHooks(missing) => self.show_missing_hooks(missing),
                 DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
@@ -285,6 +286,9 @@ impl App {
                 DaemonView::Background(update) => self.show_background_update(update, terminal),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
+                    if self.info.session.daemon.is_draft() {
+                        self.read_missing_hooks();
+                    }
                 }
                 DaemonView::SettingsLoaded(Err(error)) => {
                     self.show_daemon_settings(SettingsUpdate::Unreadable(error));
@@ -478,6 +482,8 @@ impl App {
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
         self.hooks_refusal_shown = None;
+        // Told again after the rows, if they are still missing.
+        self.missing_hooks.clear();
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
@@ -543,6 +549,9 @@ impl App {
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if !matches!(rest, Rest::Unfollowed) {
+            self.read_missing_hooks();
+        }
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;

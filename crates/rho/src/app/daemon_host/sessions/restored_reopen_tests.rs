@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use super::{
     engine::Engine,
-    open::OpenWith,
+    grant::OpenWith,
     opening::{command_menu, opening_feed},
     reopen::FirstTurn,
     test_sessions::{isolated_delete_home, load, Load},

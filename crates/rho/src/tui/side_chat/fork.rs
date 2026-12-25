@@ -23,7 +23,8 @@ use std::{collections::HashSet, sync::Arc};
 
 use rho_protocol::{
     methods::{
-        SessionAnswer, SessionAttach, SessionCancel, SessionDelete, SessionFork, SessionPrompt,
+        SessionAnswer, SessionAttachQueried, SessionCancel, SessionDelete, SessionFork,
+        SessionPrompt,
     },
     Ask, ClientEnvironment, ContentBlock, IdleWake, InputAnswer, InputRequest, SecretAsks,
     SessionAnswerParams, SessionAttachParams, SessionCancelParams, SessionDeleteParams,
@@ -34,6 +35,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::daemon_client::{Daemon, Part, Routed, StreamPosition},
+    hooks::MissingHookView,
     tui::approval::ApprovalPrompt,
 };
 
@@ -135,7 +137,12 @@ async fn worker(
                     let open = match fork.as_mut() {
                         Some(open) => open,
                         None => match open(&daemon, &parent, &setup).await {
-                            Ok(opened) => fork.insert(opened),
+                            Ok((opened, missing)) => {
+                                for hook in missing {
+                                    let _ = events.send(SideChatEvent::Notice(hook.warning()));
+                                }
+                                fork.insert(opened)
+                            }
                             Err(error) => {
                                 let _ = events.send(SideChatEvent::Failed(format!(
                                     "could not start side chat: {error:#}"
@@ -212,8 +219,13 @@ fn fork_setup(mut setup: SessionSetup) -> SessionSetup {
     setup
 }
 
-/// Forks `parent` memory-only and attaches to the fork with `setup`.
-async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyhow::Result<Fork> {
+/// Forks `parent` memory-only and attaches to the fork with `setup`. Also
+/// returns the hooks the fork runs without.
+async fn open(
+    daemon: &Daemon,
+    parent: &SessionId,
+    setup: &SessionSetup,
+) -> anyhow::Result<(Fork, Vec<MissingHookView>)> {
     let mut memory_only = setup.clone();
     memory_only.without.insert(SessionPart::Saving);
     let forked = daemon
@@ -226,21 +238,27 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
     let id = forked.session;
     let routed = daemon.route_channel(&id);
     let attached = daemon
-        .ask::<SessionAttach>(&SessionAttachParams {
-            session: id.clone(),
-            after: None,
-            environment: ClientEnvironment::of_this_process(),
-            setup: setup.clone(),
-        })
+        .ask::<SessionAttachQueried>(
+            &SessionAttachParams {
+                session: id.clone(),
+                after: None,
+                environment: ClientEnvironment::of_this_process(),
+                setup: setup.clone(),
+            }
+            .into(),
+        )
         .await;
     match attached {
-        Ok(response) => Ok(Fork {
-            position: StreamPosition::attached(&response),
-            id,
-            routed,
-            running: false,
-            tools: HashSet::new(),
-        }),
+        Ok(answer) => {
+            let fork = Fork {
+                position: StreamPosition::attached(&answer.response),
+                id,
+                routed,
+                running: false,
+                tools: HashSet::new(),
+            };
+            Ok((fork, answer.missing.iter().map(Into::into).collect()))
+        }
         Err(error) => {
             daemon.unroute(&id);
             delete(daemon, &id).await;

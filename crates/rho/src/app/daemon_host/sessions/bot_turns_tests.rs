@@ -22,7 +22,7 @@ use crate::app::{
     session_runtime::HangUntilCancel,
 };
 use crate::session::Session as StoredSession;
-use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
+use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext, hooks::Watch};
 
 /// A daemon whose bot is in the fake's channel, where a session on
 /// `provider` answers.
@@ -55,10 +55,7 @@ impl Answers {
 
     /// Runs the daemon's loop until `done`.
     async fn until(&self, done: impl std::future::Future<Output = ()>) {
-        tokio::select! {
-            () = self.sessions.answer_channels(&self.bots) => panic!("it stopped answering"),
-            done = tokio::time::timeout(TEST_BUDGET, done) => done.expect("nothing came of it"),
-        }
+        answering(&self.sessions, &self.bots, done).await;
     }
 
     async fn until_said(&self, count: usize) {
@@ -67,6 +64,18 @@ impl Answers {
             "nothing was said",
         ))
         .await;
+    }
+}
+
+/// Has `sessions` answer the channels of `bots` until `done`.
+async fn answering(
+    sessions: &Arc<Sessions>,
+    bots: &crate::app::bot::Bots,
+    done: impl std::future::Future<Output = ()>,
+) {
+    tokio::select! {
+        () = sessions.answer_channels(bots) => panic!("it stopped answering"),
+        done = tokio::time::timeout(TEST_BUDGET, done) => done.expect("nothing came of it"),
     }
 }
 
@@ -251,7 +260,11 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         }
         let named = bots.session_of(CHANNEL).unwrap();
         let session = sessions
-            .bot_session(sessions.bot().unwrap(), CHANNEL.place())
+            .bot_session(
+                sessions.bot().unwrap(),
+                CHANNEL.place(),
+                Presence::NobodyThere,
+            )
             .await
             .unwrap();
         assert!(named.is_none_or(|named| named == session.id.as_str()));
@@ -265,6 +278,79 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         assert_eq!(tools(&session).await, own, "{opened}, reloaded");
         sessions.loaded().remove(&session.id);
     }
+}
+
+// Covers: an @ answered while a hook that blocks tools may be missing, or
+// the channel told which file and hook is wrong, which only the owner is, in
+// Rho's log and as he opens the channel; or the bot's private chat refused
+// Owner: daemon bot loop
+#[test]
+fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
+    if !has_bot() {
+        return;
+    }
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let config = r#"
+        [model]
+        provider = "fake"
+        model = "m"
+        auth = "none"
+        [providers.custom.fake]
+        base_url = "http://127.0.0.1:9/v1"
+    "#;
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let hooks = home.join("hooks.toml");
+    let wrong = "version = 1\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\n";
+    std::fs::write(&hooks, wrong).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let log = crate::logging::journal_lines(|| {
+        runtime.block_on(async {
+            let fake = Fake::start_in(home.clone()).await;
+            let bots = fake.in_channel().await;
+            let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+            let sessions =
+                Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()));
+            for (id, opens) in [(201, "new"), (210, "saved")] {
+                if opens == "saved" {
+                    let saved = saved_in(&home, &bots.folder(CHANNEL));
+                    bots.set_session(CHANNEL, saved.as_str()).unwrap();
+                }
+                let said = fake.said().len();
+                fake.asks(&bots, id);
+                let told = until(|| fake.said().len() > said, "nothing was said");
+                answering(&sessions, &bots, told).await;
+                assert_eq!(fake.said()[said..], ["Couldn't answer."], "{opens}");
+                assert!(sessions.loaded().is_empty(), "{opens}");
+                let owner = sessions.open_bot_channel(CHANNEL).await.unwrap_err();
+                assert!(owner.message.contains("hook 'guard'"), "{owner}");
+            }
+            // As when the owner attaches to it or prompts it: the next @ would
+            // be answered in what that opens.
+            let saved = wire::SessionId::new(bots.session_of(CHANNEL).unwrap().unwrap());
+            let person =
+                OpenWith::under(CallerContext::ROOT, &Default::default(), Default::default());
+            let person = person.unwrap();
+            let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
+            assert!(opened.err().unwrap().message.contains("hook 'guard'"));
+            // His own chat opens for him, and shows him the warning, but not
+            // for Rho alone, which asks him something there.
+            let alone = sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere);
+            assert!(alone.await.is_err());
+            let chat = sessions.open_bot_chat().await.unwrap();
+            let chat = parse_session(&chat).unwrap();
+            let chat = sessions.loaded().get(&chat).cloned().unwrap();
+            assert_eq!(chat.environment.watch().missing().len(), 1);
+            std::fs::remove_file(&hooks).unwrap();
+            sessions.open_bot_channel(CHANNEL).await.unwrap();
+        })
+    });
+    let why = |line: &&str| line.contains("a channel's session") && line.contains("hook 'guard'");
+    assert_eq!(log.lines().filter(why).count(), 2, "{log}");
 }
 
 // Covers: a session with all its tools in a channel's folder, or one of the
@@ -310,6 +396,7 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
         environment: session_environment(&Default::default()).unwrap(),
         setup: SessionSetup::default(),
         hooks: NO_HOOKS,
+        watch: Watch::new(Presence::NobodyThere),
         grant: CallerContext::ROOT,
     };
     let saved = saved_in(&home, &folder);
