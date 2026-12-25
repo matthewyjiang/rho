@@ -222,7 +222,7 @@ Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/conf
 - **What they include:** the tokens and the daemon's cost cover the same requests: the session's turns, compactions, titles, suggested messages, advisor and permission classifier, the pings that [keep its prompt cache warm](#status-line), and every request of the sessions it started directly, such as its subagents.
 - **Input tokens** leave out cached ones. Input, cache read, and cache write together are everything the prompts held.
 - **Cache hit** is the share of prompt tokens read from the provider's cache, over the requests whose provider reports cache reads. Without such a request there is no rate.
-- **Missing rows:** a count no provider reported has no row. A daemon before 3.34 reports none of them.
+- **Missing rows:** a count no provider reported has no row. A daemon before 3.35 reports none of them.
 
 ### Pickers
 

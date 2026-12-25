@@ -552,7 +552,7 @@ pub enum SessionEvent {
     /// prompt suggestions, keep-warm pings, advisor, permission classifier)
     /// and the sessions it started directly, such as subagents, turns before
     /// a daemon restart included. Sent after each [`Self::Usage`], live and
-    /// in a replay, once a request reported tokens. Daemons before 3.34
+    /// in a replay, once a request reported tokens. Daemons before 3.35
     /// never send it.
     ///
     /// # Next major

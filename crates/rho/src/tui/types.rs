@@ -187,7 +187,7 @@ pub(super) struct UsageUi {
     pub(in crate::tui) daemon_spend: Option<Option<u64>>,
     /// The tokens the followed daemon session has used, as its host last
     /// reported them, over the same requests as `daemon_spend`. `None`
-    /// before any report, which a daemon before 3.34 never sends.
+    /// before any report, which a daemon before 3.35 never sends.
     pub(in crate::tui) tokens: Option<rho_protocol::TokenUsage>,
 }
 
