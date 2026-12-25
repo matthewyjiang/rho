@@ -46,6 +46,8 @@ pub(super) struct World {
     pub(super) asked: Vec<String>,
     /// What the bot posted, and where, the oldest first.
     pub(super) posted: Vec<(ChannelId, Value)>,
+    /// Lets the bot read what is written as it comes, but no history.
+    pub(super) no_history: bool,
     /// Answers nothing but this error.
     pub(super) down: Option<u16>,
     /// Happens as messages are next asked for.
@@ -99,6 +101,7 @@ impl Fake {
             archived: Vec::new(),
             asked: Vec::new(),
             posted: Vec::new(),
+            no_history: false,
             down: None,
             meanwhile: None,
         }));
@@ -247,10 +250,7 @@ pub(super) fn ask(id: u64, thread: Option<ChannelId>, asker: AccountId, level: L
 
 /// Every @ that waits in [`CHANNEL`], taken.
 pub(super) fn take_all(bots: &Bots) -> Vec<Ask> {
-    let taken = bots.change(|record, live| {
-        if !live.is_connected() {
-            return Ok(Vec::new());
-        }
+    let taken = bots.change(|record, _| {
         let channel = record.discord_mut().unwrap().channels.get_mut(&CHANNEL);
         Ok(std::mem::take(&mut channel.unwrap().waiting))
     });
@@ -293,6 +293,10 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
     let _ = stream.write_all((head + &answer).as_bytes()).await;
 }
 
+fn replies(post: &[u8]) -> bool {
+    serde_json::from_slice(post).is_ok_and(|post: Value| post["message_reference"].is_object())
+}
+
 fn id_of(message: &Value) -> u64 {
     message["id"].as_str().unwrap().parse().unwrap()
 }
@@ -328,6 +332,11 @@ impl World {
             ["guilds", _, "channels"] => json!([name(CHANNEL), name(OTHER)]),
             ["guilds", ..] => json!({ "threads": self.open }),
             ["channels", id] => name(ChannelId(id.parse().unwrap())),
+            ["channels", _, "threads", ..] | ["channels", _, "messages", _] if self.no_history => {
+                return (403, json!({}))
+            }
+            // As Discord does.
+            ["channels", _, "messages"] if self.no_history && method == "get" => json!([]),
             ["channels", _, "threads", ..] => {
                 let from = before.map_or(0, |at| {
                     let at = at.replace("%3a", ":");
@@ -354,6 +363,10 @@ impl World {
                     Some(message) => message.clone(),
                     None => return (404, json!({})),
                 }
+            }
+            // A reply shows an older message.
+            ["channels", _, "messages"] if self.no_history && replies(body) => {
+                return (400, json!({}))
             }
             ["channels", id, "messages"] if method == "post" => {
                 let place = ChannelId(id.parse().unwrap());

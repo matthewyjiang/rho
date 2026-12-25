@@ -42,7 +42,10 @@ impl Bots {
     ) -> Result<MessageId, ApiError> {
         let threads = api.open_threads(server).await?;
         // A thread anyone writes in is open for an hour at least after.
-        let archived = api.archived_threads(channel.id, None).await?.threads;
+        let archived = api
+            .archived_threads(channel.id, /*before*/ None)
+            .await?
+            .threads;
         Ok(threads
             .iter()
             .chain(&archived)

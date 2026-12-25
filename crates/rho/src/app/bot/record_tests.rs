@@ -37,7 +37,7 @@ fn set(bot: &mut Discord, account: AccountId, level: Level) {
     let accounts = &mut bot.channels.get_mut(&CHANNEL).unwrap().accounts;
     match level {
         Level::None => accounts.remove(&account),
-        _ => accounts.insert(account, account_now),
+        Level::Ask | Level::Work => accounts.insert(account, account_now),
     };
 }
 

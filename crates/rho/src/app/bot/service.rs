@@ -25,6 +25,9 @@ use crate::app::mesh::state_file;
 /// The file's name in the daemon's state directory.
 const FILE: &str = "bot.json";
 
+/// What Discord calls the permission to read what was written before.
+pub(super) const HISTORY: &str = "Read Message History";
+
 /// Tells the name of the lead whose folder this is.
 pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
@@ -51,6 +54,8 @@ pub(crate) enum Refused {
     Id(String),
     #[error("that is not a text channel of a server the bot is on")]
     NotAChannel,
+    #[error("the bot needs the permission {HISTORY} there")]
+    NoHistory,
     #[error("that channel is not added")]
     NotAdded,
     #[error("the bot is yours, so you can always start work")]
@@ -168,10 +173,19 @@ pub(super) struct Live {
     /// How each added channel is read; the history of one not here is still
     /// to be asked for.
     pub(super) reading: HashMap<ChannelId, Reading>,
-    /// The added channels Discord doesn't show to the bot.
-    pub(super) missing: HashSet<ChannelId>,
+    /// The added channels the bot can't read, whose @s wait until it can.
+    pub(super) unreadable: HashMap<ChannelId, Why>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+}
+
+/// Why the bot can't read a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// Discord doesn't show it the channel, which may be gone.
+    Missing,
+    /// It sees only what is written while it is connected.
+    NoHistory,
 }
 
 pub(super) struct LiveServer {
@@ -184,10 +198,8 @@ pub(super) struct LiveServer {
 /// the connection brings them.
 pub(super) struct Reading {
     /// The @s the connection brought since the history was asked for, which
-    /// come after those in it; `None` once it is read.
-    //
-    // Three ids for each, and only of accounts with a level: nothing to
-    // bound.
+    /// come after those in it, as [`At::replaces`] says; `None` once it is
+    /// read.
     pub(super) heard: Option<Vec<At>>,
     /// The messages the history had, which the connection may bring too.
     pub(super) read: HashSet<MessageId>,
@@ -199,6 +211,14 @@ pub(super) struct At {
     pub(super) message: MessageId,
     pub(super) thread: Option<ChannelId>,
     pub(super) asker: AccountId,
+}
+
+impl At {
+    /// Whether it takes the place of `earlier`: only the latest @ of an
+    /// account waits in each place, so nobody makes a list long.
+    pub(super) fn replaces(&self, earlier: &Self) -> bool {
+        (self.asker, self.thread) == (earlier.asker, earlier.thread)
+    }
 }
 
 impl Default for Reading {
@@ -214,6 +234,11 @@ impl Live {
     pub(super) fn is_connected(&self) -> bool {
         self.connection == BotConnection::Connected
     }
+
+    /// Whether the bot can read `channel` now, as far as Rho knows.
+    pub(super) fn can_read(&self, channel: ChannelId) -> bool {
+        self.is_connected() && !self.unreadable.contains_key(&channel)
+    }
 }
 
 impl Default for Live {
@@ -224,7 +249,7 @@ impl Default for Live {
             servers: BTreeMap::new(),
             threads: HashMap::new(),
             reading: HashMap::new(),
-            missing: HashSet::new(),
+            unreadable: HashMap::new(),
             changed: BTreeSet::new(),
         }
     }

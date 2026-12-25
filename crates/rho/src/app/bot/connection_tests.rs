@@ -4,7 +4,8 @@ use tokio::time::timeout;
 
 use super::super::{
     discord::gateway::{Ended, Event},
-    ids::ChannelId,
+    ids::{ChannelId, ServerId},
+    owed::TurnWas,
     record::Level,
     service::Refused,
     test_support::{ask, take_all, thread, Fake, CHANNEL, JOHN, OTHER, OWNER, TRIPWIRE},
@@ -54,6 +55,72 @@ async fn threads_count_with_their_channel_and_other_channels_not() {
     assert!(!kept.contains("302") && !kept.contains("look"));
 }
 
+// Covers: the @s of a channel whose history the bot may not read lost, piled
+// up without end, or not answered once it may, and the channel shown as gone
+// Owner: runtime contract
+#[tokio::test]
+async fn without_the_history_the_asks_wait_until_it_can_be_read() {
+    // As it answers, or as Rho starts.
+    for restarts in [false, true] {
+        let fake = Fake::start().await;
+        let mut bots = fake.in_channel().await;
+        fake.world().no_history = true;
+        if restarts {
+            bots = fake.bots();
+            fake.connect(&bots);
+            fake.read(&bots).await;
+        }
+        for id in 201..=203 {
+            fake.asks(&bots, id);
+        }
+        if let Some(ask) = bots.next_ask(CHANNEL).unwrap() {
+            assert!(bots.read_ask(CHANNEL, &ask).await.unwrap().is_none());
+        }
+        let shown = bots.shown().bot.unwrap().discord.unwrap();
+        let [channel] = &shown.channels[..] else {
+            panic!("{shown:?}");
+        };
+        let lacks = Some("Read Message History".to_owned());
+        assert_eq!((channel.missing, &channel.lacks), (false, &lacks));
+        assert_eq!(bots.channels_to_answer(), []);
+        let heard = |heard: &Vec<_>| heard.len();
+        let heard = bots.state().live.reading[&CHANNEL]
+            .heard
+            .as_ref()
+            .map(heard);
+        assert!(heard.is_none_or(|heard| heard == 1), "{heard:?}");
+
+        fake.world().no_history = false;
+        let changed = bots.changed();
+        bots.hear(Event::ServerChanged(ServerId(50)));
+        fake.read(&bots).await;
+        timeout(TRIPWIRE, changed).await.unwrap();
+        assert_eq!(bots.channels_to_answer(), [CHANNEL]);
+        assert_eq!(take_all(&bots), [ask(203, None, JOHN, Level::Ask)]);
+    }
+}
+
+// Covers: an asker who never hears that his turn came to nothing, as the bot
+// could not reply when it ended
+// Owner: runtime contract
+#[tokio::test]
+async fn what_is_owed_waits_until_the_bot_can_reply() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    fake.world().no_history = true;
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(bots.channels_to_answer(), []);
+
+    fake.world().no_history = false;
+    bots.hear(Event::ServerChanged(ServerId(50)));
+    fake.read(&bots).await;
+    assert_eq!(bots.channels_to_answer(), [CHANNEL]);
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["No answer."]);
+}
+
 // Covers: a former owner of the app keeping his level, also for what he
 // wrote before, the new one in a session that knows what he did, and a bot
 // signed in on for a team or an unknown owner
@@ -69,7 +136,7 @@ async fn a_new_sign_in_goes_by_who_owns_the_app_now() {
     // Rho starts again, and the app is John's by now.
     let bots = fake.bots();
     fake.world().app["owner"] = json!({ "id": JOHN, "username": "john" });
-    assert_eq!(take_all(&bots), []);
+    assert_eq!(bots.next_ask(CHANNEL), Ok(None));
     let asked = bots.changed();
     let api = bots.api().await.unwrap();
     bots.read_app(&api).await.unwrap();

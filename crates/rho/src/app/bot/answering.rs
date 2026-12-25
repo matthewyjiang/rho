@@ -28,17 +28,17 @@ fn unix_now() -> u64 {
 }
 
 impl Bots {
-    /// The channels where an @ waits or Rho has something to say; none while
-    /// the bot isn't connected, as its app may have another owner by then.
+    /// The channels where an @ waits or Rho has something to say, but those
+    /// the bot can't read; none while it isn't connected, as its app may have
+    /// another owner by then.
     pub(crate) fn channels_to_answer(&self) -> Vec<ChannelId> {
         let state = self.state();
         let discord = state.record.discord().ok();
         let waits = |channel: &Channel| !channel.waiting.is_empty() || !channel.to_say.is_empty();
         discord
-            .filter(|_| state.live.is_connected())
             .into_iter()
             .flat_map(|discord| &discord.channels)
-            .filter(|(_, channel)| waits(channel))
+            .filter(|(id, channel)| waits(channel) && state.live.can_read(**id))
             .map(|(id, _)| *id)
             .collect()
     }
@@ -76,7 +76,7 @@ impl Bots {
     /// and the limits. It waits on until [`Self::take_ask`].
     pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
         self.change(|record, live| {
-            let discord = record.discord_mut().ok().filter(|_| live.is_connected());
+            let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             Ok(discord.and_then(|discord| discord.next_ask(channel, unix_now())))
         })
     }
@@ -189,7 +189,8 @@ impl Bots {
 
     /// What the turn that answers `ask` reads: the @ as it stands now, after
     /// what was written there since the session last read. `None` for one
-    /// that was deleted, which waits no more.
+    /// that was deleted, which waits no more, and where the bot can't read,
+    /// where it does.
     pub(crate) async fn read_ask(
         &self,
         channel: ChannelId,
@@ -209,6 +210,8 @@ impl Bots {
             (discord.account, read, added.name.clone(), role, my_name)
         };
         let message = match api.message(place, ask.message).await {
+            // It waits on, if no message here can be read.
+            Err(ApiError::NotShown) if !self.still_reads(&api, channel).await? => return Ok(None),
             Err(ApiError::NotShown) => {
                 self.change_channel(channel, |channel| {
                     channel
@@ -257,12 +260,13 @@ impl Bots {
 
     /// Says what Rho itself has yet to say in `channel`, each once: one that
     /// was posted, or whose @ was answered, before Rho could save that, is
-    /// found below its @.
+    /// found below its @. Where the bot can't read, that waits too.
     pub(crate) async fn say_owed(&self, channel: ChannelId) -> Result<(), Refused> {
         loop {
             let (me, say) = {
                 let state = self.state();
-                let Ok(discord) = state.record.discord() else {
+                let discord = state.record.discord().ok();
+                let Some(discord) = discord.filter(|_| state.live.can_read(channel)) else {
                     return Ok(());
                 };
                 let to_say = discord
@@ -276,8 +280,11 @@ impl Bots {
             };
             match self.say(channel, me, &say).await {
                 Ok(()) => {}
-                // The place is gone, or takes nothing.
                 Err(error) if error.is_lasting() => {
+                    if !self.still_reads(&*self.api().await?, channel).await? {
+                        return Ok(());
+                    }
+                    // The place is gone, or takes nothing.
                     tracing::warn!(%channel, %error, "could not say that the bot can't answer");
                 }
                 Err(error) => return Err(error),
@@ -296,7 +303,7 @@ impl Bots {
             let to = message.referenced_message.as_ref().map(|to| to.id);
             message.author.id == me && to == Some(ask.message)
         };
-        let newest = api.messages(place, None).await?;
+        let newest = api.messages(place, /*before*/ None).await?;
         if newest.iter().any(answers) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }

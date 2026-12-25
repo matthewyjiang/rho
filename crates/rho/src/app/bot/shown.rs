@@ -8,7 +8,7 @@ use super::{
     folders,
     ids::{AccountId, ApplicationId},
     record::{self, Account},
-    service::{Bots, Live, State},
+    service::{Bots, Live, State, Why, HISTORY},
 };
 use crate::control_chars::{escape_controls, LineBreaks};
 
@@ -95,7 +95,11 @@ impl Bots {
                     .iter()
                     .map(|path| self.shown_folder(path))
                     .collect();
-                shown.missing = live.missing.contains(id);
+                match live.unreadable.get(id) {
+                    None => {}
+                    Some(Why::Missing) => shown.missing = true,
+                    Some(Why::NoHistory) => shown.lacks = Some(HISTORY.to_owned()),
+                }
                 let talk = channel.talk.as_ref();
                 shown.session = talk.map(|talk| SessionId::new(talk.session.clone()));
                 shown

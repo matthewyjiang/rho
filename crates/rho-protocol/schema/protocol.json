@@ -1482,6 +1482,13 @@
         "id": {
           "type": "string"
         },
+        "lacks": {
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "missing": {
           "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
           "type": "boolean"

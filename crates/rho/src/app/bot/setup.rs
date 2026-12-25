@@ -182,7 +182,10 @@ impl Bots {
         let servers = api.servers().await?;
         let of = servers.into_iter().find(|on| on.id == server);
         let server_name = of.and_then(|on| on.name).ok_or(Refused::NotAChannel)?;
-        let noticed = self.newest(&api, server, &found).await?;
+        let noticed = match self.newest(&api, server, &found).await {
+            Err(ApiError::NotShown) => return Err(Refused::NoHistory),
+            noticed => noticed?,
+        };
         let folder = self.folder(channel);
         std::fs::create_dir_all(&folder)
             .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
@@ -210,7 +213,7 @@ impl Bots {
         })?;
         let live = &mut self.state().live;
         live.reading.remove(&channel);
-        live.missing.remove(&channel);
+        live.unreadable.remove(&channel);
         Ok(())
     }
 
@@ -226,7 +229,7 @@ impl Bots {
         {
             return Err(Refused::NotAdded);
         }
-        let messages = api.messages(channel, None).await?;
+        let messages = api.messages(channel, /*before*/ None).await?;
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
