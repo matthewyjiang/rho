@@ -128,6 +128,49 @@ pub(crate) fn turn_on_as_is(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Resu
         .map_err(|error: anyhow::Error| anyhow::anyhow!("could not turn the service on: {error:#}"))
 }
 
+/// What keeps the daemon running once it accepts connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptRunning {
+    /// The service did already.
+    Already,
+    /// The service, turned on just now.
+    TurnedOn(AfterLogout),
+    /// Nothing: a person disabled the service.
+    Disabled,
+    /// Nothing: this machine or this rho home has no service, or it could
+    /// not be turned on, as the log says.
+    Impossible,
+}
+
+/// Turns the service on, unless a person disabled it. Blocking.
+pub(crate) fn keep_running(paths: &DaemonPaths, daemon: Daemon) -> KeptRunning {
+    let kept = || {
+        let service = OwnService::of(paths)?;
+        if let ServiceState::On { .. } = service.state()? {
+            return Ok(KeptRunning::Already);
+        }
+        if service.written()?.is_some_and(|written| !written.off) {
+            return Ok(KeptRunning::Disabled);
+        }
+        turn_on(paths, daemon).map(KeptRunning::TurnedOn)
+    };
+    kept().unwrap_or_else(|error: anyhow::Error| {
+        tracing::warn!("nothing keeps rho running: {error:#}");
+        KeptRunning::Impossible
+    })
+}
+
+/// What a person should know once the service is on, of when they log out.
+pub(crate) fn after_logout_text(after_logout: AfterLogout) -> Option<&'static str> {
+    match after_logout {
+        AfterLogout::KeepsRunning => Some("rho keeps running after you log out"),
+        AfterLogout::Stops => Some(
+            "rho stops when you log out; to change that: `sudo loginctl enable-linger $USER`",
+        ),
+        _ => None,
+    }
+}
+
 /// The unit of a person's own that runs the daemon now. Blocking.
 pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
     OwnService::of(paths).ok()?.other_unit()

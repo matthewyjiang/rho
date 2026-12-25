@@ -60,15 +60,17 @@ use super::{
     bridge_calls::{log_call, log_failure, mint_code},
     jobs::unix_now,
     mcp_secrets::{open_store, store_error},
+    service::{Listening, PairingWait},
     sessions::Sessions,
     shared_setup::SharedStore,
 };
 use crate::{
     app::{
         daemon_http::{
-            bridge_store, by_hand,
+            bridge_store,
             device_pair::{self, Minting, PairRefused},
-            listen::{self, ListenFailed},
+            listen::ListenFailed,
+            reached,
         },
         mcp_server::token_store,
         mesh::{
@@ -97,6 +99,10 @@ pub(super) struct Mesh {
     /// The daemon, which the daemon's machine sets; none for a machine of
     /// a test, which links nothing and runs no session for a linked one.
     this: Option<ThisDaemon>,
+    /// Turns this machine's own listening on, where the daemon has it.
+    listening: Option<Arc<Listening>>,
+    /// Keeps the daemon where it is while a person links or pairs.
+    pairing: Arc<PairingWait>,
 }
 
 /// The daemon a [`Mesh`] answers for.
@@ -190,7 +196,18 @@ impl Mesh {
                 outbox,
                 shared,
             }),
+            ..Self::default()
         }
+    }
+
+    /// Has `rho/mesh/listen` turn `listening` on.
+    pub(super) fn listen_with(&mut self, listening: Option<Arc<Listening>>) {
+        self.listening = listening;
+    }
+
+    /// Notes in `pairing` each call that links or pairs.
+    pub(super) fn pairing_noted(&mut self, pairing: Arc<PairingWait>) {
+        self.pairing = pairing;
     }
 
     /// The links this daemon keeps up; none for a test's machine.
@@ -369,6 +386,7 @@ impl MeshService for Mesh {
         caller: Caller,
         _: MeshLinkCodeParams,
     ) -> Result<MeshLinkCodeResponse, RpcError> {
+        self.pairing.pairs(&caller);
         let this = self.identity()?;
         let minted = off_workers(move || {
             let paired = mint_code(Minting::Link(this))?;
@@ -388,6 +406,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshLinkParams,
     ) -> Result<MeshLinkResponse, RpcError> {
+        self.pairing.pairs(&caller);
         let linked = link_with(self.identity()?, params)
             .await
             .map(|link| MeshLinkResponse::new(self.listed(&link)));
@@ -405,7 +424,12 @@ impl MeshService for Mesh {
         Ok(linked)
     }
 
-    async fn list(&self, _: Caller, _: MeshListParams) -> Result<MeshListResponse, RpcError> {
+    async fn list(
+        &self,
+        caller: Caller,
+        _: MeshListParams,
+    ) -> Result<MeshListResponse, RpcError> {
+        self.pairing.lists(&caller);
         let this = self.identity()?;
         let state_dir = self.this_machine()?.state_dir().to_path_buf();
         let (links, url, vouches) = off_workers(move || {
@@ -521,16 +545,20 @@ impl MeshService for Mesh {
     async fn listen(
         &self,
         caller: Caller,
-        _: MeshListenParams,
+        params: MeshListenParams,
     ) -> Result<MeshListenResponse, RpcError> {
         let this = self.identity()?;
-        let listening = listen::listen().await.map_err(|failed| match failed {
+        self.pairing.pairs(&caller);
+        let listening = self.listening.as_ref().ok_or_else(|| {
+            RpcError::new(ErrorCode::InternalError, "this daemon listens nowhere")
+        })?;
+        let listening = listening.listen(params).await.map_err(|failed| match failed {
             ListenFailed::Refused(refusal) => cannot_listen(&refusal, &this.name),
             ListenFailed::Failed(error) => store_error(error),
         });
-        let listening = log_failure(&caller, "turn the bridge on", listening)?;
+        let listening = log_failure(&caller, "accept connections from other machines", listening)?;
         if listening.started {
-            log_call(&caller, "turned the bridge on for linked machines");
+            log_call(&caller, "turned listening on for other machines");
         }
         Ok(listening)
     }
@@ -644,6 +672,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshDeviceMintParams,
     ) -> Result<VouchedPairing, RpcError> {
+        self.pairing.pairs(&caller);
         self.mint_vouched(caller, params).await
     }
 
@@ -660,6 +689,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshLinkAllParams,
     ) -> Result<MeshLinkAllResponse, RpcError> {
+        self.pairing.pairs(&caller);
         self.link_with_all(caller, params).await
     }
 
@@ -668,6 +698,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshVouchLinkParams,
     ) -> Result<MeshVouchLinkResponse, RpcError> {
+        self.pairing.pairs(&caller);
         self.vouch_for_link(caller, params).await
     }
 
@@ -676,6 +707,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshLinkMintParams,
     ) -> Result<MeshLinkCodeResponse, RpcError> {
+        self.pairing.pairs(&caller);
         self.mint_vouched_link(caller, params).await
     }
 
@@ -762,10 +794,7 @@ fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
         ListenRefusal::SetUpByEarlierRho { path } => format!(
             "{this}'s bridge service, {path}, was set up by an earlier rho, which did not record where it listens, or holds a record this rho can't read, so rho leaves it alone; run `rho daemon bridge setup` there again, with the flags you set it up with"
         ),
-        ListenRefusal::AddressGone { address } => format!(
-            "{this}'s bridge was set up on {address}, which {this} no longer has, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or move the bridge with `rho daemon bridge setup` there, with the flags you set it up with"
-        ),
-        ListenRefusal::Unsupported => by_hand::guidance(this),
+        ListenRefusal::AddressGone { address } => reached::no_longer_has(this, address),
         ListenRefusal::NotStarted { why } => format!("{this}'s bridge did not start: {why}"),
         _ => format!("{this} can't listen for other machines"),
     };

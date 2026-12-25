@@ -39,9 +39,10 @@ mod push_registrations;
 pub(super) mod redeem;
 pub(super) mod reached;
 mod self_check;
-mod server;
+pub(super) mod server;
+pub(super) mod setup_daemon;
 pub(super) mod setup;
-mod setup_overlay;
+pub(super) mod setup_overlay;
 mod setup_service;
 #[cfg(test)]
 mod test_store;

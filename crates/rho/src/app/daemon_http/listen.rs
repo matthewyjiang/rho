@@ -200,7 +200,7 @@ async fn keep_running(service: &ServiceFiles) -> Result<Vec<String>, ListenFaile
         }
         // The bridge runs by now, so a config that can't be read only
         // costs the warning.
-        let keyring = keyring_warning(&keeping).unwrap_or_else(|error| {
+        let keyring = keyring_warning(keeping.manager).unwrap_or_else(|error| {
             tracing::warn!(error = %format!("{error:#}"), "could not read the credential store setting");
             None
         });

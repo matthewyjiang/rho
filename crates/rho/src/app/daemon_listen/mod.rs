@@ -159,10 +159,6 @@ impl NetworkHandle {
     /// Changes take turns, and one begun finishes though nobody waits for it.
     /// A connection the change closes is answered first, if it asked for the
     /// change: answer within [`ANSWER_TIMEOUT`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what turns listening on comes next")
-    )]
     pub(in crate::app) async fn apply(&self) -> anyhow::Result<NetworkStatus> {
         let network = self.clone();
         let applied = tokio::spawn(async move { network.apply_now().await });
@@ -173,10 +169,6 @@ impl NetworkHandle {
     /// ([`Self::apply`]). Fails only where nothing was written: a daemon
     /// asked to stop since leaves the record to the next one, and returns the
     /// status as it is.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what turns listening on comes next")
-    )]
     pub(in crate::app) async fn change<T: Send + 'static>(
         &self,
         edit: impl FnOnce(&mut Option<ListenRecord>) -> anyhow::Result<T> + Send + 'static,

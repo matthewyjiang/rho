@@ -2,11 +2,13 @@
 //! environment is what the service keeps; without one that can, this
 //! command does.
 
+use anyhow::Context as _;
 use rho_protocol::{
-    methods, AfterLogout, ClientError, DaemonServiceOffParams, DaemonServiceOnParams, ErrorCode,
+    methods, ClientError, DaemonServiceOffParams, DaemonServiceOnParams, ErrorCode,
 };
 
 use crate::{
+    app::daemon_listen::record,
     cli::DaemonServiceCommand,
     daemon::{
         self, own_service::Daemon, ConnectAs, ConnectError, DaemonPaths, LockHolder, SpawnError,
@@ -42,12 +44,8 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                 }
             };
             println!("service on");
-            match after_logout {
-                AfterLogout::KeepsRunning => println!("rho keeps running after you log out"),
-                AfterLogout::Stops => println!(
-                    "rho stops when you log out; to change that: sudo loginctl enable-linger $USER"
-                ),
-                _ => {}
+            if let Some(text) = daemon_service::after_logout_text(after_logout) {
+                println!("{text}");
             }
             if let Some(unit) = other_unit {
                 println!(
@@ -64,13 +62,32 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                 )?,
                 None => None,
             };
-            if answered.is_none() {
-                here(paths, daemon_service::turn_off).await?;
+            let stopped_listening = match answered {
+                Some(answer) => answer.stopped_listening,
+                None => {
+                    here(paths, daemon_service::turn_off).await?;
+                    here(paths, |paths, _| stop_listening(paths)).await?
+                }
+            };
+            if stopped_listening {
+                println!(
+                    "service off; paired devices and linked machines can no longer connect"
+                );
+            } else {
+                println!("service off");
             }
-            println!("service off");
         }
     }
     Ok(())
+}
+
+/// Has the next daemon listen nowhere; whether this one was to.
+fn stop_listening(paths: &DaemonPaths) -> anyhow::Result<bool> {
+    record::change(&paths.state_dir, |record| {
+        let addresses = record.take().map(|record| record.addresses);
+        Ok(addresses.is_some_and(|addresses| !addresses.is_empty()))
+    })
+    .context("could not change where this machine accepts connections")
 }
 
 /// Refuses where a daemon runs that this shell looks for elsewhere: the

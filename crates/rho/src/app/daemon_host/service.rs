@@ -6,10 +6,13 @@
 //! already waits for the daemon's lock by then, so rho is never without one
 //! of the two.
 
+mod listening;
+mod pairing_wait;
+
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rho_protocol::{
-    Caller, DaemonServiceOffParams, DaemonServiceOffResponse, DaemonServiceOnParams,
+    Caller, DaemonServiceOffParams, DaemonServiceOnParams,
     DaemonServiceOnResponse, ErrorCode, RpcError, ServiceStatus, DAEMON_SERVICE_OFF,
     DAEMON_SERVICE_ON,
 };
@@ -25,8 +28,10 @@ use crate::{
         own_service::{self, Daemon},
         DaemonPaths,
     },
-    daemon_service,
+    daemon_service::{self, KeptRunning},
 };
+
+pub(super) use self::{listening::Listening, pairing_wait::PairingWait};
 
 /// How long `rho/daemon/status` repeats what it found: on macOS and Windows
 /// it runs a program to find it, and `rho update` asks 20 times a second, so
@@ -42,6 +47,7 @@ const START_SUCCESSOR_EVERY: Duration = Duration::from_secs(60);
 pub(in crate::app) struct HostedService {
     paths: DaemonPaths,
     status: Mutex<Option<(Instant, ServiceStatus)>>,
+    pub(super) pairing: Arc<PairingWait>,
 }
 
 impl HostedService {
@@ -49,6 +55,7 @@ impl HostedService {
         Arc::new(Self {
             paths,
             status: Mutex::default(),
+            pairing: Arc::default(),
         })
     }
 
@@ -82,10 +89,23 @@ impl HostedService {
         &self,
         caller: &Caller,
         _: DaemonServiceOffParams,
-    ) -> Result<DaemonServiceOffResponse, RpcError> {
+    ) -> Result<(), RpcError> {
         log_call(caller, DAEMON_SERVICE_OFF, []);
-        self.change(daemon_service::turn_off).await?;
-        Ok(DaemonServiceOffResponse::default())
+        self.change(daemon_service::turn_off).await
+    }
+
+    /// Has the service keep rho running, as `daemon_service::keep_running`
+    /// says.
+    pub(super) async fn keep_running(&self) -> KeptRunning {
+        self.change(|paths, daemon| Ok(daemon_service::keep_running(paths, daemon)))
+            .await
+            .unwrap_or(KeptRunning::Impossible)
+    }
+
+    /// Turns off the service that [`Self::keep_running`] just turned on.
+    pub(super) async fn undo_keep_running(&self) {
+        // Its failure is logged.
+        let _ = self.change(daemon_service::turn_off).await;
     }
 
     /// Has the service run the rho an update put at `landed` instead of this
@@ -180,7 +200,8 @@ impl MovingIn {
 impl DaemonHost {
     /// The host, which answers for `service`.
     pub(in crate::app) fn with_service(mut self, service: Arc<HostedService>) -> Self {
-        self.machine.set_service(Arc::clone(&service));
+        self.machine
+            .set_service(Arc::clone(&service), self.network.clone());
         self.service = Some(service);
         self
     }
@@ -191,8 +212,8 @@ impl DaemonHost {
         let Some(service) = &self.service else {
             return false;
         };
-        let idle = self.work.in_progress() == 0;
-        if !moving.successor_waits(service, idle).await {
+        let idle = self.work.in_progress() == 0 && service.pairing.is_over();
+        if !moving.successor_waits(service, idle).await || !service.pairing.is_over() {
             return false;
         }
         // Not while an update of rho runs or waits to be settled, which the

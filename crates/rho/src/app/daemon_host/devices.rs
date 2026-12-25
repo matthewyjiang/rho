@@ -27,6 +27,7 @@ use super::{
     bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
     mcp_secrets::{open_store, store_error},
     mesh::{revoke, vouch, Reach},
+    service::PairingWait,
 };
 use crate::app::daemon_http::{
     device_pair::Minting,
@@ -54,6 +55,8 @@ pub(super) struct Devices {
     /// linked machines with; none for a test's machine, which links
     /// nothing.
     mesh: Option<Reach>,
+    /// Keeps the daemon where it is while a person pairs.
+    pairing: std::sync::Arc<PairingWait>,
 }
 
 impl Devices {
@@ -65,7 +68,13 @@ impl Devices {
             bridged: Mutex::default(),
             push,
             mesh: None,
+            pairing: std::sync::Arc::default(),
         }
+    }
+
+    /// Notes in `pairing` each call that pairs.
+    pub(super) fn pairing_noted(&mut self, pairing: std::sync::Arc<PairingWait>) {
+        self.pairing = pairing;
     }
 
     /// Turns push on and off with `push` from now on.
@@ -275,6 +284,7 @@ impl DeviceService for Devices {
     ) -> Result<DevicePairResponse, RpcError> {
         let DevicePairParams { name, .. } = params;
         let chosen = name.is_some();
+        self.pairing.pairs(&caller);
         let answer = mint(name).await;
         match &answer {
             Ok(_) => tracing::info!(
@@ -301,6 +311,7 @@ impl DeviceService for Devices {
         caller: Caller,
         params: DeviceVouchParams,
     ) -> Result<VouchedPairing, RpcError> {
+        self.pairing.pairs(&caller);
         vouch::vouch(self.mesh.as_ref().map(|mesh| &mesh.links), &caller, params).await
     }
 

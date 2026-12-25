@@ -107,16 +107,17 @@ pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::
     match command {
         DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
         DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli).await,
-        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
+        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli).await,
     }
 }
 
 /// `rho daemon token`: manages bearer tokens for `rho daemon serve --http`.
 pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<()> {
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let stores = TokenStores::of_devices(own)?;
     match command {
         DaemonTokenCommand::Rotate { name } => {
-            let secret = token_store::update(|tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
+            let secret = stores.update(|tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
             // The secret alone on stdout, so a script can capture it.
             println!("{}", secret.secret());
             eprintln!(
@@ -125,7 +126,7 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
             );
         }
         DaemonTokenCommand::List { json } => {
-            let tokens = DaemonTokenSet::load(&UntrackedCredentialStore)?;
+            let tokens = DaemonTokenSet::load(&*stores.store()?)?;
             if *json {
                 let names: Vec<_> = tokens
                     .tokens
@@ -142,12 +143,9 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
             }
         }
         DaemonTokenCommand::Revoke { name } => {
-            token_store::update(|tokens: &mut DaemonTokenSet| {
-                if !tokens.revoke(name) {
-                    anyhow::bail!("no daemon HTTP token named {name:?}");
-                }
-                Ok(())
-            })?;
+            if !stores.remove(|tokens: &mut DaemonTokenSet| tokens.revoke(name))? {
+                anyhow::bail!("no daemon HTTP token named {name:?}");
+            }
             println!(
                 "revoked daemon token {name:?}; a running `rho daemon serve --http` closes its open connections within {} s",
                 (RECHECK_INTERVAL + CUT_OFF_DRAIN).as_secs()

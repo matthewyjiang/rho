@@ -9,19 +9,17 @@ use std::{collections::BTreeMap, io::Read};
 
 use serde::Serialize;
 
-use super::serve::open_credential_store;
+use super::serve::token_stores;
 use crate::{
     app::mcp_server::{
-        token_store,
         watch::{self, DeliveryRecord, DeliveryResult, WatchFile, WatchStore},
         webhooks::{self, WebhookSet},
     },
     cli::{Cli, McpWebhookCommand},
-    credential_store::UntrackedCredentialStore,
 };
 
 pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow::Result<()> {
-    open_credential_store(cli)?;
+    let stores = token_stores(cli)?;
     match command {
         McpWebhookCommand::Add { name, url, token } => {
             // Before the secret is read, so a typo does not cost a paste.
@@ -29,7 +27,7 @@ pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow:
             let secret = read_secret(
                 "pipe the webhook's secret on stdin, as `printf %s \"$KEY\" | rho mcp webhook add ...`, so it stays out of your shell history",
             )?;
-            token_store::update(|webhooks: &mut WebhookSet| {
+            stores.update(|webhooks: &mut WebhookSet| {
                 webhooks.upsert(name, url, &secret, token)
             })?;
             println!(
@@ -42,7 +40,7 @@ pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow:
             );
         }
         McpWebhookCommand::List { json } => {
-            let webhooks = WebhookSet::load(&UntrackedCredentialStore)?;
+            let webhooks = WebhookSet::load(&*stores.store()?)?;
             let watches = WatchStore::new(crate::paths::rho_dir()?.join(watch::DIR)).load()?;
             let listing = list(&webhooks, &watches);
             if *json {
@@ -59,12 +57,9 @@ pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow:
             }
         }
         McpWebhookCommand::Remove { name } => {
-            token_store::update(|webhooks: &mut WebhookSet| {
-                if !webhooks.remove(name) {
-                    anyhow::bail!("no MCP server webhook named {name:?}");
-                }
-                Ok(())
-            })?;
+            if !stores.remove(|webhooks: &mut WebhookSet| webhooks.remove(name))? {
+                anyhow::bail!("no MCP server webhook named {name:?}");
+            }
             println!("removed webhook {name:?}");
         }
     }

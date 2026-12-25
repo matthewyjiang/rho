@@ -548,14 +548,17 @@ async fn listen(client: &Client, what: &str) -> anyhow::Result<MeshListenRespons
     Ok(listening)
 }
 
-/// What a person should know of this machine's bridge, as `listening` says:
+/// What a person should know of where this machine listens, as `listening` says:
 /// that it was just turned on, and what may stop it.
-fn listening_notes(listening: &MeshListenResponse) -> Vec<String> {
+pub(super) fn listening_notes(listening: &MeshListenResponse) -> Vec<String> {
     let turned_on = listening.started.then(|| {
-        format!(
-            "turned this machine's bridge on; other machines and devices reach it at {}",
-            listening.url
-        )
+        // A plain address reads better than the bridge's URL.
+        let address = listening
+            .url
+            .strip_prefix("ws://")
+            .map(|address| address.trim_end_matches("/ws"))
+            .unwrap_or(&listening.url);
+        format!("this machine now accepts connections at {address}")
     });
     turned_on
         .into_iter()

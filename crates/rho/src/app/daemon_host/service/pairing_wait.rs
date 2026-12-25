@@ -16,7 +16,7 @@ const PAIRING_WAIT: Duration = Duration::from_secs(PAIRING_CODE_TTL_SECS);
 
 /// The last call that pairs or links.
 #[derive(Default)]
-pub(super) struct PairingWait(Mutex<Option<Last>>);
+pub(in crate::app::daemon_host) struct PairingWait(Mutex<Option<Last>>);
 
 struct Last {
     at: Instant,
@@ -25,14 +25,14 @@ struct Last {
 
 impl PairingWait {
     /// Notes a call of `caller`'s that pairs or links, or is part of it.
-    pub(super) fn pairs(&self, caller: &Caller) {
+    pub(in crate::app::daemon_host) fn pairs(&self, caller: &Caller) {
         self.note(caller.connection);
     }
 
     /// Notes that `caller` listed the machines. The connection that paired
     /// last still waits then: `rho machines pair --all` lists them each
     /// second until the last one is awake, which can take hours.
-    pub(super) fn lists(&self, caller: &Caller) {
+    pub(in crate::app::daemon_host) fn lists(&self, caller: &Caller) {
         let paired = |last: &Last| last.by == caller.connection;
         if self.last().as_ref().is_some_and(paired) {
             self.note(caller.connection);
@@ -40,7 +40,7 @@ impl PairingWait {
     }
 
     /// Whether nobody pairs or links now, as far as the daemon can tell.
-    pub(super) fn is_over(&self) -> bool {
+    pub(in crate::app::daemon_host) fn is_over(&self) -> bool {
         self.last()
             .as_ref()
             .is_none_or(|last| last.at.elapsed() >= PAIRING_WAIT)

@@ -14,6 +14,9 @@
 //!   the only way a public address is reached (`ws://` would carry the token
 //!   over the internet in the clear).
 //!
+//! That service is only set up again where an earlier rho installed it. Any
+//! other bridge is the daemon's own ([`setup_daemon`]).
+//!
 //! Re-running setup converges: the service is rewritten and restarted only
 //! when what it runs changed, and the named token is rotated, since only its
 //! hash is kept and a pairing string cannot be shown twice.
@@ -25,13 +28,14 @@ use std::{
 
 use anyhow::Context as _;
 use rho_protocol::{BridgeUrl, Pairing};
-use rho_providers::credentials::CredentialStoreBackend;
+use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 
 use super::{
     bridge_store,
     cli::NO_SERVICE_MANAGER,
     self_check::{self, Check, PROBE_TIMEOUT},
     server::{ws_url, RECHECK_INTERVAL},
+    setup_daemon,
     setup_overlay::{find_overlay, Overlay},
     setup_service::{self, Installed, PairWith, ServiceSpec},
     tokens::DaemonTokenSet,
@@ -41,14 +45,31 @@ use crate::{
         config_repository::ConfigRepository,
         http_guard::{is_private, validate_name, AllowedHost},
         mcp_server::token_store,
+        token_stores::TokenStores,
     },
     cli::{BridgeSetupArgs, Cli},
+    credential_store::UntrackedCredentialStore,
     daemon::{ServiceFiles, ServiceManager},
 };
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
 /// gives the bridge, beside `rho mcp serve --http`'s 8765.
 pub(super) const DEFAULT_PORT: u16 = 8766;
+
+/// The port new addresses are opened on: [`DEFAULT_PORT`], but in a debug
+/// build only what `RHO_TEST_LISTEN_PORT` says, so no test opens a port on
+/// the network of whoever runs it.
+pub(crate) fn listen_port() -> anyhow::Result<u16> {
+    #[cfg(debug_assertions)]
+    {
+        let set = std::env::var("RHO_TEST_LISTEN_PORT").context(
+            "a debug build accepts connections only on the port RHO_TEST_LISTEN_PORT names",
+        )?;
+        set.parse().context("RHO_TEST_LISTEN_PORT")
+    }
+    #[cfg(not(debug_assertions))]
+    Ok(DEFAULT_PORT)
+}
 
 /// Where the bridge listens, as the flags ask, before any overlay is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +119,7 @@ impl Listen {
         }
     }
 
-    /// Whether [`plan`] reads the overlay: for its address, or for the
+    /// Whether [`plan_on`] reads the overlay: for its address, or for the
     /// names of an address that may be the overlay's.
     pub(super) fn wants_overlay(&self) -> bool {
         match self {
@@ -117,10 +138,21 @@ pub(super) struct Plan {
     pub(super) url: BridgeUrl,
 }
 
-/// Decides where the bridge listens. `overlay` is what finding this
+/// Decides where the bridge listens, asking for this machine's overlay
+/// where `listen` wants it.
+pub(super) async fn plan(listen: Listen, extra_hosts: &[String]) -> anyhow::Result<Plan> {
+    let overlay = if listen.wants_overlay() {
+        Some(find_overlay().await)
+    } else {
+        None
+    };
+    plan_on(listen, overlay, extra_hosts)
+}
+
+/// [`plan`]. `overlay` is what finding this
 /// machine's overlay gave, present exactly when `listen` wants it, and
 /// `extra_hosts` are `--allow-host`'s.
-pub(super) fn plan(
+fn plan_on(
     listen: Listen,
     overlay: Option<Result<Overlay, String>>,
     extra_hosts: &[String],
@@ -306,27 +338,26 @@ pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
 /// in the OS keyring under systemd: the Secret Service's login keyring
 /// stays locked until a desktop login, and the bridge reads its tokens per
 /// connection.
-pub(super) fn keyring_warning(service: &ServiceFiles) -> anyhow::Result<Option<&'static str>> {
-    Ok((service.manager == ServiceManager::Systemd
+pub(super) fn keyring_warning(manager: ServiceManager) -> anyhow::Result<Option<&'static str>> {
+    Ok((manager == ServiceManager::Systemd
         && crate::credential_store::configured_backend()? == CredentialStoreBackend::Os)
         .then_some(
             "the bridge's tokens are in the OS keyring, which stays locked after a reboot until you log in to the desktop; for a bridge that answers from boot, run `rho credential-store set file` and set it up again",
         ))
 }
 
-/// `rho daemon bridge setup`.
+/// `rho daemon bridge setup`: a bridge with a service of its own is set up
+/// again as it was, and any other is the daemon's ([`setup_daemon`]).
+// NEXT_MAJOR(cli): remove rho daemon bridge setup and remove, and with them
+// the bridge's own service; rho machines pair replaces them.
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
-    let (service, home) = bridge_service()?;
     validate_name("token", &args.token)?;
-    let listen = Listen::of(args)?;
-    let overlay = if listen.wants_overlay() {
-        Some(find_overlay().await)
-    } else {
-        None
+    let Some(SetUp { service, home, .. }) = set_up()? else {
+        return setup_daemon::setup(args, cli).await;
     };
-    let plan = plan(listen, overlay, &args.allow_host)?;
+    let plan = plan(Listen::of(args)?, &args.allow_host).await?;
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    if let Some(warning) = keyring_warning(&service)? {
+    if let Some(warning) = keyring_warning(service.manager)? {
         eprintln!("{warning}");
     }
     // The service reads the config this command did, for the same store.
@@ -361,7 +392,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         eprintln!("{warning}");
     }
     let bridge = accepting(serving, store, &service, "rho daemon bridge setup")?;
-    issue_pairing(&bridge, &spec.pair_with, &args.token)?;
+    issue_pairing(&UntrackedCredentialStore, &spec.pair_with.url, &args.token)?;
     eprintln!(
         "the bridge serves {} as {}; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it. Pair more devices with `rho machines pair`.",
         plan.url, service.unit, args.token
@@ -374,7 +405,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
 }
 
 /// Why no bridge can serve on `listen`.
-fn address_gone(listen: SocketAddr) -> String {
+pub(super) fn address_gone(listen: SocketAddr) -> String {
     format!(
         "this machine no longer has {}, where the bridge listens, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or set the bridge up again with `rho daemon bridge setup`",
         listen.ip()
@@ -411,12 +442,15 @@ fn accepting(
     })
 }
 
-/// Gives token `name` a new secret and prints its pairing string for the
-/// bridge, reached at `target`, alone on stdout so a script can capture it.
-/// It takes the bridge as [`Accepting`], so nothing is rotated before the
-/// bridge is known to accept the new secret.
-fn issue_pairing(_accepting: &Accepting, target: &PairWith, name: &str) -> anyhow::Result<()> {
-    let (rotated, token) = token_store::update(|tokens: &mut DaemonTokenSet| {
+/// Gives token `name` a new secret in `store`, which a bridge known to serve
+/// reads, and prints its pairing string for that bridge, reached at `url`,
+/// alone on stdout so a script can capture it.
+pub(super) fn issue_pairing(
+    store: &dyn CredentialStore,
+    url: &BridgeUrl,
+    name: &str,
+) -> anyhow::Result<()> {
+    let (rotated, token) = token_store::update_in(store, |tokens: &mut DaemonTokenSet| {
         Ok((tokens.contains(name), tokens.rotate(name)?))
     })?;
     if rotated {
@@ -428,7 +462,7 @@ fn issue_pairing(_accepting: &Accepting, target: &PairWith, name: &str) -> anyho
     println!(
         "{}",
         Pairing::new(
-            target.url.clone(),
+            url.clone(),
             token,
             super::device_pair::machine_name()
         )
@@ -445,8 +479,13 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     eprintln!(
         "`rho daemon bridge pair` is deprecated and goes away in the next major release: `rho machines pair --name {name}` replaces it, with a one-time code instead of a long-lived token (scripts add --json)"
     );
-    let (service, _home) = bridge_service()?;
-    let target = Installed::of(&service)?.pair_with()?;
+    let Some(SetUp {
+        service, installed, ..
+    }) = set_up()?
+    else {
+        return setup_daemon::pair(name).await;
+    };
+    let target = installed.pair_with()?;
     // A token rotated for a bridge that is down, or would refuse it, cuts
     // its device off for nothing.
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
@@ -461,15 +500,19 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     };
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let bridge = accepting(serving, store, &service, "rho daemon bridge pair")?;
-    issue_pairing(&bridge, &target, name)?;
+    issue_pairing(&UntrackedCredentialStore, &target.url, name)?;
+    say_paired(name, &target.url, bridge.unreached);
+    Ok(())
+}
+
+/// What a person does with the string `rho daemon bridge pair` printed.
+pub(super) fn say_paired(name: &str, url: &BridgeUrl, unreached: Option<self_check::Unreached>) {
     eprintln!(
-        "paired {name:?} with the bridge at {}; paste the line above in Rho UI on that device. It is shown only this once: running pair again with this name replaces it.",
-        target.url
+        "paired {name:?} with the bridge at {url}; paste the line above in Rho UI on that device. It is shown only this once: running pair again with this name replaces it."
     );
-    if let Some(warning) = bridge.unreached {
+    if let Some(warning) = unreached {
         eprintln!("{warning}");
     }
-    Ok(())
 }
 
 /// Why [`install`] left the bridge's service as it was, or could not start
@@ -628,51 +671,34 @@ pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
     }
 }
 
-/// `rho daemon bridge remove`: stops and deletes the bridge's service and
-/// revokes `token`. What is already gone is no error.
-pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
-    let (service, _home) = bridge_service()?;
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    let installed = match Installed::of(&service)? {
-        Installed::ByHand => {
-            eprintln!(
-                "left {}: it was saved by hand, not by setup",
-                service.definition.display()
-            );
-            None
-        }
-        Installed::BySetup(installed) => Some(installed),
-        Installed::Absent => None,
-    };
-    if let Some(installed) = &installed {
-        if let Err(error) = stop_bridge(&service, Some(installed)) {
-            eprintln!("{error:#}; stop it yourself");
-        }
-        service.delete()?;
-        if let Err(error) = service.forget() {
-            eprintln!(
-                "could not have the service manager forget {}: {error}",
-                service.unit
-            );
-        }
-        println!("removed {}", service.unit);
+/// `rho daemon bridge remove`: stops and deletes the bridge's service, has
+/// the daemon no longer serve the bridge, and revokes `token`. What is
+/// already gone is no error.
+pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
+    let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    // While what reads them still says so.
+    let stores = TokenStores::of_devices(own)?;
+    let mut removed = false;
+    if let Some(set_up) = set_up()? {
+        removed = remove_service(&set_up)?;
     }
-    let (revoked, left) = token_store::update(|tokens: &mut DaemonTokenSet| {
-        let revoked = tokens.revoke(token);
-        let left: Vec<String> = tokens
-            .tokens
-            .iter()
-            .map(|token| token.name.clone())
-            .collect();
-        Ok((revoked, left))
-    })?;
+    for address in setup_daemon::remove().await? {
+        println!("removed the bridge on {address}");
+        removed = true;
+    }
+    let revoked = stores.remove(|tokens: &mut DaemonTokenSet| tokens.revoke(token))?;
     if revoked {
         println!("revoked daemon token {token:?}");
     }
-    if installed.is_none() && !revoked {
+    if !removed && !revoked {
         println!("no bridge service or daemon token {token:?} to remove");
     }
     // Other devices' tokens are left: a bridge run by hand may use them.
+    let left: Vec<String> = DaemonTokenSet::load(&*stores.store()?)?
+        .tokens
+        .into_iter()
+        .map(|token| token.name)
+        .collect();
     if !left.is_empty() {
         println!(
             "daemon tokens still valid: {}; unpair each with `rho daemon token revoke <name>`",
@@ -680,6 +706,35 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Stops and deletes the service setup gave the bridge; whether it did. One
+/// saved by hand stays.
+fn remove_service(set_up: &SetUp) -> anyhow::Result<bool> {
+    let service = &set_up.service;
+    let installed = match &set_up.installed {
+        Installed::ByHand => {
+            eprintln!(
+                "left {}: it was saved by hand, not by setup",
+                service.definition.display()
+            );
+            return Ok(false);
+        }
+        Installed::BySetup(installed) => installed,
+        Installed::Absent => return Ok(false),
+    };
+    if let Err(error) = stop_bridge(service, Some(installed)) {
+        eprintln!("{error:#}; stop it yourself");
+    }
+    service.delete()?;
+    if let Err(error) = service.forget() {
+        eprintln!(
+            "could not have the service manager forget {}: {error}",
+            service.unit
+        );
+    }
+    println!("removed {}", service.unit);
+    Ok(true)
 }
 
 #[cfg(test)]

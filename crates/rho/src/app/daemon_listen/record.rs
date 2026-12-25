@@ -224,10 +224,6 @@ impl std::error::Error for Unread {}
 /// read, or where the new one would not. A running daemon listens by it once
 /// told to (`NetworkHandle::apply`), or, for one of its own, through
 /// `NetworkHandle::change`. Blocking.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "what turns listening on comes next")
-)]
 pub(in crate::app) fn change<T>(
     state_dir: &Path,
     edit: impl FnOnce(&mut Option<ListenRecord>) -> anyhow::Result<T>,

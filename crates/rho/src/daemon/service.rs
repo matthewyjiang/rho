@@ -191,6 +191,12 @@ impl ServiceFiles {
         Self::locate(manager, unit, home, xdg_config_home)
     }
 
+    /// Whether it is the service the docs have a person save for
+    /// `rho mcp serve --http`.
+    pub(crate) fn runs_mcp_server(&self) -> bool {
+        self.unit == SYSTEMD_UNIT || self.unit == LAUNCHD_LABEL
+    }
+
     /// The saved definition's text; `NotFound` when none is saved.
     pub(crate) fn read(&self) -> io::Result<String> {
         let bytes = fs::read(&self.definition)?;

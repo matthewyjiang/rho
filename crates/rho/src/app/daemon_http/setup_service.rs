@@ -85,7 +85,7 @@ pub(super) enum NoPairWith {
 /// Why `rho daemon bridge pair` cannot pair with what is installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum Unpairable {
-    #[error("no bridge is installed; set one up with `rho daemon bridge setup`")]
+    #[error("no bridge is installed; pair with `rho machines pair`")]
     NotInstalled,
     #[error(
         "the bridge's service was saved by hand, so pair cannot tell where clients reach it; pair by hand with `rho daemon token rotate <name>`"
@@ -101,9 +101,9 @@ pub(super) enum Unpairable {
 /// bridge listens, so `rho daemon bridge pair` can check it accepts a new
 /// token. Setup records it in the service file, which pair reads it from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PairWith {
-    pub(super) url: BridgeUrl,
-    pub(super) listen: SocketAddr,
+pub(crate) struct PairWith {
+    pub(crate) url: BridgeUrl,
+    pub(crate) listen: SocketAddr,
 }
 
 /// What starts the comment that holds a [`PairWith`].

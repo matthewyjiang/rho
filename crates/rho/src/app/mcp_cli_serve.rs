@@ -7,20 +7,20 @@
 
 use rho_protocol::ClientEnvironment;
 
-use super::remote;
+use super::{listen, remote};
 use crate::{
     app::{
         config_repository::ConfigRepository,
         http_upgrade::{take_over, Upgrade},
         mcp_server::{
-            self, token_store,
+            self,
             tokens::{MachineArgument, Rotation, TokenSet},
             watch, DaemonControl, HttpOptions, Settings,
         },
+        token_stores::TokenStores,
     },
     caller_context::{Access, CallerContext, Workspaces},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
-    credential_store::UntrackedCredentialStore,
     daemon::Executable,
 };
 
@@ -97,8 +97,8 @@ fn upgrade() -> Option<Upgrade> {
     ))
 }
 
-pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Result<()> {
-    open_credential_store(cli)?;
+pub(in crate::app) async fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Result<()> {
+    let stores = token_stores(cli)?;
     match command {
         McpTokenCommand::Rotate {
             name,
@@ -117,7 +117,7 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
                         .map_err(|error| anyhow::anyhow!("--machine {error}"))?,
                 ),
             };
-            let secret = token_store::update(|tokens: &mut TokenSet| {
+            let secret = stores.update(|tokens: &mut TokenSet| {
                 tokens.rotate(
                     name,
                     Rotation {
@@ -132,9 +132,10 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
             eprintln!(
                     "saved token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`."
                 );
+            listen::serve_clients().await;
         }
         McpTokenCommand::List { json } => {
-            let tokens = TokenSet::load(&UntrackedCredentialStore)?;
+            let tokens = TokenSet::load(&*stores.store()?)?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&token_list(&tokens))?);
             } else if tokens.tokens.is_empty() {
@@ -159,12 +160,9 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
             }
         }
         McpTokenCommand::Revoke { name } => {
-            token_store::update(|tokens: &mut TokenSet| {
-                if !tokens.revoke(name) {
-                    anyhow::bail!("no MCP server token named {name:?}");
-                }
-                Ok(())
-            })?;
+            if !stores.remove(|tokens: &mut TokenSet| tokens.revoke(name))? {
+                anyhow::bail!("no MCP server token named {name:?}");
+            }
             // What the daemon shows of the token goes with it, so a new
             // token of that name starts with no client.
             let forgotten = crate::paths::rho_dir()
@@ -176,6 +174,11 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
         }
     }
     Ok(())
+}
+
+/// The stores an MCP server's tokens, webhooks and remotes are in.
+pub(super) fn token_stores(cli: &Cli) -> anyhow::Result<TokenStores> {
+    TokenStores::of_mcp(ConfigRepository::new(cli.config.clone()).open_credential_store()?)
 }
 
 /// The folders a token reaches on another machine, as `list` shows them.

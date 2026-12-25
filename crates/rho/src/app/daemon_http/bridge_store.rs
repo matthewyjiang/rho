@@ -292,7 +292,7 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 
 /// What the bridges on `rho_home` recorded while one runs; `None` when
 /// none does.
-pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
+pub(crate) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
     running(&crate::daemon::state_dir(rho_home))
 }
 
@@ -316,7 +316,7 @@ pub(crate) fn open_recorded(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn Cr
 }
 
 /// The `backend` store of `rho_home`, whichever this process's config selects.
-fn open_backend(
+pub(crate) fn open_backend(
     rho_home: &Path,
     backend: CredentialStoreBackend,
 ) -> CredentialResult<Arc<dyn CredentialStore>> {

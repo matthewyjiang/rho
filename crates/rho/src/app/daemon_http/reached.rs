@@ -10,13 +10,14 @@ use std::{
 };
 
 use rho_protocol::BridgeUrl;
+use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{bridge_store, server::ws_url, setup_service::PairWith};
 use crate::app::daemon_listen::record::{self, ListenAddress, ListenRecord, Serves};
 
 /// Where others reach this machine's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Reached {
+pub(crate) enum Reached {
     At(PairWith),
     /// The record has it listen here, but it does not now.
     NotNow(SocketAddr),
@@ -42,10 +43,17 @@ impl ListenAddress {
                 || !self.allowed_hosts.is_empty())
     }
 
-    pub(super) fn serves_bridge(&self) -> bool {
+    pub(in crate::app) fn serves_bridge(&self) -> bool {
         match self.serves {
             Serves::Bridge | Serves::Both => true,
             Serves::Mcp => false,
+        }
+    }
+
+    pub(in crate::app) fn serves_mcp(&self) -> bool {
+        match self.serves {
+            Serves::Mcp | Serves::Both => true,
+            Serves::Bridge => false,
         }
     }
 
@@ -62,7 +70,7 @@ impl ListenAddress {
 }
 
 /// Where others reach the bridge of `rho_home`. Blocking.
-pub(super) fn reached(rho_home: &Path) -> anyhow::Result<Reached> {
+pub(crate) fn reached(rho_home: &Path) -> anyhow::Result<Reached> {
     let record = record::read(&crate::daemon::state_dir(rho_home))?.unwrap_or_default();
     find(&record, &listening(rho_home)?)
 }
@@ -120,6 +128,12 @@ pub(crate) fn audience(rho_home: &Path) -> anyhow::Result<Option<Audience>> {
     }))
 }
 
+/// The store devices' tokens are in, as the bridge that runs says; `None`
+/// while none does. Blocking.
+pub(crate) fn token_store(rho_home: &Path) -> anyhow::Result<Option<CredentialStoreBackend>> {
+    Ok(bridge_store::running_on(rho_home)?.map(|running| running.backend))
+}
+
 /// Where the bridges of `rho_home` that run listen.
 fn listening(rho_home: &Path) -> anyhow::Result<Vec<SocketAddr>> {
     let running = bridge_store::running_on(rho_home)?;
@@ -132,7 +146,7 @@ fn listening(rho_home: &Path) -> anyhow::Result<Vec<SocketAddr>> {
 
 /// Whether this machine has `ip`, which it loses as when its overlay is
 /// disconnected or gives it another.
-pub(super) fn has_address(ip: IpAddr) -> bool {
+pub(crate) fn has_address(ip: IpAddr) -> bool {
     !TcpListener::bind(SocketAddr::new(ip, 0))
         .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
 }
@@ -153,7 +167,7 @@ pub(crate) fn no_longer_has(this: &str, address: &str) -> String {
 }
 
 /// That nothing on this machine was set to accept connections.
-pub(super) const NOT_SET: &str =
+pub(crate) const NOT_SET: &str =
     "this machine doesn't accept connections yet; run `rho machines pair`";
 
 #[cfg(test)]

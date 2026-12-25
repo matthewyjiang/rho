@@ -156,10 +156,6 @@ pub(crate) struct RunningHttpServers {
 /// itself, or that restarts just now. So this says where a new token opens
 /// something, but never that a revoked one is refused everywhere. Changes
 /// nothing. Blocking.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the token commands read it next")
-)]
 pub(crate) fn running_http(dir: &Path) -> anyhow::Result<RunningHttpServers> {
     let (running, unread) = survey(dir)?;
     let http = running

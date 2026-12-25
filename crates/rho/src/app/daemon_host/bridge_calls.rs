@@ -24,9 +24,13 @@ pub(super) fn open_bridge_store(so: &str) -> Result<Arc<dyn CredentialStore>, Rp
     bridge_store::open(&paths.home)
         .map_err(store_error)?
         .ok_or_else(|| {
+            // Where nothing is set to run, that is all there is to say.
+            if let Err(PairRefused::NoBridge(why)) = device_pair::bridge_url() {
+                return RpcError::new(ErrorCode::BridgeNotSetUp, why);
+            }
             RpcError::new(
                 ErrorCode::BridgeNotSetUp,
-                format!("no bridge that records which credential store it reads its tokens from runs on this rho home, so {so}; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`"),
+                format!("no bridge that records which credential store it reads its tokens from runs on this rho home, so {so}; start the bridge, or restart it if it runs an earlier rho"),
             )
         })
 }
