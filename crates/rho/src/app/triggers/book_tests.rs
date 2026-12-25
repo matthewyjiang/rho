@@ -435,9 +435,16 @@ fn tries_less_and_less(every: u64) {
     }
     assert_eq!(minutes, [every, 1, 2, 4, 8, 16, 32, 60, 60]);
 
+    // A clock set back a day doesn't make that a day longer.
+    let set_back = book.clone().look(now - 24 * 60 * 60, &chrono::Utc);
+    assert!(set_back.0.is_some());
+
     let run = |book: &mut Book| book.run("ci", None, MAX_BYTES, now).map(|_| ());
     assert_eq!(run(&mut book), Err(Refused::TriedLater { seconds: 3600 }));
     book.end_wait("ci");
+    // Though the check a person's run starts with may then fail.
+    let retried = book.clone().look(now + START_GAP, &chrono::Utc);
+    assert!(retried.0.is_some());
     run(&mut book).unwrap();
     book.opening("ci", now);
     // It counts once its session opens, also when Rho stopped meanwhile.

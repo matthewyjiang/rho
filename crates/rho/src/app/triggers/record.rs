@@ -104,7 +104,8 @@ pub(super) struct Record {
     pub(super) pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_run: Option<LastRun>,
-    /// The last run before that one whose turn did not finish.
+    /// The last run before that one whose turn did not finish. It takes the
+    /// place of the one before it for good, also when Rho then continues it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_failure: Option<LastRun>,
     /// While the check the clock started runs: where its clock stands once

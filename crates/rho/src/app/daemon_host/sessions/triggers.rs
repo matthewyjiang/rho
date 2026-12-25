@@ -212,7 +212,6 @@ impl Sessions {
     /// `reconnect` a run opens no closed session, as pull request news
     /// ([`Self::poll_pull_requests`]).
     pub(in crate::app::daemon_host) async fn run_triggers(self: &Arc<Self>, reconnect: Duration) {
-        self.triggers.find_cut_off();
         let clients_are_back = Instant::now() + reconnect;
         let mut tasks: JoinSet<Option<Unnamed>> = JoinSet::new();
         // Runs that waited while Rho was off open their sessions one by one

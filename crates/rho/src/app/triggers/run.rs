@@ -74,9 +74,11 @@ enum Place {
     Opened,
     /// A turn has this much of its text, and is about to read it.
     Taken { bytes: usize },
-    /// Its session could not be opened, and why. The next run opens it
-    /// again, and one that someone opens meanwhile takes it.
+    /// Its session could not be opened, and why. It is tried again, and one
+    /// that someone opens meanwhile takes it.
     Failed(String),
+    /// The session opened for it alone is gone. The next run opens another.
+    Left,
     /// It was cut short too often. Nothing takes it until another run comes.
     GivenUp,
 }
@@ -113,20 +115,20 @@ impl Pending {
     pub(super) fn is_held(&self) -> bool {
         match self.place {
             Place::Waiting | Place::Opening | Place::Taken { .. } => false,
-            Place::Opened | Place::Failed(_) | Place::GivenUp => true,
+            Place::Opened | Place::Failed(_) | Place::Left | Place::GivenUp => true,
         }
     }
 
     /// The unix second its next try waits for, if that is after `now`.
     pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
-        // A clock set back must not make it longer.
-        let until = self.waits_until.min(now + LONGEST_WAIT);
-        (self.is_held() && until > now).then_some(until)
+        // One further off was set by a clock since set back.
+        let waits = (1..=LONGEST_WAIT).contains(&self.waits_until.checked_sub(now)?);
+        (self.is_held() && waits).then_some(self.waits_until)
     }
 
     /// Whether its session could not be opened, so that it is tried again.
     pub(super) fn is_to_retry(&self) -> bool {
-        self.failures > 0 && matches!(self.place, Place::Failed(_))
+        matches!(self.place, Place::Failed(_))
     }
 
     /// Its next try waits no longer, nor do those after it.
@@ -160,6 +162,7 @@ impl Pending {
     pub(super) fn not_opened(&self) -> Option<String> {
         match &self.place {
             Place::Failed(why) => Some(why.clone()),
+            Place::Left => Some("its session closed before it read this run".into()),
             Place::GivenUp => Some(format!(
                 "Rho stopped {TRIES} times while this run started, so it was given up"
             )),
@@ -223,7 +226,7 @@ impl Pending {
         if self.session.as_ref() == Some(session) {
             self.session = None;
             if self.place == Place::Opened {
-                self.place = Place::Failed("its session closed before it read this run".into());
+                self.place = Place::Left;
             }
         }
     }

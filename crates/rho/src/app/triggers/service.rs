@@ -515,7 +515,7 @@ impl Triggers {
     }
 
     /// Finds the runs whose turn was cut off as Rho last stopped, which their
-    /// sessions' jobs say. Call once, as Rho starts.
+    /// sessions' jobs say. Call once, as Rho starts, before any is continued.
     pub(crate) fn find_cut_off(&self) {
         for session in self.sessions() {
             if let Some(turn) = self.0.host.cut_off_turn(&session) {

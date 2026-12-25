@@ -384,7 +384,7 @@ impl Book {
     }
 
     /// What came of opening the session of `name`'s run, which waits on when
-    /// that failed: for the next run, or until someone opens the session.
+    /// that failed: for its next try, or until someone opens the session.
     pub(super) fn opened(&mut self, name: &str, opened: Opened, now: u64) {
         if let Ok(record) = self.get_mut(name) {
             record.opened(opened, now);

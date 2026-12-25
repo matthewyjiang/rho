@@ -167,15 +167,6 @@ fn last_run_failed(listed: &ListedTrigger) -> bool {
     }
 }
 
-/// Whether its standing says that its last run failed, or may yet change that.
-fn shows_failure(listed: &ListedTrigger) -> bool {
-    let goes_on = listed
-        .last_run
-        .as_ref()
-        .is_some_and(|run| run.state.in_progress());
-    last_run_failed(listed) && (goes_on || Standing::of(listed) == Standing::Failed)
-}
-
 /// `up to 200 a day`; `None` for the normal limit.
 fn daily_limit(trigger: &Trigger) -> Option<String> {
     let limit = runs_a_day(trigger);
@@ -203,7 +194,8 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
     let failed = listed
         .last_failure
         .as_ref()
-        .filter(|_| !shows_failure(listed))
+        // Unless its standing says so.
+        .filter(|_| !(last_run_failed(listed) && Standing::of(listed) == Standing::Failed))
         .map(|failure| format!("failed {}", clock(failure.at, now, zone)));
     let added_by = listed
         .added_by
