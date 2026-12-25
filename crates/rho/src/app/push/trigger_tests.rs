@@ -128,7 +128,7 @@ fn an_approval_says_its_reason() {
             },
             reason: "Every hour, as trigger q: say hello".to_owned(),
         }),
-        None,
+        /*held_by*/ None,
     );
     assert_eq!(
         due(&check).question,

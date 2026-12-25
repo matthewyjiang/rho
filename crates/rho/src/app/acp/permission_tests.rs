@@ -101,7 +101,10 @@ fn approval_reason_titles_the_prompt_only_when_given() {
         text: Some("say hello".into()),
     };
     let work = BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
-    let bot = Operation::Bot(BotApproval::new(BotAction::StartWork(work), None));
+    let bot = Operation::Bot(BotApproval::new(
+        BotAction::StartWork(work),
+        /*asker*/ None,
+    ));
     // What the bot asks is all in its reason, in lines.
     let card = "john asks for work.\nTask:\n    Fix it";
     for (operation, reason, title) in [
