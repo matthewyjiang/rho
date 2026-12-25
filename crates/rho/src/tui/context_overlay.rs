@@ -19,9 +19,10 @@ use super::{
     render::{display_width, truncate_one_line},
     statusline::path::shorten_path_display,
     theme::Theme,
-    usage_cost::{context_fill_percent, format_token_count},
+    usage_cost::context_fill_percent,
     App, ComposerMode, PanelOverlay,
 };
+use crate::presentation::number::format_token_count;
 
 const TITLE: &str = "Context";
 const FOOTER: &str = "c copy  Enter/Esc close";

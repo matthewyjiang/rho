@@ -9,12 +9,13 @@ use super::{
     render::{display_width, truncate_one_line},
     theme::Theme,
     usage_cost::{
-        context_fill_percent, format_token_count, format_usd, resolved_context_window,
-        resolved_usage_cost_usd_micros, session_total_cost_usd_micros,
+        context_fill_percent, resolved_context_window, resolved_usage_cost_usd_micros,
+        session_total_cost_usd_micros,
     },
     workspace::git_branch,
     RuntimeModelView,
 };
+use crate::presentation::number::{format_token_count, format_usd};
 use {
     crate::cache_warm::WarmProgress,
     crate::permission::PermissionMode,

@@ -5,12 +5,13 @@ use rho_providers::model::{ModelMetadata, ModelUsage};
 
 use super::{
     usage_cost::{
-        cache_hit_percent, display_input_tokens, format_token_count, format_usd,
-        resolved_usage_cost_usd_micros, session_total_cost_usd_micros,
+        cache_hit_percent, display_input_tokens, resolved_usage_cost_usd_micros,
+        session_total_cost_usd_micros,
     },
     App,
 };
 use crate::presentation::label::short_id;
+use crate::presentation::number::{format_token_count, format_usd};
 
 /// Facts printed to stdout after the interactive TUI restores the terminal.
 #[derive(Clone, Debug, PartialEq)]

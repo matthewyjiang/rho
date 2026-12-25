@@ -430,6 +430,30 @@ async fn read_answers_inline_up_to_the_limit_and_streams_past_inline_bytes() {
     );
 }
 
+// Covers: `read` answers a file on a network share, which a person's project
+// may be on. The share is Windows' own of this machine's drive, `C$`, which
+// takes an administrator; without it the test fails.
+// Owner: daemon host calls.
+#[cfg(windows)]
+#[tokio::test]
+async fn read_answers_a_file_on_a_network_share() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("hello.txt"), "hello").unwrap();
+    let local = real(&dir.path().join("hello.txt"));
+    let (drive, rest) = local.as_str().split_once(':').unwrap();
+    let shared = format!(r"\\localhost\{drive}${rest}");
+
+    let read = machine()
+        .read(
+            caller(),
+            FsReadParams::new(host(dir.path()), HostPath::new(shared.as_str()), 64, 64),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(content(read), inline(b"hello", false));
+}
+
 // Covers: `read` answers gone for a folder and for nothing, and fails
 // for a `folder` that isn't one.
 // Owner: daemon host calls.

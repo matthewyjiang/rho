@@ -3,14 +3,12 @@ use std::time::Duration;
 use rho_sdk::model::{ContextUsage, ModelUsage};
 use rho_sdk::ProviderStreamResetReason;
 
+use crate::presentation::{
+    compaction::CompactionUiOutcome,
+    view_model_event::{compact_finished_event, ViewModelEvent},
+};
 use crate::tui::{
-    activity::ProviderRetryHint,
-    app_state::SessionUiPhase,
-    cache_stats::CacheRebilled,
-    compaction_display::CompactionUiOutcome,
-    event_adapter::{compact_finished_event, ViewModelEvent},
-    tests::test_app,
-    turn_end::TurnReceipt,
+    app_state::SessionUiPhase, cache_stats::CacheRebilled, tests::test_app, turn_end::TurnReceipt,
     App,
 };
 
@@ -62,10 +60,9 @@ fn provider_stream_reset_preserves_completed_model_performance() {
         metrics: model_call_metrics(),
     });
 
-    app.record_agent_event(ViewModelEvent::ProviderStreamReset(ProviderRetryHint {
-        reason: ProviderStreamResetReason::InvalidResponse,
-        wait: None,
-    }));
+    app.record_agent_event(ViewModelEvent::ProviderStreamReset(
+        ProviderStreamResetReason::InvalidResponse,
+    ));
 
     let summary = app.usage.model_performance.summary(&profile);
     assert_eq!(

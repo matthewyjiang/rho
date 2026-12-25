@@ -377,7 +377,8 @@ fn tool_results_open_complete_cards_and_never_reopen() {
 fn tool_calls_carry_the_tui_cards() {
     let ran = ToolCompletion::Completed(ToolOutput::text("a.rs"));
     let progress = ToolProgress::new("running");
-    // The TUI's presenter, fed each call as the TUI's event adapter feeds it.
+    // The TUI's presenter, fed each call as the headless host's event adapter
+    // feeds it.
     let mut tui = InteractiveToolPresenter::new(PathBuf::from("/work"), McpToolNames::default());
     let mut start = |id: &str, command: &str| {
         tui.proposed(shell_call(id, command));

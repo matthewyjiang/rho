@@ -19,7 +19,6 @@ use crate::tui::{
     daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
     pull_request_set::{found_in_repos, is_open, name_in},
     session_states::{is_child, newest_jobs, state_of, SessionState},
-    usage_cost,
 };
 
 /// What the daemon last said, before it is joined.
@@ -328,7 +327,7 @@ fn facts(job: &JobSummary) -> Vec<String> {
     if let Some(live) = &job.live {
         facts.push(live.model.model.clone());
         if let Some(cost) = live.usage.and_then(|usage| usage.cost_usd_micros) {
-            facts.push(usage_cost::format_usd(cost));
+            facts.push(crate::presentation::number::format_usd(cost));
         }
     }
     facts

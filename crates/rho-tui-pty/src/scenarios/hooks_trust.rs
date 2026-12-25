@@ -57,7 +57,7 @@ fn write_project_hook(home: &IsolatedHome) -> Result<()> {
 [[hook]]
 id = "check"
 on = "before_tool_use"
-command = ["/bin/true"]
+command = ["/bin/sh", "-c", "exit 0"]
 timeout = "2s"
 "#,
     )
@@ -131,7 +131,7 @@ fn drive(home: &IsolatedHome, harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("Type a message", SETTLE)?;
     harness.submit_text("/hooks")?;
     harness.wait_for_text(STOP_KEY, SETTLE)?;
-    harness.assert_screen_contains("/bin/true")?;
+    harness.assert_screen_contains("/bin/sh")?;
     ensure!(
         !harness.screen().contains_text("project hooks are off"),
         "the new session did not load the project's hooks:\n{}",

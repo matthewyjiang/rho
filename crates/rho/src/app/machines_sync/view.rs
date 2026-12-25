@@ -184,7 +184,7 @@ pub(crate) struct Counts {
 }
 
 impl View {
-    pub(super) fn new(
+    pub(crate) fn new(
         setup: SharedSetup,
         settings: ConfigSchemaAnswer,
         mut this_machine: DaemonIdentity,
