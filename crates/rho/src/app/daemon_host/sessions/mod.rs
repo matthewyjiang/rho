@@ -120,6 +120,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod kept_loaded;
 mod keyed_locks;
 mod last_turn;
 mod limit;
@@ -465,6 +466,8 @@ struct TurnSlot {
     /// Whether the session is in use, idle, or unloaded, as the idle unload
     /// tracks it.
     residency: Residency,
+    /// What keeps it loaded, as the idle unload's sweeps found it.
+    kept: kept_loaded::KeptLoaded,
     /// What holds the session, if anything: neither a delete nor the idle
     /// unload takes a held session. Set and freed by [`Held`].
     hold: Option<Hold>,
@@ -620,6 +623,7 @@ impl LoadedSession {
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,
+                kept: kept_loaded::KeptLoaded::default(),
                 hold: None,
                 plan_switches: 0,
                 prompts: 0,

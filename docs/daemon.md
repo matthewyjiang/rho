@@ -452,7 +452,7 @@ rho daemon serve --http 127.0.0.1:8766
 
 ## Logs
 
-The daemon writes its log to `~/.rho/logs/daemon.log`. If you run `rho daemon run` itself as a systemd service, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`.
+The daemon writes its log to `~/.rho/logs/daemon.log`. If you run `rho daemon run` itself as a systemd service, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`. Whatever keeps a session in memory for an hour gets a line, `session kept loaded`, and another as it ends. `by` says what it is, such as `AwaitedWord` for a session that waits for one it started. If the daemon stops or the session is deleted first, there's no second line, and a restarted daemon counts the hour anew.
 
 The log can contain provider error messages that echo credentials, so keep it private. Rho creates the file readable only by you. The journal doesn't get that protection.
 
