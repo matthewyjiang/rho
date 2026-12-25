@@ -66,7 +66,8 @@ impl TokenStores {
         let paths = DaemonPaths::of_this_process()?;
         let running = bridge_store::running_on(&paths.home)
             .map(|bridges| bridges.map(|bridges| bridges.backend));
-        let recorded = recorded(&paths, |entry| entry.serves.bridge());
+        let known = matches!(running, Ok(Some(_)));
+        let recorded = recorded(&paths, |entry| entry.serves.bridge(), known);
         let unsure = running.is_err() || recorded.is_err();
         let read = running.into_iter().chain(recorded).flatten();
         let mut stores = Self::first_of(paths.home, read, own);
@@ -88,7 +89,10 @@ impl TokenStores {
             .servers
             .into_iter()
             .partition(|server| Some(server.pid) == daemon);
-        let recorded = recorded(&paths, |entry| entry.serves.mcp());
+        let known = daemons
+            .iter()
+            .any(|daemon| daemon.credential_store.is_some());
+        let recorded = recorded(&paths, |entry| entry.serves.mcp(), known);
         let unsure = running.unread > 0
             || recorded.is_err()
             || daemons
@@ -215,20 +219,22 @@ impl TokenStores {
 }
 
 /// The store the daemon reads, or its next start will, where its listen
-/// record has an address that `serves`.
+/// record has an address that `serves`. A record that leaves it to the
+/// daemon names none where the running one's is `known`, as only that one
+/// has its environment.
 fn recorded(
     paths: &DaemonPaths,
     serves: fn(&record::ListenAddress) -> bool,
+    known: bool,
 ) -> anyhow::Result<Option<CredentialStoreBackend>> {
     let record = record::read(&paths.state_dir)?;
-    Ok(record
-        .filter(|record| record.addresses.iter().any(serves))
-        .map(|record| {
-            // The daemon's own: not this shell's `RHO_CREDENTIAL_STORE`.
-            record
-                .credential_store
-                .unwrap_or_else(|| credential_store::current_selection(None).backend)
-        }))
+    let record = record.filter(|record| record.addresses.iter().any(serves));
+    Ok(record.and_then(|record| match record.credential_store {
+        Some(backend) => Some(backend),
+        None if known => None,
+        // Not this shell's `RHO_CREDENTIAL_STORE`.
+        None => Some(credential_store::current_selection(None).backend),
+    }))
 }
 
 #[cfg(test)]

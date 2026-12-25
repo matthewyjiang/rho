@@ -47,7 +47,15 @@ pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str,
     daemon.wait().unwrap();
     std::fs::write(
         sandbox.isolated.rho_home().join("daemon/network.json"),
-        json!({"version": 2, "mcp": mcp, "addresses": addresses}).to_string(),
+        // The store the sandbox's daemons read, as pairing would record it:
+        // no test may ask the system's.
+        json!({
+            "version": 2,
+            "credential_store": "file",
+            "mcp": mcp,
+            "addresses": addresses,
+        })
+        .to_string(),
     )
     .unwrap();
 }
