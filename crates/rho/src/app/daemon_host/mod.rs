@@ -39,6 +39,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{
+        daemon_listen::NetworkState,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
         user_login::UserLogin,
@@ -160,6 +161,8 @@ pub(super) struct DaemonHost {
     push: Arc<crate::app::push::Push>,
     /// Which daemon this is, as every hello and status names it.
     this_machine: ThisMachine,
+    /// Where it listens on the network itself, if it was set to.
+    network: Option<Arc<NetworkState>>,
 }
 
 impl DaemonHost {
@@ -249,7 +252,14 @@ impl DaemonHost {
             sync: sync::SecretSync::default(),
             push,
             this_machine,
+            network: None,
         }
+    }
+
+    /// The host, whose status says how listening on `network` goes.
+    pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
+        self.network = network;
+        self
     }
 
     /// The links to other machines this daemon keeps up: run `keep_up`
@@ -357,7 +367,9 @@ impl Service for DaemonHost {
     async fn answer_status(&self) -> DaemonStatusAnswer {
         // The asking connection is one of them.
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
-        DaemonStatusAnswer::new(self.status().await, Some(others))
+        let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
+        answer.network = self.network.as_ref().map(|network| network.report());
+        answer
     }
 
     fn identity(&self) -> Option<DaemonIdentity> {

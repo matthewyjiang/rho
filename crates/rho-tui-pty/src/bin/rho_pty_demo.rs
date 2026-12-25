@@ -289,11 +289,7 @@ fn stabilize_demo_svg(svg: &str) -> String {
 }
 
 fn pin_duration_receipts(svg: &str) -> String {
-    let mut out = svg.to_string();
-    for prefix in ["Worked for ", "Thought for "] {
-        out = pin_prefixed_duration(&out, prefix, "0.2s");
-    }
-    out
+    pin_prefixed_duration(svg, "Thought for ", "0.2s")
 }
 
 fn pin_prefixed_duration(svg: &str, prefix: &str, pinned: &str) -> String {

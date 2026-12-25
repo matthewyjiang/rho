@@ -38,6 +38,7 @@ async fn daemon_serves_status_and_cleans_up_on_stop() {
             .serve(
                 StubHost::new(&shutdown),
                 shutdown,
+                crate::daemon::pipes().1,
                 std::sync::Arc::new(|_, _| {}),
                 |_| std::future::ready(()),
             )

@@ -30,8 +30,9 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`]; the job of a session only looked at is
-//! in [`unused_jobs`].
+//! open files is in [`open_files`], and one that listens on the network
+//! itself in [`network`]; the job of a session only looked at is in
+//! [`unused_jobs`].
 
 use std::{
     fs::File,
@@ -330,6 +331,9 @@ mod serve_again;
 
 #[path = "support/serve_http.rs"]
 mod serve_http;
+
+#[path = "support/daemon_network.rs"]
+mod network;
 
 // Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
 #[cfg(unix)]

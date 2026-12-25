@@ -86,7 +86,7 @@ const DAEMON_PROMPT_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     // Nothing of the reply's stream outlasts the turn.
-    Step::AssertTextGone("responding"),
+    Step::AssertTextGone("writing"),
     Step::Custom(assert_one_user_row),
     Step::ExitCommand,
 ];

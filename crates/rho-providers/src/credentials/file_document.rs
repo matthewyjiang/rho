@@ -48,9 +48,12 @@ pub(super) fn read_document(secrets_path: &Path) -> CredentialResult<SecretDocum
         return Ok(SecretDocument::default());
     }
     let document: SecretDocument = serde_json::from_str(&contents).map_err(|err| {
+        // Not `err` itself, which can quote a saved value.
         CredentialError::InvalidData(format!(
-            "credential file {} is invalid: {err}",
-            secrets_path.display()
+            "credential file {} is damaged: line {}, column {}",
+            secrets_path.display(),
+            err.line(),
+            err.column()
         ))
     })?;
     if document.version != STORE_VERSION {

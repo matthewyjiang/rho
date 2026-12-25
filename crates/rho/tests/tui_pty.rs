@@ -2202,3 +2202,11 @@ fn daemon_mcp_inventory_uses_the_session_without_waiting_for_the_turn() {
 fn daemon_mcp_servers_start_only_in_the_daemon() {
     assert_pass("daemon_mcp_owner");
 }
+
+// Covers: the suggested next message shows in the empty message box, Tab
+// types it, and only Enter after that sends it.
+// Owner: interactive TUI (PTY).
+#[test]
+fn suggested_next_message() {
+    assert_pass("suggested_next_message");
+}

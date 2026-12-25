@@ -324,6 +324,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
         ),
         (
+            "NetworkService",
+            reads_as(unseen(), NetworkService::Unknown),
+        ),
+        (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
         ),

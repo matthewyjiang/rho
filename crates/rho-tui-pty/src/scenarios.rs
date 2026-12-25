@@ -150,6 +150,7 @@ mod statusline;
 mod steering;
 mod streaming_controls;
 mod subagent_rail;
+mod suggestion;
 mod supervised_approval;
 mod surface;
 #[cfg(unix)]
@@ -278,6 +279,7 @@ use crate::{
     keys::Key,
     pty::PtySize,
     scenario::{Scenario, Step},
+    screen::IDLE_COMPOSER,
 };
 
 const DEFAULT_SIZE: PtySize = PtySize {
@@ -288,10 +290,10 @@ const DEFAULT_SIZE: PtySize = PtySize {
 pub(super) const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 pub(super) const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 pub(super) const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
-/// Waits until the running turn ends: the composer placeholder shows only
-/// while no turn runs (`esc abort` replaces it during one).
+/// Waits until the running turn ends, for a step after one that waited for
+/// its reply. Code waits with [`crate::PtyHarness::wait_for_turn_end`].
 pub(super) const TURN_IDLE: Step = Step::WaitText {
-    text: "Type a message",
+    text: IDLE_COMPOSER,
     timeout: STREAM,
 };
 use basic_steps::{
@@ -406,6 +408,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
+    suggestion::SCENARIO,
     questionnaire_timeout::TIMEOUT,
     questionnaire_timeout::PAUSE,
     DOCUMENT_ATTACHMENT_SCENARIO,

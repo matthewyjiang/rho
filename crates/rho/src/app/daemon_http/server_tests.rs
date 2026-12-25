@@ -41,13 +41,15 @@ use rho_protocol::{DaemonId, DaemonIdentity, PairResponse};
 use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
-use super::{accept_until, BoxFuture, DaemonConnector, ServerState, TokenLoader};
-use crate::app::daemon_http::bridge::Opener;
+use super::{
+    accept_until, Allowed, BoxFuture, DaemonConnector, RunsIn, ServerState, Shared, TokenLoader,
+};
 use crate::app::mesh::{
     identity,
     link::{link_features, LinkRequest, LINK_ENDPOINT},
     store::{DialToken, LinkSet, Linked},
 };
+use crate::app::server_log::ServerLog;
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, MintedCode, PairingCodeSet},
@@ -59,6 +61,7 @@ use crate::app::{
     http_newcomers::Newcomers,
     mcp_server::token_store::Accounts,
 };
+use crate::daemon::Opener;
 
 /// Accounts in a credential store of the test's own, with their lock files
 /// in a directory the returned `TempDir` holds.
@@ -216,7 +219,7 @@ struct InMemoryConnector {
 impl DaemonConnector for InMemoryConnector {
     type Stream = DuplexStream;
 
-    fn connect(&self) -> BoxFuture<anyhow::Result<Self::Stream>> {
+    fn connect(&self, _: &Opener) -> BoxFuture<anyhow::Result<Self::Stream>> {
         let service = Arc::clone(&self.service);
         Box::pin(async move {
             let (client_side, server_side) = tokio::io::duplex(64 * 1024);
@@ -327,25 +330,30 @@ impl TestHarness {
         let loader = SharedTokenLoader::new(accounts.clone());
         let token_changes = Arc::clone(&loader.changes);
         let state = ServerState::new(
-            ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
-                .into_iter()
-                .map(|host| AllowedHost::parse(host).unwrap())
-                .collect(),
-            vec![AllowedOrigin::parse("https://ui.example.com").unwrap()],
-            host_env,
-            InMemoryConnector {
-                service: Arc::clone(&daemon),
+            Allowed {
+                hosts: ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
+                    .into_iter()
+                    .map(|host| AllowedHost::parse(host).unwrap())
+                    .collect(),
+                origins: vec![AllowedOrigin::parse("https://ui.example.com").unwrap()],
             },
-            loader,
-            accounts.clone(),
-            locks.path().to_owned(),
+            host_env,
+            Shared::new(
+                RunsIn::OwnProcess(ServerLog::Stderr("test")),
+                InMemoryConnector {
+                    service: Arc::clone(&daemon),
+                },
+                loader,
+                accounts.clone(),
+                locks.path().to_owned(),
+            ),
         );
         let server = tokio::spawn({
             let state = Arc::clone(&state);
             async move {
                 accept_until(
                     &listener,
-                    &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                    &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                     &state,
                     async {
                         let _ = stopped.await;
@@ -817,25 +825,30 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let state = ServerState::new(
-            vec![AllowedHost::parse("127.0.0.1").unwrap()],
-            Vec::new(),
+            Allowed {
+                hosts: vec![AllowedHost::parse("127.0.0.1").unwrap()],
+                origins: Vec::new(),
+            },
             ClientEnvironment::default(),
-            InMemoryConnector {
-                service: Arc::new(FakeDaemon::new()),
-            },
-            CheckedOnceLoader {
-                admitting: admitting.clone(),
-                after,
-                admitted: AtomicBool::new(false),
-            },
-            accounts.clone(),
-            std::path::PathBuf::new(),
+            Shared::new(
+                RunsIn::OwnProcess(ServerLog::Stderr("test")),
+                InMemoryConnector {
+                    service: Arc::new(FakeDaemon::new()),
+                },
+                CheckedOnceLoader {
+                    admitting: admitting.clone(),
+                    after,
+                    admitted: AtomicBool::new(false),
+                },
+                accounts.clone(),
+                std::path::PathBuf::new(),
+            ),
         );
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(async move {
             accept_until(
                 &listener,
-                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                 &state,
                 async {
                     let _ = stopped.await;
@@ -945,13 +958,18 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         release: release_rx,
     });
     let state = ServerState::new(
-        vec![AllowedHost::parse("127.0.0.1").unwrap()],
-        Vec::new(),
+        Allowed {
+            hosts: vec![AllowedHost::parse("127.0.0.1").unwrap()],
+            origins: Vec::new(),
+        },
         ClientEnvironment::default(),
-        InMemoryConnector { service: daemon },
-        SharedTokenLoader::new(accounts.clone()),
-        accounts,
-        std::path::PathBuf::new(),
+        Shared::new(
+            RunsIn::OwnProcess(ServerLog::Stderr("test")),
+            InMemoryConnector { service: daemon },
+            SharedTokenLoader::new(accounts.clone()),
+            accounts,
+            std::path::PathBuf::new(),
+        ),
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();
     let server = tokio::spawn({
@@ -959,7 +977,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         async move {
             let version = accept_until(
                 &listener,
-                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                 &state,
                 async { replaced.await.unwrap() },
             )
@@ -986,7 +1004,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
     assert_eq!(version, "9.9.9");
     assert_eq!(listener.local_addr().unwrap(), addr);
 
-    let settle = state.drain.settle(Duration::from_secs(30));
+    let settle = state.shared.drain.settle(Duration::from_secs(30));
     tokio::pin!(settle);
     // The first poll begins the drain, which waits on the open WebSocket.
     assert!(futures_util::poll!(&mut settle).is_pending());
@@ -1223,6 +1241,7 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     let changes = Arc::clone(&loader.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
+            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),
@@ -1289,7 +1308,7 @@ fn redeemed_as_the_server_stops(
             .expect("the redeem reaches the store");
     });
     let left = server.block_on(async {
-        let settle = harness.state.drain.settle(Duration::from_secs(30));
+        let settle = harness.state.shared.drain.settle(Duration::from_secs(30));
         tokio::pin!(settle);
         assert!(futures_util::poll!(&mut settle).is_pending());
         drop(held);
@@ -1358,7 +1377,15 @@ async fn a_drain_does_not_wait_for_an_idle_connection() {
         assert_ne!(answered.read_buf(&mut answer).await.unwrap(), 0);
     }
 
-    assert_eq!(harness.state.drain.settle(Duration::from_secs(30)).await, 0);
+    assert_eq!(
+        harness
+            .state
+            .shared
+            .drain
+            .settle(Duration::from_secs(30))
+            .await,
+        0
+    );
     harness.stop().await;
 }
 
@@ -1403,6 +1430,7 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
     let changes = Arc::clone(&loader.0.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
+            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),

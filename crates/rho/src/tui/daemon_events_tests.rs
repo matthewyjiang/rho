@@ -7,7 +7,7 @@ use rho_protocol::{
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
     JobState, MessageId, Operation, PastEnd, PathScope, Question, QuestionAsk, Replay, Resolution,
     RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
-    ToolCallUpdate, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    ToolCallUpdate, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
@@ -402,7 +402,11 @@ fn thought(message: &str, text: &str) -> Step {
 }
 
 fn tool(status: ToolStatus, display: Option<Presentation>) -> Step {
-    Step::Event(SessionEvent::tool_call(ToolCallUpdate {
+    Step::Event(SessionEvent::tool_call(tool_update(status, display)))
+}
+
+fn tool_update(status: ToolStatus, display: Option<Presentation>) -> ToolCallUpdate {
+    ToolCallUpdate {
         id: WireCallId::new("call-1"),
         title: None,
         kind: None,
@@ -411,7 +415,7 @@ fn tool(status: ToolStatus, display: Option<Presentation>) -> Step {
         content: None,
         locations: None,
         display,
-    }))
+    }
 }
 
 fn answered(text: &str) -> Step {
@@ -533,6 +537,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: clocked.clone(),
                 },
                 DaemonView::InputsReset,
@@ -570,6 +575,7 @@ fn session_events_map_to_transcript_views() {
                 text(StreamKind::Assistant, "read it.", false),
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::ToolFinished {
@@ -591,6 +597,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::ToolFinished {
@@ -689,6 +696,7 @@ fn session_events_map_to_transcript_views() {
                 text(StreamKind::Assistant, "old", true),
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::Clear,
@@ -888,11 +896,7 @@ fn a_turn_that_ended_early_says_so_once() {
         };
         let name = format!("{outcome:?}");
         let live = map(vec![ended(outcome.clone()), state(job)]);
-        assert_eq!(
-            live,
-            vec![rested(rest(), early.or(Some(TurnEnd::Worked)))],
-            "live {name}"
-        );
+        assert_eq!(live, vec![rested(rest(), early)], "live {name}");
 
         let past = early.map(|end| DaemonView::PastTurnEnd(PastTurn { end, took: None }));
         let reopened = map(vec![
@@ -904,7 +908,7 @@ fn a_turn_that_ended_early_says_so_once() {
         ]);
         let mut expected = vec![DaemonView::Clear];
         expected.extend(past.clone());
-        expected.push(rested(rest(), early.is_none().then_some(TurnEnd::Worked)));
+        expected.push(rested(rest(), /*end*/ None));
         assert_eq!(reopened, expected, "reopened {name}");
 
         let followed = map(vec![
@@ -950,6 +954,29 @@ fn past(end: TurnEnd, seconds: Option<u64>) -> DaemonView {
         end,
         took: seconds.map(Duration::from_secs),
     })
+}
+
+// Covers: a call keeps the kind its first update said, for the line that says
+// what runs, while later updates replace its card without one.
+// Owner: tui daemon event mapping
+#[test]
+fn an_open_call_keeps_its_kind() {
+    let shown = Presentation::Card(read_card(ToolCardStatus::Running));
+    let mut opened = ToolCallUpdate {
+        kind: Some(ToolKind::Read),
+        ..tool_update(ToolStatus::Pending, Some(shown))
+    };
+    let running = DaemonView::ToolRunning {
+        call: call(),
+        kind: ToolKind::Read,
+        card: read_card(ToolCardStatus::Running),
+    };
+    let first = opened.clone();
+    opened.kind = None;
+    opened.status = None;
+    let update = |update| Step::Event(SessionEvent::tool_call(update));
+    let views = map(vec![update(first), update(opened)]);
+    assert_eq!(views, vec![running.clone(), running]);
 }
 
 // Covers: a replay that tells how its saved turns ended shows each end

@@ -277,25 +277,17 @@ fn test_key(tui: &mut PtyHarness, key: &str, settle: WaitTimeout) -> anyhow::Res
     tui.inject_key(&Key::Enter)
 }
 
-// Login and logout are refused mid-turn. Only the footer after the latest
-// reply counts, even when the session title also says "answered".
+// Login and logout are refused mid-turn. The replies are
+// counted by row, as the session title may say "answered".
 fn wait_for_completed_reply(
     tui: &mut PtyHarness,
     expected_replies: usize,
     settle: WaitTimeout,
 ) -> anyhow::Result<()> {
     tui.wait_for_screen("completed fixture reply", settle, |screen| {
-        let mut replies = 0;
-        let mut finished = false;
-        for line in screen.contents().lines().map(str::trim) {
-            if line == "answered" {
-                replies += 1;
-                finished = false;
-            } else if line.starts_with("Worked for ") {
-                finished = true;
-            }
-        }
-        replies == expected_replies && finished
+        let contents = screen.contents();
+        let replies = contents.lines().filter(|line| line.trim() == "answered");
+        replies.count() == expected_replies && screen.turn_ended_after("answered")
     })
 }
 

@@ -162,7 +162,7 @@ impl App {
             }
         }
 
-        if self.handle_request_tab(key) {
+        if self.handle_request_tab(key, std::time::Instant::now()) {
             return Ok(());
         }
 
@@ -171,6 +171,11 @@ impl App {
         }
 
         if self.handle_vim_key(key) {
+            return Ok(());
+        }
+
+        // After vim, which drops a half-typed command at `Tab`.
+        if self.handle_suggestion_key(key) {
             return Ok(());
         }
 
