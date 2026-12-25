@@ -6,18 +6,12 @@
 use std::{
     io::{self, Write},
     path::Path,
-    time::Duration,
 };
 
 use rho_protocol::SessionEvent;
 use serde::Serialize;
 
 const SCHEMA_VERSION: u8 = 2;
-
-/// Parses a human-readable CLI duration such as `30s` or `20m`.
-pub(crate) fn parse_duration(value: &str) -> Result<Duration, String> {
-    humantime::parse_duration(value).map_err(|error| format!("invalid duration '{value}': {error}"))
-}
 
 /// Why a run ended, as its `run_ended` record says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
