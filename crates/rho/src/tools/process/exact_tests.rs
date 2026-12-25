@@ -191,19 +191,14 @@ async fn rejects_script_interpreter_substitution_before_spawn() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn launches_all_identity_paths_from_verified_handles() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().unwrap();
     let interpreter = directory.path().join("interpreter");
-    std::fs::copy("/bin/sh", &interpreter).unwrap();
-    std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o700)).unwrap();
+    rho_tui_pty::copy_program(Path::new("/bin/sh"), &interpreter);
     let executable = directory.path().join("command");
-    std::fs::write(
+    crate::executable::write_program(
         &executable,
-        format!("#!{}\nprintf original:; cat marker", interpreter.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        &format!("#!{}\nprintf original:; cat marker", interpreter.display()),
+    );
     let cwd = directory.path().join("cwd");
     std::fs::create_dir(&cwd).unwrap();
     std::fs::write(cwd.join("marker"), "verified").unwrap();
@@ -257,12 +252,9 @@ async fn launches_all_identity_paths_from_verified_handles() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn accepts_a_stable_symlinked_shebang_interpreter() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("script");
-    std::fs::write(&script, "#!/bin/sh\nprintf stable").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::executable::write_program(&script, "#!/bin/sh\nprintf stable");
     let executable_identity =
         crate::workflow::freeze_executable_identity(&script, /*search_path*/ None).unwrap();
     let cwd_identity = crate::workflow::freeze_directory_identity(directory.path()).unwrap();

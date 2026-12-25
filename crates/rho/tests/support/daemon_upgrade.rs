@@ -11,7 +11,7 @@ use std::{
     io::Write,
     os::unix::{
         ffi::OsStrExt,
-        fs::{symlink, OpenOptionsExt, PermissionsExt},
+        fs::{symlink, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -74,8 +74,7 @@ impl Install {
             env!("CARGO_BIN_EXE_rho")
         );
         let staged = self.dir.path().join("rho.new");
-        fs::write(&staged, script).unwrap();
-        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&staged, &script);
         fs::rename(&staged, &self.path).unwrap();
     }
 }
@@ -357,12 +356,10 @@ async fn an_upgrade_waits_for_a_session_being_opened() {
     let release = fifo(install.dir.path().join("checkout.fifo"));
     let hook = sandbox.workspace.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(
+    rho_tui_pty::write_program(
         &hook,
-        format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
+    );
     let (daemon, client) = sandbox
         .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
         .await;
