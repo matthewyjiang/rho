@@ -1348,8 +1348,6 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 /// the request that opens a session to `--log-file`.
 #[cfg(unix)]
 pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
     let agents = sandbox.isolated.rho_home().join("agents");
     std::fs::create_dir_all(&agents).unwrap();
@@ -1361,17 +1359,15 @@ pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> Clien
     let bin = sandbox.workspace.parent().unwrap().join("fake-agy-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let agy = bin.join("agy");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &agy,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nafter=; for arg in \"$@\"; do [ \"$after\" != --log-file ] || echo session/new > \"$arg\"; after=\"$arg\"; done\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_antigravity_journal(sandbox).display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     sandbox
         .client_environment()
@@ -3401,8 +3397,10 @@ async fn a_turn_that_asks_tells_the_hooks() {
     let home = sandbox.isolated.rho_home();
     let events = home.join("asked.jsonl");
     let hook = home.join("on-input-requested");
-    std::fs::write(&hook, format!("#!/bin/sh\ncat >> '{}'\n", events.display())).unwrap();
-    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(
+        &hook,
+        &format!("#!/bin/sh\ncat >> '{}'\n", events.display()),
+    );
     std::fs::write(
         home.join("hooks.toml"),
         format!(
