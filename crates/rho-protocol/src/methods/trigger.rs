@@ -108,10 +108,18 @@ pub struct ListedTrigger {
     /// What keeps it from running, or kept its last run from a session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<TriggerHold>,
+    /// The session whose agent added it; absent for a person's, and for one
+    /// a daemon before this field lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<SessionId>,
 }
 
 impl ListedTrigger {
-    /// Builds it from each of its fields.
+    /// Builds a person's from each of its other fields.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `added_by` in ListedTrigger::new and remove ListedTrigger::added_by.
     pub fn new(
         trigger: Trigger,
         next_run: Option<u64>,
@@ -123,6 +131,16 @@ impl ListedTrigger {
             next_run,
             last_run,
             held,
+            added_by: None,
+        }
+    }
+
+    /// This, added by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn added_by(self, session: Option<SessionId>) -> Self {
+        Self {
+            added_by: session,
+            ..self
         }
     }
 }
@@ -203,12 +221,31 @@ impl TriggerList {
 #[non_exhaustive]
 pub struct TriggersSaveParams {
     pub trigger: Trigger,
+    /// The session whose agent asks, as the `RHO_SESSION_ID` its commands
+    /// run with names it: the daemon holds the request to what that agent
+    /// may do, and refuses a session it does not know. Absent, a person
+    /// asks. An earlier daemon ignores it and takes a person to ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl TriggersSaveParams {
-    /// Builds it from each of its fields.
+    /// A person's request.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersSaveParams::new and remove TriggersSaveParams::asked_by.
     pub fn new(trigger: Trigger) -> Self {
-        Self { trigger }
+        Self {
+            trigger,
+            session: None,
+        }
+    }
+
+    /// This, asked by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn asked_by(self, session: Option<SessionId>) -> Self {
+        Self { session, ..self }
     }
 }
 
@@ -254,15 +291,29 @@ pub struct TriggersPauseParams {
     pub name: String,
     /// Whether it is paused from now on.
     pub paused: bool,
+    /// The session whose agent asks, as [`TriggersSaveParams::session`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl TriggersPauseParams {
-    /// Builds it from each of its fields.
+    /// A person's request.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersPauseParams::new and remove TriggersPauseParams::asked_by.
     pub fn new(name: impl Into<String>, paused: bool) -> Self {
         Self {
             name: name.into(),
             paused,
+            session: None,
         }
+    }
+
+    /// This, asked by the agent of `session`, or by a person.
+    #[must_use]
+    pub fn asked_by(self, session: Option<SessionId>) -> Self {
+        Self { session, ..self }
     }
 }
 

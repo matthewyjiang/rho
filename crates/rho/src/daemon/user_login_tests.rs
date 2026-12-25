@@ -23,8 +23,8 @@ fn env_output_reads_as_its_variables() {
     );
 }
 
-// Covers: a person's terminal or a person's trigger's check that names a
-// session, since a command of that session started the daemon whose
+// Covers: a person's terminal or a person's trigger taken for a session's
+// agent, since a command of that session started the daemon whose
 // environment stands for the login
 // Owner: user login.
 #[test]

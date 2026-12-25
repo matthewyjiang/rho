@@ -220,9 +220,9 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/worktree/list` | `measure`? | `folders`: every folder in the daemon's worktree directory, each with what deleting it loses, or why it can't be deleted ([below](#deleting-worktrees)). Needs the `answer` capability. |
 | `rho/worktree/delete` | `worktrees` | Deletes each folder named, uncommitted work included, if it is still as the person saw it, and returns `results`, one for each, in the order asked ([below](#deleting-worktrees)). Needs the `answer` capability. |
 | `rho/triggers/list` | none | `triggers`: every [trigger](#triggers) and where it stands; the connection then gets `rho/triggers/changed`. |
-| `rho/triggers/save` | `trigger` | Adds the trigger, or replaces the one of its name, and returns what its new check `printed`. Needs the `answer` capability, as the next three do. |
+| `rho/triggers/save` | `trigger`, `session`? | Adds the trigger, or replaces the one of its name, and returns what its new check `printed`. Needs the `answer` capability, as the next three do. |
 | `rho/triggers/remove` | `name` | Removes the trigger and returns `{}`. A turn it started goes on. |
-| `rho/triggers/pause` | `name`, `paused` | Pauses the trigger or resumes it, and returns `{}`. |
+| `rho/triggers/pause` | `name`, `paused`, `session`? | Pauses the trigger or resumes it, and returns `{}`. |
 | `rho/triggers/run` | `name`, `text`? | Runs the trigger now, with `text` in place of its check. The result says by `kind` what came of it: `started` with the `session`, `waiting` with the one it waits for, or without one for a new session, or `nothing_new`. |
 | `rho/auth/cliproxyapi/get` | `environment`, `candidate?` | [Preview CLIProxyAPI inference](#cliproxyapi-inference) without contacting the endpoint. |
 | `rho/auth/cliproxyapi/set` | `environment`, `preview`, `key?` | [Confirm the preview](#cliproxyapi-inference) and discover models. |
@@ -1168,7 +1168,7 @@ A person's turn may end with processes, subagents or workflow runs of the sessio
 
 So the value may become `person` while the turn runs, and as it ends; it never changes from `person`. Read it with the job's ended state, which one `rho/job/changed` carries together. `rho/job/changed` may skip a state between two lists, as when a child's report starts the next turn at once, so a job that goes from `person` to another value ended the person's turn too. A turn that would only become `person` as it ends shows nothing when that state is skipped. `prompted_by` is absent before a session's first turn, for a turn an earlier daemon ran, and for jobs of other kinds. A daemon without the feature never sends it, which says nothing of who prompted.
 
-A client that carries a limited [`grant`](#a-session-s-grant) in its `environment`, as a `rho run` in an agent's shell does, prompts as an agent. The daemon cannot tell a frontend an agent runs in the shell of a session without limits from the person's own, nor, as a steer or an answer carries no `environment`, one that steers or answers from any session's shell.
+A client that carries a limited [`grant`](#a-session-s-grant) in its `environment`, as a `rho run` in an agent's shell does, prompts as an agent. A frontend an agent runs in the shell of a session without limits prompts as the person's own does, except that the `RHO_SESSION_ID` in its `environment` names the session to [triggers](/tools-workspace/triggers#what-an-agent-may-do). The daemon cannot tell, as a steer or an answer carries no `environment`, a frontend that steers or answers from a session's shell from the person's.
 
 ### What waits on a session's surfaces {#what-waits-on-a-session-s-surfaces}
 
@@ -1570,10 +1570,13 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 - `next_run`, when it next runs by itself, in Unix seconds.
 - `last_run`, the last run a session took: `at`, its `session`, the `state` that session's [job](/daemon#sessions-and-jobs) is in now, and `due`, when it should have run, only if it was late.
 - `held`, what keeps it from running, by `kind`: `waiting` while a run waits for a busy session, `check_failed` and `not_opened` each with a `message`, or `limit` with the time it may run again, `until`.
+- `added_by`, the session whose agent added it. Absent for a person's, and for one added before the daemon recorded it.
 
 From then on the connection gets `rho/triggers/changed`, with the whole list, whenever it changes. A client ignores a `kind` it does not know.
 
 `rho/triggers/save` runs a new check once before it answers, for up to a minute: one that fails is refused, and what it printed counts as seen. `rho/triggers/run` answers once the run's session is known, so after the check too. Each refusal is `InvalidParams` with a message for the person.
+
+`rho/triggers/save` and `rho/triggers/pause` take the `session` whose agent asks, which `rho triggers` reads from its `RHO_SESSION_ID`. The daemon then holds the request to [what that session's agent may do](/tools-workspace/triggers#what-an-agent-may-do), and refuses a session it doesn't know. Without `session`, a person asks. An earlier daemon ignores the field.
 
 ### Configured MCP servers and hooks
 

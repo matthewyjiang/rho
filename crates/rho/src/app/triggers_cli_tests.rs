@@ -7,7 +7,7 @@ use rho_protocol::{
 use super::text;
 
 // Covers: a trigger that waits for a person, or whose check broke, read as
-// one that works
+// one that works, or an agent's as a person's
 // Owner: `rho triggers`
 #[test]
 fn the_list_shows_where_each_trigger_stands() {
@@ -34,7 +34,8 @@ fn the_list_shows_where_each_trigger_stands() {
             None,
         ),
         ListedTrigger::new(ci, Some(now + hour), None, Some(failed)),
-        ListedTrigger::new(paused, None, None, None),
+        ListedTrigger::new(paused, None, None, None)
+            .added_by(Some(SessionId::new("3f2a91c0deadbeef"))),
     ]);
     let expected = "\
 ci-main  Every hour  Needs you
@@ -44,7 +45,7 @@ ci-main  Every hour  Check failed
   exit status: 1
   no network
 old      By hand     Paused
-  session 01234567
+  session 01234567 · added by session 3f2a91c0
 ";
     assert_eq!(text(&list, now, &chrono::Utc), expected);
 }

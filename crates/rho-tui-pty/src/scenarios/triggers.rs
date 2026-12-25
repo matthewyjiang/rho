@@ -7,7 +7,7 @@ use crate::{
 };
 
 // Covers: a trigger an agent adds through `codemode` says so in the
-// transcript, and the list pauses it, and deletes it after Enter and not
+// transcript and in the list, which pauses it, and deletes it after Enter and not
 // after Esc.
 // Owner: interactive TUI as a daemon client
 pub(super) const TRIGGERS_SCENARIO: Scenario = Scenario::new(
@@ -35,6 +35,7 @@ pub(super) const TRIGGERS_SCENARIO: Scenario = Scenario::new(
             text: "→ Ready",
             timeout: SETTLE,
         },
+        Step::AssertText("added by session"),
         Step::Phase("pause"),
         Step::Key(Key::Char('p')),
         Step::WaitText {

@@ -10,7 +10,7 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    PromptedBy, RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery,
+    PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer, SessionPromptQuery,
     SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
     TurnId,
 };
@@ -21,7 +21,7 @@ use super::{
     super::{
         jobs::{JobState, StartTurnError, TurnRecord},
         subagents::TurnBudget,
-        wire::state_event,
+        wire::{session_to_wire, state_event},
     },
     ended_early,
     engine::Engine,
@@ -29,11 +29,13 @@ use super::{
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     reopen::parse_session,
+    sent_by::speaker,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::{prompt_content::Prompt, session_runtime::CancelCause},
+    app::{mesh::addressed::Addressed, prompt_content::Prompt, session_runtime::CancelCause},
+    caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
     session_environment::TrustMismatch,
 };
@@ -203,6 +205,14 @@ impl Sessions {
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
         }
+        let agent = prompter.as_ref().and_then(Addressed::local);
+        // One that a session's shell sent, as with `rho run --detach`, names
+        // that session only in its environment.
+        let agent = agent
+            .cloned()
+            .map(session_to_wire)
+            .or_else(|| with.environment.read(SESSION_ID_ENV).map(SessionId::new));
+        let speaker = speaker(agent.as_ref(), prompted_by == PromptedBy::Person);
         let mut written_by = prompter
             .as_ref()
             .and_then(|prompter| self.written_by(prompter, limit));
@@ -256,8 +266,8 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
-                            if prompted_by == PromptedBy::Person {
-                                self.triggers.person_spoke(&params.session);
+                            if let Some(by) = speaker {
+                                self.triggers.spoke(by, &params.session);
                             }
                             if answers
                                 && prompted_by == PromptedBy::Person
