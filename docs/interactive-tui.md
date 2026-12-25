@@ -95,7 +95,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
-| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. A [command](#commands) is never queued. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
 | `alt-up` | Pull the most recent queued prompt back into the composer for editing |
 | `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
@@ -158,6 +158,8 @@ Suggestions reflect what the session and its model can do. A session that runs o
 A single `/` as the first character opens the command palette. Any later `/` characters are treated as normal message text and do not reopen the palette.
 
 A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. So does a command such as `/fast maybe`, whose argument is none of those it takes, and its usage shows. A command the session or a running turn cannot run stays there too.
+
+Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/init`, `/prompt:<name>` and `/skill:<name>`, don't wait behind a running turn. Sent during one, with `enter` or `alt-enter`, the command stays in the message box and Rho says to wait for the agent to finish; then `enter` sends it. Commands that only open something here, such as `/side`, `/config` and `/pr`, work during a turn with either key.
 
 | Command | Action |
 | --- | --- |

@@ -2,7 +2,7 @@
 //! session. Keep this match exhaustive: every new builtin needs an
 //! intentional classification.
 
-use crate::commands::CommandId;
+use crate::commands::{self, CommandId, CommandInvocation, CommandParseError};
 
 use super::App;
 
@@ -104,6 +104,19 @@ pub(super) enum SlashWord {
     Refused(String),
 }
 
+/// What text sent while a turn runs is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SentText {
+    BuiltIn(CommandInvocation),
+    /// The other command of this name, which only the daemon runs, to begin
+    /// a turn.
+    Listed(String),
+    /// See [`SlashWord`] for these.
+    Unsettled,
+    Refused(String),
+    Message,
+}
+
 /// Whether `name` can only be a command's: `<namespace>:<name>`, as a
 /// prompt template, workflow, agent or MCP prompt is named.
 fn is_namespaced(name: &str) -> bool {
@@ -166,6 +179,44 @@ impl App {
         SlashWord::Message
     }
 
+    /// What the text in the composer is, sent while a turn runs.
+    pub(super) fn sent_text(&mut self) -> SentText {
+        if self.input_ui.shell_mode().is_some() {
+            return SentText::Message;
+        }
+        let text = self.input_ui.text().trim_end();
+        let first_line = text.trim_start().lines().next().unwrap_or_default();
+        // With white space before it or lines below, a command is only the
+        // daemon's to run, as when no turn runs.
+        if first_line.len() < text.len() {
+            return match commands::parse_command(first_line) {
+                Ok(Some(invocation)) if command_route(invocation.id) == CommandRoute::Prompt => {
+                    SentText::BuiltIn(invocation)
+                }
+                Err(CommandParseError::Unknown(name)) => self
+                    .listed_command(&name)
+                    .map_or(SentText::Message, |listed| {
+                        SentText::Listed(listed.to_owned())
+                    }),
+                Ok(_) => SentText::Message,
+            };
+        }
+        let name = match self.parse_input_command() {
+            Ok(Some(invocation)) => return SentText::BuiltIn(invocation),
+            Ok(None) => return SentText::Message,
+            Err(CommandParseError::Unknown(name)) => name,
+        };
+        match self.slash_word(&name) {
+            SlashWord::Command | SlashWord::Skill(_) => {
+                let listed = self.listed_command(&name).map(str::to_owned);
+                SentText::Listed(listed.unwrap_or(name))
+            }
+            SlashWord::Message => SentText::Message,
+            SlashWord::Unsettled => SentText::Unsettled,
+            SlashWord::Refused(notice) => SentText::Refused(notice),
+        }
+    }
+
     /// The command `name` is a mistyping of, if any.
     fn command_one_slip_from(&self, name: &str) -> Option<String> {
         let listed = self
@@ -221,12 +272,17 @@ impl App {
     /// Dynamic commands must be sent verbatim, not expanded with the local
     /// workflow, MCP, template or skill runtime.
     pub(super) fn daemon_prompt_command_available(&self, name: &str) -> bool {
-        self.daemon_options.as_ref().is_some_and(|options| {
-            options.commands.iter().any(|command| {
-                command.kind == rho_protocol::CommandKind::Slash
-                    && command.name.eq_ignore_ascii_case(name)
-            })
-        })
+        self.listed_command(name).is_some()
+    }
+
+    /// The name the daemon's session lists the command `name` under.
+    fn listed_command(&self, name: &str) -> Option<&str> {
+        self.daemon_options
+            .iter()
+            .flat_map(|options| &options.commands)
+            .filter(|command| command.kind == rho_protocol::CommandKind::Slash)
+            .map(|command| command.name.as_str())
+            .find(|listed| listed.eq_ignore_ascii_case(name))
     }
 }
 

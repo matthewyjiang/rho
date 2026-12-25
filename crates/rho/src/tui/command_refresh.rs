@@ -13,7 +13,10 @@
 use rho_protocol::SessionCommand;
 use tokio::task::JoinHandle;
 
-use super::{daemon_session::RefreshedCommands, App, ComposerMode, DefaultTerminal, Entry};
+use super::{
+    daemon_session::RefreshedCommands, during_turn::Delivery, App, ComposerMode, DefaultTerminal,
+    Entry,
+};
 
 /// The reads of the session's commands, and the submit that waits on one.
 #[derive(Debug, Default)]
@@ -31,6 +34,8 @@ pub(super) struct CommandRefresh {
     palette_asked: bool,
     /// The composer text whose submit waits on the read.
     waiting: Option<String>,
+    /// What sent it, when a turn ran.
+    delivery: Delivery,
     /// The composer text submitted again once the list was read, whose
     /// command the list still lacking is refused.
     refreshed: Option<String>,
@@ -48,6 +53,12 @@ struct Read {
 impl CommandRefresh {
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Has the submit that waits, if it is a message after all, go as
+    /// `delivery`.
+    pub(super) fn resubmit_as(&mut self, delivery: Delivery) {
+        self.delivery = delivery;
     }
 
     /// Notes that the session's options were shown.
@@ -141,6 +152,7 @@ impl App {
             self.start_command_refresh();
             return Ok(true);
         }
+        let delivery = std::mem::take(&mut self.command_refresh.delivery);
         let Some(waiting) = self.command_refresh.waiting.take() else {
             if let Some(error) = error {
                 tracing::warn!(%error, "could not refresh the session's commands");
@@ -159,10 +171,8 @@ impl App {
             return Ok(true);
         }
         self.command_refresh.refreshed = Some(waiting);
-        // A command the session lists is queued during a turn, never sent
-        // as a steer.
         let submitted = if self.daemon_turn_runs() {
-            self.submit_during_turn(terminal).await
+            self.submit_during_turn(delivery, terminal).await
         } else {
             self.submit(terminal).await
         };

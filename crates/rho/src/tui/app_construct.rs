@@ -79,6 +79,7 @@ impl App {
             input_ui: InputUi::default(),
             palette_caches: PaletteCaches::default(),
             status_overlay: None,
+            unsent_command: None,
             last_status: String::new(),
             status_source: StatusSource::default(),
             should_quit: false,

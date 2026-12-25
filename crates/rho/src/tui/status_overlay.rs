@@ -207,11 +207,11 @@ fn tone_style(tone: StatusTone) -> Style {
 pub(super) fn render_status_overlay(
     frame: &mut Frame<'_>,
     area: Rect,
-    overlay: &StatusOverlay,
-    now: Instant,
+    message: &str,
+    tone: StatusTone,
     top_offset: u16,
 ) {
-    if !overlay.is_visible(now) || area.width == 0 || area.height == 0 {
+    if area.width == 0 || area.height == 0 {
         return;
     }
     if top_offset >= area.height {
@@ -219,7 +219,7 @@ pub(super) fn render_status_overlay(
     }
 
     let max_width = area.width as usize;
-    let text = truncate_one_line(overlay.message(), max_width.saturating_sub(2).max(1));
+    let text = truncate_one_line(message, max_width.saturating_sub(2).max(1));
     let popup_width = UnicodeWidthStr::width(text.as_str())
         .saturating_add(2)
         .min(max_width)
@@ -236,7 +236,7 @@ pub(super) fn render_status_overlay(
     frame.render_widget(
         Paragraph::new(format!(" {text} "))
             .alignment(Alignment::Right)
-            .style(Theme::surface().patch(tone_style(overlay.tone()))),
+            .style(Theme::surface().patch(tone_style(tone))),
         popup,
     );
 }

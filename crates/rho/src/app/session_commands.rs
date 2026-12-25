@@ -213,10 +213,10 @@ pub(crate) async fn resolve(
     }
 }
 
-/// The command on a multiline prompt's first line, for the commands whose
-/// arguments a pasted body can span: the built-ins `commands` runs and
-/// `/$skill`. The shared parser declines multiline text, and any other
-/// command there stays prose.
+/// The command on a multiline prompt's first line, whose arguments a pasted
+/// body can span. The shared parser declines multiline text. A built-in
+/// `commands` does not run stays prose there, as does a name [`dynamic`]
+/// does not know.
 fn first_line_command(
     text: &str,
     commands: CommandSet,
@@ -226,10 +226,8 @@ fn first_line_command(
     };
     match crate::commands::parse_command(first_line) {
         Ok(Some(invocation)) if commands.built_in(invocation.id).is_some() => Ok(Some(invocation)),
-        Err(CommandParseError::Unknown(name)) if name.starts_with('$') => {
-            Err(CommandParseError::Unknown(name))
-        }
-        Ok(_) | Err(_) => Ok(None),
+        Err(unknown) => Err(unknown),
+        Ok(_) => Ok(None),
     }
 }
 
