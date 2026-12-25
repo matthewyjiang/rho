@@ -103,17 +103,15 @@ impl ListedFile {
         let old = self.previous_filename.as_deref().unwrap_or(new);
         let (a, b) = (quoted("a/", old), quoted("b/", new));
         let mut header = format!("diff --git {a} {b}\n");
+        let moved = |how: &str| {
+            let (from, to) = (quoted("", old), quoted("", new));
+            format!("{how} from {from}\n{how} to {to}\n")
+        };
         match self.status {
             Status::Added => header.push_str("new file mode 100644\n"),
             Status::Removed => header.push_str("deleted file mode 100644\n"),
-            Status::Renamed | Status::Copied => {
-                let how = match self.status {
-                    Status::Copied => "copy",
-                    _ => "rename",
-                };
-                let (from, to) = (quoted("", old), quoted("", new));
-                header.push_str(&format!("{how} from {from}\n{how} to {to}\n"));
-            }
+            Status::Renamed => header.push_str(&moved("rename")),
+            Status::Copied => header.push_str(&moved("copy")),
             Status::Modified => {}
         }
         if self.patch.is_some() {
@@ -124,13 +122,10 @@ impl ListedFile {
                 false => name,
             };
             let nowhere = || "/dev/null".to_owned();
-            let from = match self.status {
-                Status::Added => nowhere(),
-                _ => side(a),
-            };
-            let to = match self.status {
-                Status::Removed => nowhere(),
-                _ => side(b),
+            let (from, to) = match self.status {
+                Status::Added => (nowhere(), side(b)),
+                Status::Removed => (side(a), nowhere()),
+                Status::Renamed | Status::Copied | Status::Modified => (side(a), side(b)),
             };
             header.push_str(&format!("--- {from}\n+++ {to}\n"));
         }

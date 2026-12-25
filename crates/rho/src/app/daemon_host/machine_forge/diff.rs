@@ -29,7 +29,7 @@ pub(super) async fn diff(
     pull_request.host.make_ascii_lowercase();
     let shown = format!("{}/{pull_request}", pull_request.host);
     tracing::info_span!("forge_diff", pull_request = %shown)
-        .in_scope(|| log_call(&caller, FORGE_DIFF, None));
+        .in_scope(|| log_call(&caller, FORGE_DIFF, []));
     if limit > FORGE_DIFF_MAX_BYTES {
         return Err(RpcError::new(
             ErrorCode::InvalidParams,
