@@ -313,8 +313,8 @@ pub(crate) async fn add(
     })
 }
 
-/// The commit the [`REMOTE`]'s default branch is at, as a repository last
-/// fetched it.
+/// The commit the [`REMOTE`]'s default branch is at, as far as a repository
+/// has it.
 struct RemoteTip {
     /// The branch, as `origin/main`.
     label: String,
@@ -324,11 +324,11 @@ struct RemoteTip {
 /// Fetches the [`REMOTE`]'s default branch into `repository`, recording it
 /// as `origin/HEAD`, and returns its tip; `None` when the repository has no
 /// such remote. The remote names its default each time, since git never
-/// moves a recorded `origin/HEAD` when the remote's moves. A fetch that
-/// fails is an error, never a stale commit, unless it brought the commit the
-/// remote named: one that finds another fetch of this repository writing the
-/// same refs, or a worktree being added to it, by whatever process, fails
-/// only once it has.
+/// moves a recorded `origin/HEAD` when the remote's moves. When the fetch
+/// fails but the repository has the whole commit the remote named, that
+/// commit is used: a fetch that loses a ref's lock to another process, or
+/// runs while a worktree is being added, fails after its objects arrive. Any
+/// other failure is an error, never a stale commit.
 async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
     let remotes = succeeded(repository, "remote", ["remote"]).await?;
     if !remotes.lines().any(|remote| remote == REMOTE) {
@@ -356,13 +356,13 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
     let target = format!("refs/remotes/{REMOTE}/{branch}");
     let commit = match fetch_branch(repository, branch).await {
         // The remote may have moved since it named its commit.
-        Ok(()) => {
-            let object = format!("{target}^{{commit}}");
-            let verify = ["rev-parse", "--verify", object.as_str()];
-            succeeded(repository, "rev-parse", verify).await?
-        }
+        Ok(()) => tracked_tip(repository, branch)
+            .await?
+            .ok_or_else(|| no_default(repository))?,
         Err(error) if has_all_of(repository, commit).await? => {
-            tracing::debug!(%error, %commit, "a fetch brought the commit but could not move its ref");
+            // A lock a crashed git left would keep the ref, which cleanup
+            // reads, from ever moving again.
+            tracing::warn!(%error, %commit, "a fetch brought the commit but could not move its ref");
             commit.to_owned()
         }
         Err(error) => return Err(error),
@@ -372,7 +372,7 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
     // This worktree starts right without it, and another fetch that holds
     // its lock records the same.
     if let Err(error) = succeeded(repository, "symbolic-ref", record).await {
-        tracing::debug!(%error, "could not record the remote's default branch");
+        tracing::warn!(%error, "could not record the remote's default branch");
     }
     Ok(Some(RemoteTip {
         label: format!("{REMOTE}/{branch}"),
@@ -389,13 +389,15 @@ async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeErr
         "rev-list",
         "--quiet",
         "--objects",
+        // What a partial clone left on the remote is not missing, and is not
+        // fetched one object at a time to find out.
+        "--exclude-promisor-objects",
         commit,
         "--not",
         "--branches",
         "--tags",
         "--remotes",
     ];
-    // A partial clone asks the remote for a commit it lacks.
     match supervised(repository, "rev-list", walk).await {
         Ok(_) => Ok(true),
         Err(WorktreeError::Git { .. }) => Ok(false),
@@ -445,14 +447,20 @@ async fn remote_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeErro
     let Some(branch) = remote_default(repository).await? else {
         return Ok(None);
     };
-    let object = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
-    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
-    Ok(answered(repository, "rev-parse", verify)
+    Ok(tracked_tip(repository, &branch)
         .await?
         .map(|commit| RemoteTip {
             label: format!("{REMOTE}/{branch}"),
             commit,
         }))
+}
+
+/// The commit the [`REMOTE`]'s `branch` was at when `repository` last
+/// fetched it, if it did.
+async fn tracked_tip(repository: &Path, branch: &str) -> Result<Option<String>, WorktreeError> {
+    let object = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
+    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
+    answered(repository, "rev-parse", verify).await
 }
 
 /// Whether the `HEAD` of `origin`, a worktree's, or the remote's default

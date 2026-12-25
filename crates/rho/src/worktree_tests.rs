@@ -568,7 +568,8 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
 
 // Covers: a worktree asked to start from the remote starts from HEAD when
 // the repository has no `origin`, and says it fell back when `origin`
-// cannot be fetched, or names a commit it can't send whole.
+// cannot be fetched, or names a commit it can't send
+// whole, though the repository has a part of it.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_falls_back_to_head() {
@@ -590,8 +591,12 @@ async fn a_worktree_from_the_remote_falls_back_to_head() {
                 let (repo, newer) = behind_its_remote(home.path());
                 let remote = home.path().join("remote.git");
                 let tree = git(&remote, &["rev-parse", &format!("{newer}^{{tree}}")]);
-                let (dir, file) = tree.split_at(2);
-                std::fs::remove_file(remote.join("objects").join(dir).join(file)).unwrap();
+                let object = |id: &str| Path::new("objects").join(&id[..2]).join(&id[2..]);
+                // The commit alone, as a fetch cut off may leave it.
+                let commit = repo.join(".git").join(object(&newer));
+                std::fs::create_dir_all(commit.parent().unwrap()).unwrap();
+                std::fs::copy(remote.join(object(&newer)), commit).unwrap();
+                std::fs::remove_file(remote.join(object(&tree))).unwrap();
                 repo
             }
         };
