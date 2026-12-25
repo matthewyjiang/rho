@@ -126,6 +126,19 @@ fn a_push_that_reached_no_device_ends_its_spell() {
         [&answered, &only_lost_left, &third].map(begun_by),
         [None, None, Some(3)]
     );
+
+    // 3 goes to a session within its grace period, and comes back.
+    let to_holder = feed
+        .move_held(&[InputRequestId(3)], None, Some(&holder()))
+        .1;
+    let no_one_told = feed.push_missed(&third.unwrap());
+    let back = feed
+        .move_held(&[InputRequestId(3)], Some(&holder()), None)
+        .1;
+    assert_eq!(
+        [&to_holder, &no_one_told, &back].map(begun_by),
+        [None, None, Some(3)]
+    );
 }
 
 // Covers: a spell's push is due only while that spell is under way. A

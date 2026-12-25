@@ -139,9 +139,8 @@ impl Push {
     /// the person, to the devices `context` names then; `title` gives the
     /// session's title then. `sending`, the session's, lets one of its pushes
     /// go at a time. Returns the task, which gives whom the push reached:
-    /// `Nobody` also if its request was answered while an older push held it
-    /// up, `None` if it was dropped as its grace period ended. No task while
-    /// push is off.
+    /// `Nobody` also if its request was answered first, `None` if push was off
+    /// by then. No task while push is off.
     pub(crate) fn schedule(
         self: &Arc<Self>,
         due: Due,
@@ -158,14 +157,11 @@ impl Push {
             if !push.is_on() {
                 return None;
             }
-            if !still_waiting() {
-                tracing::debug!(session = %due.session.as_str(), "answered within the push grace period");
-                return None;
-            }
             let _one_at_a_time = sending.lock().await;
             if !still_waiting() {
-                // Answered while an older push held it up: it told no one, so
-                // it must not hold back the requests that still wait.
+                // It told no one, so it must not hold back the requests that
+                // still wait.
+                tracing::debug!(session = %due.session.as_str(), "answered before its push went");
                 return Some(Reach::Nobody);
             }
             let title = title().unwrap_or_default();

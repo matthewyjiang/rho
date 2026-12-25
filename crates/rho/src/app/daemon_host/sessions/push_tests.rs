@@ -154,7 +154,7 @@ async fn a_push_that_reached_no_device_lets_the_next_request_try() {
 
 // Covers: a session sends one push at a time, so an old one still retrying
 // never replaces a newer; and a request answered while its push waits for
-// that must not silence one that still waits
+// that, or within its grace period, must not silence one that still waits
 // Owner: daemon input requests -> push
 #[tokio::test]
 async fn a_push_waits_for_the_one_before_it() {
@@ -168,11 +168,27 @@ async fn a_push_waits_for_the_one_before_it() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(*sender.sent.lock().unwrap(), Vec::<String>::new());
 
-    session.publish_inputs(vec![wire::SessionEvent::InputResolved {
-        id: InputRequestId(1),
-        resolution: wire::Resolution::Answered,
-    }]);
+    let answer = |id| {
+        session.publish_inputs(vec![wire::SessionEvent::InputResolved {
+            id: InputRequestId(id),
+            resolution: wire::Resolution::Answered,
+        }]);
+    };
+    answer(1);
     drop(earlier);
     tokio::time::resume();
     assert_eq!(pushed_after_next(&sender).await, [InputRequestId(2)]);
+    answer(2);
+
+    // No push's task runs before the next await, so 3, the only one then,
+    // and 4 are answered within their grace periods.
+    session.publish_inputs(vec![opened(3)]);
+    answer(3);
+    session.publish_inputs(vec![opened(4)]);
+    session.publish_inputs(vec![opened(5)]);
+    answer(4);
+    assert_eq!(
+        pushed_after_next(&sender).await,
+        [InputRequestId(2), InputRequestId(5)]
+    );
 }

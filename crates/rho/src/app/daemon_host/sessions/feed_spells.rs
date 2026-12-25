@@ -2,7 +2,7 @@
 //! requests, or questions a session held coming back to the person, started
 //! the session waiting on the person, decided under the feed's lock from the
 //! requests it keeps open, before and after the change, so it never drifts
-//! from them, and from whether the last spell's push reached a device. Push
+//! from them, and from whether the last spell's push told anyone. Push
 //! schedules a notification for each spell (see `app::push::trigger`).
 
 use rho_protocol as wire;
@@ -22,8 +22,7 @@ impl Feed {
     /// requests, and returns the waiting spell the change started, if it
     /// started one: the session went from no open request waiting on the
     /// person to one ([`wire::InputRequest::for_person`]), or the push of the
-    /// last spell reached no device ([`Self::push_missed`]) and a new request
-    /// waits.
+    /// last spell told no one ([`Self::push_missed`]) and a new request waits.
     pub(in crate::app::daemon_host::sessions) fn publish_inputs(
         &self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
@@ -68,9 +67,10 @@ impl Feed {
         (moved, started)
     }
 
-    /// The push of `spell` reached no device, which ends the spell. Returns
-    /// the one that starts at once if a request that opened meanwhile waits
-    /// on the person; else the next to open starts it.
+    /// The push of `spell` reached no device, or never went as its request
+    /// waited no more, which ends the spell. Returns the one that starts at
+    /// once if a request that opened meanwhile waits on the person; else the
+    /// next to open starts it.
     pub(in crate::app::daemon_host::sessions) fn push_missed(
         &self,
         spell: &Spell,
@@ -79,14 +79,18 @@ impl Feed {
         if state.spells != spell.number {
             return None;
         }
-        state.missed.insert(spell.request.id);
+        // One a session holds by now may come back with nobody told of it.
+        let waits = state.inputs.get(&spell.request.id);
+        if waits.is_some_and(wire::InputRequest::for_person) {
+            state.lost.insert(spell.request.id);
+        }
         state.last_push_missed = true;
         state.start_spell()
     }
 
     /// Whether `spell` is still the one under way and its request still
-    /// waits on the person: the check a push makes as its grace period
-    /// ends. A spell that ended and another that began, even on the same
+    /// waits on the person: the check a push makes just before it goes.
+    /// A spell that ended and another that began, even on the same
     /// request, as when a question reopened after a restart goes to its
     /// holder and comes back, fails it, so that one is pushed once.
     pub(in crate::app::daemon_host::sessions) fn spell_waits(&self, spell: &Spell) -> bool {
@@ -115,18 +119,18 @@ impl FeedState {
             return None;
         }
         if !was_waiting {
-            self.missed.clear();
+            self.lost.clear();
         }
         self.start_spell()
     }
 
-    /// Starts a spell, if a request waits on the person whose push did not
-    /// miss. The oldest such request begins it.
+    /// Starts a spell, if a request waits on the person whose push was not
+    /// lost. The oldest such request begins it.
     fn start_spell(&mut self) -> Option<Spell> {
         let request = self
             .inputs
             .values()
-            .find(|request| request.for_person() && !self.missed.contains(&request.id))
+            .find(|request| request.for_person() && !self.lost.contains(&request.id))
             .cloned()?;
         self.spells += 1;
         self.last_push_missed = false;

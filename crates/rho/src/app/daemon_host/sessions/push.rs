@@ -88,7 +88,7 @@ impl super::LoadedSession {
 
     /// Schedules the push of spell `started`: after the grace period it goes
     /// if push is still on, the spell is still under way and its request
-    /// still waits on the person. If it reaches no device, the spell that
+    /// still waits on the person. If it tells no one, the spell that
     /// starts then is scheduled in turn. Builds nothing while push is off.
     pub(super) fn schedule_push(self: &Arc<Self>, started: super::feed::Spell) {
         let Some(session_push) = self.push.get() else {
