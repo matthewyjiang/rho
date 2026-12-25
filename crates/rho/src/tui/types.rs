@@ -222,6 +222,8 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
+    /// The session follows its restarted daemon again.
+    Reconnected,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

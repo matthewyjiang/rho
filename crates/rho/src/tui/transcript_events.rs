@@ -554,6 +554,13 @@ impl App {
         self.status_source = super::StatusSource::ToolSourcesLoading;
     }
 
+    /// Says that the session follows its restarted daemon again, which a turn
+    /// that starts leaves up.
+    pub(super) fn set_reconnected_status(&mut self, status: impl AsRef<str>) {
+        self.set_status(status);
+        self.status_source = super::StatusSource::Reconnected;
+    }
+
     fn write_status(&mut self, status: &str, allow_toast: bool) {
         // Any other status takes ownership, including a clear.
         self.status_source = super::StatusSource::Other;
