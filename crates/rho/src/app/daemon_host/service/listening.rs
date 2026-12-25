@@ -286,9 +286,9 @@ fn opened(status: &NetworkStatus, wanted: SocketAddr) -> Result<SocketAddr, Stri
 }
 
 /// The addresses that take connections now.
-fn listening<'a>(
-    addresses: impl IntoIterator<Item = &'a NetworkAddress>,
-) -> impl Iterator<Item = SocketAddr> {
+fn listening<'a, A: IntoIterator<Item = &'a NetworkAddress>>(
+    addresses: A,
+) -> impl Iterator<Item = SocketAddr> + use<'a, A> {
     addresses
         .into_iter()
         .filter(|address| address.listening)

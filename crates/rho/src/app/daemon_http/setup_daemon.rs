@@ -31,11 +31,7 @@ use crate::{
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store,
-    daemon::{
-        self,
-        own_service::{OwnService, ServiceState},
-        ConnectAs, ConnectError, DaemonPaths, ServiceManager,
-    },
+    daemon::{self, own_service::OwnService, ConnectAs, ConnectError, DaemonPaths, ServiceManager},
     daemon_service,
 };
 
@@ -195,6 +191,8 @@ pub(in crate::app) async fn apply(client: &Client) -> anyhow::Result<NetworkStat
 async fn firewall_warning(listen: SocketAddr, serving: &Serving) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
+        use crate::daemon::own_service::ServiceState;
+
         let _ = serving;
         // What the service runs, as the daemon does too once it moved there.
         let program = DaemonPaths::of_this_process()
