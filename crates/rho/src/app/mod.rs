@@ -6,6 +6,7 @@ mod agent_binding;
 pub(crate) mod agent_concurrency;
 pub(crate) mod agent_executor;
 mod agent_reopen;
+pub(crate) mod asked_act;
 mod attach;
 mod automation;
 mod automation_protocol;

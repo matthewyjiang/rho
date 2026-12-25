@@ -17035,7 +17035,7 @@
           "type": "object"
         },
         {
-          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends, absent for a cancel.",
+          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends. `new`, `prompt`,\n`steer` or `answer` without `text` starts neither a session nor a turn,\nsuch as pausing a trigger that sends there: the ask's `reason` says what\nis done.",
           "properties": {
             "action": {
               "$ref": "#/$defs/SessionControlAction"
