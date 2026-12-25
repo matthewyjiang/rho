@@ -172,3 +172,69 @@ person = TextField("Name", $name)"#,
         "replayed"
     );
 }
+
+// Covers: Send must lock the choices its event brought and no other, or a
+// second answer goes out unseen or an open question can't be answered; the
+// lock must end with the item it belongs to.
+// Owner: surface store reconciliation, independent of keyboard navigation.
+#[test]
+fn a_sent_choice_is_locked_until_its_item_changes() {
+    use super::tree::{Button, Control};
+    use rho_a2ui::{Catalog, Express};
+
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let create = notation
+        .compile(
+            r#"$/a = {q1: ["file"], q10: ["yes"], t1: true}
+root = Column([q1, q2, q10, t1, one, all])
+q1 = Collapsible("Token store?", TextField("Why", $/a/why), actions=[q1_pick], open=true)
+q1_pick = ChoicePicker(options=[{label: "File", value: "file"}], value=$/a/q1, displayStyle="chips")
+q2 = Collapsible("Arm build?", Text("Body"), actions=[q2_pick])
+q2_pick = ChoicePicker(options=[{label: "Yes", value: "yes"}], value=$/a/q2, displayStyle="chips")
+q10 = Collapsible("Changelog?", Text("Body"), actions=[q10_pick])
+q10_pick = ChoicePicker(options=[{label: "Yes", value: "yes"}], value=$/a/q10, displayStyle="chips")
+t1 = Collapsible("Renew the key", Text("Body"), actions=[CheckBox("Done", $/a/t1)])
+one = Button(Text("One"), action=Event("answers", {a: $/a/q1}))
+all = Button(Text("All"), action=Event("answers", {a: $/a}))"#,
+            "s",
+        )
+        .unwrap();
+    let locked = |store: &SurfaceStore| {
+        let stops = store.tree("s").unwrap().focusables;
+        let locked = stops.into_iter().filter(|stop| stop.locked);
+        let paths = locked.map(|stop| match stop.control {
+            Control::Choice { binding, .. } | Control::CheckBox { binding } => binding.to_string(),
+            other => panic!("{other:?} is locked"),
+        });
+        paths.collect::<Vec<_>>()
+    };
+    let sent = |button: usize| {
+        let mut store = SurfaceStore::default();
+        store.apply(&call("start"), "s", &create);
+        let why = Pointer::parse("/a/why").unwrap();
+        store.write("s", &why, json!("no vault"));
+        let mut buttons = store.tree("s").unwrap().focusables;
+        buttons.retain(|stop| matches!(stop.control, Control::Button(_)));
+        let Control::Button(Button::Ready { action, .. }) = &buttons[button].control else {
+            panic!("the button is not ready");
+        };
+        store.lock_carried("s", &buttons[button].target.scope, action);
+        store
+    };
+    assert_eq!(locked(&sent(0)), ["/a/q1"], "one path");
+
+    let mut store = sent(1);
+    assert_eq!(
+        locked(&store),
+        ["/a/q1", "/a/q10", "/a/t1"],
+        "the whole map"
+    );
+    let handled = notation
+        .compile("surface(\"s\", update=true)\n$/a/q1 = null", "s")
+        .unwrap();
+    store.apply(&call("handled"), "s", &handled);
+    assert_eq!(locked(&store), ["/a/q10", "/a/t1"], "one item handled");
+    assert!(store.clear_answers());
+    assert_eq!(locked(&store), [""; 0], "the turn is over");
+}

@@ -1,27 +1,73 @@
 //! Controls use the same focus gutter in a form, a row and a card.
 use super::{
+    buttons::enclosed,
     hanging,
     ink::{self, accent, secondary},
     number_text, wrapped, Block, Painter, Theme,
 };
 use crate::tui::{render::display_width, surface::tree::ChoiceOption};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::{Modifier, Style},
+    text::{Line, Span},
+};
+
+/// A check box, or one option of a picker.
+#[derive(Clone, Copy)]
+pub(super) struct Choosable<'a> {
+    pub(super) focus: Option<usize>,
+    pub(super) label: &'a str,
+    pub(super) selected: bool,
+    /// Whether others can be selected beside it.
+    pub(super) multiple: bool,
+}
 
 impl Painter<'_> {
+    /// An option on the chips' fill, at least `least` wide and with the
+    /// keyboard's gutter before it.
+    pub(super) fn chip(&self, option: Choosable<'_>, least: usize, width: usize) -> Block {
+        let Choosable {
+            focus,
+            label,
+            selected,
+            multiple,
+        } = option;
+        let fill = self.chip_style(focus, selected);
+        let style = self.label(focus, self.unchosen(focus, selected, fill));
+        let open = format!(" {} ", option_mark(multiple, selected).content);
+        let lines = enclosed((&open, " "), fill, label, style, least, width);
+        self.control(self.lead(lines, focus, /*at*/ 0), focus)
+    }
+
+    fn chip_style(&self, focus: Option<usize>, selected: bool) -> Style {
+        let fill = ink::wash();
+        if self.is_locked(focus) {
+            ink::sent(fill)
+        } else if selected {
+            ink::legible(fill.patch(accent()))
+        } else {
+            fill
+        }
+    }
+
+    /// `style`, struck through where the option was not chosen and can't be
+    /// any more.
+    fn unchosen(&self, focus: Option<usize>, selected: bool, style: Style) -> Style {
+        if self.is_locked(focus) && !selected {
+            style.add_modifier(Modifier::CROSSED_OUT)
+        } else {
+            style
+        }
+    }
+
     /// Options side by side, on as many lines as they need.
     pub(super) fn chips(&self, options: &[ChoiceOption], multiple: bool, outer: usize) -> Block {
         let width = self.inset(outer);
-        let fill = ink::wash();
         let mut lines = Vec::new();
         let mut tags = Line::default();
         for o in options {
             let mark = option_mark(multiple, o.selected);
-            let style = if o.selected {
-                ink::legible(fill.patch(accent()))
-            } else {
-                fill
-            };
-            let style = self.label(o.focus, style);
+            let style = self.chip_style(o.focus, o.selected);
+            let style = self.label(o.focus, self.unchosen(o.focus, o.selected, style));
             let text = format!(" {} {} ", mark.content, o.label);
             if !tags.spans.is_empty()
                 && tags.width() + 1 + self.gutter() + display_width(&text) > outer
@@ -58,7 +104,7 @@ impl Painter<'_> {
                 option_mark(multiple, o.selected),
                 &o.label,
                 width,
-                self.label(o.focus, Theme::text()),
+                self.label(o.focus, self.unchosen(o.focus, o.selected, Theme::text())),
             );
             list.append(self.control(self.lead(lines, o.focus, /*at*/ 0), o.focus));
         }

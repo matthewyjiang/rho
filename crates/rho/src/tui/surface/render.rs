@@ -31,6 +31,9 @@ use crate::tui::{
 /// Cells before every leaf, which hold the keyboard's marker.
 const GUTTER: usize = 2;
 
+/// The keys on a control whose answer was sent.
+const ANSWER_SENT: &str = "Answer sent  Tab move  Esc leave";
+
 /// The widest a surface draws, so a form stays readable on a wide terminal.
 pub(super) const MAX_WIDTH: usize = 80;
 
@@ -106,6 +109,13 @@ impl Painter<'_> {
         focus.is_some() && focus == self.focused
     }
 
+    /// Whether the control's value was sent and takes no change yet.
+    fn is_locked(&self, focus: Option<usize>) -> bool {
+        focus
+            .and_then(|focus| self.view.tree.focusables.get(focus))
+            .is_some_and(|stop| stop.locked)
+    }
+
     fn label(&self, focus: Option<usize>, style: Style) -> Style {
         if self.is_focused(focus) {
             style.add_modifier(Modifier::UNDERLINED)
@@ -135,12 +145,19 @@ impl Painter<'_> {
         }
     }
 
+    /// Puts the gutter before `lines` of the control `focus`, whose marker
+    /// stands on line `at`.
     fn lead(
         &self,
         mut lines: Vec<Line<'static>>,
         focus: Option<usize>,
         at: usize,
     ) -> Vec<Line<'static>> {
+        if self.is_locked(focus) {
+            for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
+                span.style = ink::sent(span.style);
+            }
+        }
         for (i, line) in lines.iter_mut().enumerate() {
             line.spans.insert(0, self.marker(focus.filter(|_| i == at)));
         }
@@ -164,6 +181,7 @@ impl Painter<'_> {
             Keyboard::On {
                 editing: Some(_), ..
             } => Some("Enter/Esc done"),
+            Keyboard::On { index, .. } if self.is_locked(Some(*index)) => Some(ANSWER_SENT),
             Keyboard::On { index, .. } => {
                 Some(match self.view.tree.focusables.get(*index)?.control {
                     Control::Field { .. } => "Tab move  Enter edit  Esc leave",
@@ -172,9 +190,7 @@ impl Painter<'_> {
                     }
                     Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
                     Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
-                    Control::Button(Button::Sent | Button::Locked) => {
-                        "Answer sent  Tab move  Esc leave"
-                    }
+                    Control::Button(Button::Sent | Button::Locked) => ANSWER_SENT,
                     Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }

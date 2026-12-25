@@ -13,7 +13,8 @@ use std::{
 };
 
 use rho_a2ui::{
-    Action, Change, Dispatched, Interaction, MessageProcessor, Pointer, UserActivation, Validation,
+    Action, Change, Dispatched, Interaction, MessageProcessor, Pointer, Scope, UserActivation,
+    Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
@@ -128,6 +129,7 @@ impl SurfaceStore {
             .get(surface)
             .filter(|local| {
                 !local.answers.is_empty()
+                    || !local.carried.is_empty()
                     || local.sections.keys().any(|t| t.scope.index().is_some())
                     || local.selections.keys().any(|t| t.scope.index().is_some())
                     || local.touched.keys().any(|t| t.scope.index().is_some())
@@ -235,8 +237,9 @@ impl SurfaceStore {
     pub(super) fn clear_answers(&mut self) -> bool {
         let mut changed = false;
         for local in self.local.values_mut() {
-            changed |= !local.answers.is_empty();
+            changed |= !local.answers.is_empty() || !local.carried.is_empty();
             local.answers.clear();
+            local.carried.clear();
         }
         changed
     }
@@ -247,6 +250,17 @@ impl SurfaceStore {
             .or_default()
             .answers
             .insert(group, button);
+    }
+
+    /// Locks the controls beside a title whose values the event of `action`
+    /// just brought to the session, as a button's answer locks its group.
+    pub(super) fn lock_carried(&mut self, surface: &str, scope: &Scope, action: &Action) {
+        let Some(shown) = Snapshot::read(&self.processor, surface) else {
+            return;
+        };
+        let carried = shown.carried(&self.processor, surface, scope, action);
+        let local = self.local.entry(surface.to_owned()).or_default();
+        local.carried.extend(carried);
     }
 
     /// The call whose card `surface` is drawn under, while it exists.

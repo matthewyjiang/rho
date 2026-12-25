@@ -26,6 +26,17 @@ pub(super) fn wash() -> Style {
     }
 }
 
+/// `style` for a value that was sent and takes no change. Without color it is
+/// faint instead.
+pub(super) fn sent(style: Style) -> Style {
+    let dim = legible(style.patch(Theme::dim()));
+    if Colored::ansi_color_disabled_memoized() {
+        dim.add_modifier(Modifier::DIM)
+    } else {
+        dim
+    }
+}
+
 fn luminance(r: u8, g: u8, b: u8) -> f64 {
     let linear = |v: u8| {
         let v = v as f64 / 255.;
