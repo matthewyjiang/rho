@@ -43,7 +43,6 @@ mod server;
 pub(super) mod setup;
 mod setup_overlay;
 mod setup_service;
-mod setup_task;
 #[cfg(test)]
 mod test_store;
 pub(super) mod tokens;

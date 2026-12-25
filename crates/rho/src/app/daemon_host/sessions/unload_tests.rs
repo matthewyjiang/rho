@@ -105,6 +105,29 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     );
 }
 
+// Covers: a session that lives in memory alone and that no client follows just
+// now holds up no upgrade, but keeps the daemon from moving into its service,
+// which promises to interrupt nothing, until the idle unload discards it.
+// Owner: daemon idle session unload, what moving into the service asks.
+#[tokio::test]
+async fn an_unsaved_session_counts_until_it_is_discarded() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    load(&sessions, &root, Load::Unsaved).await;
+    let _saved = load(&sessions, &root, Load::Saved).await;
+    let state = || (sessions.upgrade_blockers(), sessions.any_unsaved());
+
+    let loaded = state();
+    sessions.sweep(GRACE).await;
+    tokio::time::pause();
+    tokio::time::advance(GRACE).await;
+    tokio::time::resume();
+    sessions.sweep(GRACE).await;
+
+    assert_eq!((loaded, state()), ((0, true), (0, false)));
+}
+
 // Covers: the idle unload keeps the opening of a saved session, so pull
 // request news or a trigger can reopen it, only when it watches a pull
 // request or a trigger runs in it, and its client asked for daemon turns:

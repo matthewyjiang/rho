@@ -65,6 +65,32 @@ fn strip_root<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
     Some(rest.as_path())
 }
 
+/// `path`, below a version directory of mise's, by way of the tool's
+/// `latest` link when that leads to the same file, so whoever keeps the path
+/// follows the next version. `None` elsewhere, and for a version that is not
+/// the latest installed.
+pub(crate) fn mise_latest(path: &Path) -> Option<PathBuf> {
+    latest_in(path, &mise_installs_roots(|name| std::env::var_os(name)))
+}
+
+fn latest_in(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let version = mise_install_path(path, roots)?;
+    let latest = version
+        .parent()?
+        .join("latest")
+        .join(strip_root(path, &version)?);
+    same_file::is_same_file(&latest, path)
+        .unwrap_or(false)
+        .then_some(latest)
+}
+
+/// Whether `a` and `b` are two versions of one tool of mise's.
+pub(crate) fn same_mise_tool(a: &Path, b: &Path) -> bool {
+    let roots = mise_installs_roots(|name| std::env::var_os(name));
+    let tool = |path| Some(mise_install_path(path, &roots)?.parent()?.to_owned());
+    tool(a).is_some_and(|tool_of_a| Some(tool_of_a) == tool(b))
+}
+
 fn same_name(component: Component<'_>, name: impl AsRef<OsStr>) -> bool {
     let (left, right) = (component.as_os_str(), name.as_ref());
     if cfg!(windows) {

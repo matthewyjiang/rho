@@ -170,7 +170,9 @@ fn the_systemd_unit_is_installed_once_saved_and_enabled_once_wanted() {
     let default_units = home.path().join(".config/systemd/user");
     let xdg = home.path().join("xdg");
     let xdg_units = xdg.join("systemd/user");
-    let find = |xdg: Option<&Path>| find_service(home.path(), xdg.map(Path::to_path_buf));
+    let find = |xdg: Option<&Path>| {
+        find_service(home.path(), xdg.map(Path::to_path_buf), /*own*/ None)
+    };
 
     let missing = find(None);
     std::fs::create_dir_all(&default_units).unwrap();
@@ -190,21 +192,21 @@ fn the_systemd_unit_is_installed_once_saved_and_enabled_once_wanted() {
         [
             DaemonService::NotInstalled,
             DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: SYSTEMD_UNIT,
+                unit: SYSTEMD_UNIT.into(),
                 enabled: false,
             }]),
             DaemonService::NotInstalled,
             DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: SYSTEMD_UNIT,
+                unit: SYSTEMD_UNIT.into(),
                 enabled: false,
             }]),
             DaemonService::Installed(vec![
                 InstalledService::Systemd {
-                    unit: SYSTEMD_UNIT,
+                    unit: SYSTEMD_UNIT.into(),
                     enabled: true,
                 },
                 InstalledService::Systemd {
-                    unit: DAEMON_HTTP_SYSTEMD_UNIT,
+                    unit: DAEMON_HTTP_SYSTEMD_UNIT.into(),
                     enabled: false,
                 },
             ]),
@@ -223,13 +225,21 @@ fn the_launch_agents_and_the_task_are_installed_once_saved() {
     let agents = home.path().join("Library/LaunchAgents");
     let tasks = home.path().join("AppData").join("Local").join("rho");
 
-    let missing = find_service(home.path(), None);
+    let missing = find_service(
+        home.path(),
+        /*xdg_config_home*/ None,
+        /*own*/ None,
+    );
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("dev.rho.mcp.plist"), "").unwrap();
     std::fs::write(agents.join("dev.rho.daemon-http.plist"), "").unwrap();
     std::fs::create_dir_all(&tasks).unwrap();
     std::fs::write(tasks.join("rho-daemon-http.xml"), "").unwrap();
-    let saved = find_service(home.path(), None);
+    let saved = find_service(
+        home.path(),
+        /*xdg_config_home*/ None,
+        /*own*/ None,
+    );
 
     assert_eq!(
         [missing, saved],
@@ -237,13 +247,13 @@ fn the_launch_agents_and_the_task_are_installed_once_saved() {
             DaemonService::NotInstalled,
             DaemonService::Installed(vec![
                 InstalledService::Launchd {
-                    label: LAUNCHD_LABEL,
+                    label: LAUNCHD_LABEL.into(),
                 },
                 InstalledService::Launchd {
-                    label: DAEMON_HTTP_LAUNCHD_LABEL,
+                    label: DAEMON_HTTP_LAUNCHD_LABEL.into(),
                 },
                 InstalledService::Task {
-                    name: DAEMON_HTTP_TASK,
+                    name: DAEMON_HTTP_TASK.into(),
                 },
             ]),
         ]
@@ -291,6 +301,7 @@ fn rows_fill_the_probe_placeholders() {
         process: DaemonProcess::NotRunning,
         socket: DaemonSocket::Unknown("unread".into()),
         service: DaemonService::NotInstalled,
+        started_by: StartedBy::Client,
         environment: DaemonEnvironment::NotRunning,
         store: DaemonStore::NotRunning,
     };

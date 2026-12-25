@@ -53,11 +53,12 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             opener,
         };
         for method in [
+            DAEMON_SERVICE_OFF,
             LIMITS_CLIPROXYAPI_GET,
             LIMITS_CLIPROXYAPI_VALIDATE,
             LIMITS_CLIPROXYAPI_ENABLE,
         ] {
-            let monitor = match opener {
+            let local_only = match opener {
                 Opener::Device => Err(ErrorCode::LocalOnly),
                 Opener::LinkedMachine | Opener::Client => expected,
             };
@@ -65,13 +66,14 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
                 client
                     .permit(method)
                     .map_err(|error| error.error_code().unwrap()),
-                monitor,
+                local_only,
                 "{method} for {client:?}"
             );
         }
         for method in [
             AUTH_CLIPROXYAPI_GET,
             AUTH_CLIPROXYAPI_SET,
+            DAEMON_SERVICE_ON,
             DEVICE_VOUCH,
             GUEST_CREATE,
             GUEST_INSTALL,

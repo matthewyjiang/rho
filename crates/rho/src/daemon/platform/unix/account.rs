@@ -22,7 +22,12 @@ pub(crate) fn account_lock_path(file_name: &str, what: &str) -> anyhow::Result<P
     // of a logind runtime directory may select a different mutation lock.
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     let user = unsafe { libc::geteuid() };
-    lock_path_in(&account_home(user, what)?, user, file_name, what)
+    lock_path_in(
+        &home_of(user, &format!("{what} lock"))?,
+        user,
+        file_name,
+        what,
+    )
 }
 
 /// A passwd-derived home cannot be redirected with HOME/RHO_HOME/TMPDIR.
@@ -58,7 +63,7 @@ pub(crate) struct LoginAccount {
 pub(crate) fn login_account() -> anyhow::Result<LoginAccount> {
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     let user = unsafe { libc::geteuid() };
-    let home = account_home(user, "login")?;
+    let home = home_of(user, "login")?;
     let shell = passwd_entry(user, "login shell", |record| {
         if record.pw_shell.is_null() {
             return Ok(None);
@@ -73,9 +78,16 @@ pub(crate) fn login_account() -> anyhow::Result<LoginAccount> {
     Ok(LoginAccount { home, shell })
 }
 
+/// The home the passwd database gives the effective uid, which no
+/// environment variable redirects.
+pub(in crate::daemon) fn account_home() -> anyhow::Result<PathBuf> {
+    // SAFETY: geteuid has no arguments or memory-safety preconditions.
+    home_of(unsafe { libc::geteuid() }, "home")
+}
+
 /// Resolve the OS account, not the environment-dependent notion of home.
-fn account_home(user: libc::uid_t, what: &str) -> anyhow::Result<PathBuf> {
-    passwd_entry(user, &format!("{what} lock"), |record| {
+fn home_of(user: libc::uid_t, what: &str) -> anyhow::Result<PathBuf> {
+    passwd_entry(user, what, |record| {
         if record.pw_dir.is_null() {
             anyhow::bail!("OS account for uid {user} has no home directory");
         }

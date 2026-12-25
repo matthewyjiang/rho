@@ -335,6 +335,11 @@ mod serve_http;
 #[path = "support/daemon_network.rs"]
 mod network;
 
+// Unix: Task Scheduler itself waits a minute between its tries.
+#[cfg(unix)]
+#[path = "support/daemon_failed_start.rs"]
+mod failed_start;
+
 // Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_start_config.rs"]

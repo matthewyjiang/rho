@@ -139,3 +139,34 @@ fn a_records_login_session_reads_back_and_an_unknown_one_reads_as_none() {
         vec![Some(Some(LoginSession::Gui)), Some(None), Some(None)]
     );
 }
+
+// Covers: the service's process waits for the daemon's lock and takes it the
+// moment that daemon ends, so who waits for that daemon to end must not wait
+// for a free lock it never sees (`rho daemon restart` then failed).
+// Owner: daemon single-instance lock.
+#[tokio::test]
+async fn a_daemon_has_let_go_once_another_one_holds_the_lock() {
+    let root = TempDir::new().unwrap();
+    let paths = prepared_paths(&root);
+    let _successor = acquire(&paths).unwrap();
+    write_record(
+        &paths,
+        &DaemonRecord {
+            pid: 2,
+            version: "9.9.9".into(),
+            protocol: PROTOCOL_VERSION,
+            started_at: 1,
+            socket: paths.socket.clone(),
+            session: None,
+        },
+    )
+    .unwrap();
+
+    let mut let_go = Vec::new();
+    for pid in [1, 2] {
+        let waited = wait_until_released(&paths, pid, Duration::ZERO).await;
+        let_go.push(waited.unwrap().is_some());
+    }
+
+    assert_eq!(let_go, [true, false]);
+}

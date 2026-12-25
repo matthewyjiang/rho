@@ -4,6 +4,7 @@
 //! whole at one more name.
 
 pub use crate::methods::transcript::*;
+pub use crate::methods::AfterLogout;
 pub use crate::methods::AgentAccess;
 pub use crate::methods::AgentInfo;
 pub use crate::methods::AgentModel;
@@ -203,6 +204,10 @@ pub use crate::methods::DaemonFeature;
 pub use crate::methods::DaemonId;
 pub use crate::methods::DaemonIdentity;
 pub use crate::methods::DaemonInfo;
+pub use crate::methods::DaemonServiceOffParams;
+pub use crate::methods::DaemonServiceOffResponse;
+pub use crate::methods::DaemonServiceOnParams;
+pub use crate::methods::DaemonServiceOnResponse;
 pub use crate::methods::DaemonStatus;
 pub use crate::methods::DaemonStatusAnswer;
 pub use crate::methods::DaemonStoppingParams;
@@ -680,6 +685,7 @@ pub use crate::methods::SecretValue;
 pub use crate::methods::SeenRuntimeOptions;
 pub use crate::methods::Selection;
 pub use crate::methods::Seq;
+pub use crate::methods::ServiceStatus;
 pub use crate::methods::SessionActivity;
 pub use crate::methods::SessionAddress;
 pub use crate::methods::SessionAnswerParams;

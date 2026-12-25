@@ -91,6 +91,7 @@ mod runtime_installs;
 mod runtime_logins;
 mod runtime_sign_in;
 mod runtimes;
+mod service;
 mod sessions;
 mod settings;
 mod settings_service;
@@ -110,6 +111,7 @@ use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
 use runtime_installs::RuntimeInstalls;
+pub(super) use service::HostedService;
 use sessions::{Pass, Prune, Sessions};
 pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::Upgrades;
@@ -165,6 +167,11 @@ pub(super) struct DaemonHost {
     this_machine: ThisMachine,
     /// Where it listens on the network itself, if it was set to.
     network: Option<Arc<NetworkState>>,
+    /// rho's own service, which a test's host has none of.
+    service: Option<Arc<HostedService>>,
+    /// The rho a restart runs in place of the one at the daemon's path, once
+    /// an update put it elsewhere.
+    moved_to: std::sync::Mutex<Option<PathBuf>>,
 }
 
 impl DaemonHost {
@@ -257,6 +264,8 @@ impl DaemonHost {
             push,
             this_machine,
             network: None,
+            service: None,
+            moved_to: std::sync::Mutex::default(),
         }
     }
 
@@ -384,6 +393,9 @@ impl Service for DaemonHost {
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
         let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
         answer.network = self.network.as_ref().map(|network| network.report());
+        if let Some(service) = &self.service {
+            answer.service = service.status().await;
+        }
         answer
     }
 

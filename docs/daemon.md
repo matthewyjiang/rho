@@ -14,6 +14,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
+| `rho daemon service on` | Keep Rho running, also after a reboot. `rho daemon service off` undoes it ([Running as a service](#running-as-a-service)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
@@ -339,9 +340,9 @@ When a client starts the daemon, the daemon keeps only a few variables from that
 | Network | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `RHO_SSRF_ALLOW_RANGES` |
 | Daemon settings | `RHO_LOG`, `RHO_CLAUDE_AGENT_CONCURRENCY`, `RHO_MODELS_PATH`, `RHO_PROTOCOL_COMPRESSION`, `RUST_BACKTRACE` |
 
-The daemon reads these once, when it starts. After you change a proxy setting or `RHO_LOG`, run `rho daemon stop`. The next `rho` command starts a daemon with your shell's values. On Linux, `rho doctor` warns when they differ.
+The daemon reads these once, when it starts. After you change a proxy setting or `RHO_LOG`, run `rho daemon stop`. The next `rho` command starts a daemon with your shell's values; with [Rho's service](#running-as-a-service) on, run `rho daemon stop`, then `rho daemon service on` from that shell, which saves them for it. On Linux, `rho doctor` warns when they differ.
 
-`RHO_SSRF_ALLOW_RANGES` applies to every session's web tools. If you run `rho daemon run` yourself, or from a service manager, the daemon keeps its whole environment.
+`RHO_SSRF_ALLOW_RANGES` applies to every session's web tools. If you run `rho daemon run` yourself, or from a unit you wrote yourself, the daemon keeps its whole environment.
 
 ## Credentials
 
@@ -392,7 +393,7 @@ When you update Rho, the running daemon notices the new executable and switches 
 
 `rho daemon restart` switches right away and interrupts running turns. Each TUI turn continues once the TUI reattaches to its session, which it does by itself: the daemon shows a notice and starts a turn that tells the model the restart cut its last turn short. That message is saved as the turn's user message, marked as rho's ([who wrote a user message](/protocol#who-wrote-a-user-message)), so a reopened Rho session can show it as rho's notice rather than as yours; a reopened [Claude Code session](#external-agent-sessions) shows the notice instead. A Claude Code turn the restart cut short before Claude got your prompt continues with that prompt rather than the note. The daemon waits for that attach because a session's environment and credentials come only from its client; if [pull request news](#pull-requests) opens the session first, the turn continues then, in your login shell's environment. A prompt the restart cut off before the daemon saved it, while the TUI still waited for its answer, doesn't continue either: the daemon refuses it as stopping, and the TUI sends it again to the restarted daemon. Only sessions whose client takes turns the daemon starts, as the TUI does, continue, and only turns without a time limit: a `rho run --detach` session stays `interrupted`. So does a session no TUI reattaches to and no news opens, and every turn that a stop, a crash, or a cancel ends. A session an agent opened with `sessions new` doesn't continue either, since no client attaches to it to continue its turn, even one started as an agent with `starter_hears: reports`, which takes the daemon's turns otherwise. Nor does a turn in a session you had closed, which an agent's prompt reopened, unless a client followed the session when the turn started. Instead, the session whose `sessions` call started the interrupted turn is told it was `interrupted`, as it is told of any started turn's end, once a client that takes the daemon's turns opens that session again, as the TUI or Rho UI do when they show it. That holds after a stop or a crash too. Its agent can then prompt the session again.
 
-If you install with mise or Homebrew, the new version lands at a different path, and the daemon can't see it. Run `rho daemon restart` from the new version once your work is done.
+If you install with mise or Homebrew, the new version lands at a different path, and a daemon that Rho started on demand can't see it. Run `rho daemon restart` from the new version once your work is done. [Rho's service](#running-as-a-service) does see it, as it runs Rho by the path these tools keep up to date.
 
 When the daemon stops, restarts, switches to a new version, or makes way for another daemon, as `rho update` and `rho daemon restart` sometimes have it do, it tells every connected client which, and the new version, before it disconnects them, also clients that follow no session ([protocol](/protocol#when-the-daemon-stops-or-restarts)). So a client can reconnect by itself after a restart or an update, and leave a daemon you stopped stopped.
 
@@ -422,7 +423,7 @@ A program that starts the daemon, such as a desktop client over SSH, can run `rh
 | --- | --- |
 | `Daemon` | The daemon's version is different from yours, or can't work with it ([Versions](#versions)). |
 | `Daemon socket` | The socket or its directory is open to other users. |
-| `Service` | A documented systemd unit (`rho-mcp.service` or `rho-daemon-http.service`) is saved but not enabled ([Running as a service](#running-as-a-service)). |
+| `Service` | A systemd unit (`rho.service`, `rho-mcp.service` or `rho-daemon-http.service`) is saved but not enabled ([Running as a service](#running-as-a-service)). |
 | `Daemon environment` | The daemon's proxy settings or `RHO_LOG` differ from your shell's (Linux), or the daemon runs outside your login at the screen, where it can't use the login keychain (macOS). |
 | `Daemon credential store` | The daemon can't reach its credential store ([Credentials](#credentials)). |
 
@@ -452,15 +453,38 @@ rho daemon serve --http 127.0.0.1:8766
 
 ## Logs
 
-The daemon writes its log to `~/.rho/logs/daemon.log`. If you run `rho daemon run` itself as a systemd service, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`.
+The daemon writes its log to `~/.rho/logs/daemon.log`. If you run `rho daemon run` from a systemd unit you wrote yourself, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`.
 
 The log can contain provider error messages that echo credentials, so keep it private. Rho creates the file readable only by you. The journal doesn't get that protection.
 
 ## Running as a service
 
-The daemon doesn't need a service. Rho starts it on demand. To have it running before anything connects, for example in a script, run `rho daemon start`.
+The daemon doesn't need a service: Rho starts it on demand. With one, it also starts by itself after a reboot and after a crash:
 
-You need a service only for [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http), which have to listen before any client shows up. On Linux, macOS and Windows, [`rho daemon bridge setup`](/bridge) writes and starts the bridge's service for you: on Windows a scheduled task that starts it at your login ([On Windows](/bridge#on-windows)). All examples below:
+```bash
+rho daemon service on    # or off
+```
+
+| System | What it installs |
+| --- | --- |
+| Linux | The systemd user unit `~/.config/systemd/user/rho.service`. It also turns on lingering, so Rho starts at boot and runs while you are logged out. If that needs an administrator, it prints the command. |
+| macOS | The LaunchAgent `~/Library/LaunchAgents/dev.rho.plist`, which starts Rho when you log in. |
+| Windows | The scheduled task `\rho\rho`, which starts Rho when you log in. |
+
+- `rho daemon service on` interrupts nothing. A daemon that already runs moves into the service once no work would be cut short and no session is loaded that has saved nothing, such as a `--no-save` one, and clients reconnect by themselves.
+- That includes a daemon you run yourself, with `rho daemon run` or from a unit of your own. The service's daemon takes its place and keeps only the variables below, not that daemon's whole environment. Disable your own unit first, or it keeps failing to start. On Linux, `rho daemon service on` names that unit where it can tell.
+- `rho daemon stop` still stops the daemon, and it stays stopped until the next `rho` command, login or reboot. After a crash, the service starts it again: within about a second on Linux, within a minute on Windows. If the daemon fails at every start, for example because a file in its folder is damaged, the service tries once a minute and `~/.rho/logs/daemon.log` says why.
+- `rho daemon service off` leaves the daemon and its sessions running. Lingering stays on, as something else may need it; `loginctl disable-linger` turns it off.
+- On Linux and macOS, the service keeps [the variables a daemon keeps](#starting-automatically), a proxy setting say, in its file, which only you can read. It holds no API keys. After you change one, run `rho daemon stop`, then `rho daemon service on` from that shell.
+- On Linux, turn it on from a normal login, as the daemon keeps its [socket](#socket-and-permissions) where that shell looks for it. If another shell's commands then say the daemon listens elsewhere, run `rho daemon stop` in the shell that turned the service on, or `RHO_DAEMON_RUNTIME_DIR= rho daemon stop` if the message names a socket under `~/.rho/run`. Then run `rho daemon service on` in the shell you normally use.
+- `rho daemon status` shows whether the service is on. Only the Rho home in `~/.rho` can have it.
+- A `rho.service` you wrote yourself stays as it is, and `rho daemon service on` refuses until you move it away.
+
+To have the daemon running just once before anything connects, for example in a script, run `rho daemon start`.
+
+### Services for the HTTP servers
+
+[`rho mcp serve --http`](/mcp-server#over-http) and [`rho daemon serve --http`](#over-http) need services of their own, as they have to listen before any client shows up. On Linux, macOS and Windows, [`rho daemon bridge setup`](/bridge) writes and starts the bridge's service for you: on Windows a scheduled task that starts it at your login ([On Windows](/bridge#on-windows)). All examples below:
 
 - Leave the daemon running when you stop or restart the service. Stop the daemon itself with `rho daemon stop`.
 - Set `PATH`. A service doesn't get your shell's environment, and the sessions it starts for clients that send no environment look up tools, MCP servers, and CLI subagents on this `PATH`. Rho UI and the mobile app send the machine's login environment instead, whose `PATH` your login files build. Add the directories your tools live in, and any variable your sessions need, such as a provider key. On Linux, keep `/usr/bin` in it.

@@ -443,7 +443,7 @@ API-key providers are usually easier to configure interactively with `/login` in
 
 On Windows, `rho update` runs no command and starts no shell. For an `install.ps1` install it updates itself: it downloads the release's `rho-x86_64-pc-windows-msvc.zip`, checks it against the published SHA-256 as `install.ps1` does, checks that the new `rho.exe` runs, and swaps it in. Windows won't overwrite a running program's file but lets it be renamed, so the running `rho.exe` is renamed to `rho.old-<n>.exe` in the same directory and the new one takes its name. If the new file can't be put in place, the old one is renamed back. A later `rho` command deletes the old file once nothing runs it. For Cargo, mise, and Scoop installs, `rho update` prints the update command for you to run.
 
-A running [daemon](/daemon) moves to the new version without interrupting work. After a Cargo, pacman, dnf, or install-script update, on Windows too, the daemon restarts itself once nothing would be cut short. `rho update` reports the restart, or says what a busy daemon is waiting for. After a mise update, or before printing a Windows update command, `rho update` stops an idle daemon, so the next `rho` command starts the new one. For a busy daemon, it tells you what to run. See [The daemon and services](/installation#the-daemon-and-services).
+A running [daemon](/daemon) moves to the new version without interrupting work. After a Cargo, pacman, dnf, or install-script update, on Windows too, the daemon restarts itself once nothing would be cut short. `rho update` reports the restart, or says what a busy daemon is waiting for. So does one that [Rho's service](/daemon#running-as-a-service) runs after a mise update. Otherwise, after a mise update, or before printing a Windows update command, `rho update` stops an idle daemon, so the next `rho` command starts the new one. For a busy daemon, it tells you what to run. See [The daemon and services](/installation#the-daemon-and-services).
 
 Set `RHO_INSTALL_METHOD` to `cargo`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script` to override detection.
 
@@ -489,7 +489,8 @@ All targets are revalidated after confirmation and before any deletion. If the
 data purge fails, the executable remains available to retry.
 
 Uninstall also stops this Rho home's running [daemon](/daemon), which
-interrupts any turns in progress. It also stops and disables any saved services for
+interrupts any turns in progress. It also removes
+[Rho's service](/daemon#running-as-a-service), and stops and disables any saved services for
 [`rho mcp serve --http` or `rho daemon serve --http`](/daemon#running-as-a-service), then deletes their files
 (`rho-mcp.service`, `rho-daemon-http.service`, `dev.rho.mcp.plist`,
 `dev.rho.daemon-http.plist`, or on Windows the scheduled task

@@ -3,11 +3,10 @@
 //! user unit on Linux, a launchd agent on macOS, as `docs/daemon.md` shows
 //! them, or on Windows the definition of a scheduled task that starts it
 //! at this user's login and, every minute, again when it stopped
-//! (`docs/bridge.md`; its definition is `setup_task`'s). Pure but for the
-//! task's user: `daemon::ServiceFiles` installs it.
+//! (`docs/bridge.md`). `daemon::Definition` renders it and
+//! `daemon::ServiceFiles` installs it.
 
 use std::{
-    fmt::Write as _,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
@@ -16,8 +15,7 @@ use anyhow::Context as _;
 use rho_protocol::BridgeUrl;
 use serde::{Deserialize, Serialize};
 
-use super::setup_task;
-use crate::daemon::{xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
+use crate::daemon::{utf8, xml_escape, Definition, ServiceFiles, ServiceManager, TASK_FOLDER};
 
 /// What every file setup writes says first, so setup and remove tell it
 /// from a service saved by hand, which they leave alone.
@@ -172,10 +170,13 @@ pub(super) fn render(
     home: &Path,
 ) -> anyhow::Result<String> {
     match service.manager {
-        ServiceManager::Systemd => systemd_unit(spec),
-        ServiceManager::Launchd => launchd_plist(service.unit, spec, &launchd_log(home)),
-        ServiceManager::TaskScheduler => setup_task::scheduled_task(
-            spec,
+        ServiceManager::Systemd => {
+            definition(spec).systemd_unit("After=network.target\n", SYSTEMD_SERVICE)
+        }
+        ServiceManager::Launchd => {
+            definition(spec).launchd_plist(&service.unit, &launchd_settings(&launchd_log(home))?)
+        }
+        ServiceManager::TaskScheduler => definition(spec).scheduled_task(
             &crate::daemon::current_user_sid()
                 .context("could not find this user's SID for the task")?,
         ),
@@ -235,123 +236,47 @@ fn launchd_log(home: &Path) -> PathBuf {
     home.join("Library/Logs/rho-daemon-http.log")
 }
 
-/// A systemd user unit, as `docs/daemon.md` shows it, with every value
-/// quoted so systemd reads it back as written.
-fn systemd_unit(spec: &ServiceSpec) -> anyhow::Result<String> {
-    let program = utf8(&spec.program)?;
-    // systemd refuses these in the executable's path, escaped or not, and
-    // expands no variables there (checked against systemd 249).
-    if program.contains(['"', '\'', '\\']) {
-        anyhow::bail!(
-            "systemd cannot run {program}: its path holds a quote or a backslash; install rho elsewhere"
-        );
+/// What `spec` runs, for a definition's text.
+fn definition(spec: &ServiceSpec) -> Definition<'static> {
+    Definition {
+        written_by: WRITTEN_BY_SETUP,
+        record: Some(spec.pair_with.record()),
+        description: "rho daemon HTTP WebSocket bridge",
+        program: spec.program.clone(),
+        args: spec.args.clone(),
+        environment: spec.environment.clone(),
     }
-    let exec: Vec<String> = std::iter::once(program.replace('%', "%%"))
-        .chain(
-            spec.args
-                .iter()
-                .map(|arg| systemd_escape(arg, /*expands_variables*/ true)),
-        )
-        .map(|arg| format!("\"{arg}\""))
-        .collect();
-    let mut unit = format!(
-        "# {WRITTEN_BY_SETUP}\n\
-         # {}\n\
-         [Unit]\n\
-         Description=rho daemon HTTP WebSocket bridge\n\
-         After=network.target\n\
-         \n\
-         [Service]\n",
-        spec.pair_with.record()
-    );
-    let _ = writeln!(unit, "ExecStart={}", exec.join(" "));
-    for (name, value) in &spec.environment {
-        let assignment =
-            systemd_escape(&format!("{name}={value}"), /*expands_variables*/ false);
-        let _ = writeln!(unit, "Environment=\"{assignment}\"");
-    }
-    // `RestartSec`: an overlay's address can come up after `network.target`,
-    // and systemd's default 100 ms reaches the start limit within a second
-    // (`docs/daemon.md`, Running as a service).
-    unit.push_str(
-        "# Stop only the bridge. The daemon keeps running its turns.\n\
-         KillMode=process\n\
-         Restart=always\n\
-         RestartSec=10\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n",
-    );
-    Ok(unit)
 }
 
-/// Escapes `value` for a double-quoted systemd setting: backslashes and
-/// quotes, `%` specifiers, and, where the setting expands them, `$`
-/// variables.
-fn systemd_escape(value: &str, expands_variables: bool) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            '%' => escaped.push_str("%%"),
-            '$' if expands_variables => escaped.push_str("$$"),
-            '\n' => escaped.push_str("\\n"),
-            c => escaped.push(c),
-        }
-    }
-    escaped
-}
+/// `RestartSec`: an overlay's address can come up after `network.target`,
+/// and systemd's default 100 ms reaches the start limit within a second
+/// (`docs/daemon.md`, Running as a service).
+const SYSTEMD_SERVICE: &str = "\
+# Stop only the bridge. The daemon keeps running its turns.
+KillMode=process
+Restart=always
+RestartSec=10
+";
 
-/// The launchd agent `label`, as `docs/daemon.md` shows it, logging to `log`.
-fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<String> {
-    let mut plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <!-- {WRITTEN_BY_SETUP} -->\n\
-         <!-- {} -->\n\
-         <plist version=\"1.0\">\n\
-         <dict>\n",
-        spec.pair_with.record()
-    );
-    let _ = writeln!(plist, "  <key>Label</key>\n  <string>{label}</string>");
-    plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
-    for arg in std::iter::once(utf8(&spec.program)?).chain(spec.args.iter().map(String::as_str)) {
-        let _ = writeln!(plist, "    <string>{}</string>", xml_escape(arg));
-    }
-    plist.push_str("  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n");
-    for (name, value) in &spec.environment {
-        let _ = writeln!(
-            plist,
-            "    <key>{}</key>\n    <string>{}</string>",
-            xml_escape(name),
-            xml_escape(value)
-        );
-    }
-    plist.push_str(
-        "  </dict>\n\
-         \x20 <!-- Stop only the bridge. The daemon keeps running its turns. -->\n\
-         \x20 <key>AbandonProcessGroup</key>\n  <true/>\n\
-         \x20 <key>RunAtLoad</key>\n  <true/>\n\
-         \x20 <key>KeepAlive</key>\n  <true/>\n",
-    );
-    let _ = writeln!(
-        plist,
-        "  <key>StandardErrorPath</key>\n  <string>{}</string>\n</dict>\n</plist>",
+/// The launchd keys of the agent, as `docs/daemon.md` shows it, logging to
+/// `log`.
+fn launchd_settings(log: &Path) -> anyhow::Result<String> {
+    Ok(format!(
+        "\
+\x20 <!-- Stop only the bridge. The daemon keeps running its turns. -->
+  <key>AbandonProcessGroup</key>
+  <true/>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>{}</string>
+",
         xml_escape(utf8(log)?)
-    );
-    Ok(plist)
-}
-
-pub(super) fn utf8(path: &Path) -> anyhow::Result<&str> {
-    path.to_str().with_context(|| {
-        format!(
-            "{} is not UTF-8, which a service file cannot hold",
-            path.display()
-        )
-    })
+    ))
 }
 
 #[cfg(test)]
 #[path = "setup_service_tests.rs"]
-pub(super) mod tests;
+mod tests;

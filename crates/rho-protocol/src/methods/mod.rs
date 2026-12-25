@@ -14,6 +14,8 @@
 //! | [`DAEMON_UPDATE`] | [`DaemonUpdateParams`] | [`DaemonUpdateResponse`] |
 //! | [`DAEMON_UPDATE_RESULT`] | [`DaemonUpdateResultParams`] | [`DaemonUpdateResult`] |
 //! | [`DAEMON_UPDATE_CHECK`] | [`DaemonUpdateCheckParams`] | [`DaemonUpdateCheck`] |
+//! | [`DAEMON_SERVICE_ON`] | [`DaemonServiceOnParams`] | [`DaemonServiceOnResponse`] |
+//! | [`DAEMON_SERVICE_OFF`] | [`DaemonServiceOffParams`] | [`DaemonServiceOffResponse`] |
 //! | [`DEVICE_PAIR`] | [`DevicePairParams`] | [`DevicePairResponse`] |
 //! | [`DEVICE_LIST`] | [`DeviceListParams`] | [`DeviceListResponse`] |
 //! | [`DEVICE_REVOKE`] | [`DeviceRevokeParams`] | [`DeviceRevokeResponse`] |
@@ -255,6 +257,7 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_status;
 mod daemon_update;
 mod device;
 mod device_join;
@@ -311,6 +314,7 @@ mod pull_request_detail;
 mod runtime;
 mod runtime_login;
 mod seen;
+mod service;
 mod session;
 mod session_address;
 mod session_commands;
@@ -345,6 +349,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_status::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
@@ -401,6 +406,7 @@ pub use pull_request_detail::*;
 pub use runtime::*;
 pub use runtime_login::*;
 pub use seen::*;
+pub use service::*;
 pub use session::*;
 pub use session_address::*;
 pub use session_commands::*;
@@ -514,13 +520,15 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
         // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         DaemonUpdateMethod = DAEMON_UPDATE: DaemonUpdateParams => DaemonUpdateResponse,
         DaemonUpdateResultMethod = DAEMON_UPDATE_RESULT: DaemonUpdateResultParams => DaemonUpdateResult,
         DaemonUpdateCheckMethod = DAEMON_UPDATE_CHECK: DaemonUpdateCheckParams => DaemonUpdateCheck,
+        DaemonServiceOn = DAEMON_SERVICE_ON: DaemonServiceOnParams => DaemonServiceOnResponse,
+        DaemonServiceOff = DAEMON_SERVICE_OFF: DaemonServiceOffParams => DaemonServiceOffResponse,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         DevicePair = DEVICE_PAIR: DevicePairParams => DevicePairResponse,
         DeviceList = DEVICE_LIST: DeviceListParams => DeviceListResponse,

@@ -29,6 +29,8 @@ pub(crate) mod daemon_client;
 mod daemon_host;
 mod daemon_http;
 mod daemon_listen;
+mod daemon_restart;
+mod daemon_service_cli;
 mod daemon_start_report;
 mod detach;
 mod doctor_cli;

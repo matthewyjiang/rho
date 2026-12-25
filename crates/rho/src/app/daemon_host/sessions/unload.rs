@@ -283,6 +283,18 @@ impl Sessions {
             })
             .count()
     }
+
+    /// Whether a session is loaded that no other daemon could reopen, as it
+    /// saved nothing. The idle unload discards one no client follows.
+    pub(in crate::app::daemon_host) fn any_unsaved(&self) -> bool {
+        self.loaded()
+            .values()
+            .any(|session| match session.engine.try_lock() {
+                Ok(engine) => engine.as_ref().is_some_and(|engine| !engine.is_saved()),
+                // At work, or being unloaded.
+                Err(_) => true,
+            })
+    }
 }
 
 impl LoadedSession {

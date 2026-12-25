@@ -9,13 +9,14 @@
 //! |---|---|
 //! | Endpoint | [`Listener`], [`Stream`], [`connect`], [`connect_restarting`], [`remove_endpoint`], [`inspect_endpoint`] |
 //! | Local endpoints | [`LocalListener`], [`LocalConnected`], [`connect_local`] |
-//! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
+//! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_home`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
-//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
+//! | Restart | [`relaunch`], [`run_copy`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
+//! | Own service | [`service_manager`], [`own_service_enabled`], [`register_own_service`], [`start_own_service`], [`stop_own_service`], [`unregister_own_service`], [`login_restarting_services`], [`unit_that_started`] |
 //!
 //! What each must guarantee:
 //!
@@ -69,6 +70,12 @@
 //!   [`current_user_sid`] and [`end_process`] serve only Windows, and
 //!   [`keep_user_services_running`] only systemd; each fails as unsupported
 //!   elsewhere.
+//! - **Own service.** Starting or registering rho's own service never ends
+//!   a process of it, and unregistering it does only when the caller knows
+//!   the daemon is elsewhere. [`login_restarting_services`] is the login
+//!   since which the manager starts a stopped daemon by itself, where it does.
+//!   [`unit_that_started`] names the systemd service whose main process a
+//!   daemon is, and is `None` elsewhere.
 
 #[cfg(unix)]
 mod unix;
@@ -80,6 +87,12 @@ mod windows;
 use windows as imp;
 
 pub(crate) use imp::uploads;
+pub(super) use imp::{
+    account_home, connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file,
+    open_log_file, relaunch, reload_services, remove_endpoint, request_stop, run_copy,
+    running_identity, spawn_detached, start_service, stop_service, take_handoff, Listener,
+    MACHINE_VARIABLES,
+};
 pub(crate) use imp::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
     login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
@@ -87,9 +100,9 @@ pub(crate) use imp::{
     FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
 };
 pub(super) use imp::{
-    connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,
-    relaunch, reload_services, remove_endpoint, request_stop, running_identity, spawn_detached,
-    start_service, stop_service, take_handoff, Listener, MACHINE_VARIABLES,
+    disable_own_service, login_restarting_services, own_service_enabled, register_own_service,
+    service_manager, start_own_service, stop_own_service, unit_that_started,
+    unregister_own_service, wait_for_predecessor,
 };
 
 /// What [`take_handoff`] took over from the daemon this one restarted from.

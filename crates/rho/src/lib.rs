@@ -29,6 +29,7 @@ mod credential_command;
 mod credential_store;
 mod daemon;
 mod daemon_install;
+mod daemon_service;
 mod decision;
 mod devin_runtime;
 mod diagnostics;
@@ -100,6 +101,8 @@ mod worktree;
 
 pub use app::{run, AutomationExit, AutomationInterrupted};
 pub use cli::Cli;
+#[doc(hidden)]
+pub use daemon::own_service::take_service_variable;
 pub use rho_providers as providers_lib;
 pub use rho_sdk as sdk;
 pub use rho_tools as tools_lib;
