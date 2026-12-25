@@ -30,7 +30,7 @@ mod early;
 mod journey;
 mod still_loading;
 
-use journey::{Ended, First, Goal, Journey, Stage};
+use journey::{Ended, First, Goal, Journey, Stage, MOST_PAGES};
 use still_loading::Noted;
 pub use still_loading::{StillLoading, Unfinished};
 
@@ -232,7 +232,8 @@ impl Tab {
     /// As [`Tab::load`], but if a page that is ready sends the tab on to
     /// another, the wait is for that one, within the same `limit`. If that is
     /// still loading by then, it is stopped, so that the page before can be
-    /// read; a refresh that is only due goes ahead.
+    /// read; a refresh that is only due goes ahead. A tab that
+    /// [keeps moving](Unfinished::KeepsMoving) is stopped before the limit.
     pub async fn load_and_follow(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
         self.load_for(Goal::Last, url, limit).await
     }
@@ -356,6 +357,13 @@ impl Tab {
                 None => {}
                 Some(Ended::Arrived) => return Ok(Effect::Navigated),
                 Some(Ended::Stopped) => return Ok(Effect::Stopped),
+                Some(Ended::KeepsMoving) => {
+                    // As for any page on its way to another, but with more to say.
+                    noted.start(&journey.stage());
+                    noted.leave(Some(Unfinished::KeepsMoving { pages: MOST_PAGES }));
+                    let held = tokio::time::timeout(HOLD_LIMIT, self.hold(&mut events)).await;
+                    return held.unwrap_or(Ok(())).map(|()| Effect::Navigated);
+                }
                 Some(Ended::NextFailed { from, to, loader }) => {
                     noted.fail(LoadError::NextFailed {
                         from: from.clone(),
@@ -369,6 +377,40 @@ impl Tab {
                     return Err(LoadError::NextFailed { from, to, reason });
                 }
             }
+        }
+    }
+
+    /// Stops the tab, again each time it moves on within [`STILL`]: a page that
+    /// begins just as the stop comes is not stopped by it. Gives up after
+    /// [`MOST_STOPS`].
+    async fn hold(&self, events: &mut EventStream) -> Result<(), LoadError> {
+        for _ in 0..MOST_STOPS {
+            stop_loading(&self.page).await;
+            // Those the browser sent before its answer were stopped with it.
+            while let Ok(Some(_)) = events.queued() {}
+            let moves = async {
+                loop {
+                    match events.recv().await {
+                        Ok(event) if self.is_moved_by(&event) => return Ok(()),
+                        Ok(_) => {}
+                        Err(end) => return Err(end),
+                    }
+                }
+            };
+            match tokio::time::timeout(STILL, moves).await {
+                Ok(Ok(())) => {}
+                Ok(Err(StreamEnd::Closed)) => return Err(LoadError::Closed),
+                Ok(Err(StreamEnd::Lagged)) | Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `event` says that the tab goes to another page.
+    fn is_moved_by(&self, event: &crate::Event) -> bool {
+        match event.parse::<FrameStartedNavigating>() {
+            Some(Ok(started)) => started.frame_id == self.frame && !started.is_within_document(),
+            _ => false,
         }
     }
 
@@ -647,6 +689,13 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 /// 2 ms while a navigation waited on a silent server; a page too busy to
 /// answer in 500 times that is left as it is.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+/// How often a tab that keeps moving is stopped, how long it must be still after
+/// a stop, and how long that may take in all. Of 60 such tabs, one stop left 56
+/// with a page that could be read; up to three, all 60, within 320 ms.
+const MOST_STOPS: usize = 5;
+const STILL: Duration = Duration::from_millis(100);
+const HOLD_LIMIT: Duration = Duration::from_secs(1);
 
 async fn stop_loading(page: &PageSession) {
     let _ = tokio::time::timeout(STOP_LIMIT, page.call(&StopLoading {})).await;

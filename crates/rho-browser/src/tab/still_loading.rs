@@ -35,6 +35,9 @@ pub enum Unfinished {
     /// The page refreshes to `to` within seconds, which was not waited for, as
     /// the limit came first.
     GoesOn { to: String },
+    /// This many pages in a row sent the tab on, so the wait ended at one of
+    /// them. It was stopped, but a timer may still send the tab on.
+    KeepsMoving { pages: usize },
 }
 
 /// What a wait would leave if it ended now.

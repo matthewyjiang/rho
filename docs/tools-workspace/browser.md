@@ -303,7 +303,8 @@ within 5 seconds. A page that reloads itself, also with another query, is
 returned as it is, and so is a slideshow once it comes round. The 30 seconds are
 for all of these pages together. A next page that is still loading by then is
 stopped: the tab stays on the one before, and the reply says where it was going.
-A refresh that is still due goes ahead.
+A refresh that is still due goes ahead. When 20 pages in a row have sent the tab
+on, rho stops it there, and the reply says that it kept moving.
 
 Chrome does not say that a script will send the tab on later, so a page that has
 loaded, shows fewer than 200 characters outside links, menus and banners, and
