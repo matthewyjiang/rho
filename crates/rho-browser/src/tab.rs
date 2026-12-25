@@ -18,6 +18,8 @@ use crate::{CdpError, Connection, Event, EventStream, PageSession, StreamEnd};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+mod early;
+
 /// A tab's size in CSS pixels, whatever the browser's window size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport {
