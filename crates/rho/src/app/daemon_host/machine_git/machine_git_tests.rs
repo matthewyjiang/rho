@@ -119,9 +119,10 @@ async fn repos_reads_each_folder_in_order() {
 
 // Covers: `repos` of a folder in no repository, asked by a symlink to it,
 // answers the repositories it holds under its `project`, resolved, as a
-// session in that folder names them in its pull requests; a folder in a
-// repository holds none. Otherwise a client can't list a folder of
-// repositories, or match one to its pull request.
+// session in that folder names them in its pull requests, one git can't read
+// among them without saying there may be more; a folder in a repository
+// holds none. Otherwise a client can't list a folder of repositories, or
+// match one to its pull request.
 // Owner: daemon host calls.
 #[cfg(unix)]
 #[tokio::test]
