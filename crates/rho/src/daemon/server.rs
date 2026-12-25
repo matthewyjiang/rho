@@ -23,6 +23,7 @@ use super::{
     paths::DaemonPaths,
     platform::{self, Accepted, Listener},
     reverse::{self, Opened, ReverseChannels, ReverseKey},
+    served_here::ServedHere,
     shutdown::{Ending, Shutdown},
 };
 use crate::accept::{Accepting, Listen};
@@ -59,6 +60,9 @@ pub(crate) struct Restarting {
     pub(super) lock: DaemonLock,
     pub(super) listener: Listener,
     pub(super) paths: DaemonPaths,
+    /// Until the listener goes, what of this process connects to it is told
+    /// that no daemon runs.
+    pub(super) here: ServedHere,
 }
 
 impl Served {
@@ -86,9 +90,11 @@ impl Restarting {
             lock,
             listener,
             paths,
+            here,
         } = self;
         drop(listener);
         remove_daemon_files(&paths);
+        drop(here);
         drop(lock);
     }
 
@@ -248,6 +254,7 @@ impl BoundDaemon {
             reverse_key,
             lock,
         } = self;
+        let here = ServedHere::new(&paths.socket, shutdown.token().clone());
         let reverse_key = Arc::new(reverse_key);
         let info = Arc::new(DaemonInfo {
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -352,6 +359,7 @@ impl BoundDaemon {
                 lock,
                 listener,
                 paths,
+                here,
             })),
             None => {
                 remove_daemon_files(&paths);
