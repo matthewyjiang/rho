@@ -159,8 +159,9 @@ pub(crate) async fn for_restore(
 /// The canonical Git directory every worktree of the repository at `path`
 /// shares, a bare one's too.
 pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
-    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    canonical(Path::new(&succeeded(path, "rev-parse", args).await?))
+    // Relative to where it runs. `--path-format` needs git 2.31.
+    let args = ["rev-parse", "--git-common-dir"];
+    canonical(&path.join(succeeded(path, "rev-parse", args).await?))
 }
 
 /// The `.git` file that `admin`, git's record of a worktree, says is its.
