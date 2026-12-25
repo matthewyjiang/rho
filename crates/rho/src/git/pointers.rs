@@ -6,6 +6,7 @@
 //! in a shared folder never blocks or floods the reader.
 
 use std::{
+    ffi::OsStr,
     fs::{File, Metadata, OpenOptions},
     io::{self, ErrorKind, Read as _},
     path::{Path, PathBuf},
@@ -90,10 +91,35 @@ pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
 
 /// Whether git, which failed in `folder`, may have a repository to find
 /// there: `false` only where it finds none, as [`may_be_in_repository`] and
-/// also when `folder` is gone, git's search ends at a mount below the
-/// repository, or the `.git` it finds names a git dir that is gone.
-/// One on a drive that is not mounted now reads as gone, as git reads it.
+/// also when `folder` is gone, git's search ends below the repository, at a
+/// mount or a folder `GIT_CEILING_DIRECTORIES` names, or the `.git` it finds
+/// names a git dir that is gone. One on a drive that is not mounted now reads
+/// as gone, as git reads it.
 pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
+    // Git inherits both. It searches on past a mount unless this says no.
+    let past_mounts = std::env::var_os("GIT_DISCOVERY_ACROSS_FILESYSTEM").is_some();
+    let ceilings = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();
+    may_find(folder, past_mounts, &ceilings_of(&ceilings))
+}
+
+/// The folders `GIT_CEILING_DIRECTORIES` with `value` names, as git reads
+/// it: symlinks are resolved in those before an empty one.
+fn ceilings_of(value: &OsStr) -> Vec<PathBuf> {
+    let mut as_written = false;
+    std::env::split_paths(value)
+        .filter_map(|ceiling| {
+            as_written |= ceiling.as_os_str().is_empty();
+            match as_written {
+                true => ceiling.is_absolute().then_some(ceiling),
+                false => ceiling.canonicalize().ok(),
+            }
+        })
+        .collect()
+}
+
+/// [`git_may_find_repository`], for git that searches `past_mounts` or not,
+/// and goes up into none of `ceilings`.
+fn may_find(folder: &Path, past_mounts: bool, ceilings: &[PathBuf]) -> bool {
     let started = folder
         .canonicalize()
         .and_then(|real| Ok((std::fs::metadata(&real)?, real)));
@@ -102,9 +128,11 @@ pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
         Ok(_) => return false,
         Err(error) => return !is_missing(&error),
     };
-    // Git, which inherits it, searches on past a mount unless it says no.
-    let past_mounts = std::env::var_os("GIT_DISCOVERY_ACROSS_FILESYSTEM").is_some();
     for dir in real.ancestors() {
+        // The folder it starts in it always looks at.
+        if dir != real && ceilings.iter().any(|ceiling| ceiling == dir) {
+            return false;
+        }
         match std::fs::metadata(dir) {
             Ok(here) if past_mounts || same_device(&here, &start) => {}
             Ok(_) => return false,
@@ -177,3 +205,8 @@ fn blocking_reads(file: &File) -> io::Result<()> {
     }
     Ok(())
 }
+
+// A symlink and `:` between folders.
+#[cfg(all(test, unix))]
+#[path = "pointers_tests.rs"]
+mod tests;

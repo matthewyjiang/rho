@@ -30,7 +30,7 @@ use rho_protocol::{
 };
 
 use super::canonical;
-use crate::git::{is_missing, open_regular, read_small, same_device};
+use crate::git::{git_dir_at, is_missing, may_have, open_regular, read_small, same_device};
 
 /// The files alone could answer otherwise than git: ask git.
 #[derive(Debug, PartialEq, Eq)]
@@ -209,19 +209,7 @@ fn checkout(
     // Git reads a repository with no config as one with an empty one.
     let config = match stat(&config_path)? {
         None => Config::default(),
-        Some(_) => {
-            let (file, metadata) = open_regular(&config_path)
-                .map_err(|_| AskGit)?
-                .ok_or(AskGit)?;
-            if metadata.len() > CONFIG_BYTES {
-                return Err(AskGit);
-            }
-            let mut text = String::new();
-            file.take(CONFIG_BYTES)
-                .read_to_string(&mut text)
-                .map_err(|_| AskGit)?;
-            parse_config(&text).ok_or(AskGit)?
-        }
+        Some(_) => read_config(&config_path)?,
     };
     let not_bare = config.bare.as_deref().is_none_or(|bare| {
         ["false", "no", "off", "0"].contains(&bare.to_ascii_lowercase().as_str())
@@ -253,6 +241,47 @@ fn checkout(
             common_dir,
         },
     ))
+}
+
+/// Whether the repository at `top`, which has a `.git` of its own, surely is
+/// bare, so has no files checked out there, as one with its worktrees beside
+/// its `.git`. A linked worktree of a bare one is not.
+//
+// Read whatever git's environment and platform, unlike [`Files`]: it takes no
+// more than the config saying so.
+pub(super) fn is_bare(top: &Path) -> bool {
+    let Some(git_dir) = git_dir_at(top) else {
+        return false;
+    };
+    if may_have(&git_dir, "commondir") {
+        return false;
+    }
+    let Ok(config) = read_config(&git_dir.join("config")) else {
+        return false;
+    };
+    // Where `extensions.worktreeConfig` moves both.
+    let own = match config.extensions {
+        true => read_config(&git_dir.join("config.worktree")).unwrap_or_default(),
+        false => Config::default(),
+    };
+    let bare = own.bare.or(config.bare).is_some_and(|bare| {
+        ["true", "yes", "on", "1"].contains(&bare.to_ascii_lowercase().as_str())
+    });
+    bare && own.work_tree.or(config.work_tree).is_none()
+}
+
+/// The config file at `path`, when git surely reads it as [`parse_config`]
+/// does.
+fn read_config(path: &Path) -> Result<Config, AskGit> {
+    let (file, metadata) = open_regular(path).map_err(|_| AskGit)?.ok_or(AskGit)?;
+    if metadata.len() > CONFIG_BYTES {
+        return Err(AskGit);
+    }
+    let mut text = String::new();
+    file.take(CONFIG_BYTES)
+        .read_to_string(&mut text)
+        .map_err(|_| AskGit)?;
+    parse_config(&text).ok_or(AskGit)
 }
 
 /// The path a git pointer file at `path` holds after `tag`, as git reads
