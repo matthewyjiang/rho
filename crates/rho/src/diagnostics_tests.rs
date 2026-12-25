@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::compaction::{CompactionLevels, CompactionPercents};
 
 #[test]
 fn config_excludes_credentials_and_user_content() {
@@ -58,8 +59,10 @@ fn runtime_updates_do_not_replace_restart_only_config() {
     let diagnostics = RuntimeDiagnostics::new(&config);
     diagnostics.update_compaction_config(&CompactionConfig {
         auto_compact: true,
-        threshold_percent: 70,
-        target_percent: 40,
+        levels: CompactionLevels::Own(CompactionPercents {
+            threshold: 70,
+            target: 40,
+        }),
         summarizer: None,
     });
 

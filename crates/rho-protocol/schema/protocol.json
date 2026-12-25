@@ -3827,8 +3827,15 @@
       "type": "string"
     },
     "ConfigSchemaAnswer": {
-      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
+      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
       "properties": {
+        "automatic": {
+          "description": "The settings rho chooses a value for while they are unset, which a\nclient shows as automatic. While that value is not one number, such as\none that follows the model's context window, the setting has no\n[`SettingEntry::value`]. A daemon that predates it names none.",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "type": "array"
+        },
         "categories": {
           "description": "The pages settings sit on, in display order.",
           "items": {

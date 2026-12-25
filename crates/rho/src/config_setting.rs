@@ -20,6 +20,10 @@ use super::document::ConfigDocument;
 mod model;
 pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec, MODEL_LEAVES};
 
+#[path = "config_setting_automatic.rs"]
+mod automatic;
+pub(crate) use automatic::AutomaticPercent;
+
 /// When a changed setting takes effect. The protocol's [`Applies`] is
 /// derived from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,11 +94,13 @@ pub(crate) trait AnySetting<S>: Sync {
     /// Whether the setting is a number that also takes
     /// [`SettingValue::UNLIMITED`].
     fn takes_unlimited(&self) -> bool;
+    /// Whether rho chooses the value while the setting is unset.
+    fn is_automatic(&self) -> bool;
     /// The method that changes the setting in place of `rho/config/set`,
     /// which refuses it; `None` for a setting `rho/config/set` changes.
     fn changed_through(&self) -> Option<&'static str>;
     /// The setting's value in `store` as the protocol carries it; `None`
-    /// for an unset optional value.
+    /// for an unset optional value, unless what applies then is known.
     fn wire_value(&self, store: &S) -> Option<SettingValue>;
     /// Whether `doc` sets this setting, rather than leaving its default.
     fn is_set(&self, doc: &ConfigDocument) -> bool;
@@ -161,6 +167,10 @@ impl<S: Default + 'static, T: SettingType> AnySetting<S> for Setting<S, T> {
         T::TAKES_UNLIMITED
     }
 
+    fn is_automatic(&self) -> bool {
+        T::AUTOMATIC
+    }
+
     fn changed_through(&self) -> Option<&'static str> {
         self.meta.changed_through
     }
@@ -192,7 +202,8 @@ impl<S: Default + 'static, T: SettingType> AnySetting<S> for Setting<S, T> {
         (self.validate)(&next)?;
         let wanted = next.to_wire();
         (self.set)(store, next);
-        if self.wire_value(store) != wanted {
+        // Unset, it may still show the value in use.
+        if wanted.is_some() && self.wire_value(store) != wanted {
             return Err("cannot hold that value; set the setting it belongs to first".into());
         }
         Ok(())
@@ -310,6 +321,8 @@ pub(crate) trait SettingType: Sized + PartialEq + Clone + 'static {
     /// Whether the type is a number that also takes
     /// [`SettingValue::UNLIMITED`].
     const TAKES_UNLIMITED: bool = false;
+    /// Whether rho chooses the value while the setting is unset.
+    const AUTOMATIC: bool = false;
     fn kind(spec: &Self::Spec) -> SettingKind;
     /// The value at `key`, or `None` when the file leaves it unset.
     fn read(doc: &ConfigDocument, key: &str, spec: &Self::Spec) -> Result<Option<Self>, String>;

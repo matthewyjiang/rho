@@ -407,6 +407,10 @@ impl App {
                 } else {
                     String::new()
                 };
+                let or_empty = match self.automatic_text(namespace, &key) {
+                    Some(text) => format!(", empty for {text}"),
+                    None => String::new(),
+                };
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
                     Some(SettingValue::Text(text)) => text,
@@ -414,7 +418,7 @@ impl App {
                 };
                 let (scope, label) = self.scoped_label(namespace, &key, status_label(&spec.label));
                 // The range last, as a narrow terminal cuts it off.
-                let label = format!("{label} ({range}{unit}{or_unlimited})");
+                let label = format!("{label} ({range}{unit}{or_unlimited}{or_empty})");
                 self.open_input_over_page(TextInput::setting(namespace, key, scope, label, value));
             }
             SettingKind::Text => {
@@ -562,7 +566,9 @@ impl App {
         let label = status_label(&spec.label);
         let shown = match &change {
             SettingChange::Set { value, .. } => settings.display_value(spec, Some(value)),
-            SettingChange::Reset { .. } => "default".into(),
+            SettingChange::Reset { key } => self
+                .automatic_text(namespace, key)
+                .unwrap_or_else(|| "default".into()),
         };
         let saved = match applies_status(spec.applies) {
             Some(when) => format!("{label}: {shown}; {when}"),
