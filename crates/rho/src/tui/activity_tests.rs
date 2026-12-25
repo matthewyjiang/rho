@@ -135,7 +135,7 @@ fn jump_to_bottom_text_degrades_by_width() {
             ("shortcut", display_width(&compact) - 1, &shortcut),
         ] {
             assert_eq!(
-                &jump_to_bottom_text(width, binding, false, state),
+                &jump_to_bottom_text(width, Some(binding), false, state),
                 expected,
                 "{state:?} {rung}"
             );

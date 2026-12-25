@@ -57,8 +57,9 @@ pub enum MessageOrigin {
         name: String,
         /// The channel's name as it was then.
         channel: String,
-        /// What was written there since the session last read it, the oldest
-        /// first and the account's own message last. For display alone.
+        /// What others than the bot wrote there since the session last read
+        /// it, the oldest first and the account's own message last. For
+        /// display alone.
         messages: Vec<DiscordMessage>,
         /// Whether older ones were left out, for being too much to read.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

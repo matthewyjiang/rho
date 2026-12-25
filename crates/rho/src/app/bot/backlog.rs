@@ -99,8 +99,9 @@ impl File {
 /// What others wrote before an @, as far as it fits.
 #[derive(Default)]
 pub(super) struct Backlog {
-    /// The newest first, for the model and for people.
-    lines: Vec<(String, DiscordMessage)>,
+    /// The newest first, for the model and for people, who see what the bot
+    /// itself wrote where its session sent it.
+    lines: Vec<(String, Option<DiscordMessage>)>,
     bytes: usize,
     left_out: bool,
 }
@@ -164,7 +165,7 @@ impl Backlog {
         }
         let written = line.with_files(api, message, self.bytes).await;
         self.bytes += written.len();
-        let shown = shown(message);
+        let shown = (message.author.id != me).then(|| shown(message));
         self.lines.push((written, shown));
         true
     }
@@ -192,7 +193,7 @@ impl Backlog {
         role: Option<RoleId>,
         name: &str,
     ) -> MessageOrigin {
-        let lines = self.lines.into_iter().rev().map(|(_, shown)| shown);
+        let lines = self.lines.into_iter().rev().filter_map(|(_, shown)| shown);
         let named = |mut shown: DiscordMessage| {
             if let Some(role) = role {
                 shown.text = shown

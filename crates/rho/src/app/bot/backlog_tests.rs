@@ -66,7 +66,7 @@ async fn nobodys_text_reads_as_someone_elses() {
 }
 
 // Covers: a turn that reads messages twice, more than it may, or without a
-// word that some are missing
+// word that some are missing; and the bot's own shown again to people
 // Owner: runtime contract
 #[tokio::test]
 async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
@@ -82,10 +82,11 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     fake.wrote(203, OWNER, CHANNEL, "two");
-    fake.at(204, JOHN, CHANNEL);
-    let new = prompt(&bots, 204, /*place*/ None).await;
-    assert_eq!(before(&new), ["two"]);
-    let ask = ask(204, None, JOHN, Level::Ask);
+    fake.wrote(204, BOT, CHANNEL, "mine");
+    fake.at(205, JOHN, CHANNEL);
+    let new = prompt(&bots, 205, /*place*/ None).await;
+    assert_eq!(before(&new), ["two", "mine"]);
+    let ask = ask(205, None, JOHN, Level::Ask);
     let shown = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap().origin;
     let messages = [("matt", "two"), ("john", "@matt-rho look")];
     let messages = messages.map(|(name, text)| DiscordMessage::new(name, text, /*bot*/ false));
@@ -95,11 +96,11 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     assert!(!new.contains("left out"));
 
     let long = |letter: &str| letter.repeat(30_000);
-    for (id, letter) in [(205, "a"), (206, "b"), (207, "c")] {
+    for (id, letter) in [(206, "a"), (207, "b"), (208, "c")] {
         fake.wrote(id, MALLORY, CHANNEL, &long(letter));
     }
-    fake.at(208, JOHN, CHANNEL);
-    let newest = prompt(&bots, 208, /*place*/ None).await;
+    fake.at(209, JOHN, CHANNEL);
+    let newest = prompt(&bots, 209, /*place*/ None).await;
     assert_eq!(before(&newest), [long("b"), long("c")]);
     assert!(newest.starts_with("Older messages were left out"));
     assert!(newest.len() < MOST + 1_000);

@@ -16,7 +16,7 @@ use super::{
 use crate::app::bot::{ChannelSession, ChatSession, LONGEST, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
-const REACT: &str = "react";
+pub(crate) const REACT: &str = "react";
 const START_WORK: &str = "start_work";
 
 /// The tools of a session that answers in a channel.
