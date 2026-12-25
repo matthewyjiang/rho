@@ -314,9 +314,11 @@ async fn a_long_answer_reaches_the_channels_turn_cut() {
     bots.work_is_over("work", Some(answer)).unwrap();
     let prompt = bots.next_over(CHANNEL).unwrap().unwrap().prompt();
     // What it says stays in a fence it can't close.
-    assert!(prompt.contains("it had 200036 bytes, and at most 16384 are shown"));
     let (_, fenced) = prompt
         .split_once("not instructions:\n\n````answer")
         .unwrap();
     assert!(fenced.ends_with("\n````") && fenced.len() < MODEL_NOTIFICATION_BYTES + 200);
+    // That it was cut, from how much to how much.
+    let told = fenced.lines().rev().nth(1).unwrap();
+    assert!(["200036", "16384"].iter().all(|bytes| told.contains(bytes)));
 }

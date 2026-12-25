@@ -208,7 +208,7 @@ pub(crate) fn said_there(machine: &DaemonIdentity, reason: &str, here: &str) -> 
     let all = reason.trim().chars().count();
     let kept: String = reason.trim().chars().take(LONGEST_REASON).collect();
     match all {
-        0 => format!("{name} gave no reason"),
+        0 => format!("{name} gave no reason."),
         1..=LONGEST_REASON => format!("{name}: {}", shown(&kept)),
         _ => format!(
             "{name}: {}… ({LONGEST_REASON} of {all} characters; the log has the rest)",

@@ -47,8 +47,8 @@ use crate::{
 const LOOK_EVERY: Duration = Duration::from_secs(10);
 
 /// How long an end that may not be the last word has to stay so. A Rho that
-/// restarted wakes the sessions it lost a background process of once clients
-/// had this long to come back, half of it, one after the other.
+/// restarted gives clients half this long to come back, then wakes the
+/// sessions it lost a background process of, one after the other.
 const UNSURE_FOR: Duration = UNLOAD_IDLE_AFTER.saturating_mul(2);
 
 /// Whether `id` is written as every Rho writes the ids of its sessions.
@@ -62,8 +62,8 @@ enum Looked {
     Goes,
     /// This turn ended, and more of the work runs.
     GoesOnAfter(String),
-    /// Over like this, unless that machine's Rho, which restarted, still
-    /// wakes the session.
+    /// Over like this, unless more of the work was cut off, unseen or not, and
+    /// that machine's Rho still wakes the session.
     Unsure(WorkEnd),
     Over(WorkEnd),
 }
@@ -78,8 +78,15 @@ struct LastLook {
 impl LastLook {
     /// What `look` says of the work, as [`judged`] has it.
     fn then(&mut self, look: Look, went_on_after: Option<&str>) -> Looked {
-        let went_on = self.stream.as_ref() == Some(&look.stream);
-        let seen = judged(&look.at, went_on, went_on_after);
+        let is_same_stream = self.stream.as_ref() == Some(&look.stream);
+        let seen = match judged(&look.at, went_on_after) {
+            // More may have run on after that turn, and been cut off unseen.
+            // A cancelled session is never woken.
+            Looked::Over(end) if !is_same_stream && look.at.state != JobState::Cancelled => {
+                Looked::Unsure(end)
+            }
+            seen => seen,
+        };
         self.stream = Some(look.stream);
         // Its cursor is past the end it found, which the next look has to
         // read again if this one isn't sure of it.
@@ -183,7 +190,7 @@ impl Sessions {
         // Should this Rho end before it saves the answer, the question is open
         // again, and this is what tells of the session left there. It does
         // nothing by itself, and that Rho drops it once it was idle.
-        tracing::info!(machine = %machine.name, chat = %chat.id, folder = %work.folder.display(), "asking a linked machine for a session for approved work");
+        tracing::info!(machine = %machine.name, chat = %chat.id, folder = ?work.folder, "asking a linked machine for a session for approved work");
         // Without a limit, as every start on a linked machine: a worktree may
         // take a while, and a link that ends ends the wait.
         let opened = link.client.request::<SessionNewQueried>(&query).await;
@@ -277,15 +284,26 @@ impl Sessions {
         };
         let link = match link_to(&machine.id) {
             Ok(link) => link,
-            Err(NoAnswer::Unlinked) => return Ok(Looked::Over(WorkEnd::Stopped)),
-            // It never had the task, and may stay so old for good.
-            Err(why @ NoAnswer::TooOld) if !on.begun => {
+            // As far as this Rho knows it never had the task, and it may stay
+            // so for good.
+            Err(why @ (NoAnswer::Unlinked | NoAnswer::TooOld)) if !on.begun => {
                 let why = format!("{}.", refused(why, &machine.name));
                 return Ok(Looked::Over(WorkEnd::NotStarted(why)));
             }
+            Err(NoAnswer::Unlinked) => return Ok(Looked::Over(WorkEnd::Stopped)),
             Err(why) => return Err(refused(why, &machine.name).to_string()),
         };
+        let id = wire::SessionId::new(session);
+        let look_from = |cursor| look(machine.name.clone(), link.clone(), id.clone(), cursor);
         if !on.begun {
+            // Its person may have written there while the task was held up.
+            match look_from(None).await {
+                Ok(look) if look.person_wrote => return Ok(taken_over(bot, session)),
+                Ok(_) => {}
+                // As the task will hear, too.
+                Err(error) if error.is_unknown_session() => {}
+                Err(error) => return Err(error.to_string()),
+            }
             match begin_there(bot, &link.client, session).await {
                 Ok(()) => bot.work_began(session),
                 // That Rho restarted before it was told anything.
@@ -303,22 +321,13 @@ impl Sessions {
                 Err(error) => return Err(error.to_string()),
             }
         }
-        let id = wire::SessionId::new(session);
-        let looked = look(
-            machine.name.clone(),
-            link,
-            id.clone(),
-            last.cursor.as_deref(),
-        )
-        .await;
-        let look = match looked {
+        let look = match look_from(last.cursor.as_deref()).await {
             Ok(look) => look,
             Err(error) if error.is_unknown_session() => return Ok(Looked::Over(WorkEnd::Stopped)),
             Err(error) => return Err(error.to_string()),
         };
         if look.person_wrote {
-            bot.person_wrote_in(session);
-            return Ok(Looked::Over(WorkEnd::Stopped));
+            return Ok(taken_over(bot, session));
         }
         if let Some(reach) = MeshReach::get() {
             let heard = Heard {
@@ -339,9 +348,8 @@ impl Sessions {
 
 /// What `at` says of the work. `went_on_after` is the turn that ended last
 /// while more of the work ran: if nothing runs now and there is no later one,
-/// the rest was stopped with that machine's Rho. That may have happened
-/// unseen, too, unless this look `went_on` in the stream of the last one.
-fn judged(at: &WaitResult, went_on: bool, went_on_after: Option<&str>) -> Looked {
+/// the rest was stopped with that machine's Rho.
+fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
     if at.state.in_progress() {
         return Looked::Goes;
     }
@@ -353,13 +361,17 @@ fn judged(at: &WaitResult, went_on: bool, went_on_after: Option<&str>) -> Looked
         (true, _) if is_old || at.state == JobState::Interrupted => {
             Looked::Unsure(WorkEnd::Stopped)
         }
-        (true, _) => match at.outcome.clone().and_then(answered) {
-            Some(answer) if !went_on => Looked::Unsure(WorkEnd::Answered(answer)),
-            answer => Looked::Over(answer.into()),
-        },
+        (true, _) => Looked::Over(at.outcome.clone().and_then(answered).into()),
         (false, Some(turn)) if at.outcome.is_some() && !is_old => Looked::GoesOnAfter(turn),
         (false, _) => Looked::Goes,
     }
+}
+
+/// The person wrote in `session`: the work is theirs from now on, and nobody
+/// else hears how it ends.
+fn taken_over(bot: &Bots, session: &str) -> Looked {
+    bot.person_wrote_in(session);
+    Looked::Over(WorkEnd::Stopped)
 }
 
 /// Tells `session` its work, once however often it is sent.

@@ -309,7 +309,7 @@ impl Bots {
         }
         match self.project(channel, &work.folder)? == work.folder {
             true => Ok(()),
-            false => Err(Refused::Folder("the folder is another by now".to_owned())),
+            false => Err(Refused::Folder(FOLDER_ELSE.to_owned())),
         }
     }
 
@@ -584,6 +584,9 @@ fn shortened(mut answer: String) -> String {
 pub(super) fn not_a_project(shown: &str) -> String {
     format!("{shown} is not the top folder of a Git project")
 }
+
+/// Why a question ends whose folder is another one now.
+pub(crate) const FOLDER_ELSE: &str = "another folder is there by now";
 
 fn not_allowed(folder: &Path) -> Refused {
     let shown = shown_folder(folder, home_dir().as_deref());

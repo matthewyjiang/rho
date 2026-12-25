@@ -13,12 +13,7 @@ use rho_protocol::{
     ErrorCode, InputRequestId, Resolution, RpcError,
 };
 
-use super::{
-    bot_work::{NotOpened, FOLDER_ELSE},
-    engine::Engine,
-    inputs::Answered,
-    LoadedSession, Sessions,
-};
+use super::{bot_work::NotOpened, engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
     app::{
         bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
@@ -109,7 +104,9 @@ impl Sessions {
                 Err(why) => (Ended::Closed(why.to_string()), None),
                 Ok(()) => match self.open_work(session, work).await {
                     Ok(opened) => (Ended::Allowed, Some(opened)),
-                    Err(NotOpened::FolderElse) => (Ended::Closed(FOLDER_ELSE.to_owned()), None),
+                    Err(NotOpened::FolderElse) => {
+                        (Ended::Closed(bot::FOLDER_ELSE.to_owned()), None)
+                    }
                     Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
                 },
             },

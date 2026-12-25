@@ -79,9 +79,6 @@ pub(super) enum NotOpened {
     FolderElse,
 }
 
-/// Why a question ends whose folder on a linked machine is another one now.
-pub(super) const FOLDER_ELSE: &str = "the folder is another by now";
-
 /// How work ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
@@ -258,13 +255,14 @@ impl Sessions {
         session: &str,
         end: WorkEnd,
     ) -> Result<(), Refused> {
-        let stopped = |had| bot.stopped_work(session, had, &machine_name());
-        let (answer, stopped, why) = match end {
-            WorkEnd::Answered(answer) => (Some(answer), None, None),
-            WorkEnd::Stopped => (None, stopped(Had::Begun), None),
-            WorkEnd::NotStarted(why) => (None, stopped(Had::NotBegun), Some(why)),
+        let (had, why) = match end {
+            WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
+            WorkEnd::Stopped => (Had::Begun, None),
+            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
         };
-        bot.work_is_over(session, answer)?;
+        // Read before it is over.
+        let stopped = bot.stopped_work(session, had, &machine_name());
+        bot.work_is_over(session, /*answer*/ None)?;
         let Some((line, work)) = stopped else {
             return Ok(());
         };
@@ -331,7 +329,9 @@ impl Sessions {
                 tracing::warn!(session, ?error, "could not open the bot's work again");
                 let why = match error {
                     NotOpened::Later(error) | NotOpened::Failed(error) => error.message,
-                    NotOpened::FolderElse => FOLDER_ELSE.to_owned(),
+                    NotOpened::FolderElse => {
+                        "Another folder took the place of the approved one.".to_owned()
+                    }
                 };
                 let end = WorkEnd::NotStarted(why);
                 return Ok(self.end_work(bot, session, end).await?);

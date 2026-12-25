@@ -93,33 +93,25 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
             "inputs": inputs,
         }))
         .unwrap();
-        let is_answer = seen == green();
-        let went_on = judged(&at, /*went_on*/ true, went_on_after);
-        assert_eq!(went_on, seen, "{at:?}");
-        // Something may have run on after that turn, and been cut off unseen.
-        let unseen = match is_answer {
-            true => Looked::Unsure(WorkEnd::Answered("All green.".to_owned())),
-            false => seen,
-        };
-        let missed = judged(&at, /*went_on*/ false, went_on_after);
-        assert_eq!(missed, unseen, "{at:?}");
+        assert_eq!(judged(&at, went_on_after), seen, "{at:?} {went_on_after:?}");
     }
 }
 
-// Covers: an answer that was there at the first look already told as none, as
-// the next look goes on past it
+// Covers: an end nobody saw come, told though more of the work was cut off
+// after it; or an answer told as none, as the next look goes on past it
 // Owner: pure unit
 #[test]
-fn an_end_it_is_not_sure_of_is_read_again() {
+fn an_end_first_seen_in_another_stream_is_read_again() {
+    use JobState::{Cancelled, Completed, Failed};
     // As a session is attached to: what is past the cursor has no outcome.
-    let look = |stream: &str, after: Option<&str>| {
+    let look = |stream: &str, state, text: &str, after: Option<&str>| {
         let outcome = after.is_none().then(|| TurnOutcome::Answered {
-            text: "All green.".to_owned(),
+            text: text.to_owned(),
             stop: AnswerStop::EndTurn,
         });
         let at = json!({
             "session": "s",
-            "state": JobState::Completed,
+            "state": state,
             "done": true,
             "outcome": outcome,
             "turn": "t1",
@@ -132,16 +124,32 @@ fn an_end_it_is_not_sure_of_is_read_again() {
             stream: StreamId::new(stream),
         }
     };
-    let answer = || WorkEnd::Answered("All green.".to_owned());
-    let mut last = LastLook::default();
-    let mut seen = Vec::new();
-    // Each stream of a session that isn't loaded there is a new one.
-    for stream in ["a", "b", "b"] {
-        let look = look(stream, last.cursor.as_deref());
-        seen.push(last.then(look, /*went_on_after*/ None));
+    let green = || WorkEnd::Answered("All green.".to_owned());
+    for (state, text, end, is_held) in [
+        (Completed, "All green.", green(), true),
+        (Completed, "", WorkEnd::Stopped, true),
+        (Failed, "", WorkEnd::Stopped, true),
+        // No Rho wakes that one again.
+        (Cancelled, "", WorkEnd::Stopped, false),
+    ] {
+        let mut last = LastLook::default();
+        // Each stream of a session that isn't loaded there is a new one.
+        let seen = ["a", "b", "b"].map(|stream| {
+            let look = look(stream, state, text, last.cursor.as_deref());
+            let seen = last.then(look, /*went_on_after*/ None);
+            let is_unsure = matches!(seen, Looked::Unsure(_));
+            let (Looked::Unsure(seen) | Looked::Over(seen)) = seen else {
+                panic!("it goes on: {seen:?}");
+            };
+            (is_unsure, seen)
+        });
+        let ends = [is_held, is_held, false].map(|is_unsure| (is_unsure, &end));
+        assert_eq!(
+            seen.each_ref().map(|(is_unsure, end)| (*is_unsure, end)),
+            ends,
+            "{state:?}"
+        );
     }
-    let unsure = || Looked::Unsure(answer());
-    assert_eq!(seen, [unsure(), unsure(), Looked::Over(answer())]);
 }
 
 // Covers: work told as over before that machine's Rho could wake it, as the

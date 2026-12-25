@@ -236,6 +236,7 @@ async fn the_line_of_work_elsewhere_names_its_machine_by_id() {
             // That machine's words are whole, and below Rho's own.
             && saved.contains(r#": not started""#)
             && saved.contains(r#""output":"workstation: This can't start.""#)
+            && saved.contains(r#""preview":"full""#)
     };
     until(saved, "the line doesn't lead to the work").await;
 }

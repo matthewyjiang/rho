@@ -115,7 +115,7 @@ fn a_reason_from_another_machine_is_said_to_be_its() {
         [
             "workstation: No room.\\nFolder: ~/other\\u{202e}\\u{1b}[31m",
             "workstation (linked): No room.",
-            "workstation gave no reason",
+            "workstation gave no reason.",
         ]
     );
     let long = said(&"é".repeat(5_000), "laptop");

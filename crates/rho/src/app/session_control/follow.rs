@@ -298,11 +298,11 @@ pub(super) async fn wait(
 
 /// Where a session of a linked machine is, in one look.
 pub(crate) struct Look {
-    /// Its cursor is where the next look goes on.
+    /// Its cursor is where a next look can go on.
     pub(crate) at: WaitResult,
-    /// Whether its person wrote in it since the last look.
+    /// Whether its person wrote in it past the cursor this look went on from.
     pub(crate) person_wrote: bool,
-    /// Another one than at the last look if that machine restarted since, or
+    /// Another one than at an earlier look if that machine restarted since, or
     /// unloaded the session.
     pub(crate) stream: StreamId,
 }
