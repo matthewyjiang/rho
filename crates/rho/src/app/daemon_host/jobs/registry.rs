@@ -196,9 +196,10 @@ impl JobRegistry {
             let mut jobs = registry.lock();
             registry.interrupt_unfinished(&mut jobs);
             registry.forget_ended_runs(&mut jobs);
-            // A record written before turns had ids (#1777) names its last
-            // turn from here on.
             for record in jobs.values_mut() {
+                record.waiting.sending_daemon_stopped();
+                // A record written before turns had ids (#1777) names its last
+                // turn from here on.
                 let ran_turns = matches!(record.subject, JobSubject::Session { .. })
                     && record.state != JobState::Idle;
                 if ran_turns && record.turn.is_none() {
