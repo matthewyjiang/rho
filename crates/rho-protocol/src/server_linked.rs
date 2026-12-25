@@ -5,7 +5,8 @@
 //! the daemon holds each to what this machine lets that machine do.
 //!
 //! Which methods such a connection may call at all is decided before, by
-//! what its hello declared (`crate::declared`): session control only. The
+//! what its hello declared (`crate::declared`): session control, and what
+//! its bot does in a folder here ([`LinkedService::bot_folder`]). The
 //! reads among them run as any connection's do, and any other call that
 //! reaches [`ServiceCall::run_linked`] is refused, so a method added to that
 //! list later drives no session until it is routed here. The calls that
@@ -22,6 +23,7 @@ use std::{future::Future, ops::ControlFlow};
 
 use crate::methods::*;
 use crate::{
+    server_bot::BotCall,
     server_calls::{answer, refuse, Answer, ServiceCall},
     server_mesh::MeshCall,
     DaemonIdentity, ErrorCode, RpcError,
@@ -111,6 +113,29 @@ pub trait LinkedService: Send + Sync {
         let _ = params;
         refused(peer, SESSION_EVIDENCE)
     }
+
+    /// Handles `rho/bot/linked/folder`: what `peer`'s bot may do in a folder
+    /// here. A daemon that serves this and [`Self::bot_read`] names
+    /// [`crate::DaemonFeature::LinkedBot`].
+    fn bot_folder(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedFolderParams,
+    ) -> impl Future<Output = Result<BotLinkedFolderResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, BOT_LINKED_FOLDER)
+    }
+
+    /// Handles `rho/bot/linked/read`: reads in a folder here for a channel of
+    /// `peer`'s bot, only while `peer` may start sessions in that folder.
+    fn bot_read(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedReadParams,
+    ) -> impl Future<Output = Result<BotLinkedReadResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, BOT_LINKED_READ)
+    }
 }
 
 impl ServiceCall {
@@ -143,6 +168,12 @@ impl ServiceCall {
             }
             Self::SessionEvidence(params) => {
                 answer::<SessionEvidenceRead, _>(|| linked.session_evidence(peer, params))
+            }
+            Self::Bot(BotCall::LinkedFolder(params)) => {
+                answer::<BotLinkedFolderAsked, _>(|| linked.bot_folder(peer, params))
+            }
+            Self::Bot(BotCall::LinkedRead(params)) => {
+                answer::<BotLinkedRead, _>(|| linked.bot_read(peer, params))
             }
             read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
                 return ControlFlow::Continue(read)
