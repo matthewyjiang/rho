@@ -76,6 +76,7 @@ Defaults:
 - Private helper wiring already covered by a higher-layer test
 - Duplicate coverage of the same branch at unit + integration + PTY
 - Wall-clock sleeps used to synchronize tasks, known flakes, and timing races (see Determinism)
+- Tests that read the repository's own source, such as with a regex over its SQL or its calls
 
 ## Determinism
 
