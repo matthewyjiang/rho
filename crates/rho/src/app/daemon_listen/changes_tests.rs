@@ -120,14 +120,8 @@ fn open(
 ) -> Result<Vec<ListenAddress>, NotOpened> {
     let mut opened = record(there);
     let hosts = vec!["mac".to_owned()];
-    let free = |address: SocketAddr| {
-        if taken.contains(&address.to_string().as_str()) {
-            Err(io::ErrorKind::AddrInUse.into())
-        } else {
-            Ok(())
-        }
-    };
-    opened.open(OVERLAY.parse().unwrap(), hosts, asked, mcp_apart, free)?;
+    let taken = |address: SocketAddr| taken.contains(&address.to_string().as_str());
+    opened.open(OVERLAY.parse().unwrap(), hosts, asked, mcp_apart, taken)?;
     Ok(opened.addresses)
 }
 

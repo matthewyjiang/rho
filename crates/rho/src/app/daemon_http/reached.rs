@@ -49,12 +49,16 @@ impl ListenAddress {
 /// Where others reach the bridge of `rho_home`. Blocking.
 pub(crate) fn reached(rho_home: &Path) -> anyhow::Result<Reached> {
     let record = record::read(&crate::daemon::state_dir(rho_home))?.unwrap_or_default();
-    find(&record, &listening(rho_home)?)
+    find(&record, &listening(rho_home)?, is_taken)
 }
 
 /// [`reached`], by the listen `record` and the addresses a bridge is
-/// `listening` on.
-fn find(record: &ListenRecord, listening: &[SocketAddr]) -> anyhow::Result<Reached> {
+/// `listening` on. `open` tells whether something does listen on an address.
+fn find(
+    record: &ListenRecord,
+    listening: &[SocketAddr],
+    open: impl Fn(SocketAddr) -> bool,
+) -> anyhow::Result<Reached> {
     let ours = || {
         record
             .addresses
@@ -71,10 +75,12 @@ fn find(record: &ListenRecord, listening: &[SocketAddr]) -> anyhow::Result<Reach
         }
     }
     // By hand. One on loopback serves this machine alone, or a proxy nobody
-    // named.
+    // named. One that ended stays recorded, and its pid may be another
+    // program's by now.
     let by_hand = listening.iter().find(|bound| {
         !bound.ip().to_canonical().is_loopback()
             && !record.addresses.iter().any(|entry| entry.is_at(**bound))
+            && open(**bound)
     });
     if let Some(&listen) = by_hand {
         let url = ws_url(listen)?;
@@ -94,8 +100,8 @@ pub(crate) fn only_from_here(rho_home: &Path) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let daemon = std::process::id();
-    let apart =
-        running.earlier.is_some() || running.running().any(|listener| listener.pid != daemon);
+    let apart = running.earlier.is_some()
+        || (running.running()).any(|there| there.pid != daemon && is_taken(there.address));
     Ok(!apart && !matches!(reached(rho_home)?, Reached::At(_)))
 }
 
@@ -120,6 +126,11 @@ fn listening(rho_home: &Path) -> anyhow::Result<Vec<SocketAddr>> {
 pub(crate) fn has_address(ip: IpAddr) -> bool {
     !TcpListener::bind(SocketAddr::new(ip, 0))
         .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
+}
+
+/// Whether another program listens on `address`, or this one.
+pub(crate) fn is_taken(address: SocketAddr) -> bool {
+    TcpListener::bind(address).is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
 }
 
 /// Why devices cannot pair here now, though the record has the bridge

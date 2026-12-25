@@ -48,7 +48,7 @@ pub(in crate::app) struct ListenRecord {
 
 impl ListenRecord {
     /// Whether an address serves what `service` says one does.
-    pub(super) fn serves(&self, service: fn(Serves) -> bool) -> bool {
+    pub(in crate::app) fn serves(&self, service: fn(Serves) -> bool) -> bool {
         self.addresses.iter().any(|entry| service(entry.serves))
     }
 }

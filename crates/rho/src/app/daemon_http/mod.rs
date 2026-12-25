@@ -26,6 +26,7 @@ pub(super) mod cli;
 pub(super) mod device_origins;
 pub(super) mod device_pair;
 pub(super) mod devices;
+pub(super) mod firewall;
 pub(super) mod hosted;
 mod link_redeem;
 pub(super) mod listen;

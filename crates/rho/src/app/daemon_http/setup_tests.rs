@@ -32,7 +32,7 @@ fn plan_of(
     args: &BridgeSetupArgs,
     overlay: impl FnOnce() -> Result<Overlay, String>,
 ) -> anyhow::Result<Plan> {
-    let listen = Listen::of(args)?;
+    let listen = Listen::of(args, || Ok(DEFAULT_PORT))?;
     let overlay = listen.wants_overlay().then(overlay);
     plan_on(listen, overlay, &args.allow_host)
 }

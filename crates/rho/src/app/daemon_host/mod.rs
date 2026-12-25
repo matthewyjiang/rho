@@ -267,13 +267,6 @@ impl DaemonHost {
         }
     }
 
-    /// The host, whose status says how listening on `network` goes.
-    pub(super) fn with_network(mut self, network: NetworkHandle) -> Self {
-        self.machine.mcp_status.network = Some(network.clone());
-        self.network = Some(network);
-        self
-    }
-
     /// The links to other machines this daemon keeps up: run `keep_up`
     /// beside the daemon, and hand it the bridge's reverse channels.
     pub(super) fn links(&self) -> &crate::app::mesh::supervisor::Links {

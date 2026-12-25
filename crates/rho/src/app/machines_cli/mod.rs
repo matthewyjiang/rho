@@ -552,18 +552,20 @@ async fn listen(client: &Client, what: &str) -> anyhow::Result<MeshListenRespons
 /// that it was just turned on, and what may stop it.
 pub(super) fn listening_notes(listening: &MeshListenResponse) -> Vec<String> {
     let turned_on = listening.started.then(|| {
-        // A plain address reads better than the bridge's URL.
-        let address = listening
-            .url
-            .strip_prefix("ws://")
-            .map(|address| address.trim_end_matches("/ws"))
-            .unwrap_or(&listening.url);
+        let address = plain_address(&listening.url);
         format!("this machine now accepts connections at {address}")
     });
     turned_on
         .into_iter()
         .chain(listening.notes.clone())
         .collect()
+}
+
+/// The address of the bridge's `url`, which reads better alone; a proxy's
+/// whole.
+pub(super) fn plain_address(url: &str) -> &str {
+    url.strip_prefix("ws://")
+        .map_or(url, |address| address.trim_end_matches("/ws"))
 }
 
 /// [`listen`], leaving what it says to the caller.

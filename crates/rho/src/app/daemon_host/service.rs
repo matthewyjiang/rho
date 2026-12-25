@@ -197,10 +197,19 @@ impl MovingIn {
 }
 
 impl DaemonHost {
-    /// The host, which answers for `service`.
-    pub(in crate::app) fn with_service(mut self, service: Arc<HostedService>) -> Self {
-        self.machine
-            .set_service(Arc::clone(&service), self.network.clone());
+    /// The host, which answers for `service` and for where the daemon
+    /// listens, which is on `network`.
+    pub(in crate::app) fn with_listening(
+        mut self,
+        network: NetworkHandle,
+        service: Arc<HostedService>,
+    ) -> Self {
+        self.machine.listen_with(Arc::new(Listening::new(
+            network.clone(),
+            Arc::clone(&service),
+        )));
+        self.machine.mcp_status.network = Some(network.clone());
+        self.network = Some(network);
         self.service = Some(service);
         self
     }

@@ -88,38 +88,22 @@ pub(super) struct Machine {
     pub(super) uploads: super::sessions::uploads::Service,
     /// Answers `rho/mcp/get`.
     pub(super) mcp_status: super::mcp_status::McpStatus,
-    /// Answers `rho/daemon/service/*`.
-    service: Option<std::sync::Arc<HostedService>>,
+    /// Answers `rho/daemon/service/*` and `rho/daemon/network/apply`.
     listening: Option<std::sync::Arc<Listening>>,
 }
 
 impl Machine {
-    /// Answers for `service`, and for where the daemon listens, which is on
-    /// `network`.
-    pub(super) fn set_service(
-        &mut self,
-        service: std::sync::Arc<HostedService>,
-        network: Option<NetworkHandle>,
-    ) {
-        let pairing = std::sync::Arc::clone(&service.pairing);
-        self.devices.pairing_noted(std::sync::Arc::clone(&pairing));
-        self.mesh.pairing_noted(pairing);
-        self.listening = network.map(|network| {
-            let service = std::sync::Arc::clone(&service);
-            std::sync::Arc::new(Listening::new(network, service))
-        });
-        self.mesh.listen_with(self.listening.clone());
-        self.service = Some(service);
+    /// Answers for where the daemon listens and for its service.
+    pub(super) fn listen_with(&mut self, listening: std::sync::Arc<Listening>) {
+        let pairing = &listening.service().pairing;
+        self.devices.pairing_noted(std::sync::Arc::clone(pairing));
+        self.mesh.pairing_noted(std::sync::Arc::clone(pairing));
+        self.mesh.listen_with(std::sync::Arc::clone(&listening));
+        self.listening = Some(listening);
     }
 
     fn listening(&self) -> Result<&Listening, RpcError> {
         Listening::required(self.listening.as_ref())
-    }
-
-    fn service(&self) -> Result<&HostedService, RpcError> {
-        self.service.as_deref().ok_or_else(|| {
-            RpcError::new(ErrorCode::MethodNotFound, "this daemon manages no service")
-        })
     }
 
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
@@ -506,7 +490,7 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceOnParams,
     ) -> Result<DaemonServiceOnResponse, RpcError> {
-        self.service()?.turn_on(&caller, params).await
+        self.listening()?.service().turn_on(&caller, params).await
     }
 
     async fn service_off(

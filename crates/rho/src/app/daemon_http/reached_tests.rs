@@ -21,7 +21,7 @@ fn entry(address: &str) -> ListenAddress {
 // Covers: a device is told an address only while a bridge is open there and
 // other machines reach it: loopback alone, as an MCP token opens it, is
 // nowhere, and behind a named proxy it is somewhere; a bridge run by hand is
-// found without a record.
+// found without a record, unless it ended and is still recorded.
 // Owner: daemon_http::reached.
 #[test]
 fn others_are_sent_where_they_can_connect() {
@@ -45,6 +45,7 @@ fn others_are_sent_where_they_can_connect() {
         })
     };
     let far = "100.64.0.9:8766";
+    let ended = "100.64.0.9:8765";
     let far_url = "ws://100.64.0.9:8766/ws";
     let cases = [
         (vec![], vec![], Reached::Nowhere),
@@ -62,12 +63,13 @@ fn others_are_sent_where_they_can_connect() {
         ),
         (vec![named], vec![], Reached::NotNow(at(local))),
         (vec![], vec![at(local), at(far)], told(far_url, far)),
+        (vec![], vec![at(ended)], Reached::Nowhere),
     ];
     for (addresses, listening, expected) in cases {
         let mut record = ListenRecord::default();
         record.addresses = addresses;
         assert_eq!(
-            find(&record, &listening).unwrap(),
+            find(&record, &listening, |address| address != at(ended)).unwrap(),
             expected,
             "{record:?} {listening:?}"
         );

@@ -532,8 +532,7 @@ async fn run_foreground(
             store_environment,
             crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
         )
-        .with_network(network.clone())
-        .with_service(HostedService::new(paths.clone())),
+        .with_listening(network.clone(), HostedService::new(paths.clone())),
     );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;

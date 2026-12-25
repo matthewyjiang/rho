@@ -805,8 +805,11 @@ mod listening {
         let again = listen().await;
         let url = format!("ws://{address}/ws");
         let opened = network(&lab).await;
-        let off = run(&lab, &port, &["daemon", "service", "off"]).await;
-        let closed = std::net::TcpListener::bind(&address).is_ok();
+        run(&lab, &port, &["daemon", "service", "off"]).await;
+        let closed = (
+            network(&lab).await,
+            std::net::TcpListener::bind(&address).is_ok(),
+        );
         let managers: Vec<String> = lab
             .calls()
             .into_iter()
@@ -817,14 +820,12 @@ mod listening {
             NetworkAddress::new(address, serves, true)
         };
         assert_eq!(
-            (started, again, opened, off.0, closed, managers),
+            (started, again, opened, closed, managers),
             (
                 Ok(MeshListenResponse::started(&url).with_notes(vec![NO_SERVICE.to_owned()])),
                 Ok(MeshListenResponse::already(&url)),
                 Some(vec![both(address), both(format!("127.0.0.1:{port}"))]),
-                "service off; paired devices and linked machines can no longer connect\n"
-                    .to_owned(),
-                true,
+                (None, true),
                 Vec::<String>::new(),
             )
         );
@@ -845,19 +846,11 @@ mod listening {
         let mut rotate = vec!["mcp", "token", "rotate", "host", "--scope", "read"];
         rotate.extend(["--workspace", &workspace]);
         let (secret, said) = run(&lab, &port, &rotate).await;
-        let said: Vec<_> = said.lines().skip(1).map(str::to_owned).collect();
         assert_eq!(
-            (secret.lines().count(), secret.starts_with("rho_mcp_"), said),
-            (
-                1,
-                true,
-                vec![
-                    format!("this machine now accepts connections at {local}"),
-                    NO_SERVICE.to_owned(),
-                    format!("MCP clients connect to http://{local}/mcp"),
-                ]
-            )
+            (secret.lines().count(), secret.starts_with("rho_mcp_")),
+            (1, true)
         );
+        assert!(said.contains(&format!("http://{local}/mcp")), "{said}");
         let unreachable = lab.rho(&["pair", "--name", "phone", "--json"]).await;
         assert!(!unreachable.status.success(), "{unreachable:?}");
 

@@ -202,8 +202,8 @@ impl Mesh {
     }
 
     /// Has `rho/mesh/listen` turn `listening` on.
-    pub(super) fn listen_with(&mut self, listening: Option<Arc<Listening>>) {
-        self.listening = listening;
+    pub(super) fn listen_with(&mut self, listening: Arc<Listening>) {
+        self.listening = Some(listening);
     }
 
     /// Notes in `pairing` each call that links or pairs.

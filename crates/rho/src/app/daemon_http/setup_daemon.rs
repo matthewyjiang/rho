@@ -3,7 +3,7 @@
 //! record says (`app::daemon_listen`), and rho's own service keeps it running.
 //! The flags and the pairing string are what they were.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::Context as _;
 use rho_protocol::{
@@ -13,31 +13,35 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
-    bridge_store,
+    bridge_store, firewall,
     reached::{self, Reached},
     self_check::{self, Check, Serving},
     server::ws_url,
-    setup::{self, address_gone, issue_pairing, keyring_warning, plan, Listen, Plan},
+    setup::{self, address_gone, issue_pairing, keyring_warning, listen_port, plan, Listen, Plan},
 };
 use crate::{
     app::{
         config_repository::ConfigRepository,
         daemon_cli::{self, Reach},
         daemon_listen::{
-            changes::{self, NOT_CHANGED},
-            record,
+            changes::{self, opened, Undo, NOT_CHANGED},
+            record::{self, ListenRecord},
         },
         daemon_service_cli::listens_here,
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store,
-    daemon::{self, own_service::OwnService, ConnectAs, ConnectError, DaemonPaths, ServiceManager},
+    daemon::{
+        self,
+        own_service::{OwnService, ServiceState},
+        ConnectAs, ConnectError, DaemonPaths, ServiceManager,
+    },
     daemon_service,
 };
 
 /// `rho daemon bridge setup`.
 pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
-    let plan = plan(Listen::of(args)?, &args.allow_host).await?;
+    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
     let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if cfg!(target_os = "linux") {
         if let Some(warning) = keyring_warning(ServiceManager::Systemd)? {
@@ -54,10 +58,25 @@ pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let chosen =
         (cli.config.is_some() || credential_store::environment_backend()?.is_some()).then_some(own);
     let serving = listen(&client, &paths, &plan, chosen).await?;
+    // The daemon may read it by its environment, which the service's would not
+    // know.
+    record::change(&paths.state_dir, |record| {
+        if let Some(record) = record {
+            record.credential_store.get_or_insert(serving.backend);
+        }
+        Ok(())
+    })
+    .context(NOT_CHANGED)?;
     // Only now, as the daemon may make way for the service at any moment
     // from here on; the service's then listens by the same record.
     let kept_by = keep_running(&client, &paths).await;
-    if let Some(warning) = firewall_warning(plan.listen, &serving).await {
+    if let Some(warning) = firewall::warning(
+        plan.listen,
+        || service_program(&paths),
+        || Some(serving.pid),
+    )
+    .await
+    {
         eprintln!("{warning}");
     }
     let store = bridge_store::open_backend(&paths.home, serving.backend)?;
@@ -82,11 +101,11 @@ async fn listen(
     chosen: Option<CredentialStoreBackend>,
 ) -> anyhow::Result<Serving> {
     let url = (plan.url != ws_url(plan.listen)?).then(|| plan.url.clone());
-    let (before, after) = record::change(&paths.state_dir, |record| {
-        let before = record.clone();
-        let record = changes::begun(record, chosen);
-        record.move_bridge(plan.listen, &plan.allow_hosts, url);
-        Ok((before, record.clone()))
+    let undo = record::change(&paths.state_dir, |record| {
+        Undo::of(record, |record| {
+            changes::begun(record, chosen).move_bridge(plan.listen, &plan.allow_hosts, url);
+            Ok(())
+        })
     })
     .context(NOT_CHANGED)?;
     let why = match serving(client, paths, plan.listen).await {
@@ -94,7 +113,7 @@ async fn listen(
         Err(why) => why,
     };
     let put_back = record::change(&paths.state_dir, |record| {
-        changes::put_back(record, &after, before);
+        undo.apply(record);
         Ok(())
     });
     let undone = match put_back {
@@ -117,15 +136,8 @@ async fn serving(
     if !reached::has_address(listen.ip()) {
         anyhow::bail!("{}", address_gone(listen));
     }
-    let there = status
-        .addresses
-        .iter()
-        .find(|there| there.address.parse() == Ok(listen));
-    let problem = there
-        .filter(|there| !there.listening)
-        .and_then(|there| there.problem.as_deref())
-        .or(status.problem.as_deref());
-    if let Some(problem) = problem {
+    // One that says no more may still open: the check below waits for it.
+    if let Err(Some(problem)) = opened(&status, listen) {
         anyhow::bail!("could not listen on {listen}; pass --http with a free port: {problem}");
     }
     match self_check::wait_serving(&paths.home, listen).await? {
@@ -183,36 +195,12 @@ pub(in crate::app) async fn apply(client: &Client) -> anyhow::Result<NetworkStat
     }
 }
 
-/// What the firewall does to the bridge `serving` on `listen`.
-#[cfg_attr(
-    not(any(target_os = "macos", windows)),
-    expect(clippy::unused_async, reason = "only their firewalls are asked")
-)]
-async fn firewall_warning(listen: SocketAddr, serving: &Serving) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        use crate::daemon::own_service::ServiceState;
-
-        let _ = serving;
-        // What the service runs, as the daemon does too once it moved there.
-        let program = DaemonPaths::of_this_process()
-            .and_then(|paths| Ok(OwnService::of(&paths)?.state()?))
-            .ok()
-            .and_then(|state| match state {
-                ServiceState::On { program } => Some(program),
-                ServiceState::Off => None,
-            })
-            .or_else(|| daemon_service::installed_rho().ok())?;
-        super::macos_firewall::bridge_warning(&program, listen.ip()).await
-    }
-    #[cfg(windows)]
-    {
-        super::windows_firewall::bridge_warning(listen, Some(serving.pid)).await
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = (listen, serving);
-        None
+/// The program rho's service runs, as the daemon does too once it moved there.
+fn service_program(paths: &DaemonPaths) -> Option<PathBuf> {
+    let state = OwnService::of(paths).ok().and_then(|own| own.state().ok());
+    match state {
+        Some(ServiceState::On { program }) => Some(program),
+        Some(ServiceState::Off) | None => daemon_service::installed_rho().ok(),
     }
 }
 
@@ -255,14 +243,10 @@ pub(super) async fn remove() -> anyhow::Result<Vec<SocketAddr>> {
         Err(error) => return Err(error.into()),
     };
     let dropped = record::change(&paths.state_dir, |record| {
-        let Some(there) = record else {
-            return Ok(Vec::new());
-        };
-        let dropped = there.drop_bridge();
-        if there.addresses.is_empty() {
-            *record = None;
-        }
-        Ok(dropped)
+        Ok(record
+            .as_mut()
+            .map(ListenRecord::drop_bridge)
+            .unwrap_or_default())
     })
     .context(NOT_CHANGED)?;
     // Also where nothing changed: an earlier try may have got no further.

@@ -121,8 +121,8 @@ impl Network {
                 return None;
             }
         };
-        let set = record.is_some();
         let record = record.unwrap_or_default();
+        let set = !record.addresses.is_empty();
         let applied = Applied(CancellationToken::new());
         let gone = self.take_away(shared, &record, &applied).await;
         let kept: Vec<_> = (self.open.iter())

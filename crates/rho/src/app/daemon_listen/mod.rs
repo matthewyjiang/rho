@@ -118,9 +118,12 @@ impl NetworkHandle {
     ) -> Self {
         let state = NetworkState::default();
         match record::read(&paths.state_dir) {
-            Ok(None) => {}
-            Ok(Some(record)) => {
-                let addresses = record.addresses.iter();
+            Ok(record)
+                if record
+                    .as_ref()
+                    .is_none_or(|record| record.addresses.is_empty()) => {}
+            Ok(record) => {
+                let addresses = record.iter().flat_map(|record| &record.addresses);
                 let addresses =
                     addresses.map(|entry| AddressState::new(entry, /*served*/ None));
                 state.list(addresses.map(Arc::new).collect(), /*mcp_store*/ None);
