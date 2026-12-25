@@ -684,6 +684,7 @@ async fn open_runtime(
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
     if let Some(services) = services {
+        environment.name_session(id.as_str());
         let temp_dir = SessionTempDir::prepare(&session_temp_dir::temp_root(), &id)
             .inspect_err(|error| {
                 tracing::warn!(
