@@ -113,7 +113,8 @@ impl Record {
     }
 
     /// The agent itself was answered with the exit, or its model took the
-    /// notification, so nothing else tells it while the daemon runs.
+    /// notification, so nothing else tells it while the session stays
+    /// loaded.
     pub(super) fn mark_answered(&mut self) {
         self.observed = true;
         self.got = self.got.max(Got::AsAnswer);

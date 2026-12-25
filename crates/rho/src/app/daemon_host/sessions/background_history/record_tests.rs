@@ -448,27 +448,23 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
     }
 }
 
-// Covers: an end the agent was not given as its idle session is unloaded
+// Covers: an end the agent was not told of as its idle session is unloaded
 // waits for the session's next turn, in this daemon and the next, and wakes
-// nobody; one it was given, though not saved with the conversation yet, goes
-// with the load, as it always did.
+// nobody; one it was told of goes with the load.
 // Owner: daemon ended-work record.
 #[test]
-fn an_end_nobody_heard_outlives_its_load() {
-    let service =
-        |id| first(process(id, BackgroundStatus::Completed, Some(0))).untold(LostKind::Service);
+fn an_untold_end_outlives_its_load() {
+    let service = |id| first(process(id, BackgroundStatus::Completed, Some(0)));
     let mut record = Record::default();
-    record.observe(LOAD, &[service("unheard"), service("answered")], 1);
+    let untold = service("untold").untold(LostKind::Service);
+    record.observe(LOAD, &[untold, service("told")], 1);
 
-    let unheard = BackgroundItem::Process {
-        id: "unheard".to_owned(),
-    };
-    let kept = record.keep_unheard(LOAD, &[unheard]);
+    let kept = record.keep_untold(LOAD);
     record.unload(LOAD, DaemonPhase::Running);
 
     let wanted = vec![LostWork::Process(LostProcess {
-        id: "unheard".into(),
-        command: "run unheard".into(),
+        id: "untold".into(),
+        command: "run untold".into(),
         kind: LostKind::Service,
         held: true,
         end: LostEnd::Exited(Some(0)),

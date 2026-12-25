@@ -226,7 +226,7 @@ impl Sessions {
             }
         }
         if saved {
-            session.background.keep_unheard();
+            session.background.keep_untold();
         }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;

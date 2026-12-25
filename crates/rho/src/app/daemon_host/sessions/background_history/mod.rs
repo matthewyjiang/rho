@@ -22,9 +22,9 @@
 //!
 //! The record also says which processes and subagents the session's agent
 //! has yet to be told of. What a daemon leaves untold as it stops, restarts or
-//! dies, the next one tells the agent ([`BackgroundHistory::lost`]). A result
-//! nothing delivered before an idle session's unload waits there too, for the
-//! session's next turn ([`LoadHistory::keep_unheard`]). What else goes while
+//! dies, the next one tells the agent ([`BackgroundHistory::lost`]). An end
+//! still untold as an idle session is unloaded waits there too, for the
+//! session's next turn ([`LoadHistory::keep_untold`]). What else goes while
 //! the daemon runs on is told to nobody.
 //!
 //! And it notes, before a daemon wakes the session for a lost task, that it
@@ -235,7 +235,7 @@ impl BackgroundHistory {
     }
 
     /// The work an earlier daemon's end took from `session`, or an idle
-    /// unload left unheard, that its agent has yet to be told of; the same
+    /// unload left untold, that its agent has yet to be told of; the same
     /// ones for every load.
     pub(super) fn lost(&self, session: &SessionId) -> LostInbox {
         let mut lost = self.0.lost();
@@ -474,8 +474,8 @@ impl LoadHistory {
     }
 
     /// The load is about to go while the daemon runs on, with the ends of
-    /// `unheard` not given to the agent: its next turn takes them.
-    pub(super) fn keep_unheard(&self, unheard: &[wire::BackgroundItem]) {
+    /// its work the agent was not told of: its next turn takes them.
+    pub(super) fn keep_untold(&self) {
         let session = &self.history.session;
         // Before the record has them: a first read of its file would take
         // them too.
@@ -485,7 +485,7 @@ impl LoadHistory {
         };
         let kept = {
             let mut state = self.history.state();
-            let kept = state.record.keep_unheard(self.load, unheard);
+            let kept = state.record.keep_untold(self.load);
             if !kept.is_empty() {
                 state.save(session);
             }

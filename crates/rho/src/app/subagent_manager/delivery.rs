@@ -1,6 +1,6 @@
 //! What a parent has of its runs' results: taken for a delivery, read by its
 //! agent, and saved with its conversation. What is not saved when the daemon
-//! ends, the next one tells (see `app::lost_work`).
+//! ends or the idle session is unloaded is told again (see `app::lost_work`).
 
 use std::{sync::Arc, time::Instant};
 
@@ -16,8 +16,6 @@ pub(crate) struct KeptChild {
     pub(crate) told: bool,
     /// Someone asked for its stop, rather than its session's shutdown.
     pub(crate) stop_asked: bool,
-    /// It ended, and its parent was not given its result yet.
-    pub(crate) unheard: bool,
     pub(crate) child: BackgroundChild,
 }
 

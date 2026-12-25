@@ -12,7 +12,7 @@
 //! disk once the conversation is saved with it (see [`ReadEnds`]), so a
 //! daemon that ends before then tells it after all.
 //!
-//! A result nobody heard as this daemon unloaded its idle session, as a
+//! A result still untold as this daemon unloads its idle session, as a
 //! service's, waits here too, for the session's next turn.
 
 use std::{
@@ -57,7 +57,7 @@ impl LostWork {
 }
 
 /// How the agent got the end of a piece of its work, which then nothing else
-/// tells it while the daemon runs. Only ever raised: an end it has as a
+/// tells it while the session stays loaded. Only ever raised: an end it has as a
 /// notice it still has once a call answers with it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Got {
@@ -230,9 +230,10 @@ impl ReadEnds {
     }
 
     /// The conversation was saved with the notices it took, but maybe not
-    /// with every answer its calls got. Those stay untold, so a daemon that
-    /// ends before the next whole save has the next one tell an end again that
-    /// the agent may have: told twice costs a few tokens, lost the work.
+    /// with every answer its calls got. Those stay untold, so when the
+    /// daemon ends or the idle session is unloaded before the next whole save,
+    /// an end the agent may have is told again: told twice costs a few tokens,
+    /// lost the work.
     pub(crate) fn notices_saved(&self) {
         if let Some(processes) = &self.processes {
             processes.notices_saved();

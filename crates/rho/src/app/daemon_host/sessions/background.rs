@@ -73,7 +73,7 @@ pub(super) struct SessionBackground {
 pub(super) struct Sources {
     pub(super) processes: Option<ProcessManager>,
     /// What an earlier daemon's end took from the session, or an idle unload
-    /// left unheard.
+    /// left untold.
     pub(super) lost_work: Option<LostInbox>,
     pub(super) subagents: Option<SubagentManager>,
     pub(super) surfaces: Option<SurfaceHost>,
@@ -321,29 +321,12 @@ impl SessionBackground {
         );
     }
 
-    /// Keeps the ends the agent was not given for its next turn, as the idle
+    /// Keeps the ends the agent was not told of for its next turn, as the idle
     /// session is about to be unloaded.
-    pub(super) fn keep_unheard(&self) {
+    pub(super) fn keep_untold(&self) {
         self.record();
-        let Some(history) = self.history.get() else {
-            return;
-        };
-        let sources = self.sources();
-        let processes = sources
-            .processes
-            .iter()
-            .flat_map(ProcessManager::kept_summaries)
-            .filter(|kept| kept.unheard)
-            .map(|kept| process_work(kept.summary).item);
-        let subagents = sources
-            .subagents
-            .iter()
-            .flat_map(|subagents| subagents.kept_children(&self.session_id))
-            .filter(|kept| kept.unheard)
-            .map(|kept| subagent_work(kept.child).item);
-        let unheard: Vec<_> = processes.chain(subagents).collect();
-        if !unheard.is_empty() {
-            history.keep_unheard(&unheard);
+        if let Some(history) = self.history.get() {
+            history.keep_untold();
         }
     }
 

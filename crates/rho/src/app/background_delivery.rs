@@ -36,7 +36,7 @@ pub(crate) struct BackgroundSources<'a> {
     pub(crate) subagents: Option<&'a SubagentManager>,
     pub(crate) processes: Option<&'a ProcessManager>,
     /// What an earlier daemon's end took from the session, or an idle unload
-    /// left unheard.
+    /// left untold.
     pub(crate) lost_work: Option<&'a LostInbox>,
     pub(crate) workflows: &'a WorkflowRunTracker,
     pub(crate) surfaces: Option<&'a SurfaceHost>,

@@ -549,7 +549,6 @@ impl ProcessManager {
                     role: record.role,
                     told: record.told,
                     stop_asked: record.stop_asked,
-                    unheard: record.result_pending(),
                     summary: super::LiveProcessSummary {
                         process_id: record.id.clone(),
                         command: record.command.clone(),

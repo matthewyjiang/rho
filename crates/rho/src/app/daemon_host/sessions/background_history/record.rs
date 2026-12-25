@@ -118,7 +118,7 @@ struct Untold {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     by_daemon: bool,
     /// It waits for the session's next turn: a client had asked that its
-    /// results do, or nothing would have delivered it.
+    /// results do, or an idle unload left it untold.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
 }
@@ -397,22 +397,14 @@ impl Record {
         self.lose(of_load, phase) || settled
     }
 
-    /// `load` is about to go while the daemon runs on, with the ends of
-    /// `unheard` not given to the agent: they wait for its next turn, and
-    /// wake nobody. Returns them.
-    pub(super) fn keep_unheard(
-        &mut self,
-        load: LoadId,
-        unheard: &[wire::BackgroundItem],
-    ) -> Vec<LostWork> {
+    /// `load` is about to go while the daemon runs on: the ends of its work
+    /// the agent was not told of wait for its next turn, and wake nobody.
+    /// Returns them.
+    pub(super) fn keep_untold(&mut self, load: LoadId) -> Vec<LostWork> {
         let mut kept = Vec::new();
         for entry in &mut self.ended {
             let of_load = entry.run.as_ref().is_some_and(|run| run.load == load);
-            if let Some(untold) = entry
-                .untold
-                .as_mut()
-                .filter(|_| of_load && unheard.contains(&entry.work.item))
-            {
+            if let Some(untold) = entry.untold.as_mut().filter(|_| of_load) {
                 untold.held = true;
                 entry.run = None;
                 kept.extend(entry.untold_work());

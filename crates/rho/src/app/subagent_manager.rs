@@ -808,7 +808,6 @@ impl SubagentManager {
                     started: entry.started,
                     told: entry.told,
                     stop_asked: entry.stop_asked,
-                    unheard: !entry.observed && state.is_terminal(),
                     child: BackgroundChild {
                         run: id.clone(),
                         title,
