@@ -232,9 +232,10 @@ pub struct SessionPromptQuery {
     pub unattended: bool,
     /// The work this prompt starts, which the person approved on the linked
     /// machine that sends it, where their bot is: the message is marked
-    /// [`MessageOrigin::approved_work`]. It gives no right. The daemon takes
-    /// it only from a linked machine, for a session that machine started, and
-    /// without [`Self::from_address`]: the turn owes no notice, as that
+    /// [`MessageOrigin::approved_work`]. It gives no right. The daemon writes
+    /// the message itself, from this alone: the prompt's `content` is not
+    /// read. It takes it only from a linked machine, as the first prompt of a
+    /// session that machine started, and without [`Self::from_address`]: the turn owes no notice, as that
     /// machine follows the session. Anyone else's is ignored, as by a daemon
     /// that does not name [`super::DaemonFeature::LinkedBot`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

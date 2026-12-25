@@ -3,6 +3,8 @@ use rho_protocol::BotLevel;
 use rho_tools::SeenFiles;
 use serde_json::json;
 
+use crate::git::test_git::git;
+
 use super::{
     super::{
         session::tests::{call, obeying},
@@ -17,8 +19,8 @@ fn project(bots: &Bots, folder: &tempfile::TempDir) -> PathBuf {
     let project = crate::paths::canonicalize(folder.path())
         .unwrap()
         .join("shop");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::create_dir_all(project.join("docs")).unwrap();
+    git(&project, &["init", "--quiet"]);
     bots.set_can_read(CHANNEL, folder.path(), /*allowed*/ true)
         .unwrap();
     project
@@ -247,7 +249,8 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
 }
 
 // Covers: a session opened anew for lost work, left with nothing to do as the
-// work went with its channel meanwhile
+// work went with its channel meanwhile; or work told to a second session after
+// a first one may have done it
 // Owner: bot record
 #[tokio::test]
 async fn work_that_went_with_its_channel_moves_nowhere() {
@@ -255,6 +258,9 @@ async fn work_that_went_with_its_channel_moves_nowhere() {
     let bots = approved(&fake).await;
     bots.work_moved("work", "another").unwrap();
     assert_eq!(bots.works(), ["another"]);
+    // Also the next daemon knows that this one may have it already.
+    bots.telling_work("another").unwrap();
+    assert_eq!(fake.bots().work_of("another").unwrap().told, Told::Sending);
     fake.remove(&bots, Part::Channel(CHANNEL)).await;
     let moved = bots.work_moved("another", "third");
     assert!(matches!(moved, Err(Refused::NotAsked)));

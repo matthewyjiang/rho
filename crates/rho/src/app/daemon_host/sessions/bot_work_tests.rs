@@ -38,28 +38,46 @@ fn only_a_whole_answer_is_one() {
 }
 
 // Covers: work never told to a session that has its file before its first
-// turn, as one on another runtime
+// turn, as one on another runtime; or told though whoever asked for it lost
+// their level after the yes
 // Owner: daemon bot work
 #[tokio::test]
-async fn work_begins_in_a_session_that_is_saved_already() {
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
-    let bot = Some(bots.clone());
-    let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
-    let session = load(&sessions, &root, Load::Saved).await;
-    let level = BotLevel::Work;
-    bots.set_level(CHANNEL, JOHN, level).await.unwrap();
-    fake.asks_for_work(&bots, "Fix the door");
-    let (question, _) = bots.open_approvals().remove(0);
-    let deciding = bots.decide(&question).unwrap();
-    assert!(deciding.started(session.id.as_str()).unwrap());
-    drop(deciding);
-    let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
-    tokio::select! {
-        () = sessions.follow_works(&bots) => panic!("it stopped following"),
-        () = begun => {}
+async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
+    for level in [BotLevel::Work, BotLevel::None] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+        let bot = Some(bots.clone());
+        let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
+        let session = load(&sessions, &root, Load::Saved).await;
+        let code = tempfile::tempdir().unwrap();
+        let shop = crate::paths::canonicalize(code.path()).unwrap();
+        git(&shop, &["init", "--quiet"]);
+        bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+        let work = BotLevel::Work;
+        bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+        fake.asks_for_work_in(&bots, &shop, "Fix the door");
+        let (question, _) = bots.open_approvals().remove(0);
+        let deciding = bots.decide(&question).unwrap();
+        assert!(deciding.started(session.id.as_str()).unwrap());
+        drop(deciding);
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        if level == BotLevel::Work {
+            let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
+            tokio::select! {
+                () = sessions.follow_works(&bots) => panic!("it stopped following"),
+                () = begun => {}
+            }
+            continue;
+        }
+        let id = session.id.as_str();
+        let end = sessions.work_ended(&bots, id, /*earlier*/ None).await;
+        assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
+        assert_eq!(prompts_shown(&session), 0);
+        // By the account alone, not by the name of the bot's person.
+        let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
+        assert!(line.starts_with("3 asked for work"), "{line}");
     }
 }
 

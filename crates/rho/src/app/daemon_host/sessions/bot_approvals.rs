@@ -98,7 +98,7 @@ impl Sessions {
         // Its asker had the level a moment ago, or it would be withdrawn.
         let (ended, work) = match answered.allowed {
             false => (Ended::Refused, None),
-            true => match bot.may_start(deciding.channel, work) {
+            true => match bot.may_start(deciding.channel, work).await {
                 Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
                 // Another try can't help.
                 Err(why) => (Ended::Closed(why.to_string()), None),

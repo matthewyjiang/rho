@@ -12,9 +12,9 @@ use std::time::Duration;
 use rho_protocol::{
     self as wire,
     methods::{SessionNewQueried, SessionPromptQueried},
-    ClientEnvironment, ClientError, DaemonIdentity, ErrorCode, IdempotencyKey, IdleWake, JobState,
-    PromptAuthor, RpcError, SessionAddress, SessionNewParams, SessionNewQuery, SessionPromptParams,
-    SessionPromptQuery, SessionSetup, StreamId,
+    BotWorkFor, ClientEnvironment, ClientError, DaemonIdentity, ErrorCode, IdempotencyKey,
+    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionNewParams, SessionNewQuery,
+    SessionPromptParams, SessionPromptQuery, SessionSetup, StreamId,
 };
 
 use super::{
@@ -29,7 +29,10 @@ use uuid::Uuid;
 
 use crate::{
     app::{
-        bot::{link_for_work, link_to, refused, said_there, Bots, NoAnswer, NoStart, There, Work},
+        bot::{
+            link_for_work, link_to, refused, said_there, Bots, NoAnswer, NoStart, Refused, There,
+            Told, Work, FOLDER_ELSE,
+        },
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
         mesh::{
@@ -40,6 +43,7 @@ use crate::{
         session_control::{look, Look, WaitResult},
     },
     caller_context::{CallerContext, ModeCap, Scope},
+    permission::PermissionMode,
 };
 
 /// The wait between two looks: one small call each, and an end is news to
@@ -164,13 +168,6 @@ impl Sessions {
             NoStart::NotThere(why) => NotOpened::failed(format!("{why}.")),
         })?;
         let mode = work.mode.into();
-        let grant = CallerContext {
-            depth: 1,
-            scope: Scope {
-                max_mode: Some(ModeCap(work.mode)),
-                ..Scope::FULL
-            },
-        };
         let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: work.folder.clone(),
             environment: ClientEnvironment::default(),
@@ -180,7 +177,7 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent: None,
-            grant: Some(grant.into()),
+            grant: Some(at_most(work.mode).into()),
             worktree: true,
         });
         query.permission_mode = Some(mode);
@@ -284,9 +281,8 @@ impl Sessions {
         };
         let link = match link_to(&machine.id) {
             Ok(link) => link,
-            // As far as this Rho knows it never had the task, and it may stay
-            // so for good.
-            Err(why @ (NoAnswer::Unlinked | NoAnswer::TooOld)) if !on.begun => {
+            // It never had the task, and it may stay so for good.
+            Err(why @ (NoAnswer::Unlinked | NoAnswer::TooOld)) if on.told == Told::Not => {
                 let why = format!("{}.", refused(why, &machine.name));
                 return Ok(Looked::Over(WorkEnd::NotStarted(why)));
             }
@@ -295,31 +291,52 @@ impl Sessions {
         };
         let id = wire::SessionId::new(session);
         let look_from = |cursor| look(machine.name.clone(), link.clone(), id.clone(), cursor);
-        if !on.begun {
-            // Its person may have written there while the task was held up.
-            match look_from(None).await {
-                Ok(look) if look.person_wrote => return Ok(taken_over(bot, session)),
-                Ok(_) => {}
-                // As the task will hear, too.
-                Err(error) if error.is_unknown_session() => {}
-                Err(error) => return Err(error.to_string()),
-            }
-            match begin_there(bot, &link.client, session).await {
-                Ok(()) => bot.work_began(session),
-                // That Rho restarted before it was told anything.
-                Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {
-                    let again = self.open_work_again(bot, session).await;
-                    return again
-                        .map(|()| Looked::Over(WorkEnd::Stopped))
-                        .map_err(|error| error.to_string());
+        if on.told != Told::Yes {
+            let look = match look_from(None).await {
+                Ok(look) => look,
+                Err(error) if error.is_unknown_session() => {
+                    return match on.told {
+                        // That Rho restarted before it was told anything.
+                        Told::Not => self
+                            .open_work_again(bot, session)
+                            .await
+                            .map(|()| Looked::Over(WorkEnd::Stopped))
+                            .map_err(|error| error.to_string()),
+                        // It may have run there, and been deleted since.
+                        Told::Sending | Told::Yes => Ok(Looked::Over(WorkEnd::Stopped)),
+                    };
                 }
+                Err(error) => return Err(error.to_string()),
+            };
+            if look.person_wrote {
+                return Ok(taken_over(bot, session));
+            }
+            // One with a turn may have the task, and only its answer was lost.
+            if look.at.turn.is_none() {
+                if let Some(end) = no_longer_there(bot, &on.work, session).await? {
+                    return Ok(Looked::Over(end));
+                }
+            }
+            let first = bot.first_message(session);
+            // From here on it may run there, whatever this Rho still hears.
+            let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
+            let first = first.map_err(|error| error.to_string())?;
+            let query = first_prompt(session, on.work.mode, first.work);
+            match link.client.request::<SessionPromptQueried>(&query).await {
+                Ok(_) => {}
                 Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
+                    // Its person may have been first by a moment.
+                    let look = look_from(None).await.map_err(|error| error.to_string())?;
+                    if look.person_wrote {
+                        return Ok(taken_over(bot, session));
+                    }
                     tracing::warn!(session, %error, "a linked machine refused the bot's work");
                     let why = said_there(machine, &error.message, &machine_name());
                     return Ok(Looked::Over(WorkEnd::NotStarted(why)));
                 }
                 Err(error) => return Err(error.to_string()),
             }
+            bot.work_began(session);
         }
         let look = match look_from(last.cursor.as_deref()).await {
             Ok(look) => look,
@@ -374,29 +391,53 @@ fn taken_over(bot: &Bots, session: &str) -> Looked {
     Looked::Over(WorkEnd::Stopped)
 }
 
-/// Tells `session` its work, once however often it is sent.
-async fn begin_there(
+/// The end of `work` of `session`, which has not been told it, if it may not
+/// start any more, by this machine or by the linked one.
+async fn no_longer_there(
     bot: &Bots,
-    client: &rho_protocol::Client,
+    work: &Work,
     session: &str,
-) -> Result<(), ClientError> {
-    let Ok(first) = bot.first_message(session) else {
-        return Ok(());
+) -> Result<Option<WorkEnd>, String> {
+    let Some(there) = &work.there else {
+        return Ok(None);
     };
-    let query = SessionPromptQuery::new(SessionPromptParams {
+    let end = match link_for_work(there, &work.folder).await {
+        // Last, as that machine may have taken its time.
+        Ok(_) => match bot.may_still_start(session).await {
+            Ok(()) => return Ok(None),
+            Err(why) => WorkEnd::no_longer(&why),
+        },
+        Err(NoStart::NoAnswer(why)) => return Err(refused(why, &there.machine.name).to_string()),
+        Err(NoStart::FolderElse) => WorkEnd::no_longer(&Refused::Folder(FOLDER_ELSE.to_owned())),
+        Err(NoStart::NotThere(why)) => WorkEnd::NotStarted(format!("{why}.")),
+    };
+    Ok(Some(end))
+}
+
+/// The prompt that tells `session` its work, which that machine words itself.
+/// It is refused if the session runs in more than the approved `mode` by now.
+fn first_prompt(session: &str, mode: PermissionMode, work: BotWorkFor) -> SessionPromptQuery {
+    SessionPromptQuery::new(SessionPromptParams {
         session: wire::SessionId::new(session),
-        content: vec![wire::ContentBlock::Text { text: first.prompt }],
+        content: Vec::new(),
         timeout_ms: None,
         environment: ClientEnvironment::default(),
-        grant: None,
+        grant: Some(at_most(mode).into()),
         idempotency_key: Some(IdempotencyKey::new(session)),
         author: PromptAuthor::Person,
-    });
-    let query = query.for_bot(first.work);
-    client
-        .request::<SessionPromptQueried>(&query)
-        .await
-        .map(drop)
+    })
+    .for_bot(work)
+}
+
+/// What a session that does work in `mode` is started and told it with.
+fn at_most(mode: PermissionMode) -> CallerContext {
+    CallerContext {
+        depth: 1,
+        scope: Scope {
+            max_mode: Some(ModeCap(mode)),
+            ..Scope::FULL
+        },
+    }
 }
 
 #[cfg(test)]

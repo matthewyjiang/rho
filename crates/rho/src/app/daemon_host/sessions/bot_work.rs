@@ -95,6 +95,19 @@ impl From<Option<String>> for WorkEnd {
     }
 }
 
+impl WorkEnd {
+    /// It was approved and may not start any more: `why`.
+    pub(super) fn no_longer(why: &Refused) -> Self {
+        tracing::warn!(%why, "approved work of the bot may not start any more");
+        Self::NotStarted(match why {
+            Refused::FolderAway(_) => {
+                "This folder can't be opened now. The log says why.".to_owned()
+            }
+            why => format!("This can't start any more: {why}."),
+        })
+    }
+}
+
 impl NotOpened {
     pub(super) fn failed(why: impl Into<String>) -> Self {
         Self::Failed(RpcError::new(ErrorCode::SessionOpenFailed, why))
@@ -225,10 +238,7 @@ impl Sessions {
         };
         let ended = match &on.work.there {
             Some(there) => Ok(self.work_ended_there(bot, &there.machine, session).await),
-            None => self
-                .work_ended(bot, session, earlier)
-                .await
-                .map(WorkEnd::from),
+            None => self.work_ended(bot, session, earlier).await,
         };
         let end = match ended {
             Err(error)
@@ -317,6 +327,10 @@ impl Sessions {
     /// Another session does the work of `session`, which was told nothing.
     pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let work = bot.work_of(session)?.work;
+        if let Err(why) = bot.may_still_start(session).await {
+            let end = WorkEnd::no_longer(&why);
+            return Ok(self.end_work(bot, session, end).await?);
+        }
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
@@ -345,24 +359,25 @@ impl Sessions {
     }
 
     /// Has the work of `session` begin or go on, and resolves once nothing of
-    /// it runs any more, or the daemon stops. Returns its last answer.
+    /// it runs any more, or the daemon stops. Returns how it ended.
     async fn work_ended(
         &self,
         bot: &Bots,
         session: &str,
         earlier: Option<&TurnId>,
-    ) -> Result<Option<String>, RpcError> {
+    ) -> Result<WorkEnd, RpcError> {
         let id = parse_session(&wire::SessionId::new(session))?;
-        // By its turns: a session on another runtime has its file at once.
-        let has_begun = match self.jobs.session_job(&id) {
-            SessionJob::Last(job) => job.turn.is_some_and(|turn| turn.began),
-            SessionJob::Busy(_) => true,
-            SessionJob::New => false,
-        };
+        let has_begun = self.has_begun(&id);
+        if !has_begun {
+            if let Err(why) = bot.may_still_start(session).await {
+                return Ok(WorkEnd::no_longer(&why));
+            }
+        }
         let loaded = self.session_unattended(&id).await?;
         self.go_on_interrupted(&loaded);
         if !has_begun {
             self.start_bot_turn(&loaded, Asker::Other, || {
+                bot.still_allowed(session)?;
                 Ok(Some(bot.first_message(session)?.into()))
             })?;
         }
@@ -372,9 +387,20 @@ impl Sessions {
             let work = loaded.background.awaited();
             work.is_some_and(|work| work.outstanding())
         };
-        match settled && !is_left() {
-            true => Ok(self.answer_of_work(&id, earlier)),
-            false => Ok(None),
+        let answer = match settled && !is_left() {
+            true => self.answer_of_work(&id, earlier),
+            false => None,
+        };
+        Ok(answer.into())
+    }
+
+    /// Whether session `id` had a turn. By its turns, as one on another
+    /// runtime has its file at once.
+    pub(super) fn has_begun(&self, id: &SessionId) -> bool {
+        match self.jobs.session_job(id) {
+            SessionJob::Last(job) => job.turn.is_some_and(|turn| turn.began),
+            SessionJob::Busy(_) => true,
+            SessionJob::New => false,
         }
     }
 

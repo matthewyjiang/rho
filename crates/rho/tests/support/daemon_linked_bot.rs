@@ -42,7 +42,8 @@ async fn send(client: &Client, query: &SessionPromptQuery) -> Result<(), Option<
 
 // Covers: work on a linked machine that looks like its person's own prompt,
 // or whose end goes to a session past the bot's check of who may read it;
-// or a link, or an agent here, that writes "approved by you" where the
+// or whose text there isn't the task its person reads as approved; or a link,
+// or an agent here, that writes "approved by you" where the
 // bot's person never approved anything
 // Owner: a linked machine's prompts (`mesh/linked.rs`, `sessions/start.rs`)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -76,6 +77,7 @@ async fn only_the_link_that_started_a_session_marks_its_work_approved() {
         send(&linked, &marked(&started).sent_from(chat)).await,
         send(&linked, &marked(&theirs)).await,
         send(&linked, &marked(&started)).await,
+        send(&linked, &marked(&started)).await,
         send(&person, &marked(&theirs)).await,
     ];
     for session in [&started, &theirs] {
@@ -84,7 +86,19 @@ async fn only_the_link_that_started_a_session_marks_its_work_approved() {
     let (_, _, on_started) = replayed_user_messages(&there, &started).await;
     let (_, _, on_theirs) = replayed_user_messages(&there, &theirs).await;
 
-    let approved = MessageOrigin::approved_work(work().asker, work().task);
+    // The bridge's name for the machine that sent it, and nothing of the text
+    // it sent beside the work.
+    let there_called = here_client.daemon_identity().unwrap().name.clone();
+    let task = DiscordMessage::new(
+        format!("Pip on {there_called}"),
+        "Fix it",
+        /*bot*/ true,
+    );
+    let approved = MessageOrigin::approved_work(work().asker, task);
+    let told = on_started[0].0.clone();
+    assert!(told.contains("Fix it") && !told.contains("do it"), "{told}");
+    let again = sent[3];
+    assert!(again.is_err());
     assert_eq!(
         (sent, on_started, on_theirs),
         (
@@ -92,9 +106,11 @@ async fn only_the_link_that_started_a_session_marks_its_work_approved() {
                 Err(Some(ErrorCode::InvalidParams)),
                 Err(Some(ErrorCode::NotForLinkedMachines)),
                 Ok(()),
+                // Busy with the first, or past it.
+                again,
                 Ok(()),
             ],
-            vec![("do it".to_owned(), Some(approved))],
+            vec![(told, Some(approved))],
             vec![("do it".to_owned(), None)],
         ),
         "daemon log:\n{}",

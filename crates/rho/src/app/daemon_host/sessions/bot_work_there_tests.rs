@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{AnswerStop, JobState, TurnOutcome};
+use rho_protocol::{AnswerStop, BotAsker, BotChannelName, DiscordMessage, JobState, TurnOutcome};
 use serde_json::json;
 
 use super::*;
@@ -174,4 +174,16 @@ fn an_end_counts_once_it_stayed_so_with_that_machine_there() {
         at(15, unsure()),
     ];
     assert_eq!(ended, [false, false, false, false, false, false, true]);
+}
+
+// Covers: work told to a session whose mode was raised since the question
+// Owner: pure unit
+#[test]
+fn the_task_carries_the_approved_mode() {
+    let place = BotChannelName::new("100", "agents");
+    let task = DiscordMessage::new("Pip", "Fix it", /*bot*/ true);
+    let work = BotWorkFor::new(BotAsker::new("3", "john", place), task);
+    let prompt = first_prompt("s", PermissionMode::Auto, work);
+    let grant = CallerContext::from(prompt.params.grant.unwrap());
+    assert_eq!(grant.scope.max_mode, Some(ModeCap(PermissionMode::Auto)));
 }

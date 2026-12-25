@@ -42,12 +42,6 @@ pub(super) fn readable(path: &Path, rho_home: &Path) -> Result<PathBuf, String> 
     Ok(real)
 }
 
-/// Whether `folder`, resolved, is the top one of a Git project: work in one
-/// below it would get all of the project.
-pub(crate) fn is_project(folder: &Path) -> bool {
-    folder.join(".git").exists()
-}
-
 /// Whether `folder` is one lead's own, in `rho_home`. Both are resolved.
 pub(super) fn is_lead(folder: &Path, rho_home: &Path) -> bool {
     folder

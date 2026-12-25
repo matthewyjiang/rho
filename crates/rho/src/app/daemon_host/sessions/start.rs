@@ -266,6 +266,12 @@ impl Sessions {
                         let sent_again = key
                             .as_ref()
                             .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
+                        if is_for_bot && !sent_again && self.has_begun(&session.id) {
+                            return Err(RpcError::new(
+                                ErrorCode::InvalidParams,
+                                format!("session {} was told something else first", session.id),
+                            ));
+                        }
                         // A turn the daemon starts may still queue behind
                         // a switch, which refuses to move past it.
                         if !sent_again {

@@ -47,8 +47,8 @@ use rho_protocol::{
         SESSION_PROMPT, SESSION_STEER,
     },
     BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams, BotLinkedReadResponse,
-    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
-    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
+    ContentBlock, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError,
+    SessionAddress, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
     SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId,
     SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
@@ -58,6 +58,7 @@ use rho_protocol::{
 use super::{load_links, Mesh};
 use crate::{
     app::{
+        bot::FirstMessage,
         daemon_host::{
             auth::off_workers,
             sessions::{Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
@@ -294,6 +295,12 @@ impl LinkedService for Mesh {
         sessions.reached_by(&query.params.session, &limit).await?;
         query.from = None;
         query.params.grant = Some(bounded(query.params.grant.take(), &limit));
+        // Written here, so that the model gets what the person reads.
+        if let Some(work) = query.for_bot.take() {
+            let first = FirstMessage::from_linked(*work, &limit.machine);
+            query.params.content = vec![ContentBlock::Text { text: first.prompt }];
+            query.for_bot = Some(Box::new(first.work));
+        }
         sessions.prompt_within(query, Some(&limit)).await
     }
 
