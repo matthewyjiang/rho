@@ -82,7 +82,7 @@ pub(super) fn field_rows(
             let mut spans = Vec::new();
             if let Some(index) = cursor.filter(|i| (first..end).contains(i)) {
                 let mut at = first;
-                for grapheme in row.graphemes(true) {
+                for grapheme in row.graphemes(/*is_extended*/ true) {
                     let next = at + grapheme.chars().count();
                     spans.push(Span::styled(
                         grapheme.to_owned(),

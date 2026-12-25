@@ -138,25 +138,37 @@ person = TextField("Name", $name)"#,
             let stop = store.stop("s", index).unwrap();
             store.touch("s", stop);
         }
-        assert_eq!(touched(&store), expect(true, true));
+        assert_eq!(touched(&store), expect(/*title*/ true, /*name*/ true));
         store
     };
 
     let mut other_row = visited();
     let list = r#"$/people = [{name: "", id: "bob"}]"#;
     other_row.apply(&call("next"), "s", &update(list));
-    assert_eq!(touched(&other_row), expect(true, false), "another row");
+    assert_eq!(
+        touched(&other_row),
+        expect(/*title*/ true, /*name*/ false),
+        "another row"
+    );
 
     let mut came_back = visited();
     let without = "root = Column([more, List(_template($/people, person))])";
     let with = "root = Column([more, title, List(_template($/people, person))])";
     came_back.apply(&call("gone"), "s", &update(without));
     came_back.apply(&call("back"), "s", &update(with));
-    assert_eq!(touched(&came_back), expect(false, true), "gone and back");
+    assert_eq!(
+        touched(&came_back),
+        expect(/*title*/ false, /*name*/ true),
+        "gone and back"
+    );
 
     let mut replayed = visited();
     replayed.begin_replay();
     replayed.apply(&call("start"), "s", &start);
     replayed.finish_replay();
-    assert_eq!(touched(&replayed), expect(false, false), "replayed");
+    assert_eq!(
+        touched(&replayed),
+        expect(/*title*/ false, /*name*/ false),
+        "replayed"
+    );
 }

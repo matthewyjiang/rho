@@ -46,7 +46,7 @@ impl Painter<'_> {
                 bar.spans.push(self.marker(tab_focus.filter(|_| part == 0)));
                 bar.spans.append(&mut title.spans);
                 rule.spans.push(if rule.spans.is_empty() {
-                    self.marker(None)
+                    self.marker(/*focus*/ None)
                 } else {
                     Span::styled("─".repeat(self.gutter()), Theme::dim())
                 });

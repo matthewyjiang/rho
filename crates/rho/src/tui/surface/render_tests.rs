@@ -191,7 +191,7 @@ fn row_shares_out_its_width_as_the_agent_asked() {
         ),
     ];
     for (name, row, expected) in cases {
-        assert_eq!(drawn(row, 38), [expected], "{name}");
+        assert_eq!(drawn(row, /*width*/ 38), [expected], "{name}");
     }
 }
 
@@ -210,7 +210,7 @@ fn column_sets_groups_apart_and_keeps_each_together() {
         text("Done"),
     ]);
     assert_eq!(
-        drawn(form, 12),
+        drawn(form, /*width*/ 12),
         [
             "Signup",
             "Two steps.",
@@ -327,7 +327,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
             ),
             item(
                 "Rollout?",
-                None,
+                /*icon*/ None,
                 vec![button("5%"), button("25%"), button("All")],
             ),
             item(
@@ -340,17 +340,21 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 Some("info"),
                 vec![text("**3** left"), button("Open")],
             ),
-            item("Release", None, vec![button("View")]),
+            item("Release", /*icon*/ None, vec![button("View")]),
             item(
                 "Access?",
-                None,
+                /*icon*/ None,
                 vec![button("Only invited people"), button("All")],
             ),
-            item("Nothing to decide", None, Vec::new()),
+            item("Nothing to decide", /*icon*/ None, Vec::new()),
             text("**Later**"),
-            item("Ship?", None, vec![button("Go"), button("Wait")]),
+            item(
+                "Ship?",
+                /*icon*/ None,
+                vec![button("Go"), button("Wait")],
+            ),
             // Another column has its own list.
-            column(vec![item("Apart?", None, vec![button("Go")])]),
+            column(vec![item("Apart?", /*icon*/ None, vec![button("Go")])]),
         ]);
         let controls = [Control::Modal, Control::Button(Button::Sent)];
         let focusables = controls.map(|control| Focusable {
@@ -447,7 +451,7 @@ fn aligned_column_leaves_what_fills_it_in_place() {
             children: vec![text("FAQ"), child],
             align: Align::End,
         };
-        assert_eq!(framed(root, Vec::new(), 20), expected, "{name}");
+        assert_eq!(framed(root, Vec::new(), /*width*/ 20), expected, "{name}");
     }
 }
 
@@ -471,7 +475,7 @@ fn nested_containers_keep_centered_content_centered() {
     ];
     for (name, child) in cases {
         let expected = format!("{}Ada  Bob", " ".repeat(16));
-        assert_eq!(drawn(centered(child), 40), [expected], "{name}");
+        assert_eq!(drawn(centered(child), /*width*/ 40), [expected], "{name}");
     }
 }
 
@@ -532,5 +536,5 @@ fn nested_modal_preserves_a_full_width_url() {
 #[test]
 fn a_fence_in_surface_text_draws_no_copy_button() {
     let fenced = text("```rust\nlet x = 1;\n```");
-    assert_eq!(drawn(fenced, 30), ["RUST", "let x = 1;"]);
+    assert_eq!(drawn(fenced, /*width*/ 30), ["RUST", "let x = 1;"]);
 }

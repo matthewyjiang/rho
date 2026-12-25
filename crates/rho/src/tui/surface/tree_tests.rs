@@ -112,5 +112,8 @@ fn required_check_is_known_among_mixed_checks() {
         message: "Enter an email".to_owned(),
         blocks: true,
     };
-    assert_eq!(failures, [failure(None), failure(Some(pointer("/email")))]);
+    assert_eq!(
+        failures,
+        [failure(/*required*/ None), failure(Some(pointer("/email")))]
+    );
 }
