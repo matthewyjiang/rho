@@ -82,12 +82,22 @@ Whenever only an older `brief.md` is there, first rename it:
   orchestrator unless the user reserved it. Ask for one report at
   completion, or sooner when the user is needed, as for a PR that is
   ready to merge.
+- Wait for an event, never for a time. Start at once what waits for
+  nothing. For the rest, put in the brief the event that lets it go on,
+  such as a merge or an answer, and act in the turn that brings it. Only
+  your sessions, the user and pull requests you watch wake you: give any
+  other wait to the session it holds up.
+- Give sessions events to wait for too, never a start time, pause or safety
+  margin you picked. A time counts only when it is the condition itself,
+  such as a rate limit's reset or a time the user set. Time limits on a
+  wait are fine.
 - End your turn. For status, read `workstream.md` or the direct worker's
   PR. Never request progress reports or poll sessions.
 - Combine related follow-ups in one `prompt` to the same owner. If the
   request outgrows a direct worker's PR, give the broader work to an
   orchestrator and identify any work the worker still owns. Prompt the
   orchestrator when a merge, failure or ownership change affects its work.
+- Before you drop or replace a session, have it end what it started.
 - Work only through sessions you started, never another lead's.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
