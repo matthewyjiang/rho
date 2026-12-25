@@ -2,8 +2,6 @@
 //! until something is typed. `Tab` puts it in the box; it is never sent, and
 //! never saved as a draft before that.
 
-use std::time::Instant;
-
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::Span;
 
@@ -44,7 +42,7 @@ impl App {
     }
 
     /// `Tab` in the empty message box types the suggestion.
-    pub(super) fn handle_suggestion_key(&mut self, key: KeyEvent, now: Instant) -> bool {
+    pub(super) fn handle_suggestion_key(&mut self, key: KeyEvent) -> bool {
         if key.code != KeyCode::Tab || !key.modifiers.is_empty() {
             return false;
         }
@@ -52,9 +50,6 @@ impl App {
             return false;
         };
         self.ctrl_c_streak = 0;
-        if self.input_ui.key_meant_for_closed_request(now) {
-            return true;
-        }
         self.reset_input_history_navigation();
         self.input_ui
             .buffer_mut()

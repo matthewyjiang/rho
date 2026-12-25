@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use crossterm::event::KeyModifiers;
 use pretty_assertions::assert_eq;
 use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
@@ -108,7 +110,7 @@ fn a_suggestion_waits_for_an_empty_box_and_an_idle_session() {
         arrange(&mut app);
         let before = app.input_ui.text().to_owned();
 
-        let taken = app.handle_suggestion_key(tab(), Instant::now());
+        let taken = app.handle_suggestion_key(tab());
 
         assert_eq!(
             (app.offered_suggestion(), taken, app.input_ui.text()),
@@ -127,7 +129,7 @@ fn tab_makes_the_suggestion_typed_text() {
     let mut app = suggesting_app();
     assert!(app.message_box().is_empty());
 
-    assert!(app.handle_suggestion_key(tab(), Instant::now()));
+    assert!(app.handle_suggestion_key(tab()));
 
     assert_eq!(
         (app.input_ui.text(), app.input_ui.cursor()),
@@ -141,24 +143,24 @@ fn tab_makes_the_suggestion_typed_text() {
     );
 }
 
-// Covers: a `Tab` held down as a question closes does not go on to take the
-// suggestion; one pressed after a pause does.
+// Covers: a `Tab` held down as a question closes does not take a suggestion
+// that comes while it is held; one pressed after a pause does.
 // Owner: pure key policy with an injected clock.
 #[test]
 fn a_tab_held_for_a_question_does_not_take_the_suggestion() {
-    let mut app = suggesting_app();
+    let mut app = test_app();
     app.open_request(form());
     app.go_to_message();
+    let closing = Instant::now();
     app.close_request();
-    let closed = Instant::now();
 
-    let repeat = closed + KEY_HOLD / 2;
-    assert!(app.handle_suggestion_key(tab(), repeat));
-    assert!(app.handle_suggestion_key(tab(), repeat + KEY_HOLD / 2));
-    assert_eq!(app.input_ui.text(), "");
+    for repeat in 1..=4 {
+        assert!(app.handle_request_tab(tab(), closing + KEY_HOLD / 2 * repeat));
+    }
+    app.suggestion = Some(SUGGESTION.into());
+    assert!(app.handle_request_tab(tab(), closing + KEY_HOLD / 2 * 5));
 
-    assert!(app.handle_suggestion_key(tab(), closed + KEY_HOLD * 3));
-    assert_eq!(app.input_ui.text(), SUGGESTION);
+    assert!(!app.handle_request_tab(tab(), closing + KEY_HOLD * 5));
 }
 
 // Covers: a suggestion does not outlive its turn or its session's

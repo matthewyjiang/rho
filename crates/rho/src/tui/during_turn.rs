@@ -133,7 +133,7 @@ impl App {
                 return Ok(());
             }
         }
-        if self.handle_request_tab(key) {
+        if self.handle_request_tab(key, Instant::now()) {
             return Ok(());
         }
         if self.handle_file_palette_key(key)? {
