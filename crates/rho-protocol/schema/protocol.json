@@ -5615,12 +5615,34 @@
       ],
       "type": "object"
     },
+    "DaemonNetworkApplyParams": {
+      "description": "Params of [`DAEMON_NETWORK_APPLY`].",
+      "type": "object"
+    },
+    "DaemonNetworkApplyResponse": {
+      "description": "Result of [`DAEMON_NETWORK_APPLY`], once each address new to the daemon\nwas tried.",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/NetworkStatus"
+        }
+      },
+      "required": [
+        "network"
+      ],
+      "type": "object"
+    },
     "DaemonServiceOffParams": {
       "description": "Params of [`DAEMON_SERVICE_OFF`].",
       "type": "object"
     },
     "DaemonServiceOffResponse": {
-      "description": "Result of [`DAEMON_SERVICE_OFF`]: the service is off. The daemon and its\nsessions go on.",
+      "description": "Result of [`DAEMON_SERVICE_OFF`]: the service is off. The daemon and its\nsessions go on, but it listens on the network no more.",
+      "properties": {
+        "stopped_listening": {
+          "description": "It was set to listen for other machines or MCP clients until now.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "DaemonServiceOnParams": {
@@ -14097,6 +14119,12 @@
     },
     "MeshListenParams": {
       "description": "Params of [`MESH_LISTEN`].",
+      "properties": {
+        "allow_loopback_only": {
+          "description": "An address only this machine reaches is enough, as for an MCP client\non it: where it has no Tailscale or NetBird address, it then listens\non loopback alone rather than refusing.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "MeshListenResponse": {
@@ -31363,6 +31391,19 @@
           "type": "object"
         },
         {
+          "description": "The vouching machine listens, but only where no other machine\nreaches it, as for MCP clients on it alone.",
+          "properties": {
+            "kind": {
+              "const": "not_reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -33255,6 +33296,14 @@
       },
       "result": {
         "$ref": "#/$defs/ConfigTableSetResponse"
+      }
+    },
+    "rho/daemon/network/apply": {
+      "params": {
+        "$ref": "#/$defs/DaemonNetworkApplyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonNetworkApplyResponse"
       }
     },
     "rho/daemon/replace": {
