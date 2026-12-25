@@ -899,7 +899,10 @@ impl App {
     fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {
         match self.streams.current_stream_kind {
             None => false,
-            Some(StreamKind::Assistant) => matches!(self.history.last(), Some(Entry::Assistant(_))),
+            Some(StreamKind::Assistant) => {
+                matches!(self.history.last(), Some(Entry::Assistant(_)))
+                    && !self.turn.last_row_closed(self.history.len())
+            }
             Some(StreamKind::Reasoning) => {
                 (!require_work_chrome || self.info.runtime.shows_work_chrome())
                     && matches!(

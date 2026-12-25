@@ -77,12 +77,15 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
     ));
 }
 
-// Covers: the reply of a turn that starts without a row of its own, as one a
-// quiet result wakes, does not run on in the answer before it.
+// Covers: the reply of a turn that starts without a row of its own, as a
+// workflow started from its hub, does not run on in the answer before it,
+// also when that answer was there as the session opened.
 // Owner: daemon transcript (rows across turns)
 #[tokio::test]
 async fn a_new_turns_reply_starts_its_own_row() {
     let mut app = test_app();
+    app.push_transcript_entry(Entry::Assistant("replayed reply".into()));
+    app.show_daemon_turn(resting(Rest::Ready)).await;
     for reply in ["first", "second"] {
         app.show_daemon_turn(TurnState::Running).await;
         app.push_transcript_entry(Entry::Assistant(reply.into()));
@@ -94,7 +97,10 @@ async fn a_new_turns_reply_starts_its_own_row() {
         Entry::Assistant(reply) => reply.text.as_str(),
         _ => "another row",
     });
-    assert_eq!(replies.collect::<Vec<_>>(), ["first reply", "second reply"]);
+    assert_eq!(
+        replies.collect::<Vec<_>>(),
+        ["replayed reply", "first reply", "second reply"]
+    );
 }
 
 // Covers: a daemon `/compact` turn whose compaction failed sends the

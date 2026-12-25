@@ -324,8 +324,8 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
 pub(crate) const THINKING: &str = "thinking";
 pub(crate) const WRITING: &str = "writing";
 
-/// Short label for a run's saved activity, shared by the agent rail and the
-/// attach picker.
+/// Short label for a run's saved activity, shared by the agent rail, the
+/// attach picker and the attach view.
 pub(crate) fn activity_label(activity: Option<&str>) -> &str {
     match activity {
         Some("assistant text") => WRITING,

@@ -517,6 +517,8 @@ impl App {
         }
         self.turn.clear_tool_calls();
         self.settle_surfaces();
+        // Also those of a session just opened at rest, which no turn showed.
+        self.turn.close_rows(self.history.len());
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
@@ -543,7 +545,6 @@ impl App {
             self.preserve_unapplied_steering_as_follow_ups();
         }
         self.clear_accepted_steering();
-        self.turn.close_rows(self.history.len());
         if let Some(end) = end.filter(|_| compact_turn.is_none()) {
             self.show_turn_end(end, took);
         }
