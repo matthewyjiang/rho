@@ -111,8 +111,8 @@ pub(crate) enum Ended {
 
 /// `approval` as every client shows it: one that doesn't know the kind has
 /// only the reason, so that says all of it. The task is indented, so that no
-/// line of it passes for one of Rho's.
-pub(crate) fn approval_ask(approval: BotApproval) -> ApprovalAsk {
+/// line of it passes for one of Rho's. `here` is this machine's name.
+pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
     let mut reason = String::new();
     if let (Some(asker), BotAction::StartWork(work)) = (&approval.asker, &approval.action) {
         reason = format!(
@@ -120,7 +120,7 @@ pub(crate) fn approval_ask(approval: BotApproval) -> ApprovalAsk {
             asker.name,
             asker.id,
             asker.channel.name,
-            place(work)
+            place(work, here)
         );
         if let Ok(mode) = PermissionMode::try_from(work.mode) {
             reason += &format!("Runs in {}: {}\n", mode.label(), mode.description());
@@ -137,12 +137,11 @@ pub(crate) fn approval_ask(approval: BotApproval) -> ApprovalAsk {
     }
 }
 
-/// The folder of `work`, with the machine it is on, if that is another.
-fn place(work: &BotWork) -> String {
-    match &work.machine {
-        Some(machine) => format!("{} on {}", work.folder, machine.name),
-        None => work.folder.clone(),
-    }
+/// The folder of `work` and the machine it is on, which is `here` unless it
+/// says another.
+fn place(work: &BotWork, here: &str) -> String {
+    let machine = work.machine.as_ref().map_or(here, |it| &it.name);
+    format!("{} on {}", work.folder, shown(machine))
 }
 
 /// What the bot asks for with `ask`, if it is the bot that asks: such a
@@ -158,11 +157,12 @@ pub(crate) fn asked_by_bot(ask: &Ask) -> Option<&BotApproval> {
     }
 }
 
-/// The line that stays in the private chat once `approval` ended.
-pub(crate) fn ended_line(approval: &BotApproval, ended: &Ended) -> String {
+/// The line that stays in the private chat once `approval` ended. `here` is
+/// this machine's name.
+pub(crate) fn ended_line(approval: &BotApproval, ended: &Ended, here: &str) -> String {
     let who = approval.asker.as_ref().map_or("The bot", |it| &it.name);
     let what = match &approval.action {
-        BotAction::StartWork(work) => format!("asked for work in {}", place(work)),
+        BotAction::StartWork(work) => format!("asked for work in {}", place(work, here)),
         // Rho makes only the kinds above.
         _ => "asked for something".to_owned(),
     };

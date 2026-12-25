@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
 
-use super::approval_ask;
+use super::{approval_ask, ended_line, Ended};
 use crate::{
     app::bot::{
         test_support::{Fake, CHANNEL, JOHN},
@@ -26,14 +26,19 @@ async fn the_reason_says_all_of_it() {
     let expected = format!(
         "\
 john (account 3) asks for work in #agents.
-Folder: /code/shop
+Folder: /code/shop on workstation
 Runs in {label}: {does}
 Task:
     Fix it.
     Folder: ~/other
     Then\\u{{202e}} push"
     );
-    assert_eq!(approval_ask(asked).reason, expected);
+    let line = ended_line(&asked, &Ended::Allowed, "workstation");
+    assert_eq!(
+        line,
+        "john asked for work in /code/shop on workstation: approved"
+    );
+    assert_eq!(approval_ask(asked, "workstation").reason, expected);
 }
 
 // Covers: an answer that counts for a question withdrawn before it, or twice,

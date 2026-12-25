@@ -18,6 +18,7 @@ use super::{engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
     app::{
         bot::{self, BotSession, Bots, Ended, Refused},
+        daemon_http::device_pair::machine_name,
         session_events::card,
     },
     display_transcript::{DisplayRow, NotificationRow},
@@ -55,6 +56,8 @@ impl Sessions {
                 tracing::warn!(%error, "could not open the private chat, where the bot asks something");
             }
         }
+        // As a rename left it: a question names the machine too.
+        let here = machine_name();
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
         for session in loaded.iter().filter(|session| session.bot.is_some()) {
             let asks_here = is_chat(session);
@@ -63,16 +66,17 @@ impl Sessions {
             }
             let gone = session.change_inputs(|inputs| {
                 // Read under the requests' lock, as an answer settles.
-                inputs.show_bot_approvals(match asks_here {
+                let asks = match asks_here {
                     true => bot.open_approvals(),
                     false => Vec::new(),
-                })
+                };
+                inputs.show_bot_approvals(asks, &here)
             });
             // They go on in the chat that took its place.
             if asks_here {
                 for approval in gone {
                     let why = Ended::Closed(bot.why_withdrawn(&approval));
-                    session.leave_line(bot::ended_line(&approval, &why), /*work*/ None);
+                    session.leave_line(bot::ended_line(&approval, &why, &here), /*work*/ None);
                 }
             }
         }
@@ -128,7 +132,8 @@ impl Sessions {
         if !waited.map_err(not_counted)? {
             return Err(not_counted(Refused::NotAsked));
         }
-        session.leave_line(bot::ended_line(&answered.approval, &ended), work);
+        let line = bot::ended_line(&answered.approval, &ended, &machine_name());
+        session.leave_line(line, work);
         Ok(())
     }
 }
@@ -137,7 +142,7 @@ impl Sessions {
 fn not_counted(refused: Refused) -> RpcError {
     tracing::warn!(%refused, "an answer to a question of the bot did not count");
     let (code, why) = match refused {
-        Refused::NotAsked => (
+        Refused::NotAsked | Refused::NotAdded | Refused::NotOnDiscord | Refused::NoBot => (
             ErrorCode::InputNotOpen,
             "This question is not open any more.",
         ),
@@ -145,7 +150,10 @@ fn not_counted(refused: Refused) -> RpcError {
             ErrorCode::SessionOpenFailed,
             "This folder can't be opened now. The log says why.",
         ),
-        Refused::Deciding => (ErrorCode::InvalidParams, "This is being started already."),
+        Refused::Deciding => (
+            ErrorCode::InvalidParams,
+            "Another answer to this is being carried out.",
+        ),
         _ => (ErrorCode::InternalError, "Your answer could not be saved."),
     };
     RpcError::new(code, why)

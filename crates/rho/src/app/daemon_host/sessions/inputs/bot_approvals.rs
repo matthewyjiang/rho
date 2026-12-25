@@ -28,10 +28,11 @@ pub(in super::super) struct Answered {
 
 impl Inputs {
     /// Has just `asks` of the bot open: opens those that are new, and
-    /// withdraws each other, which it returns.
+    /// withdraws each other, which it returns. `here` is this machine's name.
     pub(in super::super) fn show_bot_approvals(
         &mut self,
         asks: Vec<(QuestionId, wire::BotApproval)>,
+        here: &str,
     ) -> Vec<wire::BotApproval> {
         let (open, gone) = std::mem::take(&mut self.bot_approvals)
             .into_iter()
@@ -50,7 +51,7 @@ impl Inputs {
             }
             let id = self.next;
             self.next = InputRequestId(id.0 + 1);
-            let ask = wire::Ask::Approval(approval_ask(approval.clone()));
+            let ask = wire::Ask::Approval(approval_ask(approval.clone(), here));
             self.events.push(wire::SessionEvent::InputRequested {
                 request: Box::new(wire::InputRequest {
                     id,
