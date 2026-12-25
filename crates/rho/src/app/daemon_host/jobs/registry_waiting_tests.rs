@@ -313,6 +313,7 @@ fn a_queued_message_counts_as_its_person_coming_back_once() {
     let show_and_push = |name| {
         let grace = registry.set_waiting(&job, &named([name]), Found::New, Pushes::On);
         registry.end_grace(&job, /*send*/ true);
+        let _ = registry.push_ended(&job, Reach::Device);
         grace
     };
 
