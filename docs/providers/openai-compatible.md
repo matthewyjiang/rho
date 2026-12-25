@@ -127,7 +127,7 @@ base_url = "http://127.0.0.1:4000/v1"
 prompt_cache_ttl = "1h"
 ```
 
-Rho uses it to keep the cache warm, to explain cache misses, and to compact [quiet sessions](/configuration/compaction#quiet-sessions) in time. Without it, Rho assumes 5 minutes for a custom host and compacts no quiet session there. Hosts named `cliproxyapi` count as one hour.
+Rho uses it to keep the cache warm and to compact [quiet sessions](/configuration/compaction#quiet-sessions) in time. Without it, Rho assumes 5 minutes for a custom host and compacts no quiet session there. Hosts named `cliproxyapi` count as one hour.
 
 ## Authentication
 
