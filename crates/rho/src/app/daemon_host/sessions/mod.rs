@@ -179,6 +179,8 @@ mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
+mod test_connection;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_push;

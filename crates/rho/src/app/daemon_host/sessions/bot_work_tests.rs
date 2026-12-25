@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotLevel, ClientRole, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
-    SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
+    methods::SessionPromptQueried, BotLevel, ContentBlock, InputAnswer, PromptAuthor,
+    SessionAnswerParams, SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
 };
 
 use super::*;
@@ -12,6 +12,7 @@ use crate::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
                 feed::ResumeFrom,
+                test_connection::connect_person,
                 test_sessions::{isolated_delete_home, load, load_on, prompts_shown, until, Load},
             },
         },
@@ -68,9 +69,9 @@ async fn work_begins_in_a_session_that_is_saved_already() {
     }
 }
 
-/// A person's message to `session`, which may wait.
+/// A message to `session`, which may wait.
 fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
-    let mut prompt = SessionPromptQuery::from(SessionPromptParams {
+    SessionPromptQuery::from(SessionPromptParams {
         author: PromptAuthor::Person,
         session: session_to_wire(session.id.clone()),
         content: vec![ContentBlock::Text { text: "hi".into() }],
@@ -78,9 +79,8 @@ fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
         environment: Default::default(),
         idempotency_key: None,
         grant: None,
-    });
-    prompt.role = Some(ClientRole::Frontend);
-    prompt.queued()
+    })
+    .queued()
 }
 
 // Covers: the channel told what a session answers its person, whose message
@@ -110,7 +110,9 @@ async fn a_message_waits_for_work_only_once_that_began() {
     jobs.start_turn(&session.job, turn, CallerContext::ROOT)
         .unwrap();
 
-    let early = Box::pin(sessions.prompt(may_wait(&session))).await;
+    let person = connect_person(&sessions).await;
+    let message = may_wait(&session);
+    let early = person.request::<SessionPromptQueried>(&message).await;
     let refused = early.err().and_then(|error| error.error_code());
     assert_eq!(
         (refused, bots.works().len()),
@@ -118,7 +120,8 @@ async fn a_message_waits_for_work_only_once_that_began() {
     );
 
     jobs.turn_began(&session.job, &id, /*message*/ None);
-    let sent = Box::pin(sessions.prompt(may_wait(&session))).await.unwrap();
+    let sent = person.request::<SessionPromptQueried>(&message).await;
+    let sent = sent.unwrap();
     assert_eq!((sent.queued, bots.works()), (true, vec![]));
 }
 
