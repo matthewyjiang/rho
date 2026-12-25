@@ -9,8 +9,6 @@
 //! daemon, but never a linked machine: what outside agents reach this
 //! machine is for this machine's person (`rho_protocol::Declared::permit`).
 
-use std::sync::Arc;
-
 use rho_protocol::{McpGetParams, McpGetResponse, McpStatusService, RpcError};
 
 use super::{
@@ -19,7 +17,7 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_listen::NetworkState,
+        daemon_listen::NetworkHandle,
         mcp_server::{read_status, watch},
     },
     credential_store::UntrackedCredentialStore,
@@ -30,13 +28,13 @@ use crate::{
 pub(super) struct McpStatus {
     /// Where the daemon listens itself, which knows the store its own MCP
     /// server reads.
-    pub(super) network: Option<Arc<NetworkState>>,
+    pub(super) network: Option<NetworkHandle>,
 }
 
 impl McpStatusService for McpStatus {
     async fn get(&self, _params: McpGetParams) -> Result<McpGetResponse, RpcError> {
         let network = self.network.as_ref();
-        let store = network.and_then(|network| network.mcp_store());
+        let store = network.and_then(NetworkHandle::mcp_store);
         off_workers(move || {
             let dir = crate::paths::rho_dir()
                 .map_err(store_error)?

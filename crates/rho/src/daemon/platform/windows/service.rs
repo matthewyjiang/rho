@@ -85,10 +85,19 @@ pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<
 
 /// systemd's linger, which nothing on Windows has.
 pub(crate) fn keep_user_services_running() -> io::Result<bool> {
-    Err(io::Error::new(
+    Err(no_systemd())
+}
+
+/// [`keep_user_services_running`]'s, only read.
+pub(crate) fn user_services_keep_running() -> io::Result<bool> {
+    Err(no_systemd())
+}
+
+fn no_systemd() -> io::Error {
+    io::Error::new(
         io::ErrorKind::Unsupported,
         "systemd does not run on Windows",
-    ))
+    )
 }
 
 /// Fails for the managers that do not run on Windows: a file found under

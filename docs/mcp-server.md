@@ -189,6 +189,20 @@ this server's caller has read access; `new` needs write
 
 ## Over HTTP
 
+[Create a token](#tokens), and the [daemon](/daemon) serves MCP clients over HTTP itself:
+
+```console
+$ rho mcp token rotate laptop --scope write --workspace ~/src/app
+rho_mcp_…
+this machine now accepts connections at 100.75.19.168:8766
+rho now also starts after a reboot; to undo this and stop accepting connections: `rho daemon service off`
+MCP clients connect to http://100.75.19.168:8766/mcp
+```
+
+It listens on this machine's NetBird or Tailscale address and on `127.0.0.1`, port 8766, or on `127.0.0.1` alone without such a network. If the daemon already listens for devices and linked machines, MCP clients use the same address. Only the secret is on stdout.
+
+To serve other settings than the daemon's, such as [limits](#limits) or a name, run a server of its own. While one runs, or its service is saved, a new token opens nothing in the daemon:
+
 ```bash
 rho mcp serve --http 127.0.0.1:8765
 ```

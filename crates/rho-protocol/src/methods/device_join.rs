@@ -262,6 +262,9 @@ pub enum VouchRefusal {
     /// The machine is linked with the machine vouched for already
     /// ([`super::MESH_LINK_MINT`]), so it mints no link code for it.
     AlreadyLinked,
+    /// The vouching machine listens, but only where no other machine
+    /// reaches it, as for MCP clients on it alone.
+    NotReachable,
     /// A reason a newer daemon names.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

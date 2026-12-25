@@ -42,7 +42,8 @@ use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
 use super::{
-    accept_until, Allowed, BoxFuture, DaemonConnector, RunsIn, ServerState, Shared, TokenLoader,
+    accept_until, AddressEnd, Allowed, BoxFuture, DaemonConnector, RunsIn, ServerState, Shared,
+    TokenLoader,
 };
 use crate::app::mesh::{
     identity,
@@ -59,7 +60,6 @@ use crate::app::{
     },
     http_guard::{AllowedHost, AllowedOrigin},
     http_newcomers::Newcomers,
-    http_upgrade::Drain,
     mcp_server::token_store::Accounts,
 };
 use crate::daemon::Opener;
@@ -332,6 +332,7 @@ impl TestHarness {
         ]);
         let loader = SharedTokenLoader::new(accounts.clone());
         let token_changes = Arc::clone(&loader.changes);
+        let end = AddressEnd::new();
         let state = ServerState::new(
             Allowed {
                 hosts: ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
@@ -349,8 +350,9 @@ impl TestHarness {
                 loader,
                 accounts.clone(),
                 locks.path().to_owned(),
-                Arc::new(Drain::new()),
+                end.drain.calls(),
             ),
+            end,
         );
         let server = tokio::spawn({
             let state = Arc::clone(&state);
@@ -828,6 +830,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
     for (case, after, expected) in cases {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let end = AddressEnd::new();
         let state = ServerState::new(
             Allowed {
                 hosts: vec![AllowedHost::parse("127.0.0.1").unwrap()],
@@ -846,8 +849,9 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
                 },
                 accounts.clone(),
                 std::path::PathBuf::new(),
-                Arc::new(Drain::new()),
+                end.drain.calls(),
             ),
+            end,
         );
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(async move {
@@ -962,6 +966,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         entered: entered_tx,
         release: release_rx,
     });
+    let end = AddressEnd::new();
     let state = ServerState::new(
         Allowed {
             hosts: vec![AllowedHost::parse("127.0.0.1").unwrap()],
@@ -974,8 +979,9 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
             SharedTokenLoader::new(accounts.clone()),
             accounts,
             std::path::PathBuf::new(),
-            Arc::new(Drain::new()),
+            end.drain.calls(),
         ),
+        end,
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();
     let server = tokio::spawn({
@@ -1010,7 +1016,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
     assert_eq!(version, "9.9.9");
     assert_eq!(listener.local_addr().unwrap(), addr);
 
-    let settle = state.shared.drain.settle(Duration::from_secs(30));
+    let settle = state.end.drain.settle(Duration::from_secs(30));
     tokio::pin!(settle);
     // The first poll begins the drain, which waits on the open WebSocket.
     assert!(futures_util::poll!(&mut settle).is_pending());
@@ -1314,7 +1320,7 @@ fn redeemed_as_the_server_stops(
             .expect("the redeem reaches the store");
     });
     let left = server.block_on(async {
-        let settle = harness.state.shared.drain.settle(Duration::from_secs(30));
+        let settle = harness.state.end.drain.settle(Duration::from_secs(30));
         tokio::pin!(settle);
         assert!(futures_util::poll!(&mut settle).is_pending());
         drop(held);
@@ -1386,7 +1392,7 @@ async fn a_drain_does_not_wait_for_an_idle_connection() {
     assert_eq!(
         harness
             .state
-            .shared
+            .end
             .drain
             .settle(Duration::from_secs(30))
             .await,

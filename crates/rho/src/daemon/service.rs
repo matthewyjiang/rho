@@ -61,7 +61,6 @@ pub(crate) fn xml_escape(value: &str) -> String {
 }
 
 /// Undoes [`xml_escape`], `&amp;` last so it makes no new escapes.
-#[cfg(any(target_os = "macos", test))]
 pub(crate) fn xml_unescape(value: &str) -> String {
     value
         .replace("&lt;", "<")
@@ -189,6 +188,12 @@ impl ServiceFiles {
             ServiceManager::TaskScheduler => DAEMON_HTTP_TASK,
         };
         Self::locate(manager, unit, home, xdg_config_home)
+    }
+
+    /// Whether it is the service the docs have a person save for
+    /// `rho mcp serve --http`.
+    pub(crate) fn runs_mcp_server(&self) -> bool {
+        self.unit == SYSTEMD_UNIT || self.unit == LAUNCHD_LABEL
     }
 
     /// The saved definition's text; `NotFound` when none is saved.

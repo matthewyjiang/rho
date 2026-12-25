@@ -25,7 +25,6 @@ pub(super) const WRITTEN_BY_SETUP: &str =
 /// What is saved under the bridge's service name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Installed {
-    Absent,
     /// A file setup did not write, which setup, pair and remove leave alone.
     ByHand,
     /// The file setup wrote, as saved.
@@ -33,13 +32,13 @@ pub(super) enum Installed {
 }
 
 impl Installed {
-    /// What is saved at `service`'s definition. A file that cannot be read
+    /// What is saved at `service`'s definition, if anything. A file that cannot be read
     /// is an error, not an absent one.
-    pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
+    pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Option<Self>> {
         match service.read() {
-            Ok(text) if text.contains(WRITTEN_BY_SETUP) => Ok(Self::BySetup(text)),
-            Ok(_) => Ok(Self::ByHand),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::Absent),
+            Ok(text) if text.contains(WRITTEN_BY_SETUP) => Ok(Some(Self::BySetup(text))),
+            Ok(_) => Ok(Some(Self::ByHand)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error)
                 .with_context(|| format!("could not read {}", service.definition.display())),
         }
@@ -51,7 +50,6 @@ impl Installed {
     /// parse.
     pub(super) fn pair_with(&self) -> Result<PairWith, NoPairWith> {
         match self {
-            Self::Absent => Err(Unpairable::NotInstalled.into()),
             Self::ByHand => Err(Unpairable::ByHand.into()),
             Self::BySetup(text) => PairWith::read(text)
                 .map_err(NoPairWith::Unreadable)?
@@ -60,13 +58,12 @@ impl Installed {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Installed {
     /// The program the launchd agent setup installed runs.
     pub(super) fn program(&self) -> Option<PathBuf> {
         match self {
             Self::BySetup(text) => launchd_program(text),
-            Self::Absent | Self::ByHand => None,
+            Self::ByHand => None,
         }
     }
 }
@@ -85,8 +82,6 @@ pub(super) enum NoPairWith {
 /// Why `rho daemon bridge pair` cannot pair with what is installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum Unpairable {
-    #[error("no bridge is installed; set one up with `rho daemon bridge setup`")]
-    NotInstalled,
     #[error(
         "the bridge's service was saved by hand, so pair cannot tell where clients reach it; pair by hand with `rho daemon token rotate <name>`"
     )]
@@ -101,9 +96,9 @@ pub(super) enum Unpairable {
 /// bridge listens, so `rho daemon bridge pair` can check it accepts a new
 /// token. Setup records it in the service file, which pair reads it from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PairWith {
-    pub(super) url: BridgeUrl,
-    pub(super) listen: SocketAddr,
+pub(crate) struct PairWith {
+    pub(crate) url: BridgeUrl,
+    pub(crate) listen: SocketAddr,
 }
 
 /// What starts the comment that holds a [`PairWith`].
@@ -210,7 +205,6 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
 
 /// The program the launchd agent `text`, as [`render`] writes it, runs:
 /// its first `ProgramArguments` string.
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
     let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
     let (_, first) = arguments.split_once("<string>")?;

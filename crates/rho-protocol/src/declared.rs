@@ -101,10 +101,7 @@ impl Declared {
                 ));
             }
             Opener::Device if LOCAL_ONLY.contains(&method) => {
-                return Err(RpcError::new(
-                    ErrorCode::LocalOnly,
-                    format!("{method} is served on the daemon's own socket only, not through its bridge"),
-                ));
+                return Err(RpcError::new(ErrorCode::LocalOnly, local_only(method)));
             }
             Opener::LinkedMachine | Opener::Device | Opener::Client => {}
         }
@@ -434,13 +431,26 @@ const FOR_LINKED_MACHINES: &[&str] = &[
 /// machine may. A linked machine never reaches them either, as none is in
 /// [`FOR_LINKED_MACHINES`].
 const LOCAL_ONLY: &[&str] = &[
+    DAEMON_NETWORK_APPLY,
     // A device could otherwise keep the machine out of everyone's reach.
+    DAEMON_REPLACE,
     DAEMON_SERVICE_OFF,
+    DAEMON_STOP,
     LIMITS_CLIPROXYAPI_ENABLE,
     LIMITS_CLIPROXYAPI_GET,
     LIMITS_CLIPROXYAPI_VALIDATE,
     SESSION_CONTROL_ACT,
 ];
+
+/// Why `method`, one of [`LOCAL_ONLY`], is refused to a device.
+fn local_only(method: &str) -> String {
+    match method {
+        DAEMON_STOP | DAEMON_REPLACE => "rho can only be stopped on the machine itself".to_owned(),
+        method => {
+            format!("{method} is served on the daemon's own socket only, not through its bridge")
+        }
+    }
+}
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {

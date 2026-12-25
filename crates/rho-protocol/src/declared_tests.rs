@@ -54,6 +54,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             opener,
         };
         for method in [
+            DAEMON_NETWORK_APPLY,
             DAEMON_SERVICE_OFF,
             LIMITS_CLIPROXYAPI_GET,
             LIMITS_CLIPROXYAPI_VALIDATE,

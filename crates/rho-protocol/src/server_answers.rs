@@ -225,6 +225,8 @@ impl HostCall {
             | Self::GuestInstall(_)
             | Self::GuestCreate(_)
             | Self::GuestRevoke(_) => Answers::Eventually,
+            // It waits for addresses to open.
+            Self::NetworkApply(_) => Answers::Eventually,
             // Some ask other machines.
             Self::Device(_) => Answers::Eventually,
             // Closing ends what the stream carries.

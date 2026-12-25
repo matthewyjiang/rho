@@ -23,3 +23,24 @@ fn other_machines_get_no_trust_and_no_session_of_the_daemons_starter() {
 
     assert_eq!(environment, [kept]);
 }
+
+// Covers: a host's event stream, which else lasts as long as the host, ends
+// once its address was taken away, and so does a call still unanswered.
+// Owner: daemon_listen's `until_cut`.
+#[tokio::test]
+async fn a_cut_ends_an_event_stream_and_an_unanswered_call() {
+    let cut = CancellationToken::new();
+    let endless = http_body_util::StreamBody::new(futures_util::stream::pending());
+    let stream = until_cut(
+        std::future::ready(Response::new(endless.boxed())),
+        cut.clone(),
+    )
+    .await;
+    let unanswered = until_cut(std::future::pending(), cut.clone());
+
+    cut.cancel();
+
+    let (stream, unanswered) = tokio::join!(stream.into_body().collect(), unanswered);
+    assert!(stream.unwrap().to_bytes().is_empty());
+    assert_eq!(unanswered.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

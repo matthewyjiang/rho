@@ -16,6 +16,8 @@ use crate::{
 
 use super::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 
+#[path = "mcp_cli_listen.rs"]
+mod listen;
 #[path = "mcp_cli_remote.rs"]
 mod remote;
 #[path = "mcp_cli_secret.rs"]
@@ -34,7 +36,7 @@ pub(super) async fn run(command: &McpCommand, cli: &Cli) -> anyhow::Result<()> {
             inventory(Inventory::Show { id, json: *json }, *connect, cli).await
         }
         McpCommand::Serve(args) => serve::serve(args, cli).await,
-        McpCommand::Token { command } => serve::token(command, cli),
+        McpCommand::Token { command } => serve::token(command, cli).await,
         McpCommand::Webhook { command } => webhook::webhook(command, cli),
         McpCommand::Remote { command } => remote::remote(command, cli).await,
         McpCommand::Secret { command } => secret::secret(command).await,

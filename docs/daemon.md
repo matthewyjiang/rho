@@ -14,11 +14,11 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
-| `rho daemon service on` | Keep Rho running, also after a reboot. `rho daemon service off` undoes it ([Running as a service](#running-as-a-service)). |
+| `rho daemon service on` | Keep Rho running, also after a reboot. `rho daemon service off` undoes it, and other machines, devices and MCP clients can no longer connect ([Running as a service](#running-as-a-service)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
-| `rho daemon bridge setup` | Run the bridge as a service for Rho UI and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
+| `rho daemon bridge setup` | Have the daemon listen for Rho UI and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
 | `rho daemon bridge pair <name>` | Deprecated, and removed in the next major release: use [`rho machines pair`](/mesh#devices). Rotates token `<name>` and prints its long-lived pairing string once ([`rho daemon bridge pair`](/bridge#bridge-pair)). |
 | `rho daemon push setup` | Save your APNs key so the daemon notifies registered devices when a session needs you; `push test` sends a test notification and `push remove` undoes it, all without restarting the daemon ([Push notifications](/push)). |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
@@ -450,7 +450,7 @@ On Windows, the daemon listens on a named pipe that only your user can open. `Ct
 
 ## Over HTTP {#over-http}
 
-To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: it installs the bridge as a service and prints a pairing string. By hand:
+To reach the daemon from a host that cannot use SSH, have it listen on the network. [`rho machines pair`](/mesh#devices) does that for a phone and [`rho daemon bridge setup`](/bridge) for Rho UI, on port 8766. To run the HTTP WebSocket bridge as a program beside the daemon instead:
 
 ```bash
 rho daemon token rotate laptop
@@ -472,7 +472,7 @@ The log can contain provider error messages that echo credentials, so keep it pr
 
 ## Running as a service
 
-The daemon doesn't need a service: Rho starts it on demand. With one, it also starts by itself after a reboot and after a crash:
+While only this machine uses Rho, the daemon needs no service: Rho starts it on demand. With one, it also starts by itself after a reboot and after a crash. The first `rho machines pair`, `rho machines link` or `rho mcp token rotate` turns it on and says so, as other devices can't start Rho. You can turn it on yourself:
 
 ```bash
 rho daemon service on    # or off
@@ -487,7 +487,9 @@ rho daemon service on    # or off
 - `rho daemon service on` interrupts nothing. A daemon that already runs moves into the service once no work would be cut short and no session is loaded that has saved nothing, such as a `--no-save` one, and clients reconnect by themselves.
 - That includes a daemon you run yourself, with `rho daemon run` or from a unit of your own. The service's daemon takes its place and keeps only the variables below, not that daemon's whole environment. Disable your own unit first, or it keeps failing to start. On Linux, `rho daemon service on` names that unit where it can tell.
 - `rho daemon stop` still stops the daemon, and it stays stopped until the next `rho` command, login or reboot. After a crash, the service starts it again: within about a second on Linux, within a minute on Windows. If the daemon fails at every start, for example because a file in its folder is damaged, the service tries once a minute and `~/.rho/logs/daemon.log` says why.
-- `rho daemon service off` leaves the daemon and its sessions running. Lingering stays on, as something else may need it; `loginctl disable-linger` turns it off.
+- `rho daemon service off` leaves the daemon and its sessions running, but the daemon stops listening on the network: paired devices, linked machines and MCP clients can no longer connect. Their tokens stay, so they come back once you pair, link or set the bridge up again.
+- A service you disabled in systemd, launchd or Task Scheduler stays disabled when you pair or link, and Rho says that it won't come back after a reboot.
+- Lingering stays on, as something else may need it; `loginctl disable-linger` turns it off.
 - On Linux and macOS, the service keeps [the variables a daemon keeps](#starting-automatically), a proxy setting say, in its file, which only you can read. It holds no API keys. After you change one, run `rho daemon stop`, then `rho daemon service on` from that shell.
 - On Linux, turn it on from a normal login, as the daemon keeps its [socket](#socket-and-permissions) where that shell looks for it. If another shell's commands then say the daemon listens elsewhere, run `rho daemon stop` in the shell that turned the service on, or `RHO_DAEMON_RUNTIME_DIR= rho daemon stop` if the message names a socket under `~/.rho/run`. Then run `rho daemon service on` in the shell you normally use.
 - `rho daemon status` shows whether the service is on. Only the Rho home in `~/.rho` can have it.
@@ -497,7 +499,7 @@ To have the daemon running just once before anything connects, for example in a 
 
 ### Services for the HTTP servers
 
-[`rho mcp serve --http`](/mcp-server#over-http) and [`rho daemon serve --http`](#over-http) need services of their own, as they have to listen before any client shows up. On Linux, macOS and Windows, [`rho daemon bridge setup`](/bridge) writes and starts the bridge's service for you: on Windows a scheduled task that starts it at your login ([On Windows](/bridge#on-windows)). All examples below:
+The daemon serves devices and MCP clients itself, so you need this only to run [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http) with settings of their own. Each then needs a service, as it has to listen before any client shows up. All examples below:
 
 - Leave the daemon running when you stop or restart the service. Stop the daemon itself with `rho daemon stop`.
 - Set `PATH`. A service doesn't get your shell's environment, and the sessions it starts for clients that send no environment look up tools, MCP servers, and CLI subagents on this `PATH`. Rho UI and the mobile app send the machine's login environment instead, whose `PATH` your login files build. Add the directories your tools live in, and any variable your sessions need, such as a provider key. On Linux, keep `/usr/bin` in it.

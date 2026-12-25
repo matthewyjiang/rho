@@ -9,13 +9,13 @@ use pretty_assertions::assert_eq;
 
 use rho_protocol::{
     methods::{
-        DeviceList, DevicePair, DeviceVouch, MeshAcceptVouched, MeshDeviceMint, MeshGrantUpdate,
-        MeshLink, MeshLinkCode, MeshList,
+        DaemonNetworkApply, DeviceList, DevicePair, DeviceVouch, MeshAcceptVouched, MeshDeviceMint,
+        MeshGrantUpdate, MeshLink, MeshLinkCode, MeshList,
     },
-    AnyPairing, Client, CodePairing, DaemonIdentity, DeviceClientId, DeviceListParams,
-    DevicePairParams, DeviceVouchParams, ErrorCode, LinkedMachine, MeshAcceptVouchedParams,
-    MeshDeviceMintParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams,
-    MeshListParams, PairRequest, PairResponse, PermissionMode, VouchRefusal,
+    AnyPairing, Client, CodePairing, DaemonIdentity, DaemonNetworkApplyParams, DeviceClientId,
+    DeviceListParams, DevicePairParams, DeviceVouchParams, ErrorCode, LinkedMachine,
+    MeshAcceptVouchedParams, MeshDeviceMintParams, MeshGrantUpdateParams, MeshLinkCodeParams,
+    MeshLinkParams, MeshListParams, PairRequest, PairResponse, PermissionMode, VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
@@ -236,22 +236,42 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
     );
 }
 
-// Covers: while machine A isn't accepting connections, an app on A's
-// socket gets no code, and B isn't asked to mint one.
+// Covers: while machine A isn't accepting connections, or accepts them only
+// on loopback, as for an MCP client there, an app on A's socket gets no
+// code, and B isn't asked to mint one.
 // Owner: daemon mesh vouching, before the linked machine mints.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_socket_vouch_requires_a_running_local_bridge_before_minting() {
+async fn a_socket_vouch_requires_a_machine_others_reach_before_minting() {
     let (mut a, b) = linked().await;
     a.bridge.kill().await.unwrap();
     let app = App::new("laptop-ui");
-    let error = a
+    let vouch = async || {
+        a.client
+            .request::<DeviceVouch>(&app.vouch(&b.identity()))
+            .await
+            .unwrap_err()
+    };
+    let not_running = vouch().await.error_code();
+    std::fs::write(
+        a.sandbox.isolated.rho_home().join("daemon/network.json"),
+        r#"{"version": 2, "addresses": [{"address": "127.0.0.1:0", "serves": "both"}]}"#,
+    )
+    .unwrap();
+    let network = a
         .client
-        .request::<DeviceVouch>(&app.vouch(&b.identity()))
+        .request::<DaemonNetworkApply>(&DaemonNetworkApplyParams::default())
         .await
-        .unwrap_err();
+        .unwrap()
+        .network;
+    assert!(network.addresses[0].listening, "{network:?}");
+    let on_loopback = refusal(Err::<(), _>(vouch().await));
     assert_eq!(
-        (error.error_code(), b.codes_kept()),
-        (Some(ErrorCode::BridgeNotSetUp), 0)
+        (not_running, on_loopback, b.codes_kept()),
+        (
+            Some(ErrorCode::BridgeNotSetUp),
+            Some(VouchRefusal::NotReachable),
+            0
+        )
     );
 }
 

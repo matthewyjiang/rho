@@ -6209,12 +6209,34 @@
       ],
       "type": "object"
     },
+    "DaemonNetworkApplyParams": {
+      "description": "Params of [`DAEMON_NETWORK_APPLY`].",
+      "type": "object"
+    },
+    "DaemonNetworkApplyResponse": {
+      "description": "Result of [`DAEMON_NETWORK_APPLY`], once each address new to the daemon\nwas tried.",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/NetworkStatus"
+        }
+      },
+      "required": [
+        "network"
+      ],
+      "type": "object"
+    },
     "DaemonServiceOffParams": {
       "description": "Params of [`DAEMON_SERVICE_OFF`].",
       "type": "object"
     },
     "DaemonServiceOffResponse": {
-      "description": "Result of [`DAEMON_SERVICE_OFF`]: the service is off. The daemon and its\nsessions go on.",
+      "description": "Result of [`DAEMON_SERVICE_OFF`]: the service is off. The daemon and its\nsessions go on, but it listens on the network no more.",
+      "properties": {
+        "stopped_listening": {
+          "description": "It was set to listen for other machines or MCP clients until now.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "DaemonServiceOnParams": {
@@ -13002,7 +13024,7 @@
           "type": "object"
         },
         {
-          "description": "rho does not run the bridge as a service on this OS.",
+          "description": "An earlier daemon does not run the bridge as a service on this OS.",
           "properties": {
             "kind": {
               "const": "unsupported",
@@ -14849,6 +14871,12 @@
     },
     "MeshListenParams": {
       "description": "Params of [`MESH_LISTEN`].",
+      "properties": {
+        "for_mcp": {
+          "description": "MCP clients are to connect, rather than other machines and devices.\nEach address that serves the bridge then serves them too, any address\nthat does is enough, and a machine without a Tailscale or NetBird\naddress listens on loopback alone. Without this, loopback alone is not\nenough, and such a machine refuses.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "MeshListenResponse": {
@@ -16409,7 +16437,7 @@
           "type": "boolean"
         },
         "problem": {
-          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses connections, as while the credential\nstore is locked.",
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses connections or what of its settings\ndoes not apply yet.",
           "type": [
             "string",
             "null"
@@ -32368,6 +32396,19 @@
           "type": "object"
         },
         {
+          "description": "The vouching machine listens, but only where no other machine\nreaches it, as for MCP clients on it alone.",
+          "properties": {
+            "kind": {
+              "const": "not_reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -34284,6 +34325,14 @@
       },
       "result": {
         "$ref": "#/$defs/ConfigTableSetResponse"
+      }
+    },
+    "rho/daemon/network/apply": {
+      "params": {
+        "$ref": "#/$defs/DaemonNetworkApplyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonNetworkApplyResponse"
       }
     },
     "rho/daemon/replace": {

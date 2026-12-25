@@ -43,6 +43,7 @@ use futures_util::FutureExt as _;
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
 use rho_protocol::ClientEnvironment;
+use rho_providers::credentials::CredentialStoreBackend;
 use rmcp::transport::{
     common::http_header::HEADER_SESSION_ID,
     streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
@@ -98,6 +99,8 @@ pub(crate) struct HttpOptions {
     /// Browser origins to accept; requests with any other `Origin` are
     /// refused, and requests without one pass.
     pub(crate) allowed_origins: Vec<String>,
+    /// The credential store this process opened, for the server's record.
+    pub(crate) credential_store: CredentialStoreBackend,
     /// Its name and limits.
     pub(crate) terms: Terms,
     /// Where the watches and the server's record for its daemon are kept:
@@ -127,45 +130,69 @@ pub(crate) struct HttpMcp {
     /// Requests refused because the credential store did not say whose they
     /// are, which anyone who reaches the server can send.
     unread: RefusalLog,
+    /// Where its tokens are, as its record says.
+    credential_store: CredentialStoreBackend,
     /// `<rho home>/mcp-serve`.
     dir: PathBuf,
 }
 
 impl HttpMcp {
     /// A server that logs to `log`, on `terms`, with its tokens, webhook
-    /// targets and remotes in `accounts` and its files in `dir`, `<rho
-    /// home>/mcp-serve`, reaching the daemon through `control`. Fails where
-    /// the watches in `dir` cannot be read. Blocking, within a runtime.
+    /// targets and remotes in `accounts`, of the store `credential_store`, and
+    /// its files in `dir`, `<rho home>/mcp-serve`, reaching the daemon through
+    /// `control`. Fails where the watches in `dir` cannot be read. Blocking,
+    /// within a runtime.
     pub(crate) fn new(
         log: ServerLog,
         control: DaemonControl,
         accounts: Accounts,
+        credential_store: CredentialStoreBackend,
         terms: Terms,
         dir: PathBuf,
     ) -> anyhow::Result<Self> {
         let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())?;
         Ok(Self::with_watches(
-            log, control, accounts, terms, dir, watches,
+            log,
+            control,
+            accounts,
+            credential_store,
+            terms,
+            dir,
+            watches,
         ))
     }
 
     /// The server the daemon runs: it reaches only the daemon it runs in,
     /// and where the watches cannot be read it serves on without them, as
     /// the daemon must not stop for them.
-    pub(crate) fn in_daemon(accounts: Accounts, terms: Terms, dir: PathBuf) -> Self {
+    pub(crate) fn in_daemon(
+        accounts: Accounts,
+        credential_store: CredentialStoreBackend,
+        terms: Terms,
+        dir: PathBuf,
+    ) -> Self {
         let control = DaemonControl::within_daemon();
         let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())
             .unwrap_or_else(|error| {
                 tracing::error!("keeping no webhook watches: {error:#}");
                 WatchMode::Off(WhyOff::Unread)
             });
-        Self::with_watches(ServerLog::Daemon, control, accounts, terms, dir, watches)
+        Self::with_watches(
+            ServerLog::Daemon,
+            control,
+            accounts,
+            credential_store,
+            terms,
+            dir,
+            watches,
+        )
     }
 
     fn with_watches(
         log: ServerLog,
         control: DaemonControl,
         accounts: Accounts,
+        credential_store: CredentialStoreBackend,
         terms: Terms,
         dir: PathBuf,
         watches: WatchMode,
@@ -180,6 +207,7 @@ impl HttpMcp {
             refusals: Refusals::new(log, dir.clone()),
             unread: RefusalLog::new(log, "MCP requests without the saved tokens"),
             tokens: Arc::new(SharedReads::new(log, accounts)),
+            credential_store,
             dir,
         }
     }
@@ -279,6 +307,7 @@ pub(crate) async fn serve_http(
         LOG,
         control,
         Accounts::rho(),
+        options.credential_store,
         options.terms,
         options.dir,
     )?);
@@ -323,15 +352,14 @@ pub(crate) async fn serve_http(
 }
 
 impl HttpMcpAddress {
-    /// Records that the server listens on `address`, for `rho/mcp/get`,
-    /// until the registration drops. Blocking.
+    /// Records that the server listens on `address`, for `rho/mcp/get` and
+    /// for whatever changes its tokens, until the registration drops. Blocking.
     pub(crate) fn register(&self, address: SocketAddr) -> Option<Registration> {
-        let url = url_on(address);
-        status::register(
-            &self.server.dir,
-            &server_id(),
-            RecordedTransport::Http { url },
-        )
+        let transport = RecordedTransport::Http {
+            url: url_on(address),
+            credential_store: Some(self.server.credential_store.as_str().to_owned()),
+        };
+        status::register(&self.server.dir, &server_id(), transport)
     }
 
     /// Answers `request` on the endpoint, and says in the log when it

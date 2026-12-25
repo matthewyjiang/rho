@@ -1,12 +1,25 @@
 //! What the addresses serve: one bridge and one MCP server between them,
 //! by the code of `rho daemon serve --http` and `rho mcp serve --http`.
 
-use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    future::Future,
+    net::SocketAddr,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+};
 
 use anyhow::Context as _;
-use hyper::{body::Incoming, Request, Response};
+use bytes::Bytes;
+use http_body_util::{BodyExt as _, Empty};
+use hyper::{
+    body::{Body as _, Frame, Incoming, SizeHint},
+    Request, Response, StatusCode,
+};
 use rho_protocol::ClientEnvironment;
-use tokio::{net::TcpListener, task::JoinSet};
+use rho_sdk::CancellationToken;
+use tokio::net::TcpListener;
 
 use super::{
     record::{ListenAddress, Serves},
@@ -14,11 +27,10 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_http::hosted::{HostedAddress, HostedBridge, RECHECK_INTERVAL},
+        daemon_http::hosted::{AddressEnd, HostedAddress, HostedBridge},
         http_connection::{self, Body, HalfSent},
         http_guard::{is_private, AllowedHost, AllowedOrigin},
         http_newcomers::{Newcomers, Progress},
-        http_upgrade::Drain,
         mcp_server::{HttpMcp, HttpMcpAddress, Registration, ENDPOINT},
         server_log::ServerLog,
     },
@@ -33,52 +45,22 @@ pub(super) struct Hosted {
     pub(super) bridge: Option<HostedBridge>,
     /// Unless no address serves it.
     pub(super) mcp: Option<Arc<HttpMcp>>,
-    /// The bridge's too.
-    drain: Arc<Drain>,
     /// One for all, so more addresses hold no more connections open.
     newcomers: Newcomers,
 }
 
 impl Hosted {
-    /// What ends as `drain` begins, the bridge included.
-    pub(super) fn new(
-        bridge: Option<HostedBridge>,
-        mcp: Option<Arc<HttpMcp>>,
-        drain: Arc<Drain>,
-    ) -> Self {
+    pub(super) fn new(bridge: Option<HostedBridge>, mcp: Option<Arc<HttpMcp>>) -> Self {
         Self {
             bridge,
             mcp,
-            drain,
             newcomers: Newcomers::new(ServerLog::Daemon),
         }
     }
 
-    /// Whom it refuses, for the daemon's status.
-    pub(super) fn refusing(&self) -> Served {
-        Served {
-            devices: self.bridge.as_ref().map(|bridge| bridge.tokens().problem()),
-            mcp_clients: self.mcp.as_ref().map(|mcp| mcp.tokens().problem()),
-        }
-    }
-
-    /// Keeps [`Self::refusing`] true while nobody signs in, until dropped.
-    pub(super) fn watch(&self) -> JoinSet<()> {
-        let mut watching = JoinSet::new();
-        if let Some(bridge) = &self.bridge {
-            let tokens = Arc::clone(bridge.tokens());
-            watching.spawn(tokens.watch("connections from other machines", RECHECK_INTERVAL));
-        }
-        if let Some(mcp) = &self.mcp {
-            let tokens = Arc::clone(mcp.tokens());
-            watching.spawn(tokens.watch("MCP clients", RECHECK_INTERVAL));
-        }
-        watching
-    }
-
     /// What `entry` asks for, unless it is on an address this machine may
     /// not serve plain HTTP on.
-    pub(super) fn on(&self, entry: ListenAddress) -> anyhow::Result<HostedOn> {
+    pub(super) fn on(&self, entry: &ListenAddress) -> anyhow::Result<HostedOn> {
         let ip = entry.address.ip();
         anyhow::ensure!(is_private(ip), "not a loopback or private network address");
         // The status shows any client why, so not which, which the log says:
@@ -100,9 +82,12 @@ impl Hosted {
             .environment
             .clone()
             .unwrap_or_else(|| for_other_machines(ClientEnvironment::of_this_process()));
+        let end = AddressEnd::new();
         let bridge = |environment| {
             let bridge = self.bridge.as_ref().context("the daemon runs no bridge")?;
-            bridge.on(ip, hosts, origins, environment).map_err(invalid)
+            bridge
+                .on(ip, hosts, origins, environment, end.clone())
+                .map_err(invalid)
         };
         let mcp = |environment| {
             let mcp = self.mcp.as_ref().context("the daemon runs no MCP server")?;
@@ -113,42 +98,30 @@ impl Hosted {
             Serves::Mcp => Behind::Mcp(mcp(environment)?),
             Serves::Both => Behind::Both(bridge(environment.clone())?, mcp(environment)?),
         };
+        let (bridge, mcp) = (self.bridge.as_ref(), self.mcp.as_ref());
+        let refusing = Served {
+            devices: bridge
+                .filter(|_| entry.serves.bridge())
+                .map(|bridge| bridge.tokens().problem()),
+            mcp_clients: mcp
+                .filter(|_| entry.serves.mcp())
+                .map(|mcp| mcp.tokens().problem()),
+        };
         Ok(HostedOn {
             behind,
-            drain: Arc::clone(&self.drain),
+            refusing,
+            end,
             newcomers: self.newcomers.clone(),
         })
     }
-
-    /// Tells every connection to close after the request it serves, and
-    /// waits at most `limit` for them, and for the WebSockets the daemon
-    /// closed to end. Returns how many it leaves under way. A host's MCP
-    /// event stream is not among them: it lasts as long as the host.
-    pub(super) async fn settle(&self, limit: Duration) -> usize {
-        self.drain.settle(limit).await
-    }
-
-    /// Has the MCP server give up its webhook watches, so that the next
-    /// daemon, which may start once this one's lock is gone, resumes them.
-    /// Waits at most `limit` for the disk.
-    pub(super) async fn give_up_watches(&self, limit: Duration) {
-        let Some(mcp) = self.mcp.clone() else {
-            return;
-        };
-        let closed = tokio::task::spawn_blocking(move || mcp.close());
-        match tokio::time::timeout(limit, closed).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::error!(%error, "giving up the webhook watches broke off"),
-            Err(_elapsed) => tracing::warn!("still writing the webhook watches after CLOSE_TIMEOUT ({limit:?}); the next daemon may start without them"),
-        }
-    }
 }
 
-/// The daemon's own environment `process`, for sessions of an address the
-/// record gives none, without what trusts projects' code and what says which
+/// `process`, the daemon's own environment or one the record gives, for
+/// sessions of an address, without what trusts projects' code and what says which
 /// session a process is of: a person or a session's command may have started
-/// the daemon by hand, which speaks for nobody on another machine.
-fn for_other_machines(process: ClientEnvironment) -> ClientEnvironment {
+/// the daemon by hand, or set the address up, which speaks for nobody on
+/// another machine.
+pub(super) fn for_other_machines(process: ClientEnvironment) -> ClientEnvironment {
     let trusts = ProjectTrusts::variables();
     outside_sessions(process)
         .into_iter()
@@ -167,7 +140,8 @@ enum Behind {
 /// What one address serves.
 pub(super) struct HostedOn {
     behind: Behind,
-    drain: Arc<Drain>,
+    refusing: Served,
+    end: AddressEnd,
     newcomers: Newcomers,
 }
 
@@ -175,6 +149,16 @@ impl HostedOn {
     /// Whether it serves the bridge.
     pub(super) fn bridge(&self) -> bool {
         matches!(self.behind, Behind::Bridge(_) | Behind::Both(..))
+    }
+
+    /// Whom it refuses, for the daemon's status.
+    pub(super) fn refusing(&self) -> Served {
+        self.refusing.clone()
+    }
+
+    /// What ends the connections it took.
+    pub(super) fn end(&self) -> &AddressEnd {
+        &self.end
     }
 
     /// Records that the MCP server listens on `address`, if one does, until
@@ -197,14 +181,17 @@ impl HostedOn {
         listener: &TcpListener,
         until: impl Future<Output = ()>,
     ) -> std::io::Result<()> {
-        let behind = self.behind.clone();
+        let (behind, cut) = (self.behind.clone(), self.end.cut.clone());
         http_connection::accept_until(
             listener,
             &self.newcomers,
-            &self.drain,
+            &self.end.drain,
             HalfSent::Dropped,
             ServerLog::Daemon,
-            move |request, peer, progress| answer(behind.clone(), request, peer, progress),
+            move |request, peer, progress| {
+                let answer = answer(behind.clone(), request, peer, progress);
+                until_cut(answer, cut.clone())
+            },
             until,
         )
         .await
@@ -227,6 +214,59 @@ async fn answer(
         Behind::Bridge(bridge) | Behind::Both(bridge, _) => {
             bridge.handle(request, peer, &progress).await
         }
+    }
+}
+
+/// What `answer` comes to, whose body ends early once `cut` is cancelled, as
+/// a host's event stream else lasts as long as the host.
+async fn until_cut(
+    answer: impl Future<Output = Response<Body>>,
+    cut: CancellationToken,
+) -> Response<Body> {
+    let answer = tokio::select! {
+        biased;
+        answer = answer => answer,
+        () = cut.cancelled() => {
+            let mut gone = Response::new(Empty::new().boxed());
+            *gone.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+            return gone;
+        }
+    };
+    if answer.body().is_end_stream() {
+        return answer;
+    }
+    answer.map(|body| {
+        let cut = Box::pin(async move { cut.cancelled().await });
+        UntilCut { body, cut }.boxed()
+    })
+}
+
+/// `body`, until `cut` resolves.
+struct UntilCut {
+    body: Body,
+    cut: Pin<Box<dyn Future<Output = ()> + Send + Sync>>,
+}
+
+impl hyper::body::Body for UntilCut {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if self.cut.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
     }
 }
 

@@ -22,33 +22,40 @@
 //! Each refusal is [`ErrorCode::VouchRefused`], whose data says why, worded
 //! here for the person the client shows it to.
 
+use std::sync::Arc;
+
 use rho_protocol::{
     methods::MeshDeviceMint, Caller, ClientError, DaemonIdentity, DeviceClientId,
     DeviceVouchParams, ErrorCode, LinkState, MeshAcceptVouchedParams, MeshAcceptVouchedResponse,
     MeshDeviceMintParams, RpcError, VouchRefusal, VouchedPairing,
 };
+use rho_providers::credentials::CredentialStore;
 
 use super::{
     load_links, not_linked, revoke,
     vouching::{far_reason, no_answer, vouch_peer, vouch_refused, Unasked},
     Mesh,
 };
-use crate::app::{
-    daemon_host::{
-        auth::off_workers,
-        bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
-        mcp_secrets::store_error,
+use crate::{
+    app::{
+        daemon_host::{
+            auth::off_workers,
+            bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
+            mcp_secrets::store_error,
+        },
+        daemon_http::{
+            device_origins::{DeviceOrigins, NotDirect, Vouch},
+            device_pair::{self, Minting},
+            reached,
+        },
+        mcp_server::token_store,
+        mesh::{
+            store::NotLinked,
+            supervisor::{self, Links, TELL_TIMEOUT},
+            vouch as vouch_setting,
+        },
     },
-    daemon_http::{
-        device_origins::{DeviceOrigins, NotDirect, Vouch},
-        device_pair::Minting,
-    },
-    mcp_server::token_store,
-    mesh::{
-        store::NotLinked,
-        supervisor::{self, Links, TELL_TIMEOUT},
-        vouch as vouch_setting,
-    },
+    daemon::DaemonPaths,
 };
 
 impl Mesh {
@@ -174,6 +181,22 @@ pub(in crate::app::daemon_host) async fn vouch(
 /// What a vouch can't do without a running bridge here.
 const NO_VOUCH: &str = "this machine cannot vouch for a device";
 
+/// The store of the bridge here, which vouching needs to run where others
+/// can reach it: an MCP client's token alone opens loopback, which lets no
+/// device in. Asked before the linked machine mints a code and again before
+/// the code is handed out.
+fn reachable_store() -> Result<Arc<dyn CredentialStore>, RpcError> {
+    let home = DaemonPaths::of_this_process().map_err(store_error)?.home;
+    if reached::only_from_here(&home).map_err(store_error)? {
+        return Err(refused(
+            VouchRefusal::NotReachable,
+            &device_pair::machine_name(),
+        ));
+    }
+    // Refuses where none runs, also one that stopped just now.
+    open_bridge_store(NO_VOUCH)
+}
+
 /// What authorizes the vouch, both before and after the linked machine mints.
 #[derive(Clone, Copy)]
 enum Source<'a> {
@@ -182,8 +205,8 @@ enum Source<'a> {
 }
 
 /// Update the device list even for socket calls (`rho machines pair --all`),
-/// and refuse a vouch that no longer stands: a bridge call's once the paired
-/// device is gone, a socket call's once the bridge stopped.
+/// and refuse a vouch that no longer stands: any once the bridge stopped, and
+/// a bridge call's once the paired device is gone, or may be.
 async fn keep_vouched_to(
     source: Source<'_>,
     client_id: DeviceClientId,
@@ -192,7 +215,7 @@ async fn keep_vouched_to(
     let id = machine.id.clone();
     let kept = off_workers(move || {
         let _no_revoke_meanwhile = revoke::revoking_here();
-        let store = open_bridge_store(NO_VOUCH)?;
+        let store = reachable_store()?;
         token_store::update_in(store.as_ref(), |origins: &mut DeviceOrigins| {
             let tokens = token_store::load(store.as_ref())?;
             Ok(origins.vouched_to(&tokens, &client_id, &id))
@@ -204,13 +227,16 @@ async fn keep_vouched_to(
         // Revoked here while the other machine minted: never hand out its code.
         (Source::Bridge, Ok(false)) => Err(refused(VouchRefusal::UnknownClient, &machine.name)),
         (_, Ok(_)) => Ok(()),
+        // Whether it was revoked is not known.
+        (Source::Bridge, Err(error)) => Err(error),
+        // Turned off here while the other machine minted.
         (Source::Socket(_), Err(error))
-            if error.error_code() == Some(ErrorCode::BridgeNotSetUp) =>
+            if error.error_code() == Some(ErrorCode::BridgeNotSetUp)
+                || VouchRefusal::of(&error) == Some(VouchRefusal::NotReachable) =>
         {
-            // Stopped here while the other machine minted.
             Err(error)
         }
-        (_, Err(error)) => {
+        (Source::Socket(_), Err(error)) => {
             tracing::warn!(why = %error.message, "could not keep where this machine vouched for a device; its row leaves that machine out");
             Ok(())
         }
@@ -230,7 +256,7 @@ async fn direct_device(
     client_id: DeviceClientId,
 ) -> Result<String, RpcError> {
     off_workers(move || {
-        let store = open_bridge_store("the daemon cannot tell which devices paired with it")?;
+        let store = reachable_store()?;
         let tokens = token_store::load(store.as_ref()).map_err(store_error)?;
         let origins: DeviceOrigins = token_store::load(store.as_ref()).map_err(store_error)?;
         Ok::<_, RpcError>(origins.direct(&tokens, &client_id))
@@ -272,7 +298,7 @@ async fn vouch_over(
     };
     let device = match source {
         Source::Socket(name) => {
-            off_workers(|| open_bridge_store(NO_VOUCH).map(drop)).await??;
+            off_workers(|| reachable_store().map(drop)).await??;
             name.to_owned()
         }
         Source::Bridge => direct_device(links, &peer.name, client_id.clone()).await?,
@@ -348,6 +374,9 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
             }
             _ => format!("{machine} is not connected now; retry once it is online"),
         },
+        VouchRefusal::NotReachable => {
+            format!("other machines can't reach {machine}; run `rho machines pair` there")
+        }
         VouchRefusal::NoAnswer => no_answer(machine, TELL_TIMEOUT),
         _ => format!("{machine} refused the vouch"),
     };

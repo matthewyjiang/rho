@@ -53,7 +53,7 @@ pub struct SessionControlActParams {
     /// Only check the call, as the action would before it acts: the
     /// access, the workspaces, the machine, and that the session is one
     /// its daemon knows. Nothing runs, and the answer holds no result.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "super::is_false")]
     pub check_only: bool,
 }
 
@@ -87,10 +87,6 @@ impl SessionControlActParams {
             ..self
         }
     }
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 /// Who holds the grant a [`SESSION_CONTROL_ACT`] call names.

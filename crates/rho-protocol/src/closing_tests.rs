@@ -10,8 +10,9 @@ use tokio::{
 
 use crate::SlowClose;
 
-/// Takes `read` for each session list and `change` for a prune, and says when
-/// each call began and when the client left.
+/// Takes `read` for each session list and each session-control call that only
+/// reads, and `change` for a prune and every other, and says when each call
+/// began and when the client left.
 struct SlowService {
     read: Duration,
     change: Duration,
@@ -102,6 +103,24 @@ impl HostService for SlowService {
     fn closing_slowly(&self, slow: SlowClose) {
         self.slow.lock().unwrap().push(slow);
     }
+
+    fn control(&self) -> &impl crate::ControlService {
+        self
+    }
+}
+
+impl crate::ControlService for SlowService {
+    async fn act(
+        &self,
+        params: SessionControlActParams,
+    ) -> Result<SessionControlActResponse, RpcError> {
+        let reads = matches!(
+            params.action,
+            ControlAction::List | ControlAction::Read | ControlAction::Wait
+        );
+        self.take(if reads { self.read } else { self.change }).await;
+        Ok(SessionControlActResponse::checked())
+    }
 }
 
 fn stopping(id: i64) -> Seen {
@@ -109,6 +128,30 @@ fn stopping(id: i64) -> Seen {
         Some(RequestId::Number(id)),
         Err(Some(ErrorCode::DaemonStopping)),
     ))
+}
+
+fn act_line(id: i64, action: ControlAction) -> String {
+    let params = SessionControlActParams::new(
+        ControlHolder::Local {
+            server: "s".to_owned(),
+        },
+        SessionGrant {
+            depth: 0,
+            access: GrantAccess::Write,
+            workspaces: GrantWorkspaces::Any,
+            origin: None,
+            max_permission_mode: None,
+        },
+        ControlLimits::new(1, 1),
+        ClientEnvironment::default(),
+        action,
+        serde_json::Map::new(),
+    );
+    request_with_params(
+        id,
+        SESSION_CONTROL_ACT,
+        serde_json::to_value(params).unwrap(),
+    )
 }
 
 const STUCK: Duration = Duration::from_secs(24 * 60 * 60);
@@ -156,6 +199,25 @@ async fn a_closing_connection_gives_up_on_slow_reads_and_never_on_a_change() {
                 &[SESSION_LIST, SESSION_LIST_DETAILED],
                 &[WORKTREE_PRUNE],
             )],
+        },
+        Case {
+            name: "session-control calls, each by what its action does",
+            read: STUCK,
+            requests: vec![
+                act_line(2, ControlAction::Wait),
+                act_line(3, ControlAction::List),
+                act_line(4, ControlAction::Read),
+                act_line(5, ControlAction::Prompt),
+            ],
+            leaves: false,
+            answers: vec![
+                (stopping(2), ms(1000)),
+                (stopping(3), ms(1000)),
+                (stopping(4), ms(1000)),
+                (answered(5), change),
+            ],
+            closed: change,
+            slow: vec![slow(&[SESSION_CONTROL_ACT; 3], &[SESSION_CONTROL_ACT])],
         },
         Case {
             name: "a read that ends within its second",

@@ -181,6 +181,8 @@ pub use crate::methods::DaemonFeature;
 pub use crate::methods::DaemonId;
 pub use crate::methods::DaemonIdentity;
 pub use crate::methods::DaemonInfo;
+pub use crate::methods::DaemonNetworkApplyParams;
+pub use crate::methods::DaemonNetworkApplyResponse;
 pub use crate::methods::DaemonServiceOffParams;
 pub use crate::methods::DaemonServiceOffResponse;
 pub use crate::methods::DaemonServiceOnParams;

@@ -100,6 +100,7 @@ pub(crate) mod subagent_manager;
 pub(crate) mod subagent_messaging;
 pub(crate) mod subagent_pool;
 mod title_agent;
+mod token_stores;
 mod tools_prompt;
 pub(crate) mod triggers;
 mod triggers_cli;

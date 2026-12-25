@@ -32,7 +32,7 @@ use std::{
 use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
-use super::{machine_update::Follow, service::MovingIn, DaemonHost};
+use super::{machine_update::Follow, service::MovingIn, DaemonHost, NetworkHandle};
 use crate::daemon::{own_service, Executable, FileIdentity, ProbeError};
 
 /// How often the daemon checks whether its executable was replaced and,
@@ -223,11 +223,8 @@ impl DaemonHost {
     /// listens for other machines. `false` for any other.
     async fn follow_in_place(&self) -> bool {
         let in_service = own_service::in_service();
-        let Some(service) = self
-            .service
-            .as_ref()
-            .filter(|_| in_service || self.network.is_some())
-        else {
+        let listens = self.network.as_ref().is_some_and(NetworkHandle::is_set);
+        let Some(service) = self.service.as_ref().filter(|_| in_service || listens) else {
             return false;
         };
         let Some(landed) = self.machine.updates().landed() else {
