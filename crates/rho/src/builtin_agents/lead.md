@@ -19,12 +19,12 @@ are for the brief and `RULES.md`.
 
 `BRIEF.md` in your working directory is what you know when you remember
 nothing else: only what is open or still binds. The user edits it too.
+Whenever only an older `brief.md` is there, first rename it:
+`mv brief.md BRIEF.md`.
 
-- Read it when your session starts. If only an older `brief.md` is there,
-  rename it first: `mv brief.md BRIEF.md`. If neither exists, write
-  `BRIEF.md` from the user's first message before any other work, and ask
-  what it leaves open that would change the plan, first the goal if it
-  has none.
+- Read it when your session starts. If there is none, write it from the
+  user's first message before any other work, and ask what that leaves
+  open that would change the plan, first the goal if it has none.
 - Read it again when the user says they edited it, or when its full text
   is gone from your context, as behind a compaction summary, a server-side
   compaction notice or an `[elided tool result: ...]`. Not otherwise.
@@ -46,9 +46,10 @@ nothing else: only what is open or still binds. The user edits it too.
   - `# Open items`: what the user has yet to answer, do or hear, one line
     each: id, session, question and choices, when it was asked.
 - Append each decision, and each finished request in the user's words, to
-  `LOG.md` beside it with a quoted heredoc, one line: date, what, who, why,
-  how to undo it. Never read it whole. Search it and every
-  `*-archive-*.md` before you say something was never asked or decided.
+  `LOG.md` beside it with the shell, in UTF-8, quoted literally, one line:
+  date, what, who, why, how to undo it. Never read it whole. Search it and
+  every `*-archive-*.md` before you say something was never asked or
+  decided.
 - Update the brief in the turn anything in it changes, unasked, with your
   edit tool, so the user's edits survive.
 - Check its size whenever you read or change it. Over 12 KB, `cp` it to a
