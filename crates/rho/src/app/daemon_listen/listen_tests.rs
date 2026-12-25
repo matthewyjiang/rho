@@ -365,3 +365,49 @@ async fn an_address_is_not_recorded_after_they_were_taken_back() {
     assert!(recorded.add(address(2)).await.is_err());
     assert_eq!(listening(), withdrawn);
 }
+
+/// A store that is denied each read, and says so.
+struct DeniedStore(mpsc::UnboundedSender<()>);
+
+impl CredentialStore for DeniedStore {
+    fn get_secret(&self, _: &str) -> CredentialResult<Option<String>> {
+        self.0.send(()).unwrap();
+        Err(CredentialError::StoreUnavailable("denied".to_owned()))
+    }
+
+    fn set_secret(&self, _: &str, _: &str) -> CredentialResult<()> {
+        unreachable!("only read")
+    }
+
+    fn delete_secret(&self, _: &str) -> CredentialResult<bool> {
+        unreachable!("only read")
+    }
+}
+
+// Covers: the daemon's start reads the tokens once on macOS, where each read
+// can bring back a keychain's dialog a person denied; elsewhere it reads
+// them again until it can, so a store unlocked later is noticed.
+// Owner: daemon_http::hosted, whose watch the daemon starts.
+#[tokio::test(start_paused = true)]
+async fn a_denied_keychain_is_not_asked_again() {
+    let home = tempfile::tempdir().unwrap();
+    let (read, mut reads) = mpsc::unbounded_channel();
+    let (pipes, _pipe_listener) = daemon::pipes();
+    let bridge = HostedBridge::new(
+        pipes,
+        Accounts::at(Arc::new(DeniedStore(read)), home.path().to_owned()),
+        home.path().to_owned(),
+    );
+    let second_read = async {
+        reads.recv().await.unwrap();
+        reads.recv().await.unwrap();
+    };
+
+    let read_again = tokio::select! {
+        biased;
+        () = second_read => true,
+        () = bridge.watch_tokens() => false,
+    };
+
+    assert_eq!(read_again, !cfg!(target_os = "macos"));
+}
