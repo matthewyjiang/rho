@@ -251,7 +251,7 @@ It prints:
 | `left_out` | The files that aren't in `patch`, each with `path`, `additions`, `deletions` and `why`, all required. |
 
 - **Leave nothing out silently.** Each file is in `patch`, or in `left_out`. One the forge doesn't even name is only counted in `files`, so a client can say that some are missing. rho refuses an answer with more files than `files`.
-- **`patch`.** Each file starts with its `diff --git a/<path> b/<path>` line. rho looks for that line, so a forge that gives only the hunks needs it written, with `rename from` and `rename to` lines for a renamed file. A binary file, a pure rename or an empty file is in the patch with its header alone.
+- **`patch`.** Each file starts with its `diff --git a/<path> b/<path>` line. rho looks for that line, so a forge that gives only the hunks needs it written, with `rename from` and `rename to` lines for a renamed file. A pure rename or an empty file is in the patch with its header alone. A binary file needs the `Binary files ... differ` line too, or it reads as empty: one your forge doesn't tell apart belongs in `left_out`, as `no_text`.
 - **`why`.** `no_text` when the forge gives no text for a file, as for one that is too large, or when its text isn't UTF-8, which JSON can't hold. `limit` when it doesn't fit in the 8 MiB of an answer. Leave out whole files, and count what JSON's escapes add. rho cuts the patch further when a client asks for less.
 - **`head_oid`.** When the forge's diff doesn't say which commit it is of, read the head before and after, and read again if it moved.
 - **Several repositories.** For a pull request with [`repos`](#pull-requests-across-repositories), print the changes in `repo`, and its head there.

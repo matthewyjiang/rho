@@ -11367,7 +11367,7 @@
       "anyOf": [
         {
           "const": "no_text",
-          "description": "The forge gave no text for it, as GitHub for one that is too large.",
+          "description": "The forge gave no text for it, as GitHub for one that is too large, or\ndidn't say what changed in it, as for a binary file or one that only\nmoved when the patch is made from GitHub's list of files.",
           "type": "string"
         },
         {

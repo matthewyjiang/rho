@@ -366,7 +366,9 @@ impl LeftOutFile {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum LeftOutWhy {
-    /// The forge gave no text for it, as GitHub for one that is too large.
+    /// The forge gave no text for it, as GitHub for one that is too large, or
+    /// didn't say what changed in it, as for a binary file or one that only
+    /// moved when the patch is made from GitHub's list of files.
     NoText,
     /// It, or a file before it, did not fit: in [`ForgeDiffParams::limit`],
     /// or in what the forge's adapter may answer.

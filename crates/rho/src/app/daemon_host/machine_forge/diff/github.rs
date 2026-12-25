@@ -48,7 +48,7 @@ struct PullRequest {
     changed_files: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(PartialEq, Eq, Deserialize)]
 struct Commit {
     sha: String,
 }
@@ -174,14 +174,15 @@ impl Api<'_> {
     }
 
     /// The changes as the pull request's list of files gives them. The list
-    /// names no commit, so the head must be the same before and after: `now`
-    /// is the pull request before. Read again once when it isn't.
+    /// names no commits, so the base and the head must be the same before and
+    /// after: `now` is the pull request before. Read again once when they
+    /// aren't.
     async fn listed(&self, now: PullRequest, limit: u64) -> Result<Changes, RpcError> {
         let mut before = now;
         for _ in 0..2 {
             let entries = self.entries().await?;
             let after = self.pull_request().await?;
-            if after.head.sha == before.head.sha {
+            if (&after.base, &after.head) == (&before.base, &before.head) {
                 let cut = listed::cut(entries, limit);
                 return Ok(Changes {
                     head_oid: after.head.sha,
@@ -193,7 +194,7 @@ impl Api<'_> {
             before = after;
         }
         Err(failed(
-            "The pull request was pushed to twice while its files were read. Try again.",
+            "The pull request's head or base moved twice while its files were read. Try again.",
         ))
     }
 }

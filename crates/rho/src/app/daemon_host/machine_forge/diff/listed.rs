@@ -6,6 +6,9 @@ use serde::Deserialize;
 
 use crate::app::pull_requests::{quoted, Cut, Cutter};
 
+/// The blob of an empty file.
+const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+
 /// One entry of `pulls/<number>/files`.
 #[derive(Deserialize)]
 pub(super) struct ListedFile {
@@ -13,10 +16,14 @@ pub(super) struct ListedFile {
     /// Where it was, for one renamed or copied.
     previous_filename: Option<String>,
     status: Status,
+    /// Its blob, the old one if it was removed. Null when only its mode
+    /// changed.
+    sha: Option<String>,
     additions: u64,
     deletions: u64,
     /// Its hunks, with no newline after the last line. Absent for a file
-    /// with no changed lines, and for one GitHub takes for too large.
+    /// with no changed lines, a binary one and one GitHub takes for too
+    /// large.
     patch: Option<String>,
 }
 
@@ -33,13 +40,12 @@ enum Status {
 }
 
 /// What the `entries` of the whole list change, cut to `limit` bytes. A
-/// file GitHub gave counts of changed lines for, and not all of the lines,
-/// is left out.
+/// file that changed in a way the list doesn't show is left out.
 pub(super) fn cut(entries: Vec<ListedFile>, limit: u64) -> Cut {
     let mut cutter = Cutter::new(limit);
     // A file that turned into a link, or back, has two entries in a row.
     for file in entries.chunk_by(|one, next| one.filename == next.filename) {
-        if file.iter().all(ListedFile::has_all_lines) {
+        if file.iter().all(ListedFile::shows_all) {
             for entry in file {
                 entry.push_to(&mut cutter);
             }
@@ -56,13 +62,24 @@ pub(super) fn cut(entries: Vec<ListedFile>, limit: u64) -> Cut {
 }
 
 impl ListedFile {
-    fn has_all_lines(&self) -> bool {
+    /// Whether its header and hunks say what changed in it.
+    fn shows_all(&self) -> bool {
         let hunks = self.patch.as_deref().unwrap_or_default();
         let lines = |sign: char| {
             let changed = hunks.split('\n').filter(|line| line.starts_with(sign));
             changed.count() as u64
         };
-        (lines('+'), lines('-')) == (self.additions, self.deletions)
+        if (lines('+'), lines('-')) != (self.additions, self.deletions) {
+            return false;
+        }
+        // Without hunks, only an empty file's header says it all. The list
+        // doesn't say that a file is binary, so one that changed as it moved
+        // reads as one that only moved (Homebrew/brew's
+        // `concurrent_ruby.jar`), nor which mode a file has whose mode alone
+        // changed.
+        let empty = matches!(self.status, Status::Added | Status::Removed)
+            && self.sha.as_deref() == Some(EMPTY_BLOB);
+        self.patch.is_some() || empty
     }
 
     fn push_to(&self, cutter: &mut Cutter) {
@@ -78,8 +95,6 @@ impl ListedFile {
     ///
     /// - File modes. An added or deleted file reads as a plain one, `100644`,
     ///   since git's format needs a mode there. A changed mode isn't written.
-    /// - Which files are binary. Such a file has no changed lines, so it has
-    ///   no text here, like an empty one or one whose mode alone changed.
     /// - The blobs before and after, and how alike a renamed file is: no
     ///   `index` or `similarity index` line.
     /// - Bytes that aren't UTF-8, which GitHub gives as U+FFFD.

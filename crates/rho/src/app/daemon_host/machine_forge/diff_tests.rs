@@ -22,32 +22,34 @@ use crate::{
 };
 
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+const BASE: &str = "ba5e";
+const MOVED: &str = "0ba5e";
 const PUSHED: &str = "0123456789abcdef0123456789abcdef01234567";
 const MIB: u64 = 1 << 20;
 
-/// A machine whose `gh` answers for pull request 7 of acme/app: the head it
-/// has at each look, then the last one's; what `compare` does; and its
+/// A machine whose `gh` answers for pull request 7 of acme/app: the base and
+/// head it has at each look, then the last one's; what `compare` does; and its
 /// list of files.
 struct GitHub {
     dir: TempDir,
 }
 
 impl GitHub {
-    fn new(heads: &[&str], changed_files: u64, compare: &str, files: &Value) -> Self {
+    fn new(looks: &[[&str; 2]], changed_files: u64, compare: &str, files: &Value) -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().display();
-        let looks: String = heads
+        let lines: String = looks
             .iter()
-            .map(|head| {
+            .map(|[base, head]| {
                 let look = json!({
-                    "base": { "sha": "ba5e" },
+                    "base": { "sha": base },
                     "head": { "sha": head },
                     "changed_files": changed_files,
                 });
                 format!("{look}\n")
             })
             .collect();
-        std::fs::write(dir.path().join("looks"), looks).unwrap();
+        std::fs::write(dir.path().join("looks"), lines).unwrap();
         for (at, page) in files.as_array().unwrap().chunks(100).enumerate() {
             let name = format!("files-{}", at + 1);
             std::fs::write(dir.path().join(name), json!(page).to_string()).unwrap();
@@ -65,7 +67,7 @@ repos/acme/app/compare/ba5e...*) {compare} ;;
 *) exit 9 ;;
 esac
 "#,
-                looks = heads.len()
+                looks = looks.len()
             ),
         );
         Self { dir }
@@ -124,7 +126,7 @@ async fn read(machine: &Machine, host: &str, limit: u64) -> Result<Read, RpcErro
 // Owner: daemon host calls.
 #[tokio::test]
 async fn githubs_diff_goes_out_untouched_up_to_the_limit() {
-    let github = GitHub::new(&[HEAD], 2, "cat diff", &json!([]));
+    let github = GitHub::new(&[[BASE, HEAD]], 2, "cat diff", &json!([]));
     let one = b"diff --git a/one b/one\n--- a/one\n+++ b/one\n@@ -1 +1 @@\n-a\n+\xff\r\n";
     let two = b"diff --git a/two b/two\n--- a/two\n+++ b/two\n@@ -1 +1,2 @@\n-a\n+b\n+c\n";
     let whole = [&one[..], two].concat();
@@ -187,9 +189,9 @@ fn as_git_reads(patch: &[u8]) -> String {
 // files than the pull request changes, its list of files makes a patch git
 // reads as the same files with the same counts: added, deleted, renamed and
 // empty ones, and paths with spaces, quotes and other letters. A file whose
-// text the list lacks, or holds in part, is named as left out, and files
-// past the list's end are still counted. gh failing on its own fails the
-// call.
+// text the list lacks, or holds in part, and one that only moved, changed
+// its mode or is binary, is named as left out, and files past the list's end
+// are still counted. gh failing on its own fails the call.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
@@ -231,8 +233,14 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
             "patch",
             "@@ -1 +1 @@\n-a\n+b"
         ),
-        file("added", "empty", 0, 0),
-        file("modified", "image.png", 0, 0),
+        with(
+            file("added", "empty", 0, 0),
+            "sha",
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        ),
+        with(file("added", "new.png", 0, 0), "sha", HEAD),
+        with(file("modified", "image.png", 0, 0), "sha", HEAD),
+        file("modified", "mode alone", 0, 0),
         with(
             file("modified", "part.rs", 9, 0),
             "patch",
@@ -250,9 +258,9 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
         (3500, too_long),
         (3500, "echo '<html>'; echo 'gh: HTTP 502' >&2; exit 1"),
         (3500, "echo 'diff --git a/one b/one'"),
-        (9, "seq 10 | sed 's|.*|diff --git a/& b/&|'"),
+        (11, "seq 12 | sed 's|.*|diff --git a/& b/&|'"),
     ] {
-        let github = GitHub::new(&[HEAD], changed_files, compare, &files);
+        let github = GitHub::new(&[[BASE, HEAD]], changed_files, compare, &files);
         let Read {
             patch, left_out, ..
         } = &read(&github.machine(), "github.com", MIB).await.unwrap();
@@ -260,19 +268,14 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
             as_git_reads(patch),
             "2\t0\tcaf\u{e9} 1.txt
 0\t1\t\"a \\\"quoted\\\"\\\\name\"
-0\t0\tnew name
 1\t1\tsrc/b.rs
 0\t0\tempty
  create mode 100644 caf\u{e9} 1.txt
  delete mode 100644 a \"quoted\"\\name
- rename old name => new name (0%)
  rename src/{a.rs => b.rs} (0%)
  create mode 100644 empty
 "
         );
-        // git says nothing of a file with no changed lines.
-        let image = b"\ndiff --git a/image.png b/image.png\n";
-        assert!(patch.ends_with(image));
         let no_text = |path, additions, deletions| {
             LeftOutFile::new(path, additions, deletions, LeftOutWhy::NoText)
         };
@@ -280,17 +283,21 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
             *left_out,
             [
                 no_text("large.ll", 7000, 11),
+                no_text("new name", 0, 0),
+                no_text("new.png", 0, 0),
+                no_text("image.png", 0, 0),
+                no_text("mode alone", 0, 0),
                 no_text("part.rs", 9, 0),
                 no_text("large link", 1, 8000)
             ]
         );
     }
-    let github = GitHub::new(&[HEAD], 3500, too_long, &files);
+    let github = GitHub::new(&[[BASE, HEAD]], 3500, too_long, &files);
     let answer = read(&github.machine(), "github.com", MIB).await.unwrap();
     assert_eq!((answer.files, answer.end), (3500, HostStreamEnd::Done));
 
     let offline = "echo 'error connecting to api.github.com' >&2; exit 1";
-    let github = GitHub::new(&[HEAD], 1, offline, &files);
+    let github = GitHub::new(&[[BASE, HEAD]], 1, offline, &files);
     let failed = read(&github.machine(), "github.com", MIB)
         .await
         .unwrap_err();
@@ -309,11 +316,19 @@ async fn the_list_of_files_stands_in_for_a_diff_github_refuses() {
 // Owner: daemon host calls.
 #[tokio::test]
 async fn the_list_is_read_past_the_count_of_files() {
-    let entry = |status: &str, name: &str| json!({ "status": status, "filename": name, "additions": 0, "deletions": 0 });
+    let entry = |status: &str, name: &str| {
+        json!({
+            "status": status,
+            "filename": name,
+            "additions": 0,
+            "deletions": 0,
+            "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        })
+    };
     let mut entries: Vec<_> = (0..99).map(|at| entry("added", &format!("{at}"))).collect();
     entries.extend([entry("removed", "link"), entry("added", "link")]);
     let refused = "echo 'gh: No. (HTTP 422)' >&2; exit 1";
-    let github = GitHub::new(&[HEAD], 100, refused, &json!(entries));
+    let github = GitHub::new(&[[BASE, HEAD]], 100, refused, &json!(entries));
 
     let read = read(&github.machine(), "github.com", MIB).await.unwrap();
 
@@ -322,18 +337,24 @@ async fn the_list_is_read_past_the_count_of_files() {
     assert!(read.patch.ends_with(link));
 }
 
-// Covers: the list of files names no commit, so a push while it is read
-// makes it read again, and the answer names the head that stayed; after a
-// second push the call fails rather than name a commit the patch isn't of.
+// Covers: the list of files names no commits, so a push, or a base that
+// moves, while it is read makes it read again, and the answer names the head
+// that stayed; after a second move the call fails rather than name a commit
+// the patch isn't of.
 // Owner: daemon host calls.
 #[tokio::test]
-async fn a_push_while_the_list_is_read_reads_it_again() {
+async fn a_move_while_the_list_is_read_reads_it_again() {
     let refused = "echo 'gh: No. (HTTP 406)' >&2; exit 1";
-    for (heads, head, lists) in [
-        (&[HEAD, PUSHED, PUSHED][..], Some(PUSHED), 2),
-        (&[HEAD, PUSHED, HEAD], None, 2),
+    for (looks, head, lists) in [
+        (
+            &[[BASE, HEAD], [BASE, PUSHED], [BASE, PUSHED]],
+            Some(PUSHED),
+            2,
+        ),
+        (&[[BASE, HEAD], [BASE, PUSHED], [BASE, HEAD]], None, 2),
+        (&[[BASE, HEAD], [MOVED, HEAD], [MOVED, HEAD]], Some(HEAD), 2),
     ] {
-        let github = GitHub::new(heads, 1, refused, &json!([]));
+        let github = GitHub::new(looks, 1, refused, &json!([]));
         let answer = read(&github.machine(), "github.com", MIB).await;
         let answered = answer.map(|read| read.head_oid);
         assert_eq!(answered.ok().as_deref(), head);
@@ -468,7 +489,7 @@ impl Service for Hosting {
 #[tokio::test]
 async fn a_client_that_leaves_ends_the_gh_reading_for_it() {
     let hang = "sleep 1000 & echo $! > pid; wait";
-    let github = GitHub::new(&[HEAD], 1, hang, &json!([]));
+    let github = GitHub::new(&[[BASE, HEAD]], 1, hang, &json!([]));
     let pipe = github.at("pid");
     let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
