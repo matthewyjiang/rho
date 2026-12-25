@@ -16,12 +16,12 @@ use crate::{
         conversation_switch::replace_system_prompt,
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
-        sdk_config::WorkspaceOptions,
         session_assembly::ApprovalInputs,
     },
     compaction::CompactionConfig,
     config::Config,
     permission::{PermissionMode, SessionWriteLog},
+    sdk_config::WorkspaceOptions,
 };
 
 /// Permission state one session owns. Starts from the process config's

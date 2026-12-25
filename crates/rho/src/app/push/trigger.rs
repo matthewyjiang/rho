@@ -19,16 +19,7 @@
 //! a later spell, even on the same request, sends its own push instead. A
 //! request opened later in the same spell sends nothing.
 
-use std::time::Duration;
-
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
-
-/// The grace period unless `push.grace_secs` says otherwise.
-//
-// A guess: long enough for a person at the desk to answer before their
-// phone buzzes, short enough that one away from it hears soon. To measure
-// on the device (M7).
-pub(crate) const DEFAULT_GRACE: Duration = Duration::from_secs(10);
 
 /// A push that is due once its grace period passes, if its spell is still
 /// under way and its request still waits on the person then.

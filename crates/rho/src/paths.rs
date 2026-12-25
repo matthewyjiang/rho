@@ -121,6 +121,18 @@ pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
     !device && !name.ends_with(['.', ' '])
 }
 
+/// Whether `path` names another computer, as a Windows share does: it starts
+/// with two separators, `\\server\share`, or with `\??\`, Windows' own prefix
+/// that can lead to one, `/` and `\` counting alike. It goes by how `path` is
+/// written, the same on every platform, so it also holds for a local path
+/// written that way, such as `\\?\C:\dir`.
+pub(crate) fn names_another_computer(path: &Path) -> bool {
+    matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [b'/' | b'\\', b'/' | b'\\', ..] | [b'/' | b'\\', b'?', b'?', b'/' | b'\\', ..]
+    )
+}
+
 /// Whether `path` is absolute and names no `..`, so it reads as the one
 /// folder it names on another machine, which this one cannot resolve: one
 /// stepping up would read as under a folder it leaves. (A `.` is no step:

@@ -51,7 +51,7 @@ set a Claude model name or alias (for example opus), not '{model}'",
         rho_tools,
         inherit_claude_config: config.inherit_claude_config,
         permission_mode: host_config.permission_mode,
-        max_turns: crate::app::sdk_config::run_step_limit()
+        max_turns: crate::sdk_config::run_step_limit()
             .get()
             .try_into()
             .expect("run step limit fits in u64"),

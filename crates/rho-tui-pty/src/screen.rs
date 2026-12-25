@@ -10,6 +10,11 @@ use vt100::Parser;
 /// on them.
 const SCROLLBACK_ROWS: usize = 4096;
 
+/// What the empty composer says while no turn runs: `esc abort` replaces it
+/// during one. Not in vim insert mode, where Esc has another job and this
+/// text stays, so there it says nothing about the turn.
+pub(crate) const IDLE_COMPOSER: &str = "Type a message";
+
 /// Visible terminal state driven by a VT100 parser.
 pub struct ScreenModel {
     parser: Parser<TerminalReplies>,
@@ -266,6 +271,12 @@ impl ScreenModel {
         (0..self.cols())
             .filter(|&col| self.cell(row, col).is_some_and(|cell| cell.inverse))
             .collect()
+    }
+
+    /// Whether the turn that showed `reply` is over: the reply alone is not
+    /// enough, as the turn still runs for a moment after it.
+    pub fn turn_ended_after(&self, reply: &str) -> bool {
+        self.contains_text(reply) && self.contains_text(IDLE_COMPOSER)
     }
 
     pub fn contains_text(&self, needle: &str) -> bool {

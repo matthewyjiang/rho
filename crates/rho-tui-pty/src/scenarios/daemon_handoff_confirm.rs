@@ -203,14 +203,10 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 .with_setup(pin_three_models)
 .with_env(THREE_PROVIDERS_ENV);
 
-/// Waits for the footer that closes the turn `reply` belongs to. Until then
-/// the model picker says its choice is for the next turn.
+/// Waits for the end of the turn `reply` belongs to. Until then the model
+/// picker says its choice is for the next turn.
 fn wait_for_ended_turn(harness: &mut PtyHarness, reply: &str) -> Result<()> {
-    harness.wait_for_screen("the turn ended below its reply", STREAM, |screen| {
-        let rows = screen.rows_text();
-        let reply = rows.iter().rposition(|row| row.contains(reply));
-        reply.is_some_and(|reply| rows[reply..].iter().any(|row| row.contains("Worked for")))
-    })
+    harness.wait_for_turn_end(reply, STREAM)
 }
 
 /// The prompt after a cancelled switch got its reply on the session's

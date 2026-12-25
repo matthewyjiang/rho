@@ -340,7 +340,7 @@ image_input = false
 
 ## Internal agent models
 
-Rho uses reserved internal agents for session titles, the [`advisor`](/configuration/advisor-mode) tool, Auto permission classification, and [compaction summaries](/configuration/compaction#summarizer-model). Most roles follow the active conversation provider, model, and auth. Run `/agents`, select the role, and press Enter to choose a model. **Use conversation model** removes that role's override. Changes apply to the next invocation and save at once.
+Rho uses reserved internal agents for session titles, the [`advisor`](/configuration/advisor-mode) tool, Auto permission classification, [compaction summaries](/configuration/compaction#summarizer-model), and [suggested next messages](#suggested-next-message). Most roles follow the active conversation provider, model, and auth. Run `/agents`, select the role, and press Enter to choose a model. **Use conversation model** removes that role's override. Changes apply to the next invocation and save at once.
 
 `advisor` and `permission-classifier` have no default and no conversation-model fallback. Advisor mode stays inactive until a model is chosen. Interactive startup opens the classifier picker for Auto when no model is set; cancelling it falls back to Supervised. The classifier defaults to low reasoning when a model is first selected.
 
@@ -359,7 +359,35 @@ Model aliases work here.
 
 The `session-title` agent names a session from its first message, images included, as that prompt starts, and names each delegated run from its task. It is given the read-only file tools (`read_file`, `grep`, `glob`, `list_dir`) so that a message such as `implement docs/plan.md` is named after the plan rather than the file name; a message that says what the work is gets its title in one request. The title model therefore sees the first message's images and may see workspace files, and each title costs a small agent request rather than a bare completion, so pick a fast, cheap model that accepts images. Its reads follow the workspace's read policy and your [`before_tool_use` hooks](/hooks#events), with nobody to approve a read the policy would ask about, which is denied. When the title model cannot be signed in to or reached, the session keeps its first message as its name and the failure is logged as a warning (`could not title session`).
 
+`prompt-suggestion` is a reserved agent name too: an agent file of your own with that name no longer loads. See [Suggested next message](#suggested-next-message) for what its model reads.
+
 The same table sets the model of a read-only [plugin agent](/integrations/plugins#plugin-agent-models); `/agents` writes it when you pick one. An entry applies by ID to any Rho agent Rho does not reserve, so it also reaches an agent file of your own with that ID.
+
+## Suggested next message
+
+After a reply, Rho can ask a model what you are likely to type next, and show it in gray in the empty message box, where [`Tab`](/interactive-tui#keyboard-shortcuts) takes it. Nothing is ever sent for you. It is off by default. Turning it on adds one small extra request after each of your turns, on the session's model unless you choose another. Turn it on with `/config` → **Agent** → **Suggest next message**, or:
+
+```toml
+[behavior]
+suggest_next_message = true
+```
+
+A change applies at once, and turning it off takes back a suggestion that shows. Rho 3.33.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
+
+The request uses low reasoning and no tools. It holds your last three messages and the end of the agent's last reply, at most about 4,000 tokens. It never holds tool output, the output of a `!` command, or the rest of the conversation. A file an editor attaches to your message as text counts as part of the message. Messages other sessions and Rho itself wrote are left out, but a saved message that an agent outside Rho sent through [`rho mcp serve`](/mcp-server) reads as yours. The [usage ledger](/usage-ledger) records the request as `suggestion`, and it counts in the session's cost.
+
+To use another model, choose one for the `prompt-suggestion` agent in `/agents`, or in config:
+
+```toml
+[internal_agents.prompt-suggestion]
+provider = "openai"
+model = "gpt-5.6-sol"
+auth = "api-key"
+```
+
+**While suggestions are on, the provider of the model you choose sees the end of every conversation**, whatever model the conversation itself runs on. Claude Code, Antigravity, Devin, and Kiro sessions have no Rho model of their own, so they get suggestions only once you choose one. They use your messages since the daemon loaded the session.
+
+You get one only after a turn you started has finished, with nothing running, queued, or waiting for an answer. A guest's message to a shared session counts as yours. Sessions that aren't saved, `/side` included, get none. Turns another session, a trigger, or finished background work started bring none. A new turn, a compaction, or a rewind takes the suggestion back. It is never saved. Rho shows none when the model finds no clear next message, when the request fails, or when the answer has more than one line, over 200 characters, invisible characters, a link, or a `/`, `!`, `$`, or `@` at the start.
 
 ## Edit tool
 

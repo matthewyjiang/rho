@@ -18,7 +18,7 @@ use super::{
     listed::listed,
     prompt::{Asked, Confirm, Enter, Linker, Mode},
     tree::{Member, Tree},
-    CommentDrafts, PullRequestView, Scope,
+    CommentDrafts, PullRequestView, Scope, AT_A_GLANCE,
 };
 use crate::tui::{
     overlay_panel::PanelBody,
@@ -188,6 +188,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
     let member = |session: &str, depth| Member {
         session: SessionId::new(session),
         title: session.into(),
+        folder: "/w".into(),
         depth,
         stream: None,
     };
@@ -197,7 +198,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         CommentDrafts::default(),
         /*under_way*/ None,
     );
-    view.scope = Scope::Deciding { unread: None };
+    view.scope = Scope::Deciding(/*tree*/ None);
     view.show_tree(Err("the daemon is not connected".into()));
     assert!(view.follows_jobs());
     assert_eq!(view.footer(/*width*/ 80), "Esc close", "no other key works");
@@ -206,6 +207,82 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         leads: Vec::new(),
     }));
     assert!(view.list().is_some());
+}
+
+// Covers: a session alone with more pull requests than the row of numbers
+// shows makes one go through them, or one with a few gets a list; or it is
+// decided before the folder's repositories were looked up.
+// Owner: pure logic; the PTY scenarios have one case of each.
+#[test]
+fn lists_more_than_a_few_once_they_are_known() {
+    let found = |number| BranchLookup::Found {
+        pull_request: Box::new(summary(number, "aaaa")),
+    };
+    let few = u32::try_from(AT_A_GLANCE).unwrap();
+    let all = |count| (0..count).map(found).collect::<Vec<_>>();
+    let and_looking = |count| [all(count), vec![BranchLookup::Looking]].concat();
+    // The lookups, the repositories left out, and whether it lists them, none
+    // while it does not know.
+    for (lookups, left_out, lists) in [
+        (all(few), 0, Some(false)),
+        (all(few + 1), 0, Some(true)),
+        (and_looking(few), 0, None),
+        // Whatever it finds, they are few.
+        (and_looking(1), 0, Some(false)),
+        (and_looking(few + 1), 0, Some(true)),
+        (vec![BranchLookup::None], 0, Some(false)),
+        (vec![BranchLookup::None], 12, Some(true)),
+    ] {
+        let repos = (0..)
+            .zip(&lookups)
+            .map(|(at, lookup)| {
+                let branch = BranchPullRequest::new(Some("fix".into()), lookup.clone(), None);
+                RepoPullRequest::new(HostPath::new(format!("/w/{at}")), branch)
+            })
+            .collect();
+        let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+        let set = SessionPullRequests::new(Some(not_git), Vec::new())
+            .with_repos(repos, left_out, /*repos_cut_short*/ false);
+        let drafts = CommentDrafts::default();
+        let mut view =
+            PullRequestView::new(set, /*shown*/ None, drafts, /*under_way*/ None);
+        view.scope = Scope::Deciding(/*tree*/ None);
+        view.show_tree(Ok(Tree {
+            members: vec![Member {
+                session: SessionId::new("top"),
+                title: "top".into(),
+                folder: "/w".into(),
+                depth: 0,
+                stream: None,
+            }],
+            leads: Vec::new(),
+        }));
+        let decided = match view.scope {
+            Scope::Deciding(_) => None,
+            Scope::Own => Some(false),
+            Scope::Family(_) => Some(true),
+        };
+        assert_eq!(decided, lists, "{lookups:?}, {left_out} left out");
+    }
+}
+
+// Covers: the row of numbers has no room at 80 columns for as many as are not
+// listed.
+// Owner: pure logic.
+#[test]
+fn the_row_of_numbers_shows_as_many_as_are_not_listed() {
+    let ids: Vec<_> = (10_000..)
+        .take(AT_A_GLANCE)
+        .map(|number| PullRequestId::new("x.y", "a-long-organisation", "a-long-repository", number))
+        .collect();
+    let numbers: Vec<_> = ids.iter().map(|id| (id, Style::default())).collect();
+    for shown in 0..ids.len() {
+        let line = strip_line(&numbers, shown, /*width*/ 69);
+        let text: String = line.spans.iter().map(|span| &*span.content).collect();
+        for id in &ids {
+            assert!(text.contains(&format!("#{}", id.number)), "{text:?}");
+        }
+    }
 }
 
 // Covers: a terminal nobody looks at asks the forge about the pull request

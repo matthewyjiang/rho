@@ -54,10 +54,12 @@ impl McpOAuthCredentialStore {
         match serde_json::from_str::<StoredCredentials>(&raw) {
             Ok(stored) => Ok(Some(stored)),
             Err(error) => {
+                // The place of the damage, never what was stored.
                 tracing::warn!(
                     account = %self.account,
-                    error = %error,
-                    "stored MCP OAuth credentials could not be read; re-authorization is required"
+                    line = error.line(),
+                    column = error.column(),
+                    "stored MCP OAuth credentials are damaged; re-authorization is required"
                 );
                 Ok(None)
             }

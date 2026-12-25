@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
-    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, TurnId,
-    TurnOutcome,
+    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, ToolKind,
+    TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -39,7 +39,6 @@ use open_cards::OpenCards;
 
 use super::{
     activity::ProviderRetryHint,
-    compaction_display::CompactionUiOutcome,
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_content::{card_text, todo_list, user_text},
@@ -51,6 +50,7 @@ use super::{
     turn_end::{PastTurn, TurnEnd, TurnEnds},
     StreamKind,
 };
+use crate::presentation::compaction::CompactionUiOutcome;
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
@@ -105,6 +105,7 @@ pub(super) enum DaemonView {
     /// A tool call's running card, opened or replaced.
     ToolRunning {
         call: ToolCallId,
+        kind: ToolKind,
         card: ToolCard,
     },
     /// A tool call closed with this presentation.
@@ -172,6 +173,8 @@ pub(super) enum DaemonView {
         cost_usd_micros: u64,
     },
     Title(String),
+    /// The suggested next message, or `None` once it is withdrawn.
+    Suggestion(Option<String>),
     Options(Box<rho_protocol::SessionOptions>),
     ChildSessions(super::child_sessions::Update),
     PersistentReasoning(Option<bool>),
@@ -748,6 +751,7 @@ impl DaemonEvents {
             // The TUI shows no browser; the agent's tools report what it
             // did.
             SessionEvent::Browser { .. } => Vec::new(),
+            SessionEvent::Suggestion { text } => vec![DaemonView::Suggestion(text)],
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
         }
@@ -825,6 +829,7 @@ impl DaemonEvents {
         self.open_message = None;
         let ToolCallUpdate {
             id,
+            kind,
             status,
             content,
             display,
@@ -850,7 +855,7 @@ impl DaemonEvents {
                 _ => None,
             });
         self.cards
-            .update(id, call, status, display)
+            .update(id, call, kind, status, display)
             .into_iter()
             .chain(surface)
             .collect()

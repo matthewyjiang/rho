@@ -58,23 +58,23 @@ Press the jump binding or click the button to resume following live output.
 
 ## How a turn ended
 
-Each turn closes with a dim line that says how it ended and how long it ran:
+A turn that answered ends with its reply. One cut short closes with a line that
+says how it ended and how long it ran:
 
 | Line | The turn |
 | --- | --- |
-| `Worked for 15.2s` | Answered |
 | `Stopped after 46.7s` | Was stopped, by you or as the daemon stopped |
 | `Failed after 6.1s · ↑ to try again` | Failed, for the reason in the error above. `up` brings the prompt back without sending it; the hint shows only when it does |
 | `Stopped after 3.2s · content filter` | Was stopped by the provider's content filter or safety check, such as an Anthropic `refusal` |
 | `Stopped after 12.4s · token limit` | Reached the provider's output token limit, so the reply is cut off |
 | `Stopped after 2m 03s · step limit` | Used all its model steps before it answered |
 
-When you reopen a session, each turn that did not answer still says so, under
-the reason if it failed, without the hint. One that ran out of time reads
+When you reopen a session, each of them still says so, under the reason if it
+failed, without the hint. One that ran out of time reads
 `Failed after 5m 00s · time limit`. In a session on another runtime, only the
 last turn does.
 
-A subagent's view closes with the same line, without the limits and refusals.
+The view of a subagent that failed or was stopped closes with the same line.
 
 ## Cards from the keyboard
 
@@ -261,7 +261,8 @@ If a response interleaves answer text and reasoning, Rho keeps those segments in
 Image thumbnails from `read_file` paint in supporting terminals. So do images
 the assistant shows with a standalone `![alt](path)` line, where the path is
 absolute, `~/`, `file://`, or relative to the session working directory. Images
-inside prose and remote URLs render as alt text. Details:
+inside prose, remote URLs, and paths that name another computer, such as
+`\\server\share\plot.png`, render as alt text. Details:
 [Documents and images](/tools-workspace/documents-and-images).
 
 ## Minimal mode

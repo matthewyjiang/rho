@@ -10,7 +10,7 @@ use std::{
 use crate::{
     agent::{AgentOrigin, PromptPolicy, ToolCapability, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
-    app::sdk_config,
+    sdk_config,
     workflow::{
         freeze_directory_identity, freeze_executable_identity, ExecutableIdentity, HandleLaunch,
         NodeExecution, ResolvedAgent, ResolvedCommand, ResolvedNode,

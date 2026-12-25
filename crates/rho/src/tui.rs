@@ -36,7 +36,6 @@ mod command_actions;
 mod command_block;
 mod command_palette;
 mod command_refresh;
-mod compaction_display;
 mod composer;
 mod composer_attachments;
 mod composer_buffer;
@@ -84,7 +83,6 @@ mod doctor_overlay;
 mod drafts;
 mod drag_selection;
 mod elapsed;
-pub(crate) mod event_adapter;
 mod external_editor;
 mod external_login;
 mod fast_command;
@@ -271,11 +269,13 @@ mod smoke_injection;
 mod status_overlay;
 mod statusline;
 pub(in crate::tui) use statusline::reasoning_is_configurable;
+mod running_calls;
 mod stream;
 mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
+mod suggestion;
 mod surface;
 mod synced_backend;
 mod terminal_events;
@@ -542,7 +542,6 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_report, ExitReport};
@@ -651,6 +650,8 @@ struct App {
     drafts: drafts::Drafts,
     /// The asides of the sessions this TUI left, by session id.
     left_side_chats: HashMap<String, side_chat::SideChat>,
+    /// What the daemon suggests as the next message; see `suggestion`.
+    suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.

@@ -1690,6 +1690,13 @@ fn pull_request_folder() {
     assert_pass("pull_request_folder");
 }
 
+// Covers: `/pr` opens on a list for a session alone whose folder's
+// repositories have many pull requests. Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder_list() {
+    assert_pass("pull_request_folder_list");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]
@@ -2199,4 +2206,12 @@ fn daemon_mcp_inventory_uses_the_session_without_waiting_for_the_turn() {
 #[test]
 fn daemon_mcp_servers_start_only_in_the_daemon() {
     assert_pass("daemon_mcp_owner");
+}
+
+// Covers: the suggested next message shows in the empty message box, Tab
+// types it, and only Enter after that sends it.
+// Owner: interactive TUI (PTY).
+#[test]
+fn suggested_next_message() {
+    assert_pass("suggested_next_message");
 }

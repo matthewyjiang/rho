@@ -143,8 +143,8 @@ fn jump_to_bottom_text_degrades_by_width() {
     }
 }
 
-fn responding_parent() -> (ActivityPhase, Option<PendingRetry>) {
-    (ActivityPhase::Responding, None)
+fn responding_parent() -> (ActivityPhase, Option<PendingRetry>, RunningCalls) {
+    (ActivityPhase::Responding, None, RunningCalls::default())
 }
 
 /// The key that lists the background work.
@@ -168,7 +168,7 @@ fn counts(working: usize, process_count: usize) -> BackgroundCounts {
 #[test]
 fn from_parent_and_background_selects_variant() {
     let parent = Some(responding_parent());
-    let (phase, retry) = responding_parent();
+    let (phase, retry, calls) = responding_parent();
     assert_eq!(
         ActivityStatus::from_parent_and_background(None, counts(0, 0), false),
         None
@@ -184,6 +184,7 @@ fn from_parent_and_background_selects_variant() {
             ActivityStatus::Parent {
                 phase,
                 retry,
+                calls,
                 background: counts(0, 0),
             },
         ),
@@ -193,6 +194,7 @@ fn from_parent_and_background_selects_variant() {
             ActivityStatus::Parent {
                 phase,
                 retry,
+                calls,
                 background: counts(2, 0),
             },
         ),
@@ -202,6 +204,7 @@ fn from_parent_and_background_selects_variant() {
             ActivityStatus::Parent {
                 phase,
                 retry,
+                calls,
                 background: counts(0, 1),
             },
         ),
@@ -211,6 +214,7 @@ fn from_parent_and_background_selects_variant() {
             ActivityStatus::Parent {
                 phase,
                 retry,
+                calls,
                 background: counts(2, 1),
             },
         ),
@@ -247,11 +251,12 @@ fn activity_label_drops_the_hint_then_elapsed() {
     let status = |processes| ActivityStatus::Parent {
         phase: ActivityPhase::Responding,
         retry: None,
+        calls: RunningCalls::default(),
         background: counts(0, processes),
     };
     let cases = [
-        (status(1), "⠙ responding  ·  1 process · 15.0s · Alt+J"),
-        (status(0), "⠙ responding · 15.0s"),
+        (status(1), "⠙ writing  ·  1 process · 15.0s · Alt+J"),
+        (status(0), "⠙ writing · 15.0s"),
     ];
     for (status, full) in cases {
         let widest = activity_status_labels(status).remove(0);
@@ -261,10 +266,10 @@ fn activity_label_drops_the_hint_then_elapsed() {
             widest
         );
     }
-    let full = "⠙ responding  ·  1 process · 15.0s · Alt+J";
+    let full = "⠙ writing  ·  1 process · 15.0s · Alt+J";
     assert_eq!(
         activity_label(display_width(full) - 1, status(1), elapsed, HINT),
-        "⠙ responding  ·  1 process · 15.0s"
+        "⠙ writing  ·  1 process · 15.0s"
     );
 }
 
@@ -296,6 +301,7 @@ fn activity_status_labels_shrink_to_bare_spinner() {
             ActivityStatus::Parent {
                 phase: ActivityPhase::RunningTool,
                 retry: None,
+                calls: RunningCalls::default(),
                 background: counts(2, 1),
             },
             4,
@@ -304,6 +310,7 @@ fn activity_status_labels_shrink_to_bare_spinner() {
             ActivityStatus::Parent {
                 phase: ActivityPhase::RunningTool,
                 retry: None,
+                calls: RunningCalls::default(),
                 background: counts(0, 3),
             },
             4,
@@ -373,6 +380,7 @@ fn waiting_agents_are_not_counted_as_working() {
     let parent = ActivityStatus::Parent {
         phase: ActivityPhase::Thinking,
         retry: None,
+        calls: RunningCalls::default(),
         background: mixed,
     };
     for (status, expected) in [
@@ -515,7 +523,11 @@ fn a_retry_counts_its_wait_down() {
         };
         turn.set_provider_retry(ProviderRetryHint { reason, wait }, now);
         assert_eq!(
-            phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
+            phase_label(
+                turn.activity_phase(),
+                turn.provider_retry_at(at),
+                RunningCalls::default(),
+            ),
             expected
         );
     }

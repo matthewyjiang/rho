@@ -42,17 +42,16 @@ async fn the_session_is_seen_when_the_person_looks_at_it() {
 
     tui.inject_bytes(FOCUS_LOST).unwrap();
     tui.submit_text("two").unwrap();
-    tui.wait_for_text("fixture response: two", WAIT).unwrap();
-    // The turn's receipt shows once the TUI took its end.
-    wait_for_receipts(&mut tui, 2);
+    tui.wait_for_turn_end("fixture response: two", WAIT)
+        .unwrap();
     let two = other.seen_once("at rest again", ended_after(one)).await;
     tui.inject_bytes(FOCUS_GAINED).unwrap();
     other.seen_once("seen once the focus returned", seen).await;
 
     tui.inject_bytes(FOCUS_LOST).unwrap();
     tui.submit_text("three").unwrap();
-    tui.wait_for_text("fixture response: three", WAIT).unwrap();
-    wait_for_receipts(&mut tui, 3);
+    tui.wait_for_turn_end("fixture response: three", WAIT)
+        .unwrap();
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
     other.seen_once("at rest again", ended_after(two)).await;
     let mut tui =
@@ -100,11 +99,4 @@ async fn rho_attach_sees_the_session_only_on_a_terminal() {
         PtyHarness::spawn_command(&rho, &args, size, &env, cwd, "attach_seen").unwrap();
     assert_eq!(attach.wait_for_exit(WAIT).unwrap(), 0);
     other.seen_once("seen in rho attach", seen).await;
-}
-
-fn wait_for_receipts(tui: &mut PtyHarness, turns: usize) {
-    tui.wait_for_screen("each turn's receipt", WAIT, |screen| {
-        screen.contents().matches("Worked for").count() >= turns
-    })
-    .unwrap();
 }

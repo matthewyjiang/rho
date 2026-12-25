@@ -15,11 +15,13 @@ use std::time::Instant;
 
 use ratatui::{backend::Backend, Terminal};
 
-use crate::{tui::DefaultTerminal, usage::pricing::usage_difference};
+use crate::{
+    presentation::view_model_event::ViewModelEvent, tui::DefaultTerminal,
+    usage::pricing::usage_difference,
+};
 
 use super::{
-    activity::ActivityPhase,
-    event_adapter::ViewModelEvent,
+    activity::{ActivityPhase, ProviderRetryHint},
     markdown_image::markdown_image_suffix_may_have_changed,
     render::padded_content_width,
     stream::StreamFragment,
@@ -65,7 +67,7 @@ impl App {
         event: ViewModelEvent,
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
-        if let Some(phase) = event.activity_phase() {
+        if let Some(phase) = ActivityPhase::after(&event) {
             self.turn.set_activity_phase(phase);
         }
         match event {
@@ -281,8 +283,8 @@ impl App {
                 self.turn.tool_call_proposed(call_id, card);
                 None
             }
-            ViewModelEvent::ProviderStreamReset(retry) => {
-                self.reset_provider_attempt_stream(retry);
+            ViewModelEvent::ProviderStreamReset(reason) => {
+                self.reset_provider_attempt_stream(ProviderRetryHint { reason, wait: None });
                 self.reset_attempt_accounting();
                 self.usage.live_stream.clear();
                 None
@@ -412,7 +414,7 @@ impl App {
                     self.history.last(),
                     Some(Entry::Assistant(previous))
                         if previous.receipt.is_none() && assistant.receipt.is_none()
-                );
+                ) && !self.turn.last_row_closed(self.history.len());
                 if can_append {
                     let added = assistant.text;
                     if let Some(Entry::Assistant(previous)) = self.history.last_mut() {
@@ -668,7 +670,7 @@ impl App {
         self.usage.run_usage.attempt_reset();
     }
 
-    fn reset_provider_attempt_stream(&mut self, retry: super::activity::ProviderRetryHint) {
+    fn reset_provider_attempt_stream(&mut self, retry: ProviderRetryHint) {
         self.reset_streams();
         self.turn.clear_tool_calls();
         let attempt = self.turn.provider_attempt_mut();

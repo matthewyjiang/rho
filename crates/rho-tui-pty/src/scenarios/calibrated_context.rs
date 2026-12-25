@@ -1,10 +1,6 @@
 //! Provider usage must survive idle settlement and drive the next prompt's compact.
 
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path};
 
 use anyhow::{ensure, Context, Result};
 
@@ -67,18 +63,16 @@ pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<Scenar
                 // is transient, so the first fresh usage receipt must seed it again.
                 harness.set_phase(format!("{phase}_seed_history"));
                 harness.submit_text(&format!("fixture calibrated context history {phase}"))?;
-                wait_for_idle_reply(
-                    &mut harness,
-                    &format!("Calibration history ready: {phase}."),
-                )?;
+                harness
+                    .wait_for_turn_end(&format!("Calibration history ready: {phase}."), STREAM)?;
                 let (session_id, path) = find_latest_session(&home)?;
                 let before = completed_compactions(&path)?;
 
                 harness.set_phase(format!("{phase}_calibrated_idle"));
                 harness.submit_text(&format!("fixture calibrated context usage {phase}"))?;
-                wait_for_idle_reply(
-                    &mut harness,
+                harness.wait_for_turn_end(
                     &format!("Calibrated response complete: {phase}."),
+                    STREAM,
                 )?;
                 // 100,000 / 131,072 = 76.3%. Wait only after the latest reply's
                 // durable idle footer, never the temporary streaming usage frame.
@@ -99,7 +93,7 @@ pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<Scenar
                 harness.set_phase(format!("{phase}_automatic_compact"));
                 let prompt = format!("continue calibrated {phase}");
                 harness.submit_text(&prompt)?;
-                wait_for_idle_reply(&mut harness, &format!("fixture response: {prompt}"))?;
+                harness.wait_for_turn_end(&format!("fixture response: {prompt}"), STREAM)?;
                 let rows = harness.screen().rows_text();
                 ensure!(
                     rows.iter().any(|row| row.contains("compact"))
@@ -145,30 +139,6 @@ pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<Scenar
         timing,
         artifact_dir: result.err().and(runner.artifact_root.clone()),
     })
-}
-
-fn wait_for_idle_reply(harness: &mut PtyHarness, reply: &str) -> Result<()> {
-    harness.wait_for_text(reply, STREAM)?;
-    let deadline = Instant::now() + STREAM.duration;
-    loop {
-        // The footer must follow this reply, not a previous turn's footer.
-        let screen = harness.screen().contents();
-        if screen
-            .rsplit_once(reply)
-            .is_some_and(|(_, tail)| tail.contains("Worked for"))
-        {
-            return Ok(());
-        }
-        ensure!(
-            harness.is_running(),
-            "child exited before idle reply {reply:?}"
-        );
-        ensure!(
-            Instant::now() < deadline,
-            "timeout waiting for idle reply {reply:?}:\n{screen}"
-        );
-        harness.pump(Duration::from_millis(25));
-    }
 }
 
 fn completed_compactions(path: &Path) -> Result<u64> {

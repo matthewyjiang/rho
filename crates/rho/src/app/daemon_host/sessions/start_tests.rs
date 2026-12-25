@@ -11,7 +11,8 @@ use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
         engine::Engine,
-        test_sessions::{load, prompts_shown, Load},
+        feed::ResumeFrom,
+        test_sessions::{insert, load, opened_waking, prompts_shown, Load},
         LoadedSession, Sessions,
     },
     wire::session_to_wire,
@@ -164,4 +165,38 @@ async fn a_prompt_refused_by_a_stop_is_not_saved() {
         );
         clock::on_pause(|_| {});
     }
+}
+
+// Covers: a restart continues a turn of a session a prompt reopened, with the
+// setup of a client that takes the daemon's turns, only if a client followed
+// it, as only one that attaches again continues it; one a client opened
+// waits for that client. A miss leaves the prompting session waiting for good
+// on one its client closed: it is told of no turn that is still to continue.
+// Owner: daemon session turn start.
+#[tokio::test]
+async fn a_turn_in_a_session_a_prompt_reopened_continues_only_for_a_client_that_follows() {
+    let mut continues = Vec::new();
+    for (reopened_by_prompt, followed) in [(false, false), (true, true), (true, false)] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let session = LoadedSession {
+            reopened_by_prompt,
+            ..opened_waking(&sessions, &root).await
+        };
+        let session = insert(&sessions, session);
+        let _client = followed.then(|| session.feed.attach(ResumeFrom::default()));
+
+        prompt(&sessions, &session, "k1")
+            .await
+            .expect("the prompt starts a turn");
+
+        let turn = sessions.jobs.get(&session.job).unwrap().turn.unwrap();
+        continues.push(turn.continues_after_restart);
+        end_turn(&session).await;
+    }
+    assert_eq!(continues, [true, true, false]);
 }
