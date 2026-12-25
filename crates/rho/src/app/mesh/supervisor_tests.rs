@@ -350,7 +350,7 @@ async fn a_goodbye_of_a_stopping_daemon_holds_for_what_it_was_still_opening() {
         /// container started again.
         SamePidLater,
         /// As the first, but up only after one to the next daemon.
-        OpeningPastTheNext,
+        OpeningPastANewer,
         /// To the next daemon, as the one the goodbye came on, which this
         /// machine opened, hasn't ended here yet.
         PastOneNotEnded,
@@ -385,7 +385,7 @@ async fn a_goodbye_of_a_stopping_daemon_holds_for_what_it_was_still_opening() {
         ),
         (
             AwayReason::Stopping,
-            Next::OpeningPastTheNext,
+            Next::OpeningPastANewer,
             (online(), unreachable()),
         ),
         (
@@ -417,7 +417,7 @@ async fn a_goodbye_of_a_stopping_daemon_holds_for_what_it_was_still_opening() {
                 opening = opened_by_the_higher().await;
                 close = opening.close.clone();
             }
-            Next::OpeningPastTheNext => {
+            Next::OpeningPastANewer => {
                 let since = opened_by_the_higher().await;
                 close = since.close.clone();
                 links.install(&higher, since);
