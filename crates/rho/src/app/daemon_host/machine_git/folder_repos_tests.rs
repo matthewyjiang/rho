@@ -169,10 +169,10 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
 // worktrees are, wherever they stand up to two below the folder: beside a
 // bare `.git`, beside a `.git` file that names a bare one, inside a bare
 // repository's own folder, or with `core.bare` moved to its worktree config.
-// A quoted value elsewhere in its config, as git writes for a Windows path or
-// a branch with a `#`, changes nothing. One whose worktree config makes it
-// not bare, in a way only git reads, is held. Otherwise a client lists a repository with no files to show in place of
-// the ones a person works in.
+// Otherwise a client lists a repository with no files to show in place of
+// the ones a person works in. A quoted value elsewhere in its config, as git
+// writes for a Windows path or a branch with a `#`, changes nothing; one
+// whose worktree config makes it not bare, in a way only git reads, is held.
 // Owner: daemon host (`folder_repos`), filesystem and git.
 #[tokio::test]
 async fn a_bare_repositorys_worktrees_are_held_and_it_is_not() {
