@@ -18,9 +18,11 @@ use super::{JobId, JobRecord};
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The directory of job records.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(in crate::app::daemon_host) struct JobStore {
     dir: PathBuf,
+    #[cfg(test)]
+    gate: Option<std::sync::Arc<super::StoreGate>>,
 }
 
 /// The suffix of a record file. The atomic writer's temp files end in
@@ -35,13 +37,30 @@ impl JobStore {
     pub(in crate::app::daemon_host) fn open(state_dir: &Path) -> io::Result<Self> {
         let dir = state_dir.join("jobs");
         crate::daemon::create_private_dir(&dir)?;
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            #[cfg(test)]
+            gate: None,
+        })
+    }
+
+    /// This store, every change to it passing `gate` first.
+    #[cfg(test)]
+    pub(super) fn behind(self, gate: std::sync::Arc<super::StoreGate>) -> Self {
+        Self {
+            gate: Some(gate),
+            ..self
+        }
     }
 
     /// Replaces `record`'s file. The file is flushed before the rename and
     /// the directory after it: a later daemon trusts the record to say what
     /// this one ran.
     pub(in crate::app::daemon_host) fn write(&self, record: &JobRecord) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(gate) = &self.gate {
+            gate.pass(&record.id)?;
+        }
         let mut contents = serde_json::to_vec_pretty(record)?;
         contents.push(b'\n');
         write_bytes_atomically_with_durability(
@@ -55,6 +74,10 @@ impl JobStore {
     /// Deletes `id`'s file, if it has one, and flushes the directory, so a
     /// later daemon does not list the job.
     pub(in crate::app::daemon_host) fn remove(&self, id: &JobId) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(gate) = &self.gate {
+            gate.pass(id)?;
+        }
         match fs::remove_file(self.path_of(id)) {
             Ok(()) => crate::daemon::sync_dir(&self.dir),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

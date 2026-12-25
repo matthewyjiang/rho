@@ -8,7 +8,10 @@
 //! watched for it and hides its job, whose limit the session opens under
 //! should its files come back.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 use rho_sdk::SessionId;
 
@@ -27,10 +30,15 @@ use crate::{
 impl Sessions {
     /// Drops everything the daemon keeps of session `id`, which is gone:
     /// its job and the ended subagent runs under it, which tells the clients
-    /// that follow the jobs, and what [`Self::forget_watched`] does.
-    pub(super) fn forget_session(&self, id: &SessionId) {
-        self.jobs.forget_session(id);
+    /// that follow the jobs, and what [`Self::forget_watched`] does. Resolves
+    /// once a later daemon finds no job of it.
+    pub(super) fn forget_session(
+        &self,
+        id: &SessionId,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let forgotten = self.jobs.forget_session(id);
         self.forget_watched(id);
+        forgotten
     }
 
     /// Drops session `id`'s pull requests, triggers and ended background

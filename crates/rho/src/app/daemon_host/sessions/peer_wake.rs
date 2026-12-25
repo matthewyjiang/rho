@@ -48,7 +48,9 @@
 //! taking. Each tells the starter as a client that takes the daemon's
 //! turns loads it, as rho-ui and the TUI do as they show it (see
 //! [`Sessions::tell_untold_ends`]), until a turn of it takes the notice:
-//! exactly one notice delivered of each such turn. No restart
+//! exactly one notice delivered of each such turn, unless the daemon dies
+//! right after the starter took one. That it took it is saved without a turn
+//! waiting for it, so the next daemon may tell that notice again. No restart
 //! continues the turn of a session `sessions new` opened, which no client
 //! attaches to continue, even one the daemon takes turns for (see
 //! `restart_resume`): its starter decides whether to prompt it again.
@@ -71,15 +73,18 @@
 //! `sessions wait`: that wait runs on a connection of its own, which the
 //! daemon cannot tell from another caller's.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+};
 
 use rho_protocol::{self as wire, IdempotencyKey};
 use rho_sdk::SessionId;
 
 use super::{
     super::jobs::{
-        Delivered, JobId, JobRegistry, OwedAs, OwedWord, Owing, StarterNotice, TurnEnd, UntoldEnd,
-        UntoldReport, WordChange,
+        Delivered, JobId, JobRegistry, KeptReport, OwedAs, OwedWord, Owing, StarterNotice, TurnEnd,
+        TurnEnding, UntoldEnd, UntoldReport, WordChange,
     },
     held_questions::Kept,
     LoadedSession, Sessions,
@@ -375,12 +380,29 @@ impl PeerWake {
         outcome: Option<&wire::TurnOutcome>,
         word: Option<&OwedWord>,
     ) -> Ended {
+        let mut ended = self.ending(end, outcome, word, StarterReport::take);
+        ended.owed = match ended.word {
+            WordChange::Answered { .. } => None,
+            WordChange::Keep | WordChange::Reported | WordChange::Told => self.owed().take(),
+        };
+        ended
+    }
+
+    /// [`Self::ended`], with the reports `read` gives for the turn's answer,
+    /// and nothing `owed`: it changes nothing itself.
+    fn ending(
+        &self,
+        end: &TurnEnd,
+        outcome: Option<&wire::TurnOutcome>,
+        word: Option<&OwedWord>,
+        read: impl FnOnce(&StarterReport, Option<(&str, wire::AnswerStop)>) -> Vec<Report>,
+    ) -> Ended {
         let peer_end = turn_end(end, outcome, /*report*/ None);
         let Some(report) = &self.report else {
             return Ended {
                 reports: Vec::new(),
                 end: Some(peer_end),
-                owed: self.owed().take(),
+                owed: None,
                 word: WordChange::Keep,
             };
         };
@@ -392,7 +414,7 @@ impl PeerWake {
             | PeerTurnEnd::TimedOut { .. }
             | PeerTurnEnd::Interrupted => None,
         };
-        let reports = report.take(answer);
+        let reports = read(report, answer);
         // An answer a content filter stopped says so itself, as a failure
         // does, rather than counting as work without a report.
         let answer =
@@ -408,15 +430,11 @@ impl PeerWake {
             // until it prompts again.
             (true, _, None) => WordChange::Keep,
         };
-        let owed = match word {
-            WordChange::Answered { .. } => None,
-            WordChange::Keep | WordChange::Reported | WordChange::Told => self.owed().take(),
-        };
         let end = answer.is_none().then_some(peer_end);
         Ended {
             reports,
             end,
-            owed,
+            owed: None,
             word,
         }
     }
@@ -729,6 +747,32 @@ impl LoadedSession {
         if let Some(starter) = self.peer_wake.reports_to() {
             self.jobs.keep_reports(&self.job, starter, reports);
         }
+    }
+
+    /// Puts on disk all that the job records once the turn under way ends as
+    /// `end` with `outcome` (see `Self::end_turn`), which is still to be
+    /// called. Call under the turn lock, and await the write without it.
+    pub(super) fn end_ahead(
+        &self,
+        end: &TurnEnd,
+        outcome: Option<&wire::TurnOutcome>,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let word = self.jobs.word_of(&self.job);
+        let told = self
+            .peer_wake
+            .ending(end, outcome, word.as_ref(), StarterReport::peek);
+        let starter = told.notice();
+        let reports = (self.peer_wake.reports_to())
+            .map(|starter| KeptReport::to(starter, told.reports))
+            .unwrap_or_default();
+        let ending = TurnEnding {
+            outcome: outcome.cloned(),
+            reports,
+            starter,
+            word: told.word,
+            left: self.background.left(),
+        };
+        self.jobs.end_ahead(&self.job, end, Some(ending))
     }
 
     /// Tells `owed`, the session that started turn `turn`, if it is loaded

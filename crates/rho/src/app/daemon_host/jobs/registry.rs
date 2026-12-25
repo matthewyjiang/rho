@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    future::Future,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -13,8 +14,10 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, Removed, SentSteer, TurnEnd, TurnRecord,
+    unix_now,
+    writer::{RecordWriter, Saved},
+    Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
+    Removed, SentSteer, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -25,20 +28,17 @@ use crate::{
 /// The daemon's jobs: the ones it runs and the records it loaded at
 /// startup. Shared by every request and turn task.
 ///
-/// Every change goes through one lock and rewrites the job's record before
-/// the lock is released, so the file always holds the job's latest state
-/// even when two changes race.
+/// Every change goes through one lock, which orders the changes of a job, and
+/// queues the job's record under it. The writes happen off the lock, each
+/// job's in order (see `writer.rs`), so a slow disk holds up no request that
+/// lists the jobs or changes another. Whoever tells of a change as saved
+/// waits for it ([`Self::saved`]).
 //
-// Holding a std lock across the fsync blocks one runtime worker and any
-// `job/list` or `status` caller for the write, and, for a move a session's
-// or subagent run's feed tells, which records under that feed's lock (see
-// `Feed::publish_change`), that feed's attaches and pushes. Measured on
-// ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
-// 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
-// profile says otherwise. The lock is a leaf: nothing under it takes
-// another lock or runs a caller's code, so callers may hold theirs.
+// The lock is a leaf but for the writer's queue: nothing under it takes
+// another lock, runs a caller's code or waits for the disk, so callers may
+// hold theirs.
 pub(in crate::app::daemon_host) struct JobRegistry {
-    store: JobStore,
+    store: RecordWriter,
     jobs: Mutex<BTreeMap<JobId, JobRecord>>,
     /// Set, under the `jobs` lock, once the daemon's stop recorded its
     /// unfinished jobs, or an upgrade found none in progress; no job is
@@ -172,7 +172,8 @@ pub(in crate::app::daemon_host) enum TransitionError {
 impl JobRegistry {
     /// The registry of every record in `store`. A job its last daemon left
     /// running or waiting for input is recorded `interrupted`, since no
-    /// turn outlives the daemon that ran it. A store that cannot be read at
+    /// turn outlives the daemon that ran it; those records are on disk once
+    /// this returns. A store that cannot be read at
     /// all is logged and starts empty, as a malformed record is skipped.
     pub(in crate::app::daemon_host) fn open(store: JobStore) -> Self {
         let records = store.load().unwrap_or_else(|error| {
@@ -180,7 +181,7 @@ impl JobRegistry {
             Vec::new()
         });
         let registry = Self {
-            store,
+            store: RecordWriter::new(store),
             jobs: Mutex::new(
                 records
                     .into_iter()
@@ -211,41 +212,8 @@ impl JobRegistry {
                 }
             }
         }
+        registry.store.flush_blocking();
         registry
-    }
-
-    /// Adds `record` and writes its file, unless it or the job that started
-    /// it is kept in memory alone, or it is kept [`Keeping::OnceUsed`].
-    /// Fails when the file cannot be written, and then the job is not added:
-    /// a job the daemon could not record would vanish at its next restart.
-    pub(in crate::app::daemon_host) fn register(
-        &self,
-        mut record: JobRecord,
-    ) -> Result<(), RegisterError> {
-        let mut jobs = self.lock();
-        if self.closed.load(Ordering::Relaxed) {
-            return Err(RegisterError::Closed);
-        }
-        let parent = record.parent.as_ref().and_then(|id| jobs.get_mut(id));
-        if let Some(parent) = parent {
-            match parent.keeping {
-                Keeping::MemoryOnly => record.keeping = Keeping::MemoryOnly,
-                // The record names it from here on.
-                Keeping::OnceUsed => persist(&self.store, parent),
-                Keeping::Stored => {}
-            }
-        }
-        match record.keeping {
-            Keeping::Stored => self.store.write(&record)?,
-            Keeping::MemoryOnly | Keeping::OnceUsed => {}
-        }
-        if record.state.in_progress() {
-            self.started.fetch_add(1, Ordering::Relaxed);
-        }
-        jobs.insert(record.id.clone(), record);
-        self.forget_ended_runs(&mut jobs);
-        self.changed.notify_waiters();
-        Ok(())
     }
 
     /// Forgets the ended subagent and workflow runs beyond the newest
@@ -450,38 +418,45 @@ impl JobRegistry {
 
     /// Records that job `id`'s session gives its next input request the id
     /// `next` ([`JobRecord::next_input_request`]), unless the record is
-    /// already past it: the mark only goes up. Writes only when it moves.
+    /// already past it: the mark only goes up. Writes only when it moves,
+    /// and then blocks until the record is on disk, off the registry's
+    /// lock.
     /// Not a transition: `updated_at` keeps when the job was last used.
     pub(in crate::app::daemon_host) fn set_next_input_request(
         &self,
         id: &JobId,
         next: rho_protocol::InputRequestId,
     ) {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
-            return;
-        };
-        if next > record.next_input_request {
+        let saved = {
+            let mut jobs = self.lock();
+            let Some(record) = jobs.get_mut(id) else {
+                return;
+            };
+            if next <= record.next_input_request {
+                return;
+            }
             record.next_input_request = next;
-            persist(&self.store, record);
-        }
+            save(&self.store, record)
+        };
+        // Logged where it was written; the job goes on in memory.
+        let _ = self.store.wait(saved);
     }
 
     /// Records that the daemon removed job `id`'s worktree as `removed`
-    /// says, or, with `None`, that it is on disk again. An error says that
-    /// the record, right in memory, could not be saved for a later daemon.
+    /// says, or, with `None`, that it is on disk again. Resolves once the
+    /// record is saved; an error says that the record, right in memory,
+    /// could not be saved for a later daemon.
     /// Not a transition: `updated_at` keeps when the job was last used.
     pub(in crate::app::daemon_host) fn set_worktree_removed(
         &self,
         id: &JobId,
         removed: Option<Removed>,
-    ) -> io::Result<()> {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
-            return Ok(());
-        };
-        record.set_removed_worktree(removed);
-        save(&self.store, record)
+    ) -> impl Future<Output = io::Result<()>> + Send + 'static {
+        let saved = self.lock().get_mut(id).map(|record| {
+            record.set_removed_worktree(removed);
+            save(&self.store, record)
+        });
+        saved.unwrap_or_else(Saved::nothing).result()
     }
 
     /// The session job whose turn job `id` runs under: itself, for a
@@ -656,8 +631,8 @@ impl JobRegistry {
     }
 
     /// Records that job `id`'s turn under way took `steer` under its
-    /// idempotency key, and writes the record before the steer is answered,
-    /// so a later load knows the key. Does nothing for a job with no turn.
+    /// idempotency key, so a later load knows the key: the steer is answered
+    /// once that is [`Self::saved`]. Does nothing for a job with no turn.
     pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {
@@ -669,7 +644,7 @@ impl JobRegistry {
         }
     }
 
-    /// Applies `event` to job `id`, rewrites its record, and returns where
+    /// Applies `event` to job `id`, queues its record, and returns where
     /// it left the job.
     pub(in crate::app::daemon_host) fn record(
         &self,
@@ -701,7 +676,7 @@ impl JobRegistry {
         Ok(Some(self.wrote(record, was_in_progress)))
     }
 
-    /// Writes `record`, just moved from a state that `was_in_progress` or
+    /// Queues `record`, just moved from a state that `was_in_progress` or
     /// not, under the `jobs` lock, and returns where it is now.
     fn wrote(&self, record: &mut JobRecord, was_in_progress: bool) -> Moved {
         if record.state.in_progress() && !was_in_progress {
@@ -728,13 +703,16 @@ impl JobRegistry {
     ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
+        let ending = TurnEnding {
+            outcome,
+            // Kept already (see `keep_reports`).
+            reports: Vec::new(),
+            starter,
+            word,
+            left,
+        };
         self.transition(record, JobEvent::TurnEnded(end))?;
-        prompted::turn_ended(record, left);
-        record.outcome = outcome;
-        if let Some(turn) = record.turn.as_mut() {
-            starter.record(turn);
-        }
-        word.apply(record);
+        ending.apply_to(record);
         persist(&self.store, record);
         self.changed.notify_waiters();
         Ok(record.moved())
@@ -759,15 +737,13 @@ impl JobRegistry {
         Ok(record.moved())
     }
 
-    /// Drops job `id` from `jobs`, the registry's, and deletes its record. A
-    /// record that cannot be deleted is logged, and a restarted daemon lists
-    /// the job again.
+    /// Drops job `id` from `jobs`, the registry's, and queues the removal of
+    /// its record. A record that cannot be deleted is logged, and a restarted
+    /// daemon lists the job again.
     fn forget(&self, jobs: &mut BTreeMap<JobId, JobRecord>, id: &JobId) {
         let removed = jobs.remove(id);
         if removed.is_some_and(|record| record.keeping == Keeping::Stored) {
-            if let Err(error) = self.store.remove(id) {
-                tracing::error!(job = %id, %error, "could not delete job record");
-            }
+            self.store.remove(id);
         }
     }
 
@@ -795,9 +771,10 @@ impl JobRegistry {
     }
 
     /// For the daemon's stop, once its turns saved: records every job
-    /// still under way as interrupted, and takes no new job after, so a
-    /// run a workflow drive starts during the stop is not left listed as
-    /// running (#1658).
+    /// still under way as interrupted, unless its end is on its way to disk,
+    /// and takes no new job after, so a run a workflow drive starts during
+    /// the stop is not left listed as running (#1658).
+    /// [`Self::flush`] before the daemon ends.
     pub(in crate::app::daemon_host) fn close(&self) {
         let mut jobs = self.lock();
         self.closed.store(true, Ordering::Relaxed);
@@ -842,17 +819,22 @@ impl JobRegistry {
                 JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => {}
             }
         }
+        drop(jobs);
+        self.store.flush_blocking();
         sessions
     }
 
-    /// Records every job in `jobs` with a turn under way as interrupted.
+    /// Records every job in `jobs` with a turn under way as interrupted, but
+    /// for one whose turn ended and waits for the disk to record it
+    /// ([`JobRecord::end_ahead`]): that end stands.
     fn interrupt_unfinished(&self, jobs: &mut BTreeMap<JobId, JobRecord>) {
         for record in jobs.values_mut() {
+            let ended = match record.end_ahead.take() {
+                Some(ahead) => ahead.apply_to(record),
+                None => self.transition(record, JobEvent::TurnEnded(TurnEnd::Interrupted)),
+            };
             // Refused exactly for the jobs with no turn under way.
-            if self
-                .transition(record, JobEvent::TurnEnded(TurnEnd::Interrupted))
-                .is_ok()
-            {
+            if ended.is_ok() {
                 persist(&self.store, record);
             }
         }
@@ -894,6 +876,8 @@ fn apply(record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefuse
     record.state = record.state.after(event.clone())?;
     if drops_outcome {
         record.outcome = None;
+        // It was of the turn that ended here.
+        record.end_ahead = None;
     }
     seen::turn_moved(record, &event, super::unix_now_ms());
     record.updated_at = unix_now();
@@ -959,6 +943,10 @@ pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
 #[path = "registry_reports.rs"]
 mod reports;
 pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
+
+#[path = "registry_saving.rs"]
+mod saving;
+pub(in crate::app::daemon_host) use saving::{EndAhead, PreparedJob, TurnEnding};
 
 #[path = "registry_seen.rs"]
 mod seen;

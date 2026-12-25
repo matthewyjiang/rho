@@ -100,7 +100,7 @@ impl Sessions {
         // A steer sent again answers as the first did, though what the
         // session takes changed since. The keys stay held while the steer
         // stages, so one sent again meanwhile waits for it and finds its key.
-        let keyed = match digest {
+        let mut keyed = match digest {
             Some(digest) => {
                 let keys = session.steer_keys.lock().await;
                 if let Some(id) = keys.get(&digest) {
@@ -127,12 +127,16 @@ impl Sessions {
         if let Some(by) = speaker {
             self.triggers.spoke(by, &query.params.session);
         }
-        if let Some((mut keys, digest)) = keyed {
+        if let Some((keys, digest)) = &mut keyed {
+            let digest = digest.clone();
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();
             self.jobs
                 .note_steer(&session.job, SentSteer { digest, steer });
         }
+        // Before the keys are free, which answer the steer sent again.
+        self.jobs.saved(&session.job).await;
+        drop(keyed);
         Ok(response)
     }
 

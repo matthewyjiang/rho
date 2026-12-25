@@ -90,6 +90,7 @@ impl Sessions {
         if limit.is_none() {
             self.triggers.spoke(By::Agent(&by), &session);
         }
+        self.jobs.saved(&asking.job).await;
         Ok(SessionAnswerQuestionResponse {})
     }
 
@@ -164,6 +165,7 @@ impl Sessions {
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::Outside)
         })?;
+        self.jobs.saved(&asking.job).await;
         Ok(SessionAnswerQuestionByAgentResponse::default())
     }
 }

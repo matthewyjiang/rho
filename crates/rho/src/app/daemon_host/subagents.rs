@@ -400,16 +400,20 @@ impl Followed {
     }
 }
 
-/// Records `event` on job `job`, and tells the clients of a `followed` run
-/// where it left the job, as `run` stands: a job that ended ends the run's
-/// turn, after the rest of its events (see [`ChildStream::record`]).
-fn record_and_tell(
+/// Records `event` on job `job`, an end once it is on disk, and tells the
+/// clients of a `followed` run where it left the job, as `run` stands: a job
+/// that ended ends the run's turn, after the rest of its events (see
+/// [`ChildStream::record`]).
+async fn record_and_tell(
     jobs: &JobRegistry,
     job: &JobId,
     event: JobEvent,
     followed: &mut Option<Followed>,
     run: &RunStatus,
 ) -> Result<Moved, TransitionError> {
+    if let JobEvent::TurnEnded(end) = &event {
+        jobs.end_ahead(job, end, /*ending*/ None).await;
+    }
     let Some(followed) = followed else {
         return jobs.record(job, event);
     };
@@ -494,7 +498,7 @@ async fn follow(
             followed.show_status(&run);
         }
         if let Some(event) = next_event(&state, &run, stopping.is_cancelled()) {
-            match record_and_tell(&jobs, &job, event, &mut followed, &run) {
+            match record_and_tell(&jobs, &job, event, &mut followed, &run).await {
                 Ok(next) => state = next.state,
                 // Only the daemon's stop moves a subagent job on besides
                 // this task, by recording it interrupted, which no later
@@ -528,7 +532,7 @@ async fn follow(
                 TurnEnd::Failed("the subagent run ended without a status".into())
             };
             if let Err(error) =
-                record_and_tell(&jobs, &job, JobEvent::TurnEnded(end), &mut followed, &run)
+                record_and_tell(&jobs, &job, JobEvent::TurnEnded(end), &mut followed, &run).await
             {
                 tracing::debug!(%job, %error, "subagent job already ended");
             }
@@ -558,6 +562,8 @@ async fn follow_workflow(
     stopping: CancellationToken,
 ) {
     let end = workflow_end(ended.await.ok(), stopping.is_cancelled());
+    // A job list names the end once a later daemon would too.
+    jobs.end_ahead(&job, &end, /*ending*/ None).await;
     if let Err(error) = jobs.record(&job, JobEvent::TurnEnded(end)) {
         // Only the daemon's stop, recording it interrupted, ends it first.
         tracing::debug!(%job, %error, "workflow job already ended");

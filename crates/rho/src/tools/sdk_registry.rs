@@ -948,6 +948,13 @@ impl AppToolSet {
         self.pull_requests = Some(inbox);
     }
 
+    /// Gives a tool set built without a config the surfaces of a session
+    /// that offers the `ui` tool.
+    #[cfg(test)]
+    pub(crate) fn set_surfaces_for_tests(&mut self, surfaces: super::ui::SurfaceHost) {
+        self.surfaces = Some(surfaces);
+    }
+
     pub fn processes(&self) -> Option<&super::process::ProcessManager> {
         self.processes.as_ref()
     }

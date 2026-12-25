@@ -17,7 +17,7 @@ use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report
 
 use super::{persist, reports, JobRegistry};
 use crate::app::daemon_host::jobs::{
-    JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
+    writer::RecordWriter, JobId, JobRecord, JobState, JobSubject, TurnEnd, TurnRecord,
 };
 
 /// What a session that reports to its starter owes it between turns, as
@@ -562,7 +562,7 @@ fn untold(id: &JobId, record: &JobRecord, starter: &Addressed) -> Option<UntoldE
 
 /// Records that `record`'s session, which reports to `starter`, stopped
 /// without a report (see [`JobRegistry::stop_word`]).
-fn stop(store: &JobStore, record: &mut JobRecord, starter: &Addressed) -> Option<StoppedWord> {
+fn stop(store: &RecordWriter, record: &mut JobRecord, starter: &Addressed) -> Option<StoppedWord> {
     let JobSubject::Session { session } = &record.subject else {
         return None;
     };

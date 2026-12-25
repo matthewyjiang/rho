@@ -421,7 +421,7 @@ impl Sessions {
         match checkout {
             Checkout::Branch => {
                 record.set_removed_worktree(None);
-                self.record_removed(&record.id, None);
+                self.record_removed(&record.id, None).await;
                 Ok(Restored::OnBranch)
             }
             Checkout::Detached => Ok(Restored::ForReading),
@@ -642,8 +642,8 @@ impl Sessions {
     /// [`JobRegistry::set_worktree_removed`](crate::app::daemon_host::jobs::JobRegistry::set_worktree_removed)
     /// for a worktree already removed, or added back: nothing undoes that
     /// when the record can't be saved, so it is logged.
-    pub(super) fn record_removed(&self, job: &JobId, removed: Option<Removed>) {
-        if let Err(error) = self.jobs.set_worktree_removed(job, removed) {
+    pub(super) async fn record_removed(&self, job: &JobId, removed: Option<Removed>) {
+        if let Err(error) = self.jobs.set_worktree_removed(job, removed).await {
             tracing::error!(%job, %error, "could not save what became of a session's worktree");
         }
     }

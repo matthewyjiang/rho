@@ -161,6 +161,7 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
         Err(RegisterError::Closed)
     ));
     assert_eq!(states(registry.list()), expected);
+    registry.store.flush_blocking();
     assert_eq!(states(store.load().unwrap()), expected);
 }
 
@@ -899,8 +900,8 @@ fn a_session_whose_files_are_away_is_not_listed() {
 // subagent runs under it at any depth, whose files the delete took; the
 // session it started, its workflow run and that run's node stay.
 // Owner: daemon job registry.
-#[test]
-fn a_deleted_session_takes_its_job_and_its_subagents() {
+#[tokio::test]
+async fn a_deleted_session_takes_its_job_and_its_subagents() {
     let home = TempDir::new().unwrap();
     let store = JobStore::open(home.path()).unwrap();
     let workspace = PathBuf::from("/work");
@@ -940,7 +941,7 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
     }
     let registry = JobRegistry::open(store.clone());
 
-    registry.forget_session(&deleted);
+    registry.forget_session(&deleted).await;
 
     assert_eq!(states(registry.list()), stay);
     assert_eq!(states(store.load().unwrap()), stay);

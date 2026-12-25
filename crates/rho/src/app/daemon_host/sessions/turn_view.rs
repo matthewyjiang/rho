@@ -109,9 +109,37 @@ impl DaemonView {
     }
 
     /// Records that the turn ended as `end`, telling clients `outcome`
-    /// when there are clients to tell (`None` while the daemon stops).
-    pub(super) fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
+    /// when there are clients to tell (`None` while the daemon stops), once
+    /// the end is on disk.
+    pub(super) async fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
+        // First, so the end on disk leaves nothing of the turn's open.
+        self.session.change_inputs(Inputs::withdraw_turn);
+        let ahead = {
+            let _turn = self.session.turn();
+            if self.unbegun(outcome.as_ref(), &end) {
+                self.forget_prompt();
+            }
+            self.session.recount_waiting();
+            self.session.end_ahead(&end, outcome.as_ref())
+        };
+        ahead.await;
         self.finish(outcome, end);
+    }
+
+    /// Whether the turn, which ended as `end` with `outcome`, never began, so
+    /// that its prompt is answered with that end.
+    fn unbegun(&self, outcome: Option<&wire::TurnOutcome>, end: &TurnEnd) -> bool {
+        outcome.is_some() && !self.began_by(end)
+    }
+
+    /// Owes nobody the turn's end: its prompt is answered with it, so the
+    /// session whose call sent it hears it there alone. Call under the turn
+    /// lock.
+    fn forget_prompt(&self) {
+        self.session.peer_wake.forget();
+        self.session
+            .jobs
+            .forget_prompter(&self.session.job, &self.turn);
     }
 
     /// Tells clients the turn ended with `outcome`, if any, records it as
@@ -133,15 +161,8 @@ impl DaemonView {
             // See `prompt`: the next turn's `running` cannot come before this.
             let mut turn = self.session.turn();
             turn.active = None;
-            // A turn that ends before it began answers its prompt with that
-            // end, so the session whose call sent it hears it there alone.
-            if matches!(start, Some(PromptStart::Ended(_)))
-                && *self.start.borrow() == PromptStart::Pending
-            {
-                self.session.peer_wake.forget();
-                self.session
-                    .jobs
-                    .forget_prompter(&self.session.job, &self.turn);
+            if self.unbegun(outcome.as_ref(), &end) {
+                self.forget_prompt();
             }
             self.session.end_turn(self.turn.clone(), outcome, end);
         }
@@ -167,9 +188,9 @@ impl DaemonView {
     /// Nothing a turn does before this needs a client: `rho acp` reads none
     /// of the session's events while its prompt waits for this answer.
     pub(in crate::app::daemon_host::sessions) fn began(&mut self) {
-        // Recorded before the request is answered, so a daemon killed right
-        // after its answer still left the turn recorded as begun. The
-        // registry records it once, and only on this turn.
+        // Recorded before the request is told, which answers once that is
+        // on disk (see `Sessions::answer_prompt`). The registry records it
+        // once, and only on this turn.
         self.message.settle();
         let message = self.message.get();
         self.session

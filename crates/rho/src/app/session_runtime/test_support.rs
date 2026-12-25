@@ -229,7 +229,7 @@ pub(in crate::app) async fn reporting_runtime_on(
     provider: Arc<dyn ModelProvider>,
 ) -> SessionRuntime {
     let host = HostCapabilities {
-        surfaces: None,
+        surfaces: Some(crate::tools::ui::SurfaceHost::default()),
         pull_requests: None,
         triggers: None,
         browser: None,
@@ -260,6 +260,9 @@ async fn saved_runtime_on(
     let mut built = built_with(config, id, runtime, provider).await;
     if let Some(inbox) = inbox {
         built.tools.set_pull_requests_for_tests(inbox);
+    }
+    if let Some(surfaces) = &host.surfaces {
+        built.tools.set_surfaces_for_tests(surfaces.clone());
     }
     let mut build = test_build(config, root);
     build.host = host;

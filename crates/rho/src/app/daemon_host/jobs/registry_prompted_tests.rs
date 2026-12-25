@@ -169,6 +169,7 @@ fn a_person_hears_of_the_turn_that_leaves_none_of_their_work_running() {
                 }
                 Restarts => {
                     end(&registry, &id, TurnEnd::Interrupted, Nothing);
+                    registry.store.flush_blocking();
                     registry = JobRegistry::open(store.clone());
                     ended.extend(registry.prompted_by(&id));
                 }

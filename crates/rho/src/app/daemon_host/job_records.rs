@@ -53,3 +53,11 @@ impl JobRecords {
         })
     }
 }
+
+impl super::DaemonHost {
+    /// Puts every job record still queued on disk. Call last, once nothing
+    /// changes a job any more, before the process ends or starts anew.
+    pub(in crate::app) async fn flush_job_records(&self) {
+        self.jobs.flush().await;
+    }
+}

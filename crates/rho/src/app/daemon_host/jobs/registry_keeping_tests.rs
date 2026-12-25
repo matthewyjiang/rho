@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::daemon_host::jobs::{Grace, JobAgent, PersonWaits, Pushes, TurnRecord},
+    app::daemon_host::jobs::{Grace, JobAgent, JobStore, PersonWaits, Pushes, TurnRecord},
     caller_context::CallerContext,
     tools::ui::{Found, WaitingItem, WaitingItemId},
 };
@@ -108,6 +108,7 @@ fn a_job_kept_once_used_is_kept_from_its_first_change_on() {
         let id = job.id.clone();
         registry.register(job).unwrap();
         used(&registry, &id);
+        registry.store.flush_blocking();
 
         // As a daemon that dies now leaves it.
         let on_disk = store.load().unwrap().iter().any(|record| record.id == id);

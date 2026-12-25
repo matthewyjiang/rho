@@ -17,8 +17,8 @@ use super::super::{
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
     test_sessions::{
-        insert, load, load_started, opened_unadded, opened_waking, prompts_shown, seen, until,
-        Load, Seen, TEST_BUDGET,
+        insert, load, load_started, opened_unadded, opened_waking, prompts_shown, recorded, seen,
+        until, Load, Seen, TEST_BUDGET,
     },
     LoadedSession, SavedOpening, Sessions,
 };
@@ -26,8 +26,8 @@ use crate::{
     app::{
         daemon_host::{
             jobs::{
-                JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd,
-                TurnRecord, Word, WordChange, WorkLeft,
+                JobId, JobRecord, JobRegistry, JobStore, OwedWord, Presence, StarterNotice,
+                StoreGate, TurnEnd, TurnRecord, Word, WordChange, WorkLeft,
             },
             wire::session_to_wire,
         },
@@ -688,6 +688,139 @@ async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
         (told, listed_holders(&child)),
         (vec![(Some(starter_id), false)], vec![(None, true)])
     );
+}
+
+// Covers: a session deleted while its turn runs is deleted only after the
+// turn's end, which is written ahead of the turn recording it: its starter
+// hears of that end, and the delete is answered once no later daemon finds
+// the job. A miss leaves the starter waiting for good, or the deleted
+// session listed after a crash.
+// Owner: daemon session delete.
+#[tokio::test]
+async fn a_session_deleted_while_its_turn_runs_ends_it_first() {
+    let Some(_home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let store = JobStore::open(home.path()).unwrap();
+    let (gate, gated) = StoreGate::before(store.clone());
+    let jobs = Arc::new(JobRegistry::open(gated));
+    let sessions = Sessions::new(Arc::clone(&jobs), home.path(), ScriptedForge::new());
+    let starter = load_starter(&sessions, &root).await;
+    let child = load_started(&sessions, &root, &starter).await;
+    prompt_from(&sessions, inbox(&starter), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (job, notice) = (child.job.clone(), ended(&child));
+    let id = session_to_wire(child.id.clone());
+    drop(child);
+    jobs.flush().await;
+
+    let hanging = gate.hang(Some(&job));
+    let deleting = tokio::spawn({
+        let sessions = Arc::clone(&sessions);
+        let params = wire::SessionDeleteParams {
+            session: id,
+            unless_attached: false,
+            work: wire::DeleteWork::Stop,
+        };
+        async move { sessions.delete(params).await.map(drop) }
+    });
+    gate.reached_by(&job).await;
+    let while_ending = (
+        deleting.is_finished(),
+        jobs.get(&job).is_some_and(|job| job.state.in_progress()),
+        inbox(&starter).take().notices,
+    );
+    drop(hanging);
+    timeout(TEST_BUDGET, deleting)
+        .await
+        .expect("the delete ends with the turn")
+        .unwrap()
+        .expect("the session is deleted");
+    let left = [jobs.list(), store.load().unwrap()].map(|jobs| {
+        let ids = jobs.into_iter().map(|job| job.id);
+        ids.filter(|id| *id == job).count()
+    });
+
+    assert_eq!(while_ending, (false, true, Vec::new()));
+    assert_eq!(inbox(&starter).take().notices, vec![notice]);
+    assert_eq!(left, [0, 0]);
+}
+
+// Covers: a delete is answered only once the disk says what became of the
+// job, so a daemon killed right after the answer doesn't list the session
+// again, nor takes one whose worktree is still there for one whose files are
+// only away, which keeps its job for good; the job leaves the list without
+// waiting for that.
+// Owner: daemon session delete.
+#[tokio::test]
+async fn a_delete_is_answered_once_a_later_daemon_knows_of_it() {
+    let Some(_home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    for kept in [None, Some(Presence::Deleted)] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let store = JobStore::open(home.path()).unwrap();
+        let (gate, gated) = StoreGate::before(store.clone());
+        let jobs = Arc::new(JobRegistry::open(gated));
+        let sessions = Sessions::new(Arc::clone(&jobs), home.path(), ScriptedForge::new());
+        let provider = Arc::new(HangUntilCancel);
+        let (mut record, opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Saved,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
+        // Not the root: Windows removes no folder with an open file in it.
+        let worktree = TempDir::new().unwrap();
+        record.worktree = kept.map(|_| wire::SessionWorktree {
+            branch: "feature".into(),
+            path: worktree.path().to_owned(),
+            origin: root.path().to_owned(),
+        });
+        let job = record.id.clone();
+        jobs.register(record).unwrap();
+        let id = insert(&sessions, recorded(&sessions, &job, opened))
+            .id
+            .clone();
+        jobs.flush().await;
+
+        let hanging = gate.hang(Some(&job));
+        let deleting = tokio::spawn({
+            let sessions = Arc::clone(&sessions);
+            let params = wire::SessionDeleteParams {
+                session: session_to_wire(id.clone()),
+                unless_attached: false,
+                work: wire::DeleteWork::Refuse,
+            };
+            async move { sessions.delete(params).await.map(drop) }
+        });
+        gate.reached_by(&job).await;
+        // On this one-thread runtime, a delete that waits for nothing after
+        // it queued the change has answered by now.
+        let while_stuck = (deleting.is_finished(), jobs.listed().len());
+        drop(hanging);
+        timeout(TEST_BUDGET, deleting)
+            .await
+            .expect("the disk works again")
+            .unwrap()
+            .expect("the session is deleted");
+
+        // As the daemon after one killed here: it finds no files, and then
+        // the worktree goes.
+        let later = JobRegistry::open(store);
+        later.files_away(&id);
+        let found = later.get(&job).map(|job| job.presence);
+        worktree.close().unwrap();
+        later.forget_without_worktree(&job);
+        assert_eq!(
+            (while_stuck, found, later.list()),
+            ((false, 0), kept, vec![])
+        );
+    }
 }
 
 // Covers: a notice that arrives while the starter's own turn is under way

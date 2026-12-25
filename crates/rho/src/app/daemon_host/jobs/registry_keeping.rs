@@ -1,31 +1,50 @@
 //! Writing job records as each says it is kept ([`Keeping`]), and forgetting
 //! the job of a session that was reopened and unloaded again unused.
 
-use std::io;
+use std::borrow::Cow;
 
 use super::JobRegistry;
-use crate::app::daemon_host::jobs::{JobId, JobRecord, JobStore, Keeping};
+use crate::app::daemon_host::jobs::{
+    writer::{RecordWriter, Saved},
+    JobId, JobRecord, Keeping,
+};
 
-/// Writes `record`'s file, if it has one. A transition that cannot be
-/// written still applies in memory: the job goes on, and its next transition
-/// rewrites the file; until then a restarted daemon sees the job one step
-/// behind.
-pub(super) fn persist(store: &JobStore, record: &mut JobRecord) {
-    if let Err(error) = save(store, record) {
-        tracing::error!(job = %record.id, state = %record.state, %error, "could not write job record");
+/// Queues `record`, which just changed, for its file, unless it is kept in
+/// memory alone. A change is a use: a record kept [`Keeping::OnceUsed`] is
+/// kept for good from here on. A change that cannot be written still applies
+/// in memory: the job goes on, and its next change writes the file again;
+/// until then a restarted daemon sees the job one step behind.
+pub(super) fn persist(store: &RecordWriter, record: &mut JobRecord) {
+    if let Some(written) = written(record) {
+        store.write(&written);
     }
 }
 
-/// Writes `record`, which just changed, unless it is kept in memory alone.
-/// A change is a use: a record kept [`Keeping::OnceUsed`] is kept for good
-/// from here on, even if this write fails.
-pub(super) fn save(store: &JobStore, record: &mut JobRecord) -> io::Result<()> {
-    match record.keeping {
-        Keeping::MemoryOnly => return Ok(()),
-        Keeping::OnceUsed => record.keeping = Keeping::Stored,
-        Keeping::Stored => {}
+/// [`persist`], and how the write ends.
+pub(super) fn save(store: &RecordWriter, record: &mut JobRecord) -> Saved {
+    match written(record) {
+        Some(written) => store.save(&written),
+        None => Saved::nothing(),
     }
-    store.write(record)
+}
+
+/// What the file of `record`, which just changed, says, if it has one: the
+/// job ended, once its turn's end is on its way to disk
+/// ([`JobRecord::end_ahead`]), so no change made before the job records that
+/// end puts it back in the turn.
+fn written(record: &mut JobRecord) -> Option<Cow<'_, JobRecord>> {
+    match record.keeping {
+        Keeping::MemoryOnly => return None,
+        Keeping::OnceUsed | Keeping::Stored => record.keeping = Keeping::Stored,
+    }
+    let Some(ahead) = record.end_ahead.clone() else {
+        return Some(Cow::Borrowed(record));
+    };
+    let mut ended = record.clone();
+    // Never refused: the job is in the turn until it records an end, which
+    // drops this one.
+    let _ = ahead.apply_to(&mut ended);
+    Some(Cow::Owned(ended))
 }
 
 impl JobRegistry {

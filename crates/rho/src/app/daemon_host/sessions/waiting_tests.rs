@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{Grace, JobId, JobRecord, JobRegistry, JobStore, Pushes},
+            jobs::{Grace, JobId, JobRecord, JobRegistry, JobStore, Pushes, StoreGate},
             sessions::{
                 test_push::{recording, OneDevice},
                 Sessions,
@@ -134,4 +134,41 @@ async fn nothing_is_pushed_for_a_session_that_is_not_there() {
 
     let sent = sent.sent.lock().unwrap().clone();
     assert_eq!((began, sent), (Grace::Began, vec![]));
+}
+
+// Covers: a daemon that dies once it sent a push must not send it again from
+// the next one, so the push waits until its job says it went
+// Owner: daemon sessions -> push
+#[tokio::test(start_paused = true)]
+async fn a_push_goes_once_its_record_is_on_disk() {
+    let home = TempDir::new().unwrap();
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let jobs = Arc::new(JobRegistry::open(store));
+    let job = JobId::generate();
+    let session = rho_sdk::SessionId::new();
+    let record = JobRecord::new_session(job.clone(), home.path().to_owned(), session);
+    jobs.register(record).unwrap();
+    let item = WaitingItem {
+        id: WaitingItemId::for_tests("store"),
+        title: None,
+    };
+    let _ = jobs.set_waiting(&job, &[item], Found::New, Pushes::On);
+    jobs.flush().await;
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let sent = recording();
+    sessions.push().set(Some(Arc::clone(&sent) as _));
+
+    let hanging = gate.hang(None);
+    let context = Arc::new(OneDevice) as _;
+    let pushing = sessions.push_waiting(&job, Duration::ZERO, &context);
+    tokio::pin!(pushing);
+    // The paused clock moves on only once nothing runs, the read of the
+    // devices included, so a push that didn't wait would end first.
+    let waited = tokio::time::timeout(Duration::from_secs(1), &mut pushing).await;
+    let while_stuck = (waited.is_err(), sent.sent.lock().unwrap().len());
+    drop(hanging);
+    let _ = pushing.await;
+
+    let after = sent.sent.lock().unwrap().len();
+    assert_eq!((while_stuck, after), ((true, 0), 1));
 }

@@ -406,14 +406,15 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(session);
         }
-        self.open_unattended(id, &login)
-            .await
-            .map_err(|NotOpened { error, quiet }| {
+        match self.open_unattended(id, &login).await {
+            Ok(session) => Ok(session),
+            Err(NotOpened { error, quiet }) => {
                 if !quiet && cannot_open(&error) {
-                    self.show_not_opened(id, &error);
+                    self.show_not_opened(id, &error).await;
                 }
-                error
-            })
+                Err(error)
+            }
+        }
     }
 
     /// The setup a prompt from session control reopens session `id` with:
@@ -521,7 +522,7 @@ impl Sessions {
 
     /// Shows that session `id` could not be opened, as `error` says, on its
     /// job, and tells the session it reports to.
-    fn show_not_opened(&self, id: &SessionId, error: &RpcError) {
+    async fn show_not_opened(&self, id: &SessionId, error: &RpcError) {
         // The turn a restart interrupted still continues once the session
         // opens, and tells of its own end.
         if self.restart_resumes.waits(id) {
@@ -533,6 +534,8 @@ impl Sessions {
         if !self.jobs.not_opened(&job.id, &error.message) {
             return;
         }
+        // Before the starter hears of it, as of any turn's end.
+        self.jobs.saved(&job.id).await;
         match &job.reports_to {
             Some(starter @ Addressed::Here(_)) => {
                 let loaded = self.loaded_at(starter);

@@ -19,7 +19,7 @@ use tokio::sync::watch;
 
 use super::{
     super::{
-        jobs::{JobState, StartTurnError, TurnRecord},
+        jobs::{JobId, JobState, StartTurnError, TurnRecord},
         subagents::TurnBudget,
         wire::{session_to_wire, state_event},
     },
@@ -228,7 +228,7 @@ impl Sessions {
             .content
             .iter()
             .any(|block| matches!(block, ContentBlock::Image { .. }));
-        let (sent, sent_again) = loop {
+        let (job, sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(
                     &params.session,
@@ -289,6 +289,7 @@ impl Sessions {
             match entered {
                 Entered::Started(turn) => {
                     let sent = turn.receipt();
+                    let job = session.job.clone();
                     // Spawned before anything awaits, so the turn runs and
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
@@ -309,19 +310,19 @@ impl Sessions {
                             _ => Asker::Other,
                         },
                     );
-                    break (sent, /*sent_again*/ false);
+                    break (job, sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {
                     // No turn of its own takes the results it held for one.
                     session.release_wake_for_prompt();
-                    break (sent, /*sent_again*/ true);
+                    break (session.job.clone(), sent, /*sent_again*/ true);
                 }
                 // Free once the cancelled wait recorded its end.
                 Entered::BehindWakeWait => drop(session.engine.lock().await),
             }
         };
         super::line::took_place(&params.session);
-        self.answer_prompt(sent, sent_again).await
+        self.answer_prompt(&job, sent, sent_again).await
     }
 
     /// How [`Self::prompt`] answers a prompt sent again with `params`' key,
@@ -344,7 +345,10 @@ impl Sessions {
         let Some(sent) = sent else {
             return Ok(SessionPromptSentResponse::new(None));
         };
-        match self.answer_prompt(sent, /*sent_again*/ true).await {
+        match self
+            .answer_prompt(&session.job, sent, /*sent_again*/ true)
+            .await
+        {
             Ok(answer) => Ok(SessionPromptSentResponse::new(Some(answer))),
             Err(error) if error.error_code() == Some(ErrorCode::TurnEnded) => {
                 Ok(SessionPromptSentResponse::new(None))
@@ -353,10 +357,12 @@ impl Sessions {
         }
     }
 
-    /// Answers the prompt that started `sent`'s turn, or, when it was
-    /// `sent_again`, one that named its key again, once the turn began.
+    /// Answers the prompt that started `sent`'s turn on session job `job`,
+    /// or, when it was `sent_again`, one that named its key again, once the
+    /// turn began and that is on disk.
     pub(super) async fn answer_prompt(
         &self,
+        job: &JobId,
         sent: SentBefore,
         sent_again: bool,
     ) -> Result<SessionPromptAnswer, RpcError> {
@@ -380,6 +386,8 @@ impl Sessions {
             // the exiting runtime dropped, never says.
             PromptStart::Pending => return Err(stopping()),
         }
+        // A daemon killed right after the answer still knows the prompt.
+        self.jobs.saved(job).await;
         let response = SessionPromptResponse { turn: id };
         if !sent_again {
             return Ok(SessionPromptAnswer::new(response, message.get()));

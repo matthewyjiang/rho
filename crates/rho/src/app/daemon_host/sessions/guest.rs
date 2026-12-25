@@ -322,6 +322,7 @@ impl Grant {
             started
         };
         let sent = started.receipt();
+        let job = session.job.clone();
         TurnTask {
             session,
             turn: started,
@@ -337,7 +338,7 @@ impl Grant {
             Asker::Other,
         );
         sessions
-            .answer_prompt(sent, /*sent_again*/ false)
+            .answer_prompt(&job, sent, /*sent_again*/ false)
             .await
             .map(|_| ())
             .map_err(|_| server::Denied::Unknown)

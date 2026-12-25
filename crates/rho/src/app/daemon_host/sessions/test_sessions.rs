@@ -267,7 +267,7 @@ async fn opened(
 /// `opened` as a loaded session of `sessions` on `job`, which its registry
 /// already records, and which keeps what it opened with, as the daemon's
 /// `add` has it.
-fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
+pub(super) fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
     let session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),

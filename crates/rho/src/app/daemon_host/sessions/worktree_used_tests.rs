@@ -167,7 +167,10 @@ async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
         for owner_deleted in [false, true] {
             let fixture = Fixture::new().await;
             if owner_deleted {
-                fixture.sessions.forget_session(fixture.owner_session());
+                fixture
+                    .sessions
+                    .forget_session(fixture.owner_session())
+                    .await;
             }
             other(&fixture);
 
@@ -196,7 +199,10 @@ async fn a_dropped_sessions_worktree_stays_with_another_session_in_it() {
             fixture.saved(HOUR);
         }
 
-        fixture.sessions.forget_session(fixture.owner_session());
+        fixture
+            .sessions
+            .forget_session(fixture.owner_session())
+            .await;
         fixture
             .sessions
             .prune_worktree(&dropped, Prune::Unasked, Act::Remove)

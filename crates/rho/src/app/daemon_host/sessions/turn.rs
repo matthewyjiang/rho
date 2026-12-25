@@ -203,6 +203,9 @@ impl TurnTask {
         } = self;
         let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
+        // Nothing of the turn runs that a daemon killed meanwhile would not
+        // know of.
+        session.jobs.saved(&session.job).await;
         // Locked for the whole turn and released only after the turn's end
         // is recorded, so the daemon's stop, which waits for the lock, finds
         // every turn it waited for recorded. Free once the session's last
@@ -428,7 +431,7 @@ impl TurnTask {
             _ => None,
         };
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
-        view.end(outcome, end.clone());
+        view.end(outcome, end.clone()).await;
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }

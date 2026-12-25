@@ -270,7 +270,9 @@ async fn a_deleted_sessions_worktree_is_pruned_as_its_own() {
     let path = session_worktree(&sessions, &repository, 1).await;
     let job = sessions.jobs.list().remove(0);
 
-    sessions.forget_session(job.subject.session().unwrap());
+    sessions
+        .forget_session(job.subject.session().unwrap())
+        .await;
     let deleted = (path.exists(), sessions.jobs.get(&job.id).unwrap().presence);
     let reports = sessions
         .prune_worktrees(Pass {

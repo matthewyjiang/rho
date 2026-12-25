@@ -50,6 +50,7 @@ impl Sessions {
                 })?;
             }
         }
+        self.jobs.saved(&session.job).await;
         Ok(SessionAnswerResponse {})
     }
 

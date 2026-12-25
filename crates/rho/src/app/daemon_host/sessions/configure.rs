@@ -38,7 +38,10 @@ use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::engine::Engine;
-use super::{options::available_auths, queued::Queued, stopping, Held, Sessions, TurnSlot};
+use super::{
+    options::available_auths, queued::Queued, reopen::parse_session, stopping, Held, Sessions,
+    TurnSlot,
+};
 use crate::{
     agent::AgentRuntime,
     app::{
@@ -115,6 +118,9 @@ impl Sessions {
         let (options, _) = self
             .apply_change(&params.session, change, after_compaction)
             .await?;
+        self.jobs
+            .session_saved(&parse_session(&params.session)?)
+            .await;
         Ok(SessionConfigureResponse { options })
     }
 
@@ -130,10 +136,13 @@ impl Sessions {
             checkpoint: super::tree::node_from_wire(&params.checkpoint)?,
             tip: Some(super::tree::node_from_wire(&params.tip)?),
         };
-        match self
+        let changed = self
             .apply_change(&params.session, change, /*after_compaction*/ false)
-            .await?
-        {
+            .await?;
+        self.jobs
+            .session_saved(&parse_session(&params.session)?)
+            .await;
+        match changed {
             (_, Some(rewound)) => Ok(rewound),
             // Only a mode change or one after a compaction is superseded.
             (_, None) => Err(RpcError::new(

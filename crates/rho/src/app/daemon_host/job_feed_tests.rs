@@ -7,7 +7,7 @@ use tokio::{sync::watch, time::timeout};
 use super::JobFeed;
 use crate::app::{
     daemon_host::{
-        jobs::{JobAgent, JobId, JobRecord, JobRegistry, JobStore},
+        jobs::{JobAgent, JobId, JobRecord, JobRegistry, JobStore, StoreGate},
         sessions::Sessions,
     },
     pull_requests::ScriptedForge,
@@ -73,12 +73,14 @@ async fn a_followed_list_moves_with_the_registry_across_followers() {
 }
 
 // Covers: `/agent:` moves a session to another agent with no turn under
-// way, so no tick, and a follower still gets the job with its new agent.
+// way, so no tick, and a follower still gets the job with its new agent,
+// though the disk that keeps it is stuck.
 // Owner: daemon job feed.
 #[tokio::test]
 async fn a_follower_gets_a_job_with_its_new_agent() {
     let home = TempDir::new().unwrap();
-    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let registry = Arc::new(JobRegistry::open(store));
     let sessions = Sessions::new(Arc::clone(&registry), home.path(), ScriptedForge::new());
     let feed = JobFeed::new(Arc::clone(&registry), sessions);
     let agent = |id: &str, engine| JobAgent {
@@ -102,6 +104,7 @@ async fn a_follower_gets_a_job_with_its_new_agent() {
         .unwrap()
         .unwrap();
     let before = follower.borrow_and_update().jobs.clone();
+    let _hanging = gate.hang(None);
     registry.set_agent(&job, agent("lead", rho_protocol::AgentRuntime::ClaudeCli));
     timeout(CHANGE_DEADLINE, follower.changed())
         .await

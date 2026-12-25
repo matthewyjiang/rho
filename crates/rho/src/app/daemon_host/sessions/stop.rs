@@ -134,7 +134,7 @@ impl Sessions {
         // Nothing on disk could reopen them.
         let dropped: Vec<_> = dropped.into_iter().flatten().collect();
         for session in &dropped {
-            self.forget_session(&session.id);
+            self.forget_session(&session.id).await;
         }
         // Only once every session is torn down: one cut off by the deadline
         // may still work in a folder.
@@ -150,6 +150,7 @@ impl Sessions {
             browsers.close().await;
         }
         self.jobs.close();
+        self.jobs.flush().await;
         // Restart depends on runtime teardown, not upload storage availability.
         drained
     }

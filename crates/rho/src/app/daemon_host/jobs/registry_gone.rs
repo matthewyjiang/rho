@@ -6,6 +6,8 @@
 //! what clients see of it: while the files are away, for the session they
 //! may bring back, and after a delete, for as long as the worktree is there.
 
+use std::future::Future;
+
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -49,23 +51,30 @@ impl JobRegistry {
     /// which was deleted or never saved. Its own, while its worktree is on
     /// disk, is kept as [`Presence::Deleted`] until
     /// [`Self::forget_without_worktree`]. Call under the session's reopen
-    /// lock, as a check of its worktree sets that aside for a while.
-    pub(in crate::app::daemon_host) fn forget_session(&self, session: &SessionId) {
-        // Under the lock every write takes, so no write of a job races this
-        // and writes its record back.
+    /// lock, as a check of its worktree sets that aside for a while. The jobs
+    /// are gone from memory once this returns, and from the disk once the
+    /// future resolves: await it before answering a delete.
+    pub(in crate::app::daemon_host) fn forget_session(
+        &self,
+        session: &SessionId,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        // Queued under the lock every write is queued under, so a removal is
+        // the last change of the job's file.
         let mut jobs = self.lock();
-        for id in retention::of_session(&jobs, session) {
-            match jobs.get_mut(&id) {
+        let gone = retention::of_session(&jobs, session);
+        for id in &gone {
+            match jobs.get_mut(id) {
                 Some(record) if has_worktree(record) => {
                     record.presence = Presence::Deleted;
                     // Nothing of it is to be pushed any more.
                     record.waiting = WaitingOnSurfaces::default();
                     persist(&self.store, record);
                 }
-                Some(_) | None => self.forget(&mut jobs, &id),
+                Some(_) | None => self.forget(&mut jobs, id),
             }
         }
         self.changed.notify_waiters();
+        self.all_saved(&gone)
     }
 
     /// Forgets job `id` if its session was deleted and its worktree is gone.
