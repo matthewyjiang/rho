@@ -54,7 +54,11 @@ fn slow_reads() -> (SharedReads<Read>, Begun, TempDir) {
     });
     let locks = TempDir::new().unwrap();
     let accounts = Accounts::at(store, locks.path().to_owned());
-    (SharedReads::new("test", accounts), begun, locks)
+    (
+        SharedReads::new(ServerLog::Stderr("test"), accounts),
+        begun,
+        locks,
+    )
 }
 
 // Covers: however many requests ask while the store is slow, one more read

@@ -41,6 +41,7 @@ async fn a_restarting_daemon_does_not_wait_for_itself() {
     let serving = bound.serve(
         service,
         shutdown,
+        crate::daemon::pipes().1,
         std::sync::Arc::new(|_, _| {}),
         |_| async {
             connected = Some(connect(&paths, ConnectAs::Agent.hello()).await.map(drop));

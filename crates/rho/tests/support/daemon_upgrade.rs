@@ -36,13 +36,13 @@ use super::{
 
 /// `rho` installed at a path a test replaces, as an upgrade does: at first
 /// a symlink to the binary under test.
-struct Install {
-    dir: TempDir,
-    path: PathBuf,
+pub(super) struct Install {
+    pub(super) dir: TempDir,
+    pub(super) path: PathBuf,
 }
 
 impl Install {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("rho");
         symlink(env!("CARGO_BIN_EXE_rho"), &path).unwrap();
@@ -54,6 +54,11 @@ impl Install {
     /// it starts first waits until `gate`, a FIFO, is opened for writing,
     /// when given, so the test acts while the daemon re-executes.
     fn upgrade(&self, gate: Option<&Path>) {
+        self.upgrade_to(env!("CARGO_PKG_VERSION"), gate);
+    }
+
+    /// [`Self::upgrade`] to an executable that says it is `version`.
+    pub(super) fn upgrade_to(&self, version: &str, gate: Option<&Path>) {
         let wait = gate
             .map(|gate| {
                 format!(
@@ -63,7 +68,7 @@ impl Install {
             })
             .unwrap_or_default();
         let script = format!(
-            "#!/bin/sh\n{wait}exec '{}' \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rho {version}'; exit; fi\n{wait}exec '{}' \"$@\"\n",
             env!("CARGO_BIN_EXE_rho")
         );
         let staged = self.dir.path().join("rho.new");
@@ -104,7 +109,7 @@ pub(super) async fn held_reader(sandbox: &Sandbox, gate: &Path) -> fs::File {
 }
 
 /// Everything the daemon sends on a connection until it closes it.
-async fn until_closed(notifications: &mut Notifications) -> Vec<DaemonNotification> {
+pub(super) async fn until_closed(notifications: &mut Notifications) -> Vec<DaemonNotification> {
     let mut heard = Vec::new();
     while let Some(notification) = tokio::time::timeout(DEADLINE, notifications.recv())
         .await
