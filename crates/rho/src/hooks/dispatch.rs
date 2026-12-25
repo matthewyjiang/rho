@@ -70,10 +70,9 @@ pub struct HookEngine {
 }
 
 impl HookEngine {
-    /// The session's project trust, which a reload reads the hooks files
-    /// under, as the start did.
-    pub(crate) fn project_trust(&self) -> crate::workspace::ProjectTrusts {
-        self.environment.project_trust()
+    /// The session's environment.
+    pub(crate) fn environment(&self) -> &SessionEnvironment {
+        &self.environment
     }
 
     pub fn new(

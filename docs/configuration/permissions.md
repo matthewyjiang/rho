@@ -26,6 +26,8 @@ On Windows, the file tools refuse a network path, such as `\\server\share\notes.
 
 *Session control* is acting on another agent session: starting it, prompting it, steering its turn, or cancelling it. Its approval names the action, the session, the text it would send, and the session's workspace. Allowing it for the session covers only that same request again. Watching another session needs no approval in any mode.
 
+Permission modes hold Rho's own tools. The tools of MCP servers and OpenAPI sources run in every mode: see [What holds these tools](/integrations/mcp#what-holds-these-tools).
+
 The status line shows **Bypass** in warning style. The other modes appear dim.
 
 ## Plan → execute handoff {#plan-execute-handoff}

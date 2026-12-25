@@ -488,6 +488,7 @@ pub use crate::methods::MeshVouchLinkParams;
 pub use crate::methods::MeshVouchLinkResponse;
 pub use crate::methods::MessageId;
 pub use crate::methods::MessageOrigin;
+pub use crate::methods::MissingHook;
 pub use crate::methods::ModelChoice;
 pub use crate::methods::ModelList;
 pub use crate::methods::ModelListKind;

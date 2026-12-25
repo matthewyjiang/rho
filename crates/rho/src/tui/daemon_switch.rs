@@ -220,6 +220,9 @@ impl App {
         // What the attach answered with, the session's options among it:
         // a session at rest sends nothing more until it is prompted.
         self.show_taken_daemon_views(terminal).await?;
+        if self.info.session.daemon.is_draft() {
+            self.read_missing_hooks();
+        }
         if !self.daemon_turn_runs() {
             self.report_resting_herdr_state().await;
         }

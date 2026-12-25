@@ -7,7 +7,10 @@ use anyhow::Context as _;
 
 use crate::{
     app::daemon_client,
-    tui::daemon_requests::{SettingsWords, SyncChange},
+    tui::{
+        daemon_requests::{SettingsWords, SyncChange},
+        missing_hooks::MissingHooksOf,
+    },
 };
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
@@ -88,6 +91,14 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .reload_mcp()
+    }
+
+    /// Ask which hooks the session runs without, or would once it opens;
+    /// they arrive as `DaemonView::MissingHooks`.
+    pub(in crate::tui) fn read_missing_hooks(&self, of: MissingHooksOf) {
+        if let Some(requests) = &self.requests {
+            requests.read_missing_hooks(of);
+        }
     }
 
     /// Ask for a report on the session, which arrives as

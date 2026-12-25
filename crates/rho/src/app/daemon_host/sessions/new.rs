@@ -25,8 +25,9 @@ use super::{
         AgentModel, NewModel,
     },
     engine::Engine,
-    grant, mode_cap,
-    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    grant::{self, OpenWith},
+    mode_cap,
+    open::{config_for_new, open_session, Opening, OpensOn, OpensUnder},
     open_agent::bind_external,
     open_failed::{open_failed, ModeUnsupported},
     reopen,
@@ -311,6 +312,7 @@ impl Sessions {
             runtime_options,
             permission_mode,
             worktree_repos,
+            unattended,
             ..
         } = query;
         if !worktree && !worktree_repos.is_empty() {
@@ -367,6 +369,17 @@ impl Sessions {
         let mut with = OpenWith::under(opening, &environment, setup)?;
         if let Some(starter) = &choosing {
             self.limit_hooks_to(&starter.id, &mut with);
+        }
+        // Nobody sees a warning in a session a trigger or a linked machine
+        // starts, or in one its client, or the bot, says so of.
+        match (&opener, &choosing) {
+            (Opener::Trigger | Opener::LinkedMachine(_), _) => with = with.watched_like(None),
+            (Opener::Client, Some(starter)) => {
+                let starter = self.loaded().get(&starter.id).cloned();
+                with = with.watched_like(starter.as_deref());
+            }
+            (Opener::Client | Opener::Bot(_), _) if unattended => with = with.watched_like(None),
+            (Opener::Client | Opener::Bot(_), _) => {}
         }
         // Checked before anything opens, against the cap the session opens
         // under, as a prompt of a session running above it is refused; its
@@ -571,7 +584,7 @@ impl Sessions {
             if persons_own
                 && with.hooks == HooksSaid::Nothing
                 && opened.global.trust_project_hooks.is_none()
-                && crate::hooks::project_defines_hooks(runtime.cwd())
+                && crate::hooks::project_may_have_hooks(runtime.cwd())
             {
                 runtime.card_with_next_turn(hooks_off_card());
             }
@@ -645,7 +658,7 @@ impl Sessions {
     /// under way, as the turn of a session that starts another is, else the
     /// latest job of its turns. `None` for a session no job of this daemon
     /// writes, such as one an in-process rho runs.
-    fn job_writing(&self, session: &SessionId) -> Option<JobId> {
+    pub(super) fn job_writing(&self, session: &SessionId) -> Option<JobId> {
         match self.jobs.session_job(session) {
             SessionJob::Busy(job) => Some(job),
             SessionJob::Last(record) => Some(record.id),
