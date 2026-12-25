@@ -151,17 +151,22 @@ pub(in crate::daemon) fn start_service(
     }
 }
 
-/// Has systemd keep this user's services running while they are logged
-/// out, and start them at boot (linger): `Ok(true)` when it already did,
-/// `Ok(false)` when this call turned it on.
-pub(crate) fn keep_user_services_running() -> io::Result<bool> {
+/// Whether systemd keeps this user's services running while they are logged
+/// out, and starts them at boot (linger). Changes nothing.
+pub(crate) fn user_services_keep_running() -> io::Result<bool> {
     // SAFETY: getuid has no arguments or memory-safety preconditions.
     let uid = unsafe { libc::getuid() }.to_string();
     let output = Command::new("loginctl")
         .args(["show-user", &uid, "--property=Linger", "--value"])
         .stdin(Stdio::null())
         .output()?;
-    if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "yes" {
+    Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "yes")
+}
+
+/// Turns that on ([`user_services_keep_running`]): `Ok(true)` when it was
+/// already, `Ok(false)` when this call did.
+pub(crate) fn keep_user_services_running() -> io::Result<bool> {
+    if user_services_keep_running()? {
         return Ok(true);
     }
     // Without a password prompt: polkit lets a user turn it on for

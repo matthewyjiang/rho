@@ -15,7 +15,7 @@
 //! | Memory | [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
 //! | Restart | [`relaunch`], [`run_copy`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
-//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
+//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`user_services_keep_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //! | Own service | [`service_manager`], [`own_service_enabled`], [`register_own_service`], [`start_own_service`], [`stop_own_service`], [`unregister_own_service`], [`login_restarting_services`], [`unit_that_started`] |
 //!
 //! What each must guarantee:
@@ -121,7 +121,9 @@ pub(crate) use imp::test_support::StopTarget;
 // Services: keeping systemd's running after logout, which only systemd
 // does; the user a scheduled task runs as, and ending a bridge that took
 // over from the process it started, which only Windows has.
-pub(crate) use imp::{current_user_sid, end_process, keep_user_services_running};
+pub(crate) use imp::{
+    current_user_sid, end_process, keep_user_services_running, user_services_keep_running,
+};
 // The executable a process runs, as Scoop compares it.
 #[cfg(windows)]
 pub(crate) use imp::process_image;

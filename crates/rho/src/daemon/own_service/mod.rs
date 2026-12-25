@@ -263,6 +263,16 @@ impl OwnService {
         }
     }
 
+    /// Whether the daemon in it runs on once the user logs out. Changes
+    /// nothing. Always so where that is no setting of its own, as
+    /// [`Self::keep_running_after_logout`] says.
+    pub(crate) fn runs_on_after_logout(&self) -> io::Result<bool> {
+        match self.manager {
+            ServiceManager::Systemd => platform::user_services_keep_running(),
+            ServiceManager::Launchd | ServiceManager::TaskScheduler => Ok(true),
+        }
+    }
+
     /// Starts it, unless its process runs already. Blocks for at most the
     /// manager's time limit.
     pub(crate) fn start(&self) -> io::Result<()> {
