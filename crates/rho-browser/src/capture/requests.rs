@@ -492,9 +492,11 @@ impl Requests {
         self.kept.iter()
     }
 
-    /// Events of `document` were lost, maybe the beginning of a request.
+    /// A request of `document` that has not ended was dropped, or may have
+    /// begun among events that were lost.
     pub(super) fn may_miss_one_of(&mut self, document: u64) {
-        self.missed_in = Some(document);
+        // One of an earlier document may be dropped later.
+        self.missed_in = self.missed_in.max(Some(document));
     }
 
     /// Whether one of `document` that has not ended may be missing.
@@ -784,7 +786,7 @@ impl Requests {
             self.bytes -= oldest.bytes();
             self.dropped += 1;
             if oldest.is_under_way() {
-                self.missed_in = Some(oldest.document);
+                self.may_miss_one_of(oldest.document);
             }
             if self.latest(&oldest.browser_id) == Some(oldest.id) {
                 self.hops.remove(&oldest.browser_id);

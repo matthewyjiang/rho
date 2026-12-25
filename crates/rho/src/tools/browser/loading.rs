@@ -31,7 +31,7 @@ pub(super) fn was_missing(still: Option<StillLoading>) -> String {
         .map_or_else(String::new, |missing| format!(" Still missing: {missing}."))
 }
 
-/// Such as `3 images, 1 script (from cdn.example, ads.example and 2 more
+/// Such as `1 script, 3 images (from cdn.example, ads.example and 2 more
 /// hosts)`: what may bring text first.
 fn missing(still: &StillLoading) -> Option<String> {
     let mut counts = BTreeMap::new();

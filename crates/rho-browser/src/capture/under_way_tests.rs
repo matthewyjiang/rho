@@ -1,3 +1,4 @@
+use super::super::requests::NETWORK_BYTES;
 use super::super::store::{Origin, Store};
 use super::*;
 use crate::cdp::{SessionId, TargetId};
@@ -84,13 +85,40 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
     store.requests.restarted(&page);
     store.lagged(&page);
     assert!(store.under_way().misses_some, "events were lost");
-    let next = json!({ "frame": { "id": "tab", "loaderId": "next", "url": "http://b.test/" } });
-    let event = Event::new("Page.frameNavigated", next);
-    store.event(&event, &page, &Origin::Page, "marker", &mut None);
+    let show = |store: &mut Store, loader: &str| {
+        let frame = json!({ "id": "tab", "loaderId": loader, "url": "http://b.test/" });
+        let event = Event::new("Page.frameNavigated", json!({ "frame": frame }));
+        store.event(&event, &page, &Origin::Page, "marker", &mut None);
+    };
+    show(&mut store, "next");
     let nothing = UnderWay {
         open: Vec::new(),
         misses_some: false,
         ..store.under_way()
     };
     assert_eq!(store.under_way(), nothing, "all of it on the page before");
+
+    let feed = |store: &mut Store, (method, params): (&str, Value)| {
+        let event = Event::new(method, params);
+        store.event(&event, &page, &Origin::Page, "marker", &mut None);
+    };
+    // Pushes out every request before.
+    let flood = |store: &mut Store| {
+        for number in 0..2 * NETWORK_BYTES / 1000 {
+            let id = format!("{number} {}", "x".repeat(1000));
+            feed(store, sent(&id, "Image"));
+            feed(store, ended(&id));
+        }
+    };
+    store.lagged(&page);
+    flood(&mut store);
+    let missed = store.under_way().misses_some;
+    assert!(
+        missed,
+        "events were lost, and one of the page before dropped"
+    );
+    show(&mut store, "last");
+    feed(&mut store, sent("never ends", "Fetch"));
+    flood(&mut store);
+    assert!(store.under_way().misses_some, "an open one was dropped");
 }
