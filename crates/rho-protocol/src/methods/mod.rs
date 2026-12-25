@@ -16,6 +16,7 @@
 //! | [`DAEMON_UPDATE_CHECK`] | [`DaemonUpdateCheckParams`] | [`DaemonUpdateCheck`] |
 //! | [`DAEMON_SERVICE_ON`] | [`DaemonServiceOnParams`] | [`DaemonServiceOnResponse`] |
 //! | [`DAEMON_SERVICE_OFF`] | [`DaemonServiceOffParams`] | [`DaemonServiceOffResponse`] |
+//! | [`DAEMON_NETWORK_APPLY`] | [`DaemonNetworkApplyParams`] | [`DaemonNetworkApplyResponse`] |
 //! | [`DEVICE_PAIR`] | [`DevicePairParams`] | [`DevicePairResponse`] |
 //! | [`DEVICE_LIST`] | [`DeviceListParams`] | [`DeviceListResponse`] |
 //! | [`DEVICE_REVOKE`] | [`DeviceRevokeParams`] | [`DeviceRevokeResponse`] |
@@ -529,6 +530,7 @@ protocol! {
         DaemonUpdateCheckMethod = DAEMON_UPDATE_CHECK: DaemonUpdateCheckParams => DaemonUpdateCheck,
         DaemonServiceOn = DAEMON_SERVICE_ON: DaemonServiceOnParams => DaemonServiceOnResponse,
         DaemonServiceOff = DAEMON_SERVICE_OFF: DaemonServiceOffParams => DaemonServiceOffResponse,
+        DaemonNetworkApply = DAEMON_NETWORK_APPLY: DaemonNetworkApplyParams => DaemonNetworkApplyResponse,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         DevicePair = DEVICE_PAIR: DevicePairParams => DevicePairResponse,
         DeviceList = DEVICE_LIST: DeviceListParams => DeviceListResponse,
@@ -786,6 +788,10 @@ protocol! {
 
 /// Whether a count is zero, for `skip_serializing_if` on a count that
 /// defaults to it.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 fn is_zero(count: &u32) -> bool {
     *count == 0
 }

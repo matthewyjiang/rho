@@ -661,13 +661,13 @@ pub enum BrowserKeyAction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BrowserModifiers {
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "super::is_false")]
     pub alt: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "super::is_false")]
     pub ctrl: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "super::is_false")]
     pub meta: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "super::is_false")]
     pub shift: bool,
 }
 
@@ -702,10 +702,6 @@ impl BrowserModifiers {
             ..self
         }
     }
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 /// Result of [`BROWSER_INPUT`].

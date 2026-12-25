@@ -308,6 +308,7 @@ impl HostCall {
             | Self::RuntimeLoginCode(_)
             | Self::ServiceOn(_)
             | Self::ServiceOff(_)
+            | Self::NetworkApply(_)
             | Self::Shell(_) => Effect::Changes,
             Self::Fs(call) => call.effect(),
             Self::Git(call) => call.effect(),

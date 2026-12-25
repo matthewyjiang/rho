@@ -734,7 +734,22 @@ impl MeshGrantSetParams {
 /// Params of [`MESH_LISTEN`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct MeshListenParams {}
+pub struct MeshListenParams {
+    /// An address only this machine reaches is enough, as for an MCP client
+    /// on it: where it has no Tailscale or NetBird address, it then listens
+    /// on loopback alone rather than refusing.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub allow_loopback_only: bool,
+}
+
+impl MeshListenParams {
+    /// Asking with [`Self::allow_loopback_only`].
+    pub fn allowing_loopback_only() -> Self {
+        Self {
+            allow_loopback_only: true,
+        }
+    }
+}
 
 /// Result of [`MESH_LISTEN`]: this machine listens. Protocol minors may add
 /// optional fields.

@@ -98,9 +98,16 @@ fn same_file(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
 
-/// Turns the service on for this rho, with this process's environment.
-/// `daemon` is where the running one is. Blocking.
+/// Turns the service on for this rho, with this process's environment, and
+/// has it run on after a logout where it can. `daemon` is where the running
+/// one is. Blocking.
 pub(crate) fn turn_on(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<AfterLogout> {
+    Ok(turn_on_as_is(paths, daemon)?.keep_running_after_logout())
+}
+
+/// [`turn_on`], leaving whether it runs on after a logout as it is
+/// ([`OwnService::runs_on_after_logout`]). Blocking.
+pub(crate) fn turn_on_as_is(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<OwnService> {
     let turned_on = || {
         let service = OwnService::of(paths)?;
         let program = program()?;
@@ -115,7 +122,7 @@ pub(crate) fn turn_on(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<Aft
                     own_service::mark_stopped(paths);
                 }
             })?;
-        Ok(service.keep_running_after_logout())
+        Ok(service)
     };
     turned_on()
         .map_err(|error: anyhow::Error| anyhow::anyhow!("could not turn the service on: {error:#}"))

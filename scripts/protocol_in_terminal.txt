@@ -97,6 +97,7 @@ rho/config/schema tui
 rho/config/set tui
 rho/config/table/get gap: editing model aliases and forges
 rho/config/table/set gap: editing model aliases and forges
+rho/daemon/network/apply cli: rho daemon bridge setup
 rho/daemon/replace no: rho update and rho daemon restart use it
 rho/daemon/restart cli: rho daemon restart
 rho/daemon/service/off cli: rho daemon service off

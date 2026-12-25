@@ -32,6 +32,29 @@ impl NetworkStatus {
     }
 }
 
+/// Have the daemon listen where its private listen record says now. Only a
+/// client on the daemon's own machine may, as only it writes the record.
+pub const DAEMON_NETWORK_APPLY: &str = "rho/daemon/network/apply";
+
+/// Params of [`DAEMON_NETWORK_APPLY`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DaemonNetworkApplyParams {}
+
+/// Result of [`DAEMON_NETWORK_APPLY`], once each address new to the daemon
+/// was tried.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DaemonNetworkApplyResponse {
+    pub network: NetworkStatus,
+}
+
+impl DaemonNetworkApplyResponse {
+    pub fn new(network: NetworkStatus) -> Self {
+        Self { network }
+    }
+}
+
 /// One address a daemon was set to listen on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
