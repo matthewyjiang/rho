@@ -85,7 +85,9 @@ pub struct SessionSteerQuery {
     /// join its turn, as [`crate::methods::SessionGrant::max_permission_mode`]
     /// holds a prompt: above it, the steer is
     /// [`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any
-    /// mode. An earlier daemon ignores it.
+    /// mode. Send it only to a daemon that names
+    /// [`crate::methods::DaemonFeature::SteerModeCaps`]: an earlier one
+    /// ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_permission_mode: Option<PermissionMode>,
 }

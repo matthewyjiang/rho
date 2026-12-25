@@ -9,19 +9,19 @@
 use std::time::Duration;
 
 use rho_protocol::{
-    methods::SessionSteerQueried, ErrorCode, IdempotencyKey, SessionSteerParams, SessionSteerQuery,
-    SteerId,
+    methods::SessionSteerQueried, DaemonFeature, ErrorCode, IdempotencyKey, SessionSteerParams,
+    SessionSteerQuery, SteerId,
 };
 
 use super::{
-    error_code, prompt_content, remote_hop,
+    error_code,
+    new::requires,
+    prompt_content, remote_hop,
     router::{Reached, Routed, Sender},
     Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
     SteerResult,
 };
-use crate::app::{
-    mesh::reach::MeshReach, peer_sessions::Registration, session_commands::may_be_command,
-};
+use crate::app::{peer_sessions::Registration, session_commands::may_be_command};
 
 /// How long `prompt` waits before each further try while the session is busy
 /// and its turn takes no input: 30 s in all, `wait`'s default. A turn that
@@ -43,10 +43,9 @@ impl SessionControl {
     /// running one, and says what the caller hears of that turn.
     ///
     /// The holder's session cap counts turns it starts, so at the cap the
-    /// message may still join one. Not when the holder is held to a
-    /// permission mode and [another process](Self::checks_mode_cap) takes the
-    /// message: no daemon said then whether that mode reaches the session,
-    /// and an earlier one would take the message without checking.
+    /// message may still join one. It joins only where the daemon [holds it
+    /// to the caller's mode](Self::mode_is_checked): one that answered busy
+    /// may not have checked that mode, and another turn may run by now.
     ///
     /// A session's own turn is the one it runs, so a prompt of itself is
     /// refused as busy, not joined. A command, such as `/compact`, joins none
@@ -60,8 +59,6 @@ impl SessionControl {
         let content = prompt_content(&params.prompt)?;
         let own = at.address().is_none() && caller.session.as_ref() == Some(&at.session);
         let joins = !may_be_command(&params.prompt);
-        let mode_unchecked =
-            caller.child_context().scope.max_mode.is_some() && !Self::checks_mode_cap(at);
         let mut pauses = PAUSES.into_iter();
         loop {
             let started = async {
@@ -81,10 +78,16 @@ impl SessionControl {
             if !capped && error_code(&refused) != Some(ErrorCode::SessionBusy) {
                 return Err(refused);
             }
-            if joins && !(capped && mode_unchecked) {
-                match self.join(caller, at, &params.prompt).await {
-                    Ok(news) => return Ok((PromptedTurn::Joined, news)),
-                    Err(ControlError::NotSteerable(_)) => {}
+            if joins {
+                match self.mode_is_checked(caller, at).await {
+                    Ok(()) => match self.join(caller, at, &params.prompt).await {
+                        Ok(news) => return Ok((PromptedTurn::Joined, news)),
+                        Err(ControlError::NotSteerable(_)) => {}
+                        Err(error) => return Err(error),
+                    },
+                    // Refused for the cap below: the session may be idle,
+                    // with no turn to join, whatever its rho checks.
+                    Err(_) if capped => {}
                     Err(error) => return Err(error),
                 }
             }
@@ -112,11 +115,16 @@ impl SessionControl {
         }
     }
 
-    /// Whether the daemon that takes a steer of the session `at` names is
-    /// this process, so surely one that holds the steer to its
-    /// [`SessionSteerQuery::max_permission_mode`].
-    fn checks_mode_cap(at: &Routed) -> bool {
-        at.address().is_none() && MeshReach::get().is_some()
+    /// Refuses a steer of the session `at` names by a caller held to a
+    /// permission mode, unless that session's daemon holds a steer to one: an
+    /// earlier daemon would take it whatever the session's mode.
+    async fn mode_is_checked(&self, caller: &Caller, at: &Routed) -> Result<(), ControlError> {
+        if caller.child_context().scope.max_mode.is_none() {
+            return Ok(());
+        }
+        let reached = self.reached(&at.target)?;
+        let holds = "hold a message that joins a turn there to your permission mode";
+        requires(&reached, DaemonFeature::SteerModeCaps, holds).await
     }
 
     /// Adds `text` to the running turn of the session `at` names, and says
@@ -144,6 +152,7 @@ impl SessionControl {
         at: &Routed,
         params: SteerParams,
     ) -> Result<SteerResult, ControlError> {
+        self.mode_is_checked(caller, at).await?;
         let id = self
             .send_steer(caller, at, params.prompt, /*key*/ None)
             .await?;
@@ -156,7 +165,8 @@ impl SessionControl {
     /// Steers the session `at` names with `text`, under `key`. One to
     /// another machine's session is held to the calling session's
     /// peer-conversation budget here, as a prompt is (see `start_turn`). The
-    /// daemon holds it to the permission mode the caller is held to.
+    /// daemon holds it to the permission mode the caller is held to, once
+    /// its rho [does](Self::mode_is_checked).
     async fn send_steer(
         &self,
         caller: &Caller,

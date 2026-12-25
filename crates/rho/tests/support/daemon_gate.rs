@@ -2,8 +2,11 @@
 //! linked with it for as long as a test wants none to arrive.
 
 use tokio::{
-    io::AsyncWriteExt as _,
-    net::{TcpListener, TcpStream},
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::{
+        tcp::{OwnedReadHalf, OwnedWriteHalf},
+        TcpListener, TcpStream,
+    },
     sync::watch,
     task::{JoinHandle, JoinSet},
 };
@@ -24,9 +27,19 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-    /// A shut gate before `sandbox`'s bridge, which listens on `upstream`,
-    /// recorded as where other machines reach that bridge.
     pub(super) async fn before(sandbox: &Sandbox, upstream: &str) -> Self {
+        Self::before_hiding(sandbox, upstream, /*hides*/ None).await
+    }
+
+    /// A shut gate before `sandbox`'s bridge, which listens on `upstream`,
+    /// recorded as where other machines reach that bridge. One that `hides`
+    /// a daemon feature has the machine's hello not name it, as an earlier
+    /// rho's doesn't.
+    pub(super) async fn before_hiding(
+        sandbox: &Sandbox,
+        upstream: &str,
+        hides: Option<&'static str>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         install_bridge_record(sandbox, &format!("ws://{address}/ws"), upstream);
@@ -55,8 +68,18 @@ impl Gate {
                             }
                         }
                         let mut upstream = TcpStream::connect(upstream).await.unwrap();
-                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
-                        let _ = client.shutdown().await;
+                        let Some(feature) = hides else {
+                            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                            let _ = client.shutdown().await;
+                            return;
+                        };
+                        let (mut asks, hears) = client.into_split();
+                        let (answers, mut asked) = upstream.into_split();
+                        let asking = async {
+                            let _ = tokio::io::copy(&mut asks, &mut asked).await;
+                            let _ = asked.shutdown().await;
+                        };
+                        tokio::join!(asking, copy_hiding(answers, hears, feature));
                     });
                 }
             }
@@ -77,13 +100,38 @@ impl Gate {
     }
 
     /// Waits until a dial waits at it.
-    pub(super) async fn holds_one(&self) {
+    async fn holds_one(&self) {
         let mut held = self.held.subscribe();
-        tokio::time::timeout(DEADLINE, held.wait_for(|held| *held > 0))
+        tokio::time::timeout(crate::mcp::DEADLINE, held.wait_for(|held| *held > 0))
             .await
             .expect("a dial reaches the gate")
             .unwrap();
     }
+}
+
+/// Copies what a bridge `answers`, which it sends as plain JSON, renaming
+/// `feature` to one of the same length no rho knows.
+async fn copy_hiding(mut answers: OwnedReadHalf, mut hears: OwnedWriteHalf, feature: &str) {
+    let named = format!("\"{feature}\"").into_bytes();
+    let hidden = format!("\"{}\"", "x".repeat(feature.len())).into_bytes();
+    let mut held = Vec::new();
+    while let Ok(1..) = answers.read_buf(&mut held).await {
+        while let Some(at) = held.windows(named.len()).position(|bytes| bytes == named) {
+            held.splice(at..at + named.len(), hidden.iter().copied());
+        }
+        // A name a read cut short waits for its rest.
+        let cut = (1..named.len())
+            .rev()
+            .find(|cut| held.ends_with(&named[..*cut]))
+            .unwrap_or(0);
+        let rest = held.split_off(held.len() - cut);
+        if hears.write_all(&held).await.is_err() {
+            return;
+        }
+        held = rest;
+    }
+    let _ = hears.write_all(&held).await;
+    let _ = hears.shutdown().await;
 }
 
 impl Drop for Gate {

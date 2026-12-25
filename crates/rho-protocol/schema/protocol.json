@@ -6149,6 +6149,11 @@
           "type": "string"
         },
         {
+          "const": "steer_mode_caps",
+          "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -26652,7 +26657,7 @@
               "type": "null"
             }
           ],
-          "description": "The most permissive mode the session may run in for the steer to\njoin its turn, as [`crate::methods::SessionGrant::max_permission_mode`]\nholds a prompt: above it, the steer is\n[`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any\nmode. An earlier daemon ignores it."
+          "description": "The most permissive mode the session may run in for the steer to\njoin its turn, as [`crate::methods::SessionGrant::max_permission_mode`]\nholds a prompt: above it, the steer is\n[`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any\nmode. Send it only to a daemon that names\n[`crate::methods::DaemonFeature::SteerModeCaps`]: an earlier one\nignores it."
         },
         "session": {
           "$ref": "#/$defs/SessionId"

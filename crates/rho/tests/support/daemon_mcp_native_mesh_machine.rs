@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value};
 use super::{
     super::{
         job_of,
-        joins::{blocked, blocks},
+        joins::{blocked, blocks, times},
         native, started,
     },
     cut, on_b, outcome, restore,
@@ -475,15 +475,18 @@ async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
         .turn
 }
 
-// Covers: an agent on `a` held to a permission mode, at its limit on running
-// sessions, prompts a session on `b` whose turn runs: it is refused for the
-// limit and its message never sent, as `a` can't know that `b` checks the
-// mode. Kills: a prompt that joins there, unchecked by an earlier rho.
-// Owner: session-control prompt (the join at the limit), through two linked
-// daemons.
+// Covers: `b` runs a rho from before it held a steer to a permission mode,
+// and a session there has a turn that takes messages. An agent on `a` held to
+// a mode is told to update rho on `b` when it steers that turn or its prompt
+// finds the session busy, and refused for its limit on running sessions when
+// it prompts at it; none of these messages is sent. A steer of an agent held
+// to no mode joins as before. Kills: a message an earlier rho takes whatever
+// the session's mode.
+// Owner: session-control prompt and steer (the mode-cap feature gate),
+// through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_held_agent_at_its_limit_joins_no_turn_on_a_linked_machine() {
-    let linked = Linked::start(LinkGrant::default()).await;
+async fn a_held_agent_steers_only_a_linked_machine_whose_rho_checks_the_mode() {
+    let (linked, _gate) = Linked::start_gated(/*hides*/ Some("steer_mode_caps")).await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked
@@ -491,23 +494,49 @@ async fn a_held_agent_at_its_limit_joins_no_turn_on_a_linked_machine() {
             .await,
     );
     blocks(&linked.b, &workspace).await;
-    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "plan"}).to_string();
-    let held = [("RHO_SESSION_SCOPE", scope.as_str())];
-    let host = stdio_server(&linked.a, "tool-call", &["--max-sessions", "0"], &held).await;
+    // The worker's own mode, so only the older rho stands in the way.
+    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "bypass"}).to_string();
+    let held: &[(&str, &str)] = &[("RHO_SESSION_SCOPE", &scope)];
+    let (free, unlimited): (&[(&str, &str)], &[&str]) = (&[], &[]);
+    let at_limit: &[&str] = &["--max-sessions", "0"];
+    let calls = [
+        ("steer", unlimited, held, "held steer"),
+        ("prompt", at_limit, held, "held at limit"),
+        ("prompt", unlimited, held, "held prompt"),
+        ("steer", unlimited, free, "free steer"),
+    ];
 
-    let refused = call(
-        &host,
-        "prompt",
-        json!({"session": worker, "prompt": "use tabs"}),
-    )
-    .await
-    .unwrap_err();
+    let mut answered = Vec::new();
+    for (tool, limits, env, text) in calls {
+        let host = stdio_server(&linked.a, "tool-call", limits, env).await;
+        let message = json!({"session": worker, "prompt": text});
+        answered.push(call(&host, tool, message).await.map(|_| ()));
+    }
     std::fs::write(workspace.join("go"), "").unwrap();
     linked.done(&worker).await;
+    let arrived = calls.map(|(.., text)| times(&linked.b, &on_b(&worker), text));
 
-    assert!(
-        refused.contains("concurrent sessions budget"),
-        "{refused}\nb's log:\n{}",
+    let refusals: Vec<_> = answered
+        .iter()
+        .map(|answer| {
+            answer.as_ref().err().map(|refusal| {
+                ["update rho on b to", "concurrent sessions budget"]
+                    .map(|why| refusal.contains(why))
+            })
+        })
+        .collect();
+    assert_eq!(
+        (refusals, arrived),
+        (
+            vec![
+                Some([true, false]),
+                Some([false, true]),
+                Some([true, false]),
+                None
+            ],
+            [0, 0, 0, 1]
+        ),
+        "{answered:?}\nb's log:\n{}",
         linked.b.isolated.daemon_log()
     );
 }

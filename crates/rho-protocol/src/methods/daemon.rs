@@ -798,6 +798,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a client tells one
     /// that takes it by this name until then.
     TriggerDailyLimit,
+    /// It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].
+    /// An earlier daemon ignores the field and takes the steer whatever the
+    /// session's mode, so a client that must hold a steer to a mode sends it
+    /// only to a daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.
+    ///
+    /// A daemon of an earlier minor takes the steer unchecked, so a client
+    /// tells one that checks it by this name until then.
+    SteerModeCaps,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

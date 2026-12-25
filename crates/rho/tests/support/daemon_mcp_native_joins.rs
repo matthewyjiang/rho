@@ -34,7 +34,7 @@ pub(super) async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
 }
 
 /// How many of the messages `session` saved hold `text`.
-fn times(sandbox: &Sandbox, session: &SessionId, text: &str) -> usize {
+pub(super) fn times(sandbox: &Sandbox, session: &SessionId, text: &str) -> usize {
     sandbox
         .session_records(session)
         .iter()
