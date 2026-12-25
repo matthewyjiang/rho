@@ -217,9 +217,17 @@ impl Peers {
             })
             .map(|peer| peer.identity.clone());
         match found {
-            None if self.loaded == 0 => Err(LinkUnavailable::NotReadYet),
+            None => self.read().map(|()| None),
             found => Ok(found),
         }
+    }
+
+    /// See [`Links::read`].
+    fn read(&self) -> Result<(), LinkUnavailable> {
+        if self.loaded == 0 {
+            return Err(LinkUnavailable::NotReadYet);
+        }
+        Ok(())
     }
 }
 
@@ -414,6 +422,11 @@ impl Links {
     /// two cannot pass for the other.
     pub(crate) fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
         self.peers().lookup(machine)
+    }
+
+    /// Whether this daemon has read its links, before which it keeps none.
+    pub(crate) fn read(&self) -> Result<(), LinkUnavailable> {
+        self.peers().read()
     }
 
     /// Every linked machine the supervisor keeps, by name.

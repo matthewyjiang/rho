@@ -284,6 +284,8 @@ pub(crate) enum MachineError {
     NoStarter { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
+    #[error("{machine}'s rho is too old for this machine to search its history; update rho there")]
+    NoHistory { machine: String },
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
     TimedOut { machine: String, after: Duration },
     #[error("the link to {machine} dropped before it answered, so whether it {did} is unknown; once {machine} is back, `list` with `machine` {machine:?} shows its sessions")]

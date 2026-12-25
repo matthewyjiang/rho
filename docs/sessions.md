@@ -198,6 +198,28 @@ RFC 3339 with a zone of its own. The limit goes by when each message was saved,
 not by the session's last change. Every excerpt shows that time as `saved`; a
 message saved without a readable time has none, and no date limit leaves it out.
 
+`machine` searches a [linked machine](/mesh) instead, by its name, and `"*"`
+searches this machine and every linked one at once, always in scope `all`:
+
+```json
+{"action":"search","query":"cancellation session index","machine":"*"}
+```
+
+A hit on another machine has the machine's name before its `session` and `id`,
+as `mac:<handle>`, and a read takes that `session` as it is. How well a hit
+matches can't be compared between machines, so the list takes each machine's
+own order in turn: the best hit of every machine, then every second best.
+`limit`, `offset` and the total count over that one list. If a machine comes or
+goes between two pages, the second may repeat a hit or miss one.
+
+Each machine decides what may be found on it: what a session of its own would
+find in scope `all`. Days in `since` and `until` are this machine's.
+`not_searched` names each machine that wasn't searched and why: it's off, its
+Rho is older than 3.35, or it didn't answer within 10 seconds. A machine that was
+too slow finishes its search anyway, so searching again is usually quick.
+`still_indexing` names each that hasn't read all its sessions yet, whose hits
+may be incomplete.
+
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
 distinctive error code, identifier, or a few topic words; shorten an overly

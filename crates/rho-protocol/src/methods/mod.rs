@@ -94,6 +94,7 @@
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
+//! | [`SESSION_EVIDENCE`] | [`SessionEvidenceParams`] | [`SessionEvidenceResponse`] |
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
 //! | [`SESSION_SEEN`] | [`SessionSeenParams`] | [`SessionSeenResponse`] |
@@ -315,6 +316,7 @@ mod session;
 mod session_address;
 mod session_commands;
 mod session_control;
+mod session_evidence;
 mod session_hooks;
 mod setup;
 mod shared_setup;
@@ -405,6 +407,7 @@ pub use session::*;
 pub use session_address::*;
 pub use session_commands::*;
 pub use session_control::*;
+pub use session_evidence::*;
 pub use session_hooks::*;
 pub use setup::*;
 pub use shared_setup::*;
@@ -612,6 +615,7 @@ protocol! {
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
+        SessionEvidenceRead = SESSION_EVIDENCE: SessionEvidenceParams => SessionEvidenceResponse,
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
