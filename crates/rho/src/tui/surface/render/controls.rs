@@ -22,8 +22,9 @@ pub(super) struct Choosable<'a> {
 }
 
 impl Painter<'_> {
-    /// An option on the chips' fill, at least `least` wide and with the
-    /// keyboard's gutter before it.
+    /// An option in a list's block of actions, at least `least` wide and with
+    /// the keyboard's gutter before it. Only a choice that was made has the
+    /// chips' fill there: filled ones above each other would look like a group.
     pub(super) fn chip(&self, option: Choosable<'_>, least: usize, width: usize) -> Block {
         let Choosable {
             focus,
@@ -31,21 +32,21 @@ impl Painter<'_> {
             selected,
             multiple,
         } = option;
-        let fill = self.chip_style(focus, selected);
+        let fill = self.chip_style(focus, selected, Theme::text());
         let style = self.label(focus, self.unchosen(focus, selected, fill));
         let open = format!(" {} ", option_mark(multiple, selected).content);
         let lines = enclosed((&open, " "), fill, label, style, least, width);
         self.control(self.lead(lines, focus, /*at*/ 0), focus)
     }
 
-    fn chip_style(&self, focus: Option<usize>, selected: bool) -> Style {
-        let fill = ink::wash();
+    /// The style of an option: `open` while it can be chosen.
+    fn chip_style(&self, focus: Option<usize>, selected: bool, open: Style) -> Style {
         if self.is_locked(focus) {
-            ink::sent(fill)
+            ink::sent(Theme::text())
         } else if selected {
-            ink::legible(fill.patch(accent()))
+            ink::legible(ink::wash().patch(accent()))
         } else {
-            fill
+            open
         }
     }
 
@@ -66,7 +67,7 @@ impl Painter<'_> {
         let mut tags = Line::default();
         for o in options {
             let mark = option_mark(multiple, o.selected);
-            let style = self.chip_style(o.focus, o.selected);
+            let style = self.chip_style(o.focus, o.selected, ink::wash());
             let style = self.label(o.focus, self.unchosen(o.focus, o.selected, style));
             let text = format!(" {} {} ", mark.content, o.label);
             if !tags.spans.is_empty()
