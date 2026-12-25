@@ -41,8 +41,9 @@
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, at once: their connection may last until
-//!   the machine sleeps. A new connection clears it, as does the machine
-//!   still answering on that one a while later (`away.rs`). How each
+//!   the machine sleeps. A new connection clears it, unless it reaches the
+//!   same daemon that said it is stopping, as does the machine still
+//!   answering on that one a while later (`away.rs`). How each
 //!   connection crosses the network is read from the overlay between the
 //!   two ([`paths`]).
 //!
@@ -242,6 +243,9 @@ struct Peer {
     dialing: Option<AbortHandle>,
     /// Whether the two are connected; set only through [`Peer::set`].
     conn: Conn,
+    /// Its last goodbye, which outlasts the connection it came on, as it may
+    /// hold for the next ([`Away::holds_for`]).
+    goodbye: Option<Away>,
     /// Unix seconds when it last answered.
     last_seen: Option<u64>,
     /// How its connection last crossed the network, if the overlay said.
@@ -272,6 +276,8 @@ struct Live {
     opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     dialer: DaemonId,
+    /// The process of the other daemon it reaches.
+    pid: u32,
     since: u64,
     rtt_ms: Option<u64>,
     /// That it said it is going away: it shows asleep from then on, unless
@@ -507,15 +513,21 @@ impl Links {
     /// `peer`, unless one opened by a lower daemon id is up and not given
     /// up.
     pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: ReverseStream) {
+        let reached = Instant::now();
         let links = self.clone();
         tokio::spawn(async move {
-            if let Err(why) = links.reverse(&peer, stream).await {
+            if let Err(why) = links.reverse(&peer, stream, reached).await {
                 tracing::info!(machine = %peer.name, daemon = %peer.id, %why, "refused a linked machine's connection");
             }
         });
     }
 
-    async fn reverse(&self, peer: &DaemonIdentity, stream: ReverseStream) -> Result<(), String> {
+    async fn reverse(
+        &self,
+        peer: &DaemonIdentity,
+        stream: ReverseStream,
+        reached: Instant,
+    ) -> Result<(), String> {
         if !self.is_linked(&peer.id) {
             // The bridge may have finished the link since the last read.
             self.reload().await.map_err(|error| format!("{error:#}"))?;
@@ -523,7 +535,7 @@ impl Links {
                 return Err("it is not linked with this machine".to_owned());
             }
         }
-        let opened = dial::accept(stream, peer, self.0.budget)
+        let opened = dial::accept(stream, peer, reached, self.0.budget)
             .await
             .map_err(|failed| failed.to_string())?;
         self.install(&peer.id, opened);
@@ -700,12 +712,17 @@ impl Links {
     /// ([`replaces`]), which one the other daemon gave up never does. The
     /// one not kept lasts until neither daemon uses it ([`outlive`]), but
     /// one its own dialer replaced, having taken it for dead, ends at once.
+    /// The machine still shows stopped if its goodbye holds for `opened`
+    /// too ([`Away::holds_for`]). Of two of which it holds for one, the other
+    /// is kept, whoever dialed, as that reaches a daemon started since.
     fn install(&self, id: &DaemonId, opened: Opened) {
         let Opened {
             client,
             notifications,
             opened_by,
             dialer,
+            pid,
+            reached,
             mut halves,
             close,
         } = opened;
@@ -726,9 +743,21 @@ impl Links {
                 forgotten: peer.forgotten.clone(),
                 stop: self.0.stop.clone(),
             };
+            let away = peer.goodbye.filter(|away| away.holds_for(pid, reached));
             if let Conn::Live(existing) = &peer.conn {
-                if !existing.given_up && !replaces(&dialer, &existing.dialer) {
-                    tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one the lower id opened");
+                let stopping = existing.away.is_some_and(|away| away.is_stopping());
+                let stays = match (stopping, away.is_some()) {
+                    // The other reaches a daemon started since, which may have
+                    // this one as the link: closed, so it dials again.
+                    (false, true) => {
+                        signals.close.cancel();
+                        true
+                    }
+                    (true, false) => false,
+                    _ => !existing.given_up && !replaces(&dialer, &existing.dialer),
+                };
+                if stays {
+                    tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one up already");
                     drop(link);
                     // The other daemon may have it as the link still.
                     tokio::spawn(async move { outlive(halves, uses, &signals, &machine).await });
@@ -741,7 +770,12 @@ impl Links {
                 }
             }
             let now = unix_now();
-            tracing::info!(%machine, daemon = %id, ?opened_by, "linked machine online");
+            if let Some(away) = away {
+                tracing::info!(%machine, daemon = %id, ?opened_by, "a linked machine that is stopping had another connection open");
+                self.check_away(id, live_id, away, &client, &signals);
+            } else {
+                tracing::info!(%machine, daemon = %id, ?opened_by, "linked machine online");
+            }
             upkeep.spawn(report_grants(Arc::clone(&client), peer.report.subscribe()));
             upkeep.spawn({
                 let (outbox, id) = (self.0.outbox.clone(), id.clone());
@@ -754,9 +788,10 @@ impl Links {
                 link,
                 opened_by,
                 dialer,
+                pid,
                 since: now,
                 rtt_ms: None,
-                away: None,
+                away,
                 given_up: false,
                 signals: signals.clone(),
             }));
@@ -928,6 +963,7 @@ impl Peer {
             dial: None,
             dialing: None,
             conn: Conn::Down(Down::Connecting),
+            goodbye: None,
             last_seen: None,
             path: None,
             up: watch::Sender::new(false),
