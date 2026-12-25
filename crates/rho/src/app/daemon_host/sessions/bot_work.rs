@@ -11,13 +11,13 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::Arc,
+    sync::{Arc, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use rho_protocol::{
-    self as wire, AnswerStop, ErrorCode, IdleWake, RpcError, SessionNewParams, SessionNewQuery,
-    SessionSetup, TurnId, TurnOutcome,
+    self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
+    SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::task::JoinSet;
@@ -34,7 +34,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, Bots, Had, Modes, Refused, Work},
+        bot::{Asker, Bots, Had, Modes, Refused, Told, Work},
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
     },
@@ -327,6 +327,10 @@ impl Sessions {
         if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
         }
+        if bot.work_of(session)?.told != Told::Not {
+            // It may have run there, and been deleted since.
+            return Ok(self.end_work(bot, session, WorkEnd::Stopped).await?);
+        }
         self.open_work_again(bot, session).await
     }
 
@@ -380,11 +384,18 @@ impl Sessions {
             }
         }
         let loaded = self.session_unattended(&id).await?;
+        if bot.work_of(session)?.told != Told::Yes {
+            *loaded.works_for() = Some(bot.clone());
+        }
         self.go_on_interrupted(&loaded);
         if !has_begun {
-            self.start_bot_turn(&loaded, Asker::Other, || {
+            // Once, also if this Rho ends before it hears that it began.
+            let key = Some(IdempotencyKey::new(session));
+            self.start_bot_turn(&loaded, Asker::Other, key, || {
                 bot.still_allowed(session)?;
-                Ok(Some(bot.first_message(session)?.into()))
+                let first = bot.first_message(session)?;
+                bot.telling_work(session)?;
+                Ok(Some(first.into()))
             })?;
         }
         let settled = loaded.feed.until_settled().await;
@@ -393,6 +404,12 @@ impl Sessions {
             let work = loaded.background.awaited();
             work.is_some_and(|work| work.outstanding())
         };
+        // Taken away while its first turn waited to begin.
+        if bot.work_of(session).is_ok_and(|on| on.told != Told::Yes) {
+            if let Err(why) = bot.still_allowed(session) {
+                return Ok(WorkEnd::no_longer(&why));
+            }
+        }
         let answer = match settled && !is_left() {
             true => self.answer_of_work(&id, earlier),
             false => None,
@@ -430,12 +447,32 @@ impl Sessions {
         }
     }
 
-    /// A person wrote in session `id`: how it ends is theirs to tell, if it is
+    /// A person wrote in `session`: how it ends is theirs to tell, if it is
     /// work of the bot.
-    pub(super) fn person_wrote_in(&self, id: &SessionId) {
-        if let Some(bot) = &self.bot {
-            bot.person_wrote_in(id.as_str());
+    pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
+        *session.works_for() = None;
+        self.bot.person_wrote_in(session.id.as_str());
+    }
+}
+
+impl LoadedSession {
+    fn works_for(&self) -> MutexGuard<'_, Option<Bots>> {
+        self.works_for
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a turn may begin, as far as approved work goes: its first may
+    /// have waited for long. Later ones aren't asked about.
+    pub(super) fn may_begin_work(&self) -> bool {
+        let mut works_for = self.works_for();
+        let may_begin = works_for
+            .as_ref()
+            .is_none_or(|bot| bot.may_begin(self.id.as_str()));
+        if may_begin {
+            *works_for = None;
         }
+        may_begin
     }
 }
 

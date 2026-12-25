@@ -305,8 +305,11 @@ impl Sessions {
                             {
                                 session.feed.person_prompt(&params.content);
                             }
-                            if prompted_by == PromptedBy::Person {
-                                self.person_wrote_in(&session.id);
+                            // A linked machine's that names no session is its
+                            // person's, who is this one's.
+                            let by_owner = limit.is_some() && prompter.is_none() && !is_for_bot;
+                            if by_owner || prompted_by == PromptedBy::Person {
+                                self.person_wrote_in(session);
                             }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);

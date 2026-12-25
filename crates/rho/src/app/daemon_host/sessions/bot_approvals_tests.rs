@@ -36,7 +36,7 @@ impl Asking {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
-        let bot = Some(bots.clone());
+        let bot = bots.clone();
         let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
         Self {
             sessions,

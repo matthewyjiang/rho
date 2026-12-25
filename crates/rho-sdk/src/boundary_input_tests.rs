@@ -452,3 +452,95 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
         assert_eq!(completed, vec![outcome]);
     }
 }
+
+// Covers: a run that did its work retried because the model had no more to
+// say; and one that ends on an answer cut short, on another failure, without
+// the host's leave, or before the input that waits at its end
+// Owner: SDK orchestration.
+#[tokio::test(start_paused = true)]
+async fn an_empty_answer_ends_a_run_only_where_the_host_lets_it() {
+    use crate::{
+        model::{ModelEvent, ModelStopReason, ToolCall, ToolSpec},
+        tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
+        ProviderError, ProviderErrorKind, Retryability, StopReason,
+    };
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Host {
+        Lets,
+        LetsWithInputAtTheEnd,
+        DoesNot,
+    }
+    let empty = || ProviderError::empty_response("nothing");
+    let cut_short = vec![ModelEvent::Stopped(ModelStopReason::MaxTokens)];
+    let broken = ProviderError::new(
+        ProviderErrorKind::InvalidResponse,
+        "broken",
+        Retryability::Retryable,
+    );
+    let nothing = || ScriptedTurn::completed(ModelResponse::Assistant(Vec::new()));
+    for (host, turn, expected) in [
+        (Host::Lets, ScriptedTurn::failed(empty()), ""),
+        (Host::Lets, nothing(), ""),
+        (Host::LetsWithInputAtTheEnd, nothing(), "more"),
+        (Host::DoesNot, ScriptedTurn::failed(empty()), "more"),
+        (Host::Lets, ScriptedTurn::failed(broken), "more"),
+        (
+            Host::Lets,
+            ScriptedTurn::streaming_failed(cut_short, empty()),
+            "more",
+        ),
+    ] {
+        let case = format!("{host:?}, {turn:?}");
+        let call = ToolCall::new("call".into(), "work".into(), serde_json::json!({}));
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                ScriptedTurn::completed(ModelResponse::Assistant(vec![
+                    ContentBlock::Text("on it".into()),
+                    ContentBlock::ToolCall(call),
+                ])),
+                turn,
+                ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                    "more".into(),
+                )])),
+            ],
+        );
+        let runtime = Rho::builder()
+            .provider(provider.clone())
+            .tool(ScriptedTool::new(
+                ToolSpec {
+                    name: "work".into(),
+                    description: "work".into(),
+                    input_schema: serde_json::json!({"type":"object"}),
+                },
+                ScriptedToolOutcome::Success(ToolOutput::text("ok")),
+            ))
+            .build()
+            .unwrap();
+        let session = runtime.session(SessionOptions::default()).await.unwrap();
+        let (source, mut requests) = boundary_input_channel();
+        session.set_boundary_inputs(Some(source)).unwrap();
+        let mut run = session.start(UserInput::text("work")).await.unwrap();
+        let mut at_the_end = (host == Host::LetsWithInputAtTheEnd).then(|| UserInput::text("news"));
+        loop {
+            tokio::select! {
+                Some(request) = requests.recv() => match request.boundary() {
+                    InputBoundary::BeforeProvider if host != Host::DoesNot => request.respond_or_end(),
+                    InputBoundary::BeforeProvider => assert!(request.respond(None).await),
+                    InputBoundary::BeforeCompletion => assert!(request.respond(at_the_end.take()).await),
+                },
+                event = run.next_event() => if event.is_none() { break },
+            }
+        }
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.stop_reason(), StopReason::EndTurn, "{case}");
+        assert_eq!(outcome.text(), expected, "{case}");
+        let requests = 2 + usize::from(expected == "more");
+        assert_eq!(provider.recorded_requests().len(), requests, "{case}");
+        let history = session.history();
+        let mut answers = history
+            .iter()
+            .filter_map(Message::completed_assistant_content);
+        assert!(answers.all(|answer| !answer.is_empty()), "{case}");
+    }
+}

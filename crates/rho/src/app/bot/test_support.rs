@@ -62,21 +62,6 @@ pub(super) struct World {
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-/// Whether the test runs in a process whose Rho has the bot. In one without,
-/// it runs the test again in one with it, and the caller is done.
-pub(crate) fn has_bot() -> bool {
-    if super::is_on() {
-        return true;
-    }
-    let thread = std::thread::current();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", thread.name().unwrap(), "--nocapture"])
-        .env(super::SWITCH, "1")
-        .status();
-    assert!(status.unwrap().success());
-    false
-}
-
 pub(in crate::app) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,
@@ -347,7 +332,11 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         let meanwhile = world.lock().unwrap().meanwhile.take();
         meanwhile.into_iter().for_each(|happens| happens());
     }
+    // A server in front of the real one may refuse a write that doesn't say
+    // how long it is.
+    let is_unmeasured = length.is_none() && !head[0].starts_with("get ");
     let (status, answer) = match signed {
+        _ if is_unmeasured => (411, json!({})),
         true => world.lock().unwrap().answer(&head[0], &body),
         false => (401, json!({})),
     };
@@ -444,13 +433,17 @@ impl World {
             ["channels", id, "messages"] if method == "post" => {
                 let place = ChannelId(id.parse().unwrap());
                 let post: Value = serde_json::from_slice(body).unwrap();
-                self.posted.push((place, post.clone()));
                 let messages = self.messages.entry(place).or_default();
+                let is_same = |old: &&Value| old["nonce"] == post["nonce"];
+                if let Some(old) = messages.iter().find(is_same) {
+                    return (200, old.clone());
+                }
+                self.posted.push((place, post.clone()));
                 let last = messages.first().map_or(0, id_of);
                 let message = json!({
                     "id": (last + 1).to_string(), "channel_id": place, "type": 0,
                     "author": { "id": BOT, "username": name_of(BOT), "bot": true },
-                    "content": post["content"], "mentions": [],
+                    "content": post["content"], "mentions": [], "nonce": post["nonce"],
                     "referenced_message": messages
                         .iter()
                         .find(|to| to["id"] == post["message_reference"]["message_id"]),

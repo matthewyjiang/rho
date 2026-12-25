@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use rho_protocol::{
     self as wire,
-    methods::{SessionNewQueried, SessionPromptQueried},
+    methods::{SessionCancel, SessionNewQueried, SessionPromptQueried},
     BotWorkFor, ClientEnvironment, ClientError, DaemonIdentity, ErrorCode, IdempotencyKey,
-    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionNewParams, SessionNewQuery,
-    SessionPromptParams, SessionPromptQuery, SessionSetup, StreamId,
+    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionCancelParams,
+    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionPromptQuery, SessionSetup,
+    StreamId,
 };
 
 use super::{
@@ -38,6 +39,7 @@ use crate::{
         mesh::{
             children::{ChildStarter, Heard, RemoteChild},
             reach::MeshReach,
+            supervisor::PeerLink,
         },
         pull_requests::unix_ms,
         session_control::{look, Look, WaitResult},
@@ -202,8 +204,7 @@ impl Sessions {
             }
             _ => unanswered(NoAnswer::Away, machine),
         })?;
-        let bot = self.bot().map_err(NotOpened::Failed)?;
-        if !self.is_nothing_here(bot, &opened.session).await {
+        if !self.is_nothing_here(&self.bot, &opened.session).await {
             tracing::warn!(session = ?opened.session, machine = %machine.name, "a linked machine gave the bot's work the id of something here, or none");
             return Err(NotOpened::failed(format!(
                 "{} could not open a session for this. The log says why.",
@@ -264,8 +265,31 @@ impl Sessions {
             tokio::select! {
                 () = self.stopping.cancelled() => return WorkEnd::Stopped,
                 () = tokio::time::sleep(LOOK_EVERY) => {}
+                () = access_lost(bot, session) => {}
             }
         }
+    }
+
+    /// The work of `session` went with its channel: one that waits on `machine`
+    /// for its turn to begin isn't to.
+    async fn call_off(&self, machine: &DaemonIdentity, session: &str) -> Result<Looked, String> {
+        let link = match link_to(&machine.id) {
+            Ok(link) => link,
+            Err(NoAnswer::Unlinked | NoAnswer::TooOld) => {
+                return Ok(Looked::Over(WorkEnd::Stopped))
+            }
+            Err(why) => return Err(refused(why, &machine.name).to_string()),
+        };
+        let id = wire::SessionId::new(session);
+        match look(machine.name.clone(), link.clone(), id, /*after*/ None).await {
+            Ok(look) if waits_to_begin(&look) => {
+                cancel_there(&link, session).await?;
+            }
+            Ok(_) => {}
+            Err(error) if error.is_unknown_session() => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        Ok(Looked::Over(WorkEnd::Stopped))
     }
 
     async fn look_there(
@@ -275,9 +299,8 @@ impl Sessions {
         session: &str,
         last: &mut LastLook,
     ) -> Result<Looked, String> {
-        // Its person took it over.
         let Ok(on) = bot.work_of(session) else {
-            return Ok(Looked::Over(WorkEnd::Stopped));
+            return self.call_off(machine, session).await;
         };
         let link = match link_to(&machine.id) {
             Ok(link) => link,
@@ -346,6 +369,14 @@ impl Sessions {
         if look.person_wrote {
             return Ok(taken_over(bot, session));
         }
+        if let (JobState::Queued, Err(why)) = (look.at.state, bot.still_allowed(session)) {
+            // Work that began goes on, so this one looks at all of it.
+            let whole = look_from(None).await.map_err(|error| error.to_string())?;
+            if waits_to_begin(&whole) {
+                cancel_there(&link, session).await?;
+                return Ok(Looked::Over(WorkEnd::no_longer(&why)));
+            }
+        }
         if let Some(reach) = MeshReach::get() {
             let heard = Heard {
                 machine: None,
@@ -389,6 +420,37 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
 fn taken_over(bot: &Bots, session: &str) -> Looked {
     bot.person_wrote_in(session);
     Looked::Over(WorkEnd::Stopped)
+}
+
+/// Whether the first turn of the session waits for others to end, as a `look`
+/// from its start has it.
+fn waits_to_begin(look: &Look) -> bool {
+    look.at.state == JobState::Queued && !look.has_begun
+}
+
+async fn cancel_there(link: &PeerLink, session: &str) -> Result<(), String> {
+    let params = SessionCancelParams {
+        session: wire::SessionId::new(session),
+    };
+    let cancelled = link.client.request::<SessionCancel>(&params).await;
+    cancelled.map(drop).map_err(|error| error.to_string())
+}
+
+/// Resolves once whoever asked for the work of `session` may start none any
+/// more; never if that was so before.
+async fn access_lost(bot: &Bots, session: &str) {
+    if bot.still_allowed(session).is_err() {
+        return std::future::pending().await;
+    }
+    loop {
+        let changed = bot.changed();
+        tokio::pin!(changed);
+        // Before the look, so no change after it is missed.
+        if bot.still_allowed(session).is_err() {
+            return;
+        }
+        changed.await;
+    }
 }
 
 /// The end of `work` of `session`, which has not been told it, if it may not

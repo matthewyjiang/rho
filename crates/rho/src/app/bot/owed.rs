@@ -41,6 +41,9 @@ pub(super) struct Answering {
     /// Rho says of that when it doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tells: Option<Sentence>,
+    /// As [`Say::after`], of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
 }
 
 /// Something Rho itself says, once, below the @ it is about.
@@ -48,6 +51,18 @@ pub(super) struct Answering {
 pub(super) struct Say {
     pub(super) ask: Ask,
     pub(super) what: Sentence,
+    /// The newest message there before the turn whose words this stands in
+    /// for. What the bot posted below the @ after it are those words, so this
+    /// needn't be said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
+}
+
+impl Say {
+    pub(super) fn new(ask: Ask, what: Sentence) -> Self {
+        let after = None;
+        Self { ask, what, after }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,20 +185,27 @@ impl Channel {
             owed,
             wanted,
             tells,
+            after,
         }) = self.answering.take()
         else {
             return;
         };
-        if let Some(how) = tells {
+        if let Some(what) = tells {
             // It reads nothing of the channel.
             if owed {
-                self.say(ask, how);
+                // First, as what else Rho says below the @ would pass for the
+                // turn's words.
+                self.to_say.insert(0, Say { ask, what, after });
             }
             return;
         }
         let (read, what) = match was {
             TurnWas::Finished => (true, Sentence::NoAnswer),
             TurnWas::CutShort => (true, Sentence::NotAnswered),
+            // Rho may have ended after the bot said that it asks for the work
+            // and before it could save that. Below those words,
+            // "Couldn't answer." would be left out.
+            TurnWas::Unread if !wanted.is_empty() => (false, Sentence::NotStarted),
             TurnWas::Unread => (false, Sentence::NotAnswered),
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);
@@ -231,7 +253,7 @@ impl Discord {
             added.waiting.remove(0);
             if level > Level::None && !std::mem::replace(&mut added.limits.told_bots, true) {
                 let what = Sentence::BotTurns;
-                added.to_say.push(Say { ask, what });
+                added.to_say.push(Say::new(ask, what));
             }
         }
     }
@@ -268,6 +290,7 @@ impl Discord {
             owed: !by_bot,
             wanted: Vec::new(),
             tells: None,
+            after: None,
         });
         true
     }

@@ -92,7 +92,7 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let bot = self.bot()?;
+        let bot = &self.bot;
         let deciding = bot.decide(&answered.question).map_err(not_counted)?;
         let work = &deciding.work;
         // Its asker had the level a moment ago, or it would be withdrawn.

@@ -34,16 +34,6 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
-/// Turns the bot on, when `1`, in the daemon and in `rho bot`.
-const SWITCH: &str = "RHO_UNRELEASED_BOT";
-
-/// Whether this Rho has the bot at all, which no release offers before it is
-/// whole. The PR that completes the bot takes this out with all that asks it,
-/// and brings the docs.
-pub(crate) fn is_on() -> bool {
-    std::env::var_os(SWITCH).is_some_and(|value| value == "1")
-}
-
 mod addressed;
 mod answering;
 mod approvals;

@@ -18,7 +18,7 @@ use super::{
     answering::AskedTurn,
     approvals::{shown, stopped_line, Had, There, Work, WorkSession},
     folders,
-    ids::{AccountId, ChannelId},
+    ids::{AccountId, ChannelId, MessageId},
     owed::{Answering, Say, Sentence},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused},
@@ -84,7 +84,7 @@ pub(super) struct Started {
     work: Work,
     /// Its id, on the machine the work is on.
     session: String,
-    /// On a linked machine: whether its session has its first message.
+    /// Whether its session has its first message.
     #[serde(default, skip_serializing_if = "Told::is_not")]
     told: Told,
     /// On a linked machine: a turn that ended while more of it ran, so what
@@ -96,7 +96,7 @@ pub(super) struct Started {
     over: Option<Over>,
 }
 
-/// Whether a session on a linked machine has its first message.
+/// Whether a session that does work has its first message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Told {
@@ -129,12 +129,14 @@ pub(crate) struct OverWork {
     pub(crate) session: String,
     task: String,
     answer: Option<String>,
+    /// As [`Say::after`], once [`Bots::read_over`] found it.
+    after: Option<MessageId>,
 }
 
 /// Work under way.
 pub(crate) struct OnWork {
     pub(crate) work: Work,
-    /// Of work on a linked machine, as [`Started`] has them.
+    /// As [`Started`] has them.
     pub(crate) told: Told,
     pub(crate) went_on_after: Option<String>,
 }
@@ -194,7 +196,7 @@ impl OverWork {
     }
 
     /// The work's session, whose last answer the turn reads.
-    pub(crate) fn origin(&self) -> MessageOrigin {
+    fn origin(&self) -> MessageOrigin {
         let id = SessionId::new(&*self.session);
         match &self.machine {
             Some(machine) => {
@@ -206,7 +208,7 @@ impl OverWork {
     }
 
     /// What the turn reads.
-    pub(crate) fn prompt(&self) -> String {
+    fn prompt(&self) -> String {
         let task = fence_context("task", "", &self.task);
         let (how, answer) = match &self.answer {
             Some(answer) => (
@@ -250,7 +252,7 @@ impl Channel {
     }
 
     pub(super) fn say(&mut self, ask: Ask, what: Sentence) {
-        let say = Say { ask, what };
+        let say = Say::new(ask, what);
         if !self.to_say.contains(&say) {
             self.to_say.push(say);
         }
@@ -272,6 +274,31 @@ impl Discord {
         let found =
             channels.find_map(|(id, channel)| Some((*id, channel, channel.works.iter().find(of)?)));
         found.ok_or(Refused::NotAsked)
+    }
+
+    /// The work of `session`, as [`Bots::still_allowed`] has it.
+    fn allowed(&self, session: &str) -> Result<(ChannelId, &Started), Refused> {
+        let (id, channel, started) = self.started(session)?;
+        if self.level(id, started.ask.asker) != Level::Work {
+            return Err(Refused::MayNotStart);
+        }
+        let folder = &started.work.folder;
+        let is_shared = match &started.work.there {
+            None => channel
+                .can_read
+                .iter()
+                .any(|allowed| is_within(folder, allowed)),
+            Some(there) => {
+                let mut allowed = channel.can_read_there.iter();
+                allowed.any(|allowed| allowed.holds(&there.machine.id, folder))
+            }
+        };
+        match is_shared {
+            true => Ok((id, started)),
+            false => Err(Refused::Folder(
+                "the bot can't read there any more".to_owned(),
+            )),
+        }
     }
 
     fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
@@ -389,14 +416,34 @@ impl Bots {
     }
 
     /// The work of `session`, for its channel, if whoever asked for it may
-    /// still start some there.
+    /// still start some there, in that folder.
     pub(crate) fn still_allowed(&self, session: &str) -> Result<(ChannelId, Work), Refused> {
         let state = self.state();
-        let discord = state.record.discord()?;
-        let (channel, _, started) = discord.started(session)?;
-        match discord.level(channel, started.ask.asker) {
-            Level::Work => Ok((channel, started.work.clone())),
-            Level::None | Level::Ask => Err(Refused::MayNotStart),
+        let (channel, started) = state.record.discord()?.allowed(session)?;
+        Ok((channel, started.work.clone()))
+    }
+
+    /// Whether the first turn of the work of `session`, on this machine, may
+    /// begin, now that it needn't wait any more. From then on it has begun.
+    pub(crate) fn may_begin(&self, session: &str) -> bool {
+        let began = self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            discord.allowed(session)?;
+            let started = discord.started_mut(session);
+            started.ok_or(Refused::NotAsked)?.told = Told::Yes;
+            Ok(())
+        });
+        match began {
+            Ok(()) => true,
+            // That it was told is saved already.
+            Err(Refused::NotSaved(error)) => {
+                tracing::warn!(session, %error, "could not save that the bot's work began");
+                true
+            }
+            Err(why) => {
+                tracing::warn!(session, %why, "the bot's work may not begin any more");
+                false
+            }
         }
     }
 
@@ -453,7 +500,7 @@ impl Bots {
         })
     }
 
-    /// The work of `session` on a linked machine is about to be sent there.
+    /// The work of `session` is about to be sent to it.
     pub(crate) fn telling_work(&self, session: &str) -> Result<(), Refused> {
         match self.change_work(session, |started| started.told = Told::Sending)? {
             true => Ok(()),
@@ -593,9 +640,28 @@ impl Bots {
                     session: started.session.clone(),
                     task: started.work.task.clone(),
                     answer,
+                    after: None,
                 })
             });
             Ok(next)
+        })
+    }
+
+    /// What the turn that tells of `over` reads. Notes how far the place it
+    /// posts in goes until then, so that its words can be told from older ones.
+    pub(crate) async fn read_over(
+        &self,
+        channel: ChannelId,
+        over: &mut OverWork,
+    ) -> Result<AskedTurn, Refused> {
+        let place = over.ask.thread.unwrap_or(channel);
+        let newest = self.api().await?.messages(place, /*before*/ None).await?;
+        // None is seen where the bot may not read older messages: then nothing
+        // is known of what stands there.
+        over.after = newest.first().map(|message| message.id);
+        Ok(AskedTurn {
+            prompt: over.prompt(),
+            origin: over.origin(),
         })
     }
 
@@ -633,6 +699,7 @@ impl Bots {
                 owed: true,
                 wanted: Vec::new(),
                 tells: Some(over.sentence()),
+                after: over.after,
             });
             Ok(true)
         })
