@@ -1554,6 +1554,17 @@
           "description": "The file it is on, from the repository's root.",
           "type": "string"
         },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which version of the file `line` counts in. Absent when the forge\ndoesn't say."
+        },
         "state": {
           "$ref": "#/$defs/ThreadState"
         }
@@ -1565,6 +1576,21 @@
         "comments"
       ],
       "type": "object"
+    },
+    "ThreadSide": {
+      "description": "A version of a file that a pull request changes.",
+      "oneOf": [
+        {
+          "const": "old",
+          "description": "The one before the pull request, which has the lines it removes.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The one the pull request makes.",
+          "type": "string"
+        }
+      ]
     },
     "ThreadState": {
       "description": "Where a thread is.",

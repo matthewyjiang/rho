@@ -214,6 +214,7 @@ It prints:
       "id": "58",
       "path": "src/login.rs",
       "line": 40,
+      "side": "new",
       "state": "open",
       "comments": [
         { "id": "58", "author": "ben", "at": "2026-12-21T20:00:00Z", "body": "Why 302?" }
@@ -226,7 +227,7 @@ It prints:
 
 - **Check.** `name` and `status` are required. `status` is `failed`, `running`, `pending`, `cancelled`, `passed`, `neutral` or `skipped`.
 - **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`.
-- **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
+- **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. `side` says which version of the file `line` counts in: `old`, the one before the pull request, for a line it removes, or `new`. Without it, clients open the file and not the line, so leave it out only when the forge doesn't say. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
 
 ### `diff`
 

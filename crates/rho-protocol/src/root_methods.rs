@@ -604,6 +604,7 @@ pub use crate::methods::PullRequestState;
 pub use crate::methods::PullRequestSummary;
 pub use crate::methods::PullRequestTarget;
 pub use crate::methods::PullRequestThread;
+pub use crate::methods::PullRequestThreadSide;
 pub use crate::methods::PullRequestThreadState;
 pub use crate::methods::PullRequestTrouble;
 pub use crate::methods::PullRequestVerdict;
