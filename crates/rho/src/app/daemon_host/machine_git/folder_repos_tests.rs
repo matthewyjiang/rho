@@ -498,11 +498,12 @@ fn a_search_past_its_limit_answers_what_it_found_and_holds_up_no_stop() {
     assert_eq!((WALKS.load(Ordering::SeqCst), returned), (1, false));
 }
 
-/// Whether [`walk_and_say`] returned.
+/// Whether [`walk_and_say`] told all it tells, its end included.
 static WALKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 fn walk_and_say(folder: &Path, tell: &UnboundedSender<Walked>) {
     walk(folder, tell);
+    let _ = tell.send(Walked::End);
     *WALKED.0.lock().unwrap() = true;
     WALKED.1.notify_all();
 }
