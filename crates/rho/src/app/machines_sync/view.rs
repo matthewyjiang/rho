@@ -6,7 +6,7 @@ use rho_protocol::{
         SharedEffect, SharedItem, SharedMachine, SharedSettings, SharedSetup, SharedStatus,
         SharedUnavailable, SharedValue, CONVERSATION_MODEL,
     },
-    DaemonId, DaemonIdentity, LinkState, LinkedMachine, SettingSpec,
+    ConfigSchemaAnswer, DaemonId, DaemonIdentity, LinkState, LinkedMachine,
 };
 use serde::Serialize;
 
@@ -186,7 +186,7 @@ pub(crate) struct Counts {
 impl View {
     pub(super) fn new(
         setup: SharedSetup,
-        settings: Vec<SettingSpec>,
+        settings: ConfigSchemaAnswer,
         mut this_machine: DaemonIdentity,
         mut machines: Result<Vec<LinkedMachine>, String>,
     ) -> Self {
@@ -537,7 +537,7 @@ impl Unreadable {
 /// Whether this rho can tell a person what `effect` is; the labels only
 /// change how.
 fn has_a_name(effect: &SharedEffect) -> bool {
-    Labels::new(Vec::new()).effect_text(effect).is_some()
+    Labels::default().effect_text(effect).is_some()
 }
 
 /// The one value all records of `item` have; `None` when no machine shared
