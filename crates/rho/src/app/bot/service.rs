@@ -456,7 +456,7 @@ impl Bots {
     }
 
     fn save(&self, record: &Record) -> io::Result<()> {
-        state_file::write(&self.0.file, record).map_err(io::Error::other)
+        state_file::write_over_leftover(&self.0.file, record).map_err(io::Error::other)
     }
 
     /// Saves how far the channels were read as the daemon stops, which a
