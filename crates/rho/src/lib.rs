@@ -8,6 +8,7 @@ mod agent;
 mod antigravity_runtime;
 mod app;
 mod aws_cli;
+mod blocking;
 mod browser;
 mod cache_warm;
 mod caller_context;

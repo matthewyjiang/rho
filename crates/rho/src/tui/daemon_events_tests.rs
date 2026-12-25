@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    display::{Presentation, ToolCard, ToolCardStatus, ToolFamily, ToolHeader},
+    display::{Presentation, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader},
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, Choice, CompactionId, CompactionStatus,
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
     JobState, MessageId, Operation, PastEnd, PathScope, Question, QuestionAsk, Replay, Resolution,
@@ -495,6 +495,9 @@ fn call() -> ToolCallId {
 // Owner: tui daemon event mapping
 #[test]
 fn session_events_map_to_transcript_views() {
+    // Its "no timeout" is there for the clock, which stops with the call.
+    let clocked =
+        read_card(ToolCardStatus::Running).with_facts(vec![ToolFact::Timeout { seconds: None }]);
     let cases = [
         (
             "tail replay finishes the open reply without duplicating its row or answer",
@@ -520,7 +523,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 tool(
                     ToolStatus::Pending,
-                    Some(Presentation::Card(read_card(ToolCardStatus::Running))),
+                    Some(Presentation::Card(clocked.clone())),
                 ),
                 Step::Tail,
                 Step::Attached(Vec::new(), JobState::Running),
@@ -530,7 +533,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 DaemonView::ToolRunning {
                     call: call(),
-                    card: read_card(ToolCardStatus::Running),
+                    card: clocked.clone(),
                 },
                 DaemonView::InputsReset,
                 DaemonView::Turn(TurnState::Running),

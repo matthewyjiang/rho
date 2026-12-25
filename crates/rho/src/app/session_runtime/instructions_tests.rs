@@ -22,7 +22,7 @@ use crate::{
             Turn, TurnIo, TurnOutcome,
         },
     },
-    compaction::CompactionConfig,
+    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
     config::Config,
     diagnostics::RuntimeDiagnostics,
     model_identity::PromptModel,
@@ -350,8 +350,10 @@ async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
         let shape = Shape {
             compaction: CompactionConfig {
                 auto_compact: matches!(compacts, Compacts::Turn),
-                threshold_percent: 1,
-                target_percent: 0,
+                levels: CompactionLevels::Own(CompactionPercents {
+                    threshold: 1,
+                    target: 0,
+                }),
                 summarizer: None,
             },
             saved: !matches!(compacts, Compacts::CommandOnNewFork),

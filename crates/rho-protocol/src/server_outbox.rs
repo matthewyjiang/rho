@@ -12,9 +12,9 @@ use crate::jsonrpc::CompressionContext;
 use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
 use crate::server_compression::{notification_context, Compressing};
 use crate::server_connection::CLOSE_GRACE;
+use crate::server_in_flight::Unanswered;
 use crate::{
-    jsonrpc, DaemonEnding, ErrorCode, FrameError, Message, MessageWriter, RequestId, Response,
-    RpcError,
+    jsonrpc, DaemonEnding, FrameError, Message, MessageWriter, RequestId, Response, RpcError,
 };
 
 /// Messages queued for the connection's writer, written in queue order.
@@ -58,8 +58,8 @@ pub(crate) enum Outgoing {
 /// The duty to answer one request handed to the service.
 ///
 /// A call that ends without answering, because its handler panicked or the
-/// connection cancelled it, answers with an internal error on drop, so the
-/// peer never waits on a request that will not finish.
+/// connection abandoned it, answers with an error that says which on drop,
+/// so the peer never waits on a request that will not finish.
 pub(crate) struct Responder {
     /// `None` once answered.
     id: Option<RequestId>,
@@ -67,6 +67,8 @@ pub(crate) struct Responder {
     /// Whether the answer shares compression context with the rest.
     context: CompressionContext,
     delivery: Delivery,
+    /// Dropped with the responder, once the answer is queued.
+    unanswered: Unanswered,
 }
 
 enum Delivery {
@@ -75,12 +77,18 @@ enum Delivery {
 }
 
 impl Responder {
-    pub(crate) fn new(id: RequestId, outbox: &Outbox, context: CompressionContext) -> Self {
+    pub(crate) fn new(
+        id: RequestId,
+        outbox: &Outbox,
+        context: CompressionContext,
+        unanswered: Unanswered,
+    ) -> Self {
         Self {
             id: Some(id),
             outbox: outbox.clone(),
             context,
             delivery: Delivery::Drain,
+            unanswered,
         }
     }
 
@@ -116,10 +124,7 @@ impl Responder {
 
 impl Drop for Responder {
     fn drop(&mut self) {
-        self.answer(Err(RpcError::new(
-            ErrorCode::InternalError,
-            "the daemon failed while handling this request",
-        )));
+        self.answer(Err(self.unanswered.why()));
     }
 }
 

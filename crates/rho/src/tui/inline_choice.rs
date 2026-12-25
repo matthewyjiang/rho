@@ -146,6 +146,22 @@ pub(super) enum InlineChoicePending {
     SyncShareKept(Vec<super::daemon_requests::Settle>),
     /// How to stop syncing what the view shows.
     SyncStop(Box<crate::app::machines_sync::View>),
+    /// Whether to trust projects' hooks, asked over `/hooks` when it holds
+    /// that, else over a `/config` page.
+    TrustHooks {
+        hooks: Option<Box<super::hooks_overlay::HooksOverlay>>,
+    },
+}
+
+impl InlineChoiceModal {
+    /// Whether something it opened over returns once it closes.
+    pub(super) fn returns(&self) -> bool {
+        self.parent_picker.is_some()
+            || matches!(
+                self.pending,
+                InlineChoicePending::TrustHooks { hooks: Some(_) }
+            )
+    }
 }
 
 impl InlineChoicePending {
@@ -157,7 +173,8 @@ impl InlineChoicePending {
             | Self::SyncAnswer(_)
             | Self::SyncStart(_)
             | Self::SyncShareKept(_)
-            | Self::SyncStop(_) => true,
+            | Self::SyncStop(_)
+            | Self::TrustHooks { .. } => true,
             Self::ProxyApi(_)
             | Self::CredentialStore { .. }
             | Self::ClaudeCodeLogin

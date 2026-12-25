@@ -26,7 +26,10 @@ fn home() -> Home {
 }
 
 fn limits(config: &Config) -> (usize, u8) {
-    (config.max_output_bytes, config.compact_threshold_percent)
+    (
+        config.max_output_bytes,
+        config.compact_threshold_percent.unwrap(),
+    )
 }
 
 // Covers: an edit that leaves the size, inode and modification time as they
@@ -61,7 +64,7 @@ async fn an_edit_saved_during_the_daemons_own_is_kept_and_read() {
         home.store
             .edit_agent(|config| {
                 std::fs::write(&home.path, &edited).unwrap();
-                config.compact_threshold_percent = percent;
+                config.compact_threshold_percent = Some(percent);
             })
             .await
             .unwrap();

@@ -577,7 +577,7 @@ async fn run_foreground(
     // it what the daemon listens for stops on. A successor that started
     // before then could find that still taken.
     let _ = signal_task.await;
-    match (served, shutdown.ending(), executable) {
+    let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
             crate::program_run::stop_all().await;
             let args = |handoff| rerun_args(unload_idle_after, handoff);
@@ -587,8 +587,30 @@ async fn run_foreground(
         }
         // A turn stuck past the drain budget holds processes only exiting
         // ends, as a stop does; the next client starts a new daemon.
-        (served, ..) => Ok(served.release()?),
+        (served, ..) => served.release().map_err(Into::into),
+    };
+    if host.abandoned_reads() {
+        exit_past_abandoned_reads(i32::from(ended.is_err()));
     }
+    ended
+}
+
+/// How long a stopped daemon's process may take to end once it gave up on a
+/// request that only reads.
+//
+// Tripwire: ending the runtime drops every task at once and then waits for
+// its blocking threads, which finish in milliseconds unless one runs such a
+// read, as a list of the sessions on a slow disk, for minutes.
+const ABANDONED_READS_GRACE: Duration = Duration::from_secs(2);
+
+/// Exits with `code` [`ABANDONED_READS_GRACE`] from now, unless the process
+/// ended by then. Another daemon may already run, but whoever watches this
+/// process, as a service manager does, would think it never stopped.
+fn exit_past_abandoned_reads(code: i32) {
+    std::thread::spawn(move || {
+        std::thread::sleep(ABANDONED_READS_GRACE);
+        std::process::exit(code);
+    });
 }
 
 /// The arguments that run `rho daemon run` again in this daemon's place, as

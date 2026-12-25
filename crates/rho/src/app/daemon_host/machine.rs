@@ -9,6 +9,7 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use rho_protocol::{
@@ -21,8 +22,8 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, TriggerRunAnswer,
-    TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
+    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
     TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
     TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
     WorktreeListResponse,
@@ -81,6 +82,17 @@ pub(super) struct Machine {
     /// the sessions, so a folder has one at a time.
     folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
+    /// Whether a closing connection gave up on a call that only reads
+    /// ([`HostService::closing_slowly`]).
+    abandoned_reads: AtomicBool,
+}
+
+impl super::DaemonHost {
+    /// Whether the daemon stopped serving without waiting for a request
+    /// that only reads, which may still run on a blocking thread.
+    pub(in crate::app) fn abandoned_reads(&self) -> bool {
+        self.machine.abandoned_reads.load(Ordering::Relaxed)
+    }
 }
 
 impl Machine {
@@ -206,6 +218,7 @@ impl Machine {
             // Its own; the daemon's machine shares the sessions' searches.
             folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
+            abandoned_reads: AtomicBool::new(false),
             login,
         }
     }
@@ -376,6 +389,26 @@ impl HostService for Machine {
 
     fn uploads(&self) -> &impl rho_protocol::UploadService {
         &self.uploads
+    }
+
+    // By method alone, never a request's params.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let SlowClose {
+            abandoned, waiting, ..
+        } = slow;
+        if !abandoned.is_empty() {
+            self.abandoned_reads.store(true, Ordering::Relaxed);
+            tracing::warn!(
+                methods = ?abandoned,
+                "gave up on requests that only read, to stop serving"
+            );
+        }
+        if !waiting.is_empty() {
+            tracing::warn!(
+                methods = ?waiting,
+                "still waiting for requests that may change something, to stop serving"
+            );
+        }
     }
 
     fn restart_asked(&self, caller: &Caller) {
