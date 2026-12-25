@@ -33,7 +33,7 @@ impl App {
     /// would set going.
     pub(super) fn offered_suggestion(&self) -> Option<&str> {
         let offered = matches!(self.input_ui.request_or_composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_draft()
+            && !self.input_ui.message_has_content()
             && !self.surfaces.has_keyboard()
             && !self.is_ui_busy()
             && self.pending.is_empty()
