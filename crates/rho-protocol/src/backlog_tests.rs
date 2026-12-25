@@ -84,7 +84,7 @@ impl SettingsService for HeldService {}
 // Owner: protocol server reading.
 #[tokio::test(start_paused = true)]
 async fn a_client_that_leaves_behind_hanging_requests_is_noticed() {
-    let service = HeldService::new(0, 0);
+    let service = HeldService::new(/*padding*/ 0, /*open*/ 0);
     let mut peer = Peer::connect(Arc::clone(&service));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
     for id in 0..UNANSWERED_REQUESTS as i64 {
@@ -120,7 +120,7 @@ fn ids(seen: Vec<Seen>) -> BTreeSet<i64> {
 #[tokio::test(start_paused = true)]
 async fn a_client_that_does_not_read_is_read_no_further_and_loses_nothing() {
     const ANSWER: usize = 1 << 20;
-    let service = HeldService::new(ANSWER, Semaphore::MAX_PERMITS);
+    let service = HeldService::new(/*padding*/ ANSWER, /*open*/ Semaphore::MAX_PERMITS);
     let mut peer = Peer::connect(Arc::clone(&service));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
     let mut asked = 0;
@@ -144,7 +144,7 @@ async fn a_client_that_does_not_read_is_read_no_further_and_loses_nothing() {
 // Owner: protocol server reading.
 #[tokio::test(start_paused = true)]
 async fn a_burst_is_answered_whole_with_a_bounded_number_under_way() {
-    let service = HeldService::new(0, 0);
+    let service = HeldService::new(/*padding*/ 0, /*open*/ 0);
     let mut peer = Peer::connect(Arc::clone(&service));
     let last = 1 + 4 * UNANSWERED_REQUESTS as i64;
     let mut lines = vec![hello_line(1, PROTOCOL_VERSION)];
@@ -188,7 +188,7 @@ async fn only_requests_not_meant_to_wait_stop_a_connection() {
         ))
     };
 
-    let service = HeldService::new(0, 0);
+    let service = HeldService::new(/*padding*/ 0, /*open*/ 0);
     let mut peer = Peer::connect(Arc::clone(&service));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
     for id in 2..2 + 2 * count {
