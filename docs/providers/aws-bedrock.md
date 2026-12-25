@@ -30,7 +30,7 @@ Run `/login aws-bedrock` and pick a method.
 - If the profile's IAM Identity Center session expired, Rho runs `aws sso login --no-browser --profile <name>` for you and shows its link, as other logins show theirs. Over SSH, or anywhere without a browser, it adds `--use-device-code` and shows the code too. Once you approve, Rho checks again and lists the models. A login that shows no link within 30 seconds fails, and one you do not finish within 15 minutes ends.
 - If the login fails, you cancel it, or you quit Rho or switch sessions before it ends, the table goes back to what it was, so a working setup stays.
 
-Rho stores no AWS credentials for an AWS login. Once the profile's session expires, `/login` and other clients list AWS login as signed out again, from a check that runs in the background.
+Rho stores no AWS credentials for an AWS login.
 
 **Bedrock API key** asks for a region, then the key, as Ollama's login asks for its address and then a key. The key is saved in the credential store like any other provider's key. Requests send it as `Authorization: Bearer <key>` and do not run the AWS CLI. `AWS_BEARER_TOKEN_BEDROCK` overrides a saved key, as each provider's variable does.
 

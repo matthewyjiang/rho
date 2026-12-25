@@ -542,9 +542,6 @@ async fn save(
     let saved = match saved {
         Ok(Ok(config)) => {
             tracing::info!(auth, "login saved");
-            if let Some(aws) = &target.aws {
-                super::auth::aws_login_status::signed_in_now(aws.profile.as_deref());
-            }
             Ok(refresh_after_sign_in(auth, target.credentials.as_ref(), &config).await)
         }
         Ok(Err(error)) => {

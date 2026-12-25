@@ -276,29 +276,19 @@ async fn signs_in_through_sso_only_when_the_session_expired() {
     }
 }
 
-// Covers: the default region comes from AWS_REGION before the profile's own,
-// and only an export that works counts as signed in.
+// Covers: the default region comes from AWS_REGION before the profile's own.
 // Owner: AWS login
 #[tokio::test]
-async fn picks_the_default_region_and_reports_signed_in() {
-    for (behavior, env, region, signed_in) in [
-        (Behavior::SignedIn, None, Some("eu-west-1"), true),
-        (
-            Behavior::SignedIn,
-            Some("us-west-2"),
-            Some("us-west-2"),
-            true,
-        ),
-        (Behavior::Expired, None, Some("eu-west-1"), false),
-        (Behavior::Missing, None, None, false),
+async fn picks_the_default_region() {
+    for (behavior, env, region) in [
+        (Behavior::SignedIn, None, Some("eu-west-1")),
+        (Behavior::SignedIn, Some("us-west-2"), Some("us-west-2")),
+        (Behavior::Missing, None, None),
     ] {
         let aws = login_with(behavior, env);
         assert_eq!(
-            (
-                aws.default_region(Some("work")).await.as_deref(),
-                aws.signed_in(Some("work")).await
-            ),
-            (region, signed_in),
+            aws.default_region(Some("work")).await.as_deref(),
+            region,
             "{behavior:?} {env:?}"
         );
     }

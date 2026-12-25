@@ -132,14 +132,6 @@ impl AwsLogin {
         aws::validate_region(&region).ok().map(|()| region)
     }
 
-    /// Whether the CLI exports credentials for `profile` now: `false` once
-    /// its SSO session expired, so the login shows signed out and is
-    /// offered again. Nothing exported is kept.
-    pub async fn signed_in(&self, profile: Option<&str>) -> bool {
-        profile.is_none_or(|profile| validate_profile(profile).is_ok())
-            && self.export(profile).await.is_ok()
-    }
-
     /// Starts a login to `profile` (the one the environment selects when
     /// `None`); see the module docs. `mode` picks the flow of
     /// `aws sso login`: the device code, or the browser redirect to the
