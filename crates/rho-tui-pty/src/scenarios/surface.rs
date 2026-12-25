@@ -617,12 +617,13 @@ const SENT_CHOICE_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Key(Key::Tab),
-    Step::Key(Key::Tab),
-    Step::Key(Key::Enter), // Keyring
+    Step::Key(Key::Enter), // File, which takes back a choice not sent
     Step::WaitText {
         text: "answer already sent",
         timeout: STREAM,
     },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // Keyring
     Step::Key(Key::Tab),
     Step::Key(Key::Tab),
     Step::Key(Key::Enter), // Yes

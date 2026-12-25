@@ -1377,8 +1377,8 @@ fn surface_keeps_what_was_entered_and_not_sent() {
     assert_pass("surface_unsent");
 }
 
-// Covers: a choice the user sent must not change while the turn that took it
-// runs, or the board shows an answer the agent never got. A question left
+// Covers: a choice the user sent must not change or be taken back while the
+// turn that took it runs, or the board shows an answer the agent never got. A question left
 // open can still be answered, and the sent one again once the turn ends.
 // Owner: interactive TUI
 #[test]
