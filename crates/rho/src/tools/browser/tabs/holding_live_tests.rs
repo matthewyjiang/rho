@@ -175,6 +175,41 @@ async fn a_busy_frame_gets_a_click_and_the_end_of_a_drag() {
     fixture.browsers.close().await;
 }
 
+// Covers: a person's button goes up in the tab it went down in, though their
+// client sends the release to another, as when the press opened a tab. Otherwise
+// their plain moves in the first tab drag from then on.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_release_in_another_tab_ends_the_drag() {
+    use BrowserMouseAction::{Moved, Pressed, Released};
+    for isolated in [false, true] {
+        let fixture = holds(isolated).await;
+        let person: Arc<dyn PersonTabs> = fixture.tabs.clone();
+        fixture.tabs.browser().drive_with(Arc::downgrade(&person));
+        take_over(&fixture, 1).await;
+        does(&fixture, [mouse(Pressed, 150.0, 150.0)]).await;
+        let mut held = fixture.tabs.hold_now().await.unwrap();
+        let context = Arc::clone(&held.context);
+        let other = held.tabs.open(&context).await.unwrap().id.clone();
+        held.show_tabs().await;
+        drop(held);
+        let turn = fixture.tabs.browser().takeovers();
+        let released = mouse(Released, 20.0, 20.0);
+        fixture.tabs.input(other, released, turn).await.unwrap();
+        does(&fixture, [mouse(Moved, 160.0, 150.0)]).await;
+        let mut held = fixture.tabs.hold_now().await.unwrap();
+        held.tabs.switch("tab-1").unwrap();
+        drop(held);
+        let told = told(&fixture).await;
+        assert!(
+            told.contains("mouseup") && told.ends_with("pointer 120,100;"),
+            "isolated: {isolated}, {told}"
+        );
+        fixture.browsers.close().await;
+    }
+}
+
 // Covers: the mouse button and the key a person holds as their turn ends, in
 // any way, are released once, before the next driver's first input, and press
 // nothing: a click on a button, or a space on it, needs the release there.

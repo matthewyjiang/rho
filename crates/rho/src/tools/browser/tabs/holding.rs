@@ -397,14 +397,43 @@ impl OpenTab {
 impl Tabs {
     /// Releases what a person whose turn at `browser` ended still holds down.
     pub(super) async fn let_go(&mut self, browser: &SessionBrowser) {
-        let ended = self.open.iter_mut().filter_map(|open| {
-            let holding = &open.holding;
-            let holds = !holding.presses.is_empty() || !holding.keys.is_empty();
-            (holds && !browser.turn_lasts(holding.takeover)).then(|| {
-                let holding = std::mem::take(&mut open.holding);
-                // In a task of its own, as the caller may be cancelled.
-                tokio::spawn(holding.release(open.tab().clone()))
+        self.release(|open| {
+            let holding = &mut open.holding;
+            let is_over = !browser.turn_lasts(holding.takeover);
+            is_over.then(|| std::mem::take(holding))
+        })
+        .await;
+    }
+
+    /// Releases `button` where a person pressed it, as they let go of it in tab
+    /// `tab`: a press can open a tab, which their client then shows and sends
+    /// the release to. Without this their later moves in the first tab drag.
+    pub(in crate::tools::browser) async fn let_go_elsewhere(
+        &mut self,
+        tab: &str,
+        button: MouseButton,
+    ) {
+        self.release(|open| {
+            if open.id == tab {
+                return None;
+            }
+            let held = &mut open.holding.presses;
+            let index = held.iter().position(|held| held.button == button)?;
+            Some(Holding {
+                presses: vec![held.remove(index)],
+                ..Holding::default()
             })
+        })
+        .await;
+    }
+
+    /// Releases what `take` takes out of each tab.
+    async fn release(&mut self, mut take: impl FnMut(&mut OpenTab) -> Option<Holding>) {
+        let ended = self.open.iter_mut().filter_map(|open| {
+            let holding = take(open)?;
+            let holds = !holding.presses.is_empty() || !holding.keys.is_empty();
+            // In a task of its own, as the caller may be cancelled.
+            holds.then(|| tokio::spawn(holding.release(open.tab().clone())))
         });
         let ended = join_all(ended);
         if tokio::time::timeout(RELEASE_LIMIT, ended).await.is_err() {

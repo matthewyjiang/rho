@@ -53,6 +53,16 @@ impl PersonTabs for SessionTabs {
                 BrowserInput::Mouse { x, y, .. } => Some((*x, *y)),
                 _ => None,
             };
+            if let BrowserInput::Mouse {
+                action: BrowserMouseAction::Released,
+                button: Some(button),
+                ..
+            } = &input
+            {
+                held.tabs
+                    .let_go_elsewhere(&tab, mouse_button(*button))
+                    .await;
+            }
             let open = held.tabs.get(Some(&tab)).map_err(|_| Refused::NoTab(tab))?;
             let sent = match command(input, open.person_button()) {
                 Command::Mouse(event) => open.person_mouse(event, takeover).await,
