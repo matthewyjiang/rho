@@ -45,4 +45,9 @@ fn rho_s_own_folder_is_never_readable_but_a_lead_s() {
         assert_eq!(read, real.map(|real| user.join(real)), "{path}");
     }
     assert!(readable(Path::new("code/shop"), &home).is_err());
+    let whole = crate::paths::home_dir().unwrap();
+    let root = whole.ancestors().last().unwrap();
+    for whole in [whole.as_path(), root] {
+        assert!(readable(whole, &home).is_err(), "{}", whole.display());
+    }
 }

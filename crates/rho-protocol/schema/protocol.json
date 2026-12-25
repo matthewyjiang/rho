@@ -1640,8 +1640,19 @@
           "description": "The channel's id.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine the folder is on, which has to name\n[`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own."
+        },
         "path": {
-          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.",
+          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.\nOn a linked `machine` it may also start with `~`, its home there.",
           "type": "string"
         }
       },
@@ -1919,7 +1930,19 @@
             "null"
           ]
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine it is on, by the name it had last. Absent for one\non the daemon's own."
+        },
         "path": {
+          "description": "Its path, on `machine` if there is one.",
           "type": "string"
         }
       },
@@ -1957,6 +1980,301 @@
       ],
       "description": "What an account may do in a channel. Protocol minors may add levels."
     },
+    "BotLinkedFolder": {
+      "description": "A folder the caller's bot may use.",
+      "properties": {
+        "lead": {
+          "description": "The name of the lead whose folder it is, if it is one's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The folder with every link on its way resolved. This is what the\nbot's machine keeps, and sends with [`BOT_LINKED_READ`].",
+          "type": "string"
+        },
+        "shown": {
+          "description": "The same as its person reads it: from `~` under their home. Never for\na channel.",
+          "type": "string"
+        },
+        "work": {
+          "$ref": "#/$defs/BotLinkedWork"
+        }
+      },
+      "required": [
+        "path",
+        "shown",
+        "work"
+      ],
+      "type": "object"
+    },
+    "BotLinkedFolderParams": {
+      "description": "Params of [`BOT_LINKED_FOLDER`].",
+      "properties": {
+        "folder": {
+          "description": "A path on the machine asked: absolute, or from `~`, its home.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "type": "object"
+    },
+    "BotLinkedFolderResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BotLinkedFolder",
+          "description": "The bot may read it, once its person allows a channel that.",
+          "properties": {
+            "kind": {
+              "const": "allowed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link lets the caller start no sessions here, so its bot reads\nnothing either.",
+          "properties": {
+            "kind": {
+              "const": "sessions_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is in none of the folders the link is limited to.",
+          "properties": {
+            "kind": {
+              "const": "outside_link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It isn't there, is no folder, or is one no channel may read, such as\na whole home or a folder of Rho's own that isn't a lead's.",
+          "properties": {
+            "kind": {
+              "const": "not_readable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`BOT_LINKED_FOLDER`]. Protocol minors may add kinds."
+    },
+    "BotLinkedReadParams": {
+      "description": "Params of [`BOT_LINKED_READ`].",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The tool's other arguments, as the model gave them. A pattern for\nfile names in them is held to what `path` is, and a `path` in them is\n[`BotLinkedReadResponse::BadArguments`].",
+          "type": "object"
+        },
+        "folder": {
+          "description": "A [`BotLinkedFolder::path`].",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "The most bytes of text to answer with. The machine asked answers with\nfewer if its own limit is lower.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "What to read or search, relative to `folder` with `/` between its\nparts; absent for the folder itself. An absolute one, or one with a\n`..`, is [`BotLinkedReadResponse::Nothing`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "$ref": "#/$defs/BotReadTool"
+        }
+      },
+      "required": [
+        "folder",
+        "tool",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "BotLinkedReadResponse": {
+      "anyOf": [
+        {
+          "description": "What the tool answers, its paths relative to the folder.",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "content"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there, or nothing a channel may see: which of the two, it\ndoesn't say.",
+          "properties": {
+            "kind": {
+              "const": "nothing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link no longer lets the caller read the folder, or the folder\nisn't what it was when it was allowed.",
+          "properties": {
+            "kind": {
+              "const": "not_allowed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "bad_arguments",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "too_slow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`BOT_LINKED_READ`]. It holds no error's text: the bot's machine\nhas a sentence of its own for each kind. Protocol minors may add kinds."
+    },
+    "BotLinkedWork": {
+      "anyOf": [
+        {
+          "description": "A session the caller starts there now opens in `mode`, which the\nlink's grant already lowered if it had to.",
+          "properties": {
+            "kind": {
+              "const": "possible",
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/PermissionMode"
+            }
+          },
+          "required": [
+            "kind",
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The folder is in no Git repository, so it has no worktrees.",
+          "properties": {
+            "kind": {
+              "const": "no_repository",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link is limited to certain folders, and a worktree lies outside\nthem.",
+          "properties": {
+            "kind": {
+              "const": "no_worktrees",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether the bot may start work in a folder, once its person approved it:\na session in a new worktree. Protocol minors may add kinds."
+    },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
       "type": "object"
@@ -1977,6 +2295,24 @@
         "folder"
       ],
       "type": "object"
+    },
+    "BotReadTool": {
+      "anyOf": [
+        {
+          "enum": [
+            "read_file",
+            "grep",
+            "glob"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A tool that reads for a channel. Protocol minors may add tools."
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -5659,6 +5995,11 @@
           "type": "string"
         },
         {
+          "const": "linked_bot",
+          "description": "It serves `rho/bot/linked/*`, so the bot of a machine it is linked\nwith can use folders here.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.",
+          "type": "string"
+        },
+        {
           "const": "repo_worktrees",
           "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
           "type": "string"
@@ -5754,7 +6095,7 @@
           "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
-          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
+          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -24861,7 +25202,7 @@
               "type": "null"
             }
           ],
-          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, as is the config's mode when it names none, and one more\npermissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, though a worktree added for it\nstays. A daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
+          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, as is the config's mode when it names none, and one more\npermissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, nor a worktree added for it.\nA daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
         },
         "runtime": {
           "anyOf": [
@@ -33674,6 +34015,22 @@
       },
       "result": {
         "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/linked/folder": {
+      "params": {
+        "$ref": "#/$defs/BotLinkedFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotLinkedFolderResponse"
+      }
+    },
+    "rho/bot/linked/read": {
+      "params": {
+        "$ref": "#/$defs/BotLinkedReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotLinkedReadResponse"
       }
     },
     "rho/bot/open": {

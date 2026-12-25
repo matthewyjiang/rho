@@ -124,6 +124,8 @@
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
+//! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
+//! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -250,8 +252,9 @@ use serde::{de::DeserializeOwned, Serialize};
 mod agents;
 mod auth;
 mod background;
-mod bot;
-mod bot_approval;
+pub(crate) mod bot;
+pub(crate) mod bot_approval;
+pub(crate) mod bot_linked;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -349,6 +352,7 @@ pub use auth::*;
 pub use background::*;
 pub use bot::*;
 pub use bot_approval::*;
+pub use bot_linked::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -661,6 +665,8 @@ protocol! {
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
         BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
+        BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
+        BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,

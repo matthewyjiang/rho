@@ -141,6 +141,7 @@ mod server_outbox;
 mod server_queue;
 mod server_read;
 mod server_route;
+mod server_schedule;
 mod server_session_order;
 mod server_settings;
 mod server_skills;

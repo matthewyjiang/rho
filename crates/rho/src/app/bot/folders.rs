@@ -24,6 +24,11 @@ pub(super) fn readable(path: &Path, rho_home: &Path) -> Result<PathBuf, String> 
     if !real.is_dir() {
         return Err(format!("{shown} is not a folder"));
     }
+    let home = home_dir().map(|home| canonicalize(&home).unwrap_or(home));
+    let holds_home = home.is_some_and(|home| is_within(&home, &real));
+    if holds_home || real.parent().is_none() {
+        return Err(format!("{shown} holds a whole home folder or drive"));
+    }
     if is_within(rho_home, &real) {
         return Err(format!(
             "{shown} is or holds Rho's own folder, with its sign-ins and transcripts"

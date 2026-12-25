@@ -20,11 +20,14 @@ const APPROVAL_FIXED_COMPOSER_ROWS: usize = 1 + ApprovalChoice::ALL.len() + 2;
 const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + REQUEST_FRAME_ROWS;
 const MIN_DETAIL_PAGE_LINES: usize = 3;
 
-/// Body rows for an approval prompt: the thing being approved, then dim context.
+/// Body rows for an approval prompt: the thing being approved, dim context,
+/// then what it sends to a session. That comes after all rho says, the reason
+/// too, as an agent writes it at any length.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ApprovalDetails {
     pub(super) primary: Vec<String>,
     pub(super) meta: Vec<String>,
+    pub(super) sent: Option<String>,
 }
 
 /// What an approval prompt shows: its title, the details of what it would
@@ -52,6 +55,7 @@ impl ApprovalPrompt {
             .chain(self.details.primary.iter().cloned())
             .chain(self.details.meta.iter().cloned())
             .chain((!self.reason.is_empty()).then(|| self.reason.clone()))
+            .chain(self.details.sent.clone())
             .collect()
     }
 }
@@ -211,6 +215,9 @@ fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'stat
             LineFill::Natural,
         );
     }
+    if let Some(text) = &prompt.details.sent {
+        push_indented(&mut lines, text, width, Theme::text());
+    }
     lines
 }
 
@@ -270,8 +277,8 @@ pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
 }
 
 /// What a session-control request does, `<action> session <id>` or, for a
-/// session it starts, `<action> session`, then the text it sends, and the
-/// session's workspace.
+/// session it starts, `<action> session`, the session's workspace, and the
+/// text it sends.
 pub(super) fn session_control_details(
     action: &str,
     session: Option<&str>,
@@ -283,14 +290,12 @@ pub(super) fn session_control_details(
         None => format!("{action} session"),
     };
     ApprovalDetails {
-        primary: std::iter::once(action.as_str())
-            .chain(text)
-            .map(sanitize_controls)
-            .collect(),
+        primary: vec![sanitize_controls(&action)],
         meta: vec![format!(
             "workspace {}",
             sanitize_controls(&workspace.to_string_lossy())
         )],
+        sent: text.map(sanitize_controls),
     }
 }
 

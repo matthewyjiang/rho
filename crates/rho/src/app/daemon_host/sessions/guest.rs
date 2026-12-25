@@ -347,7 +347,7 @@ impl Grant {
             session,
             turn: started,
             stopping: sessions.stopping.clone(),
-            pull_requests: sessions.pull_requests.service().clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
         }
         // A guest is not the owner.
         .spawn(prompt, message, Asker::Other);

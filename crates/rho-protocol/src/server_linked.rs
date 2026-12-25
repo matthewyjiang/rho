@@ -5,7 +5,8 @@
 //! the daemon holds each to what this machine lets that machine do.
 //!
 //! Which methods such a connection may call at all is decided before, by
-//! what its hello declared (`crate::declared`): session control only. The
+//! what its hello declared (`crate::declared`): session control, and what
+//! its bot does in a folder here ([`LinkedService::bot_folder`]). The
 //! reads among them run as any connection's do, and any other call that
 //! reaches [`ServiceCall::run_linked`] is refused, so a method added to that
 //! list later drives no session until it is routed here. The calls that
@@ -18,11 +19,18 @@
 //! access away, and `rho/mesh/shared/exchange`, which the daemon holds to
 //! this machine's rules for shared settings.
 
-use std::{future::Future, ops::ControlFlow};
+use std::{
+    future::{ready, Future},
+    ops::ControlFlow,
+    path::Path,
+};
 
 use crate::methods::*;
 use crate::{
+    server::Service,
+    server_bot::BotCall,
     server_calls::{answer, refuse, Answer, ServiceCall},
+    server_host::{Caller, HostService as _},
     server_mesh::MeshCall,
     DaemonIdentity, ErrorCode, RpcError,
 };
@@ -36,10 +44,25 @@ use crate::{
 /// machine calls it. An implementor reads what it may do when each call
 /// comes, so a change applies to its next call, then refuses the call or
 /// runs it as [`crate::Service`]'s matching method would, within those
-/// limits. Each method this trait has is refused by default with
+/// limits. Each call this trait has is refused by default with
 /// [`ErrorCode::NotForLinkedMachines`], so a daemon that implements none
 /// lets a linked machine control no session.
 pub trait LinkedService: Send + Sync {
+    /// Whether a session that works in `folder` is there for a linked
+    /// machine. One that isn't is missing from the lists that machine reads,
+    /// of which it can't follow the jobs'.
+    fn shows_in(&self, folder: &Path) -> bool {
+        let _ = folder;
+        true
+    }
+
+    /// [`Self::shows_in`] of the folder `session` works in, if it is one
+    /// here. Each call that names one that isn't there finds no such session.
+    fn shows(&self, session: &SessionId) -> impl Future<Output = bool> + Send {
+        let _ = session;
+        ready(true)
+    }
+
     /// [`crate::Service::new_session_query`], for `peer`.
     fn new_session(
         &self,
@@ -133,15 +156,72 @@ pub trait LinkedService: Send + Sync {
         let _ = params;
         refused(peer, SESSION_EVIDENCE)
     }
+
+    /// Handles `rho/bot/linked/folder`: what `peer`'s bot may do in a folder
+    /// here. A daemon that serves this and [`Self::bot_read`] names
+    /// [`crate::DaemonFeature::LinkedBot`].
+    fn bot_folder(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedFolderParams,
+    ) -> impl Future<Output = Result<BotLinkedFolderResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, BOT_LINKED_FOLDER)
+    }
+
+    /// Handles `rho/bot/linked/read`: reads in a folder here for a channel of
+    /// `peer`'s bot, only while `peer` may start sessions in that folder.
+    fn bot_read(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedReadParams,
+    ) -> impl Future<Output = Result<BotLinkedReadResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, BOT_LINKED_READ)
+    }
 }
 
 impl ServiceCall {
+    /// [`Self::run`], for linked machine `peer`: as [`LinkedService`]
+    /// decides, or refused, unless it only reads; and nothing of a session
+    /// that isn't there for it.
+    pub(crate) fn run_for_linked<'a, Svc: Service>(
+        self,
+        service: &'a Svc,
+        caller: &'a Caller,
+        peer: &'a DaemonIdentity,
+    ) -> Answer<'a> {
+        let linked = service.host().linked();
+        let named = self.session().cloned();
+        let answer = match self.run_linked(linked, peer) {
+            ControlFlow::Break(answer) => answer,
+            ControlFlow::Continue(Self::ListSessions(params)) => {
+                answer::<SessionList, _>(|| async move {
+                    let mut page = service.list_sessions(params).await?;
+                    page.sessions
+                        .retain(|session| linked.shows_in(&session.cwd));
+                    Ok(page)
+                })
+            }
+            ControlFlow::Continue(read) => read.run_here(service, caller),
+        };
+        let Some(session) = named else {
+            return answer;
+        };
+        Box::pin(async move {
+            if !linked.shows(&session).await {
+                return Err(not_found(&session));
+            }
+            answer.await
+        })
+    }
+
     /// Breaks with the [`Answer`] `linked` gives the call linked machine
     /// `peer` made, when it starts or drives a session or reads this
     /// machine's history. A read any connection may make,
     /// and a call that keeps the link to the caller up, continue, to run as
     /// any connection's does; any other call is refused.
-    pub(crate) fn run_linked<'a>(
+    fn run_linked<'a>(
         self,
         linked: &'a impl LinkedService,
         peer: &'a DaemonIdentity,
@@ -166,6 +246,12 @@ impl ServiceCall {
             }
             Self::SessionEvidence(params) => {
                 answer::<SessionEvidenceRead, _>(|| linked.session_evidence(peer, params))
+            }
+            Self::Bot(BotCall::LinkedFolder(params)) => {
+                answer::<BotLinkedFolderAsked, _>(|| linked.bot_folder(peer, params))
+            }
+            Self::Bot(BotCall::LinkedRead(params)) => {
+                answer::<BotLinkedRead, _>(|| linked.bot_read(peer, params))
             }
             read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
                 return ControlFlow::Continue(read)
@@ -202,6 +288,14 @@ impl ServiceCall {
             )),
         })
     }
+}
+
+/// What a call says that names `session`, which a linked machine isn't shown.
+pub(crate) fn not_found(session: &SessionId) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionNotFound,
+        format!("no session {session} is saved here"),
+    )
 }
 
 /// The refusal of `method` from `peer` by a daemon that lets linked

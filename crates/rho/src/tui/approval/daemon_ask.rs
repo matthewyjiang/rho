@@ -30,7 +30,7 @@ impl ApprovalPrompt {
                 title: format!("{allow} this?"),
                 details: ApprovalDetails {
                     primary: ask.reason.lines().map(sanitize_controls).collect(),
-                    meta: Vec::new(),
+                    ..ApprovalDetails::default()
                 },
                 reason: String::new(),
                 offer: Offer::Bot { allow },
@@ -88,6 +88,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
         | Operation::DiscoverInstructions { path, scope } => ApprovalDetails {
             primary: vec![sanitize_controls(&path.to_string_lossy())],
             meta: vec![path_scope(scope)],
+            sent: None,
         },
         Operation::RunProcess {
             program,
@@ -107,13 +108,14 @@ fn details(operation: &Operation) -> ApprovalDetails {
             ApprovalDetails {
                 primary: vec![primary],
                 meta: vec![meta.join(" · ")],
+                sent: None,
             }
         }
         Operation::Network { url } => ApprovalDetails {
             primary: vec![sanitize_controls(
                 url.as_deref().unwrap_or("tool-managed network access"),
             )],
-            meta: Vec::new(),
+            ..ApprovalDetails::default()
         },
         Operation::LoadSkill { name, path } => ApprovalDetails {
             primary: vec![sanitize_controls(name)],
@@ -121,6 +123,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
                 .iter()
                 .map(|path| format!("path {}", sanitize_controls(&path.to_string_lossy())))
                 .collect(),
+            sent: None,
         },
         Operation::ControlSession {
             action,
@@ -135,7 +138,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
         ),
         Operation::AgentTool { title } => ApprovalDetails {
             primary: vec![sanitize_controls(title)],
-            meta: Vec::new(),
+            ..ApprovalDetails::default()
         },
         // `Unknown`, or an operation a newer daemon sends: the title says
         // this rho cannot name it.

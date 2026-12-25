@@ -29,6 +29,7 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    pull_request_wake::AtTurnEnd,
     queue::Message,
     start::StartedTurn,
     suggestion::PersonTurn,
@@ -38,7 +39,7 @@ use crate::{
     app::{
         bot::Asker,
         prompt_content::Prompt,
-        pull_requests::{unix_ms, PullRequests},
+        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
@@ -148,7 +149,7 @@ pub(super) struct TurnTask {
     /// The daemon's pull request service, which the turn's end reads the
     /// session's links from (see [`marks::turn_ended`]), whether or not its
     /// tools hold an inbox.
-    pub(super) pull_requests: PullRequests,
+    pub(super) pull_requests: AtTurnEnd,
 }
 
 impl TurnTask {

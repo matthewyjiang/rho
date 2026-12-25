@@ -461,9 +461,9 @@ impl Shared {
     }
 }
 
-/// Links to each session in a worktree of its own ([`Worktree::Own`]) the
-/// pull request a lookup of its branch on `host` at `now` (this tick's) found, as
-/// [`LinkOrigin::Branch`]: one open, or one merged that opened after the
+/// Links to each session in a worktree of its own ([`Worktree::Own`]), or a
+/// folder of them, the pull request a lookup of its branch on `host` at `now`
+/// (this tick's) found, as [`LinkOrigin::Branch`]: one open, or one merged that opened after the
 /// daemon added the worktree, which is the session's own work whose merge
 /// no read saw coming, as when no client listed the session while it was
 /// open. Its merge then settles the session as any link's does (see
@@ -471,10 +471,10 @@ impl Shared {
 /// branch no longer looked up. A session in a shared checkout gets none:
 /// another session's, or a person's, branch may be checked out there for a
 /// while, nor does one whose workspace holds repositories
-/// ([`Checkout::Repos`]): every session in that folder shares them, so
-/// their pull requests are shown and only the agent's link tool or a
-/// person links one. Only this tick's own lookup counts, which runs only while a
-/// client lists or shows the session: an older one, or one shared with a
+/// ([`Checkout::Repos`]) and isn't its own: every session there shares them,
+/// so their pull requests are shown and only the agent's link tool or a
+/// person links one. Only this tick's own lookup counts, which runs only
+/// while a client lists or shows the session: an older one, or one shared with a
 /// session listed since, may show open a pull request that has merged. A
 /// merged pull request that opened before the worktree, as an old branch
 /// checked out again, is not the session's work, nor one closed without
@@ -490,12 +490,16 @@ fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap
         .sessions()
         // One whose last look was cut short may have moved on from it.
         .filter(|(_, interest)| !interest.cut_short())
-        .filter_map(|(session, interest)| {
+        .flat_map(|(session, interest)| {
+            let each = interest.looked_up().into_iter();
+            each.map(move |(_, checkout)| (session, checkout))
+        })
+        .filter_map(|(session, checkout)| {
             let Checkout::Branch {
                 branch,
                 worktree: Worktree::Own { added_at },
                 ..
-            } = interest.checkout()
+            } = checkout
             else {
                 return None;
             };
@@ -506,11 +510,13 @@ fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap
             Some((session.clone(), found))
         })
         .collect();
-    let mut linked_merged = HashMap::new();
+    // The last merge, of a session with several branches.
+    let mut linked_merged: HashMap<SessionId, u64> = HashMap::new();
     for (session, found) in found {
         let record = &mut state.entry(&session).record;
         if let Some(at) = found.link(record, now) {
-            linked_merged.insert(session, at);
+            let last = linked_merged.entry(session).or_default();
+            *last = at.max(*last);
         }
     }
     linked_merged

@@ -106,8 +106,8 @@ pub struct SessionNewQuery {
     /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
     /// does not take is [`crate::ErrorCode::SessionOpenFailed`], once the
     /// session opened in its config's mode, which the runtime must take. A
-    /// refused open leaves no session, though a worktree added for it
-    /// stays. A daemon that does not name
+    /// refused open leaves no session, nor a worktree added for it.
+    /// A daemon that does not name
     /// [`super::DaemonFeature::NewSessionPermissionMode`]
     /// ignores it and opens the session in that other mode, which the
     /// answer's options show.

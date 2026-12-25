@@ -13,12 +13,12 @@
 //! a session it starts records this one as its parent. The core checks a
 //! call before anyone is asked to approve it; acting calls then ask for the
 //! session-control capability naming the action, the session, its workspace,
-//! and the text sent. Watching calls ask for the read of the session store
-//! that searching history asks for, since they show other sessions'
-//! transcripts. The core reaches only a daemon already running: a tool call
-//! never starts one. An approval of a call on another machine names it: a
-//! session by its qualified id, `<machine>:<id>`, and a workspace as
-//! `@<machine>:<path>`.
+//! the text sent, and for a session it starts, how it runs. Watching calls
+//! ask for the read of the session store that searching history asks for,
+//! since they show other sessions' transcripts. The core reaches only a
+//! daemon already running: a tool call never starts one. An approval of a
+//! call on another machine names it: a session by its qualified id,
+//! `<machine>:<id>`, and a workspace as `@<machine>:<path>`.
 
 use std::{
     collections::BTreeMap,
@@ -175,19 +175,18 @@ pub(super) async fn prepare<'a>(
     }
     // Another machine's daemon tells this one of no turn yet.
     let told = told && !checked.remote();
-    let source = CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME);
     let (capability, metadata) = match checked.acted_on() {
         None => {
             let root = root
                 .clone()
                 .map_err(|message| ToolError::new(ToolErrorKind::Execution, message))?;
             (
-                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source),
+                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source()),
                 metadata(action, None, None, None),
             )
         }
         Some(acted_on) => (
-            CapabilityRequest::session_control(capability_target(acted_on)?, source),
+            capability(acted_on)?,
             metadata(
                 action,
                 acted_on.machine.as_deref(),
@@ -513,6 +512,21 @@ fn inline_refs(value: &mut Value, defs: &Value) {
         Value::Array(items) => items.iter_mut().for_each(|item| inline_refs(item, defs)),
         _ => {}
     }
+}
+
+/// The tool as an approval names it.
+fn source() -> CapabilitySource {
+    CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME)
+}
+
+/// What a person who allows a call on `acted_on` allows, for this call or, as
+/// "Allow for session", for each like it.
+fn capability(acted_on: &ActedOn) -> Result<CapabilityRequest, ToolError> {
+    let request = CapabilityRequest::session_control(capability_target(acted_on)?, source());
+    Ok(match &acted_on.setup {
+        Some(setup) => request.with_purpose(setup),
+        None => request,
+    })
 }
 
 /// The capability target an approval names for `acted_on`, its workspace

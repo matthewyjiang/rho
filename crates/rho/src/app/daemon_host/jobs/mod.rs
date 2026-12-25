@@ -231,6 +231,12 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
+    /// The repositories `worktree` was made of, by their place in it, for a
+    /// folder of worktrees; empty for a single worktree. It tells the two
+    /// apart, whose project files apply ([`crate::worktree::Made`]). What
+    /// the folder holds now is only ever read from disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) worktree_repos: Vec<PathBuf>,
     /// The commit `worktree` had checked out when the daemon removed it, by
     /// its cleanup or as a person asked it to, which a reopen or read adds
     /// it back at. `None` while it is on disk, and for one a person removed
@@ -544,6 +550,26 @@ impl JobRecord {
         }))
     }
 
+    /// The worktree rho made for its session or run, as it made it, if it can
+    /// be told.
+    pub(super) fn made_worktree(&self) -> Option<crate::worktree::Made> {
+        let run = match &self.subject {
+            JobSubject::Subagent { worktree, .. } => worktree.as_ref(),
+            JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
+        };
+        let worktree = self.worktree.as_ref().or(run)?.clone();
+        let repos = match self.worktree_repos.is_empty() {
+            false => self.worktree_repos.clone(),
+            // A folder's record by a rho that did not say of what still says
+            // what the folder held when it was removed.
+            true => {
+                let held = self.worktrees_removed.iter();
+                held.map(|one| one.place.clone()).collect()
+            }
+        };
+        crate::worktree::Made::recorded(worktree, repos)
+    }
+
     /// Records that the daemon removed its worktree, or, with `None`, that
     /// it is on disk again.
     pub(super) fn set_removed_worktree(&mut self, removed: Option<Removed>) {
@@ -684,6 +710,7 @@ impl JobRecord {
             outcome: None,
             turn: None,
             worktree: None,
+            worktree_repos: Vec::new(),
             worktree_removed_at: None,
             worktree_git_dir: None,
             worktree_branch: None,

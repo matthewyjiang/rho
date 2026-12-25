@@ -36,17 +36,18 @@
 //! of it owes a notice: the outside agent learns how its turns end by
 //! waiting on it.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rho_protocol::{
     methods::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_QUEUE_READ, SESSION_QUEUE_REMOVE, SESSION_STEER,
     },
+    BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams, BotLinkedReadResponse,
     DaemonId, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError,
     SessionAddress, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
-    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant,
+    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId,
     SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
     SessionQueueMessageParams, SessionQueueReadResponse, SessionQueueRemoveResponse,
     SessionSteerQuery, SessionSteerResponse,
@@ -65,6 +66,17 @@ use crate::{
     permission::PermissionMode,
 };
 
+/// What a linked machine may do with the sessions here.
+pub(super) enum Driving<'a> {
+    /// Start and drive them, within this limit.
+    Within(&'a Arc<Sessions>, SessionLimit),
+    /// Only list and read them.
+    SessionsOff {
+        /// What this machine calls it.
+        machine: String,
+    },
+}
+
 impl Mesh {
     /// The sessions `peer` may drive with `method`, and the limit it drives
     /// them within, read from its link now. Refused when this daemon runs
@@ -75,11 +87,25 @@ impl Mesh {
         peer: &DaemonIdentity,
         method: &'static str,
     ) -> Result<(&Arc<Sessions>, SessionLimit), RpcError> {
+        match self.may_drive(peer, method).await? {
+            Driving::Within(sessions, limit) => Ok((sessions, limit)),
+            Driving::SessionsOff { machine } => Err(sessions_off(&machine, method)),
+        }
+    }
+
+    /// [`Self::driving`], where a grant that turned sessions off is an answer.
+    pub(super) async fn may_drive(
+        &self,
+        peer: &DaemonIdentity,
+        method: &'static str,
+    ) -> Result<Driving<'_>, RpcError> {
         let Some(this) = &self.this else {
             return Err(refused(&peer.name, method, "this daemon runs no sessions"));
         };
-        let limit = limit_now(&peer.id, &peer.name, method).await?;
-        Ok((&this.sessions, limit))
+        Ok(match allowed_now(&peer.id, &peer.name, method).await? {
+            Allowed::Within(limit) => Driving::Within(&this.sessions, limit),
+            Allowed::SessionsOff { machine } => Driving::SessionsOff { machine },
+        })
     }
 
     /// How this machine names `session`, which `peer` names as one of its
@@ -105,6 +131,15 @@ impl Mesh {
     }
 }
 
+/// What a linked machine's grant lets it do with sessions.
+enum Allowed {
+    Within(SessionLimit),
+    /// See [`Driving::SessionsOff`].
+    SessionsOff {
+        machine: String,
+    },
+}
+
 /// The limit within which `peer`, called `name` until its link is found, may
 /// drive this machine's sessions with `method`, read from its link now.
 /// Refused when it is no longer linked, or its grant turned sessions off.
@@ -113,6 +148,18 @@ pub(in crate::app::daemon_host) async fn limit_now(
     name: &str,
     method: &'static str,
 ) -> Result<SessionLimit, RpcError> {
+    match allowed_now(peer, name, method).await? {
+        Allowed::Within(limit) => Ok(limit),
+        Allowed::SessionsOff { machine } => Err(sessions_off(&machine, method)),
+    }
+}
+
+/// [`limit_now`], where a grant that turned sessions off is an answer.
+async fn allowed_now(
+    peer: &DaemonId,
+    name: &str,
+    method: &'static str,
+) -> Result<Allowed, RpcError> {
     let refused = |machine: &str, why: &str| refused(machine, method, why);
     let links = off_workers(load_links).await??;
     let Ok(link) = links.find(peer.as_str()) else {
@@ -126,20 +173,27 @@ pub(in crate::app::daemon_host) async fn limit_now(
         ..
     } = link.may_here.clone();
     if !allowed {
-        return Err(refused(
-            "this machine lets it list and read sessions, not start or drive them",
-        ));
+        let machine = link.name.clone();
+        return Ok(Allowed::SessionsOff { machine });
     }
     let max_mode = PermissionMode::try_from(max_permission_mode)
         .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
-    Ok(SessionLimit {
+    Ok(Allowed::Within(SessionLimit {
         peer: peer.clone(),
         machine: link.name.clone(),
         call: method,
         max_mode,
         workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
         sender: None,
-    })
+    }))
+}
+
+fn sessions_off(machine: &str, method: &str) -> RpcError {
+    refused(
+        machine,
+        method,
+        "this machine lets it list and read sessions, not start or drive them",
+    )
 }
 
 fn refused(machine: &str, method: &str, why: &str) -> RpcError {
@@ -150,6 +204,23 @@ fn refused(machine: &str, method: &str, why: &str) -> RpcError {
 }
 
 impl LinkedService for Mesh {
+    /// All but the private chat of this machine's bot. What the chat starts
+    /// there still tells it how it ended: that comes as a notice.
+    /// The folder tells, so an earlier chat stays private too, and one whose
+    /// bot's record can't be read.
+    fn shows_in(&self, folder: &Path) -> bool {
+        let this = self.this.as_ref();
+        this.is_none_or(|this| !this.sessions.is_chat_folder(folder))
+    }
+
+    async fn shows(&self, session: &SessionId) -> bool {
+        let Some(this) = &self.this else {
+            return true;
+        };
+        let folder = this.sessions.folder_of(session).await;
+        folder.is_ok_and(|folder| self.shows_in(&folder))
+    }
+
     async fn new_session(
         &self,
         peer: &DaemonIdentity,
@@ -345,6 +416,22 @@ impl LinkedService for Mesh {
             ));
         };
         this.sessions.evidence(params).await
+    }
+
+    async fn bot_folder(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedFolderParams,
+    ) -> Result<BotLinkedFolderResponse, RpcError> {
+        self.folder_for_bot(peer, params).await
+    }
+
+    async fn bot_read(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedReadParams,
+    ) -> Result<BotLinkedReadResponse, RpcError> {
+        self.read_for_bot(peer, params).await
     }
 }
 

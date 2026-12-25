@@ -550,6 +550,13 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Bot,
+    /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
+    /// with can use folders here.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.
+    LinkedBot,
     /// It adds a worktree for a session whose `cwd` is in no repository but
     /// holds some: one of each repository named, on one branch, under one
     /// folder the session works in
