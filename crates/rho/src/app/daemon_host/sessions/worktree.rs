@@ -60,7 +60,7 @@ use super::{
     keyed_locks::KeyedLocks,
     worktree_delete::{Checked, NotTaken},
     worktree_folder::{kept_by_changes, verdicts},
-    worktree_used::{in_the_way, quiet_since, used_at},
+    worktree_used::{quiet_since, used_at},
     Sessions,
 };
 use crate::{
@@ -254,18 +254,15 @@ impl Sessions {
             .await
             .map_err(failed)?;
         let worktree = &resolved;
-        let take_half_added = || self.take_half_added(worktree, commit, removed.git_dir.as_deref());
-        // To read, what is there will do.
-        match (take_half_added().await, purpose) {
-            (Ok(()), _) | (Err(_), Restore::Reading) => {}
-            (Err(error), Restore::Turns) => return Err(failed(error)),
-        }
-        if crate::worktree::present(&worktree.path).map_err(failed)? {
-            let removed = self.remove_checkout(record, worktree).await;
-            match (removed, purpose) {
-                (Ok(()), _) => {}
-                (Err(_), Restore::Reading) => return Ok(Restored::Nothing),
-                (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
+        let clear = || self.clear_place(record, worktree, commit, removed.git_dir.as_deref());
+        if let Err(error) = clear().await {
+            match purpose {
+                Restore::Turns => return Err(failed(error)),
+                // To read, what is there will do.
+                Restore::Reading if crate::worktree::present(&worktree.path).map_err(failed)? => {
+                    return Ok(Restored::Nothing);
+                }
+                Restore::Reading => {}
             }
         }
         let workspace = &record.workspace;
@@ -275,7 +272,7 @@ impl Sessions {
                 return Ok(());
             };
             // Git keeps one whose hook failed.
-            Err(match take_half_added().await {
+            Err(match clear().await {
                 Ok(()) => error,
                 Err(stays) => WorktreeError::Kept {
                     left: stays.to_string(),

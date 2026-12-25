@@ -115,6 +115,9 @@ impl ToBringBack<'_> {
     /// at it: what writes the files works in the checkout. A file git had
     /// written half of can't be told from someone's, so it stays too.
     ///
+    /// One with all its files is only unlocked. An ordinary removal decides on
+    /// it, which lets go what git ignores, such as what a hook installed.
+    ///
     /// Before rho locked it itself only git did, until the index was written,
     /// for a reason in the person's language. A person's own lock on one
     /// without an index can't be told from that.
@@ -128,16 +131,27 @@ impl ToBringBack<'_> {
             remove_empty_folders(&self.at());
             return Ok(());
         };
-        let by_git = linked.locked() && !present(&linked.admin.join("index"))?;
-        if !is_adding(&linked) && !by_git {
+        let at = self.at();
+        let adding = is_adding(&linked);
+        // Git writes it last.
+        let index = present(&linked.admin.join("index"))?;
+        if !adding && (index || !linked.locked()) {
             return Ok(());
         }
         self.refuse_links()?;
+        if adding && index && present(&at)? {
+            return self.unlock(&at).await;
+        }
         // Its branch may have moved since it was removed.
         let head = linked.head().await.ok();
         let on_branch = head.as_ref().filter(|head| head.branch().is_some());
         let commit = on_branch.map_or(self.commit, Head::commit);
-        self.take_away(&linked, &self.at(), commit, left).await
+        self.take_away(&linked, &at, commit, left).await
+    }
+
+    async fn unlock(&self, at: &Path) -> Result<(), WorktreeError> {
+        let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
+        self.git("worktree unlock", unlock).await
     }
 
     fn at(&self) -> PathBuf {
@@ -167,8 +181,7 @@ impl ToBringBack<'_> {
             true => supervised(self.folder, "worktree add", args).await?,
             false => succeeded(self.folder, "worktree add", args).await?,
         };
-        let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
-        self.git("worktree unlock", unlock).await
+        self.unlock(at).await
     }
 
     /// The setting for git to find the repository's hooks from elsewhere: it

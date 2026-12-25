@@ -5,6 +5,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
+use rho_protocol::ErrorCode;
 use tempfile::TempDir;
 
 use super::*;
@@ -350,16 +351,17 @@ fn all_files_there(fixture: &Fixture) {
     git(&fixture.repository, &["worktree", "unlock", path]);
     let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
     git(&fixture.repository, &lock);
+    // As a hook that installs something does.
+    fixture.ignore_a_file();
 }
 
-// Covers: a half-added worktree with all its files is not swapped out under
-// another session that opened there since, which has no process in it.
+// Covers: a half-added worktree is not swapped out under another session that
+// opened there since, which has no process in it.
 // Owner: daemon worktree cleanup (adding a session's worktree back).
 #[tokio::test]
 async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
     let fixture = Fixture::new().await;
     let mut owner = killed_adding_back(&fixture).await;
-    all_files_there(&fixture);
     let before = std::fs::metadata(fixture.path.join(".git"))
         .unwrap()
         .modified()
@@ -472,14 +474,15 @@ async fn a_worktree_git_was_killed_adding_back_comes_back() {
 }
 
 // Covers: a session's worktree whose hook fails as it is added back is taken
-// away again, so no lock of rho's stays; not when a file is there that isn't
-// the commit's.
+// away again with what git ignores, as a hook that installs something leaves;
+// not with any other file. No lock of rho's stays.
 // Owner: daemon worktree cleanup (adding a session's worktree back).
 #[cfg(unix)]
 #[tokio::test]
 async fn a_worktree_whose_hook_fails_as_it_is_added_back_leaves_no_lock() {
     for (case, during, stays) in [
         ("nothing", ":", false),
+        ("an ignored file", "echo installed > ignored.txt", false),
         ("a file", "echo work > notes.txt", true),
     ] {
         let fixture = Fixture::new().await;
@@ -505,7 +508,7 @@ async fn a_worktree_whose_hook_fails_as_it_is_added_back_leaves_no_lock() {
         let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
         assert_eq!(
             (fixture.path.exists(), listed.contains("locked")),
-            (stays, stays),
+            (stays, false),
             "{case}: {listed}"
         );
     }

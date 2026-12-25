@@ -187,7 +187,8 @@ pub(crate) enum WorktreeError {
         #[source]
         error: Box<WorktreeError>,
     },
-    /// What [`Made::discard`] could not remove of a folder of worktrees.
+    /// What [`Made::discard`] could not remove of a folder of worktrees, or why
+    /// a checkout stays in a place another one needs.
     #[error("{0}")]
     Left(String),
     /// Two of the repositories named for one folder of worktrees are
