@@ -473,9 +473,10 @@ fn path(path: &Path) -> &str {
 // Covers: a worktree started from the remote starts at the branch the
 // remote names its default now, fetched: whether the clone recorded it, a
 // remote added by hand was never fetched, the recorded one is gone from the
-// remote, the remote's default moved while the old one stays, or another
-// fetch holds the refs' locks, as when several sessions start at once; its
-// branch tracks nothing, and the checkout's own branch does not move.
+// remote, the remote's default moved while the old one stays, or, as when
+// several sessions start at once, another fetch holds the refs' locks or
+// another worktree is half added; its branch tracks nothing, and the
+// checkout's own branch does not move.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
@@ -488,6 +489,7 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
         "gone",
         "moved",
         "locked",
+        "half added",
     ] {
         let home = TempDir::new().unwrap();
         let (mut repo, newer) = behind_its_remote(home.path());
@@ -518,6 +520,19 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
             "locked" => {
                 for name in ["main.lock", "HEAD.lock"] {
                     std::fs::write(repo.join(".git/refs/remotes/origin").join(name), "").unwrap();
+                }
+            }
+            "half added" => {
+                let admin = repo.join(".git/worktrees/other");
+                std::fs::create_dir_all(&admin).unwrap();
+                let checkout = home.path().join("other/.git");
+                for (name, text) in [
+                    ("HEAD", "1".repeat(40)),
+                    ("commondir", "../..".to_owned()),
+                    ("gitdir", path(&checkout).to_owned()),
+                    ("locked", "initializing".to_owned()),
+                ] {
+                    std::fs::write(admin.join(name), text + "\n").unwrap();
                 }
             }
             _ => {}

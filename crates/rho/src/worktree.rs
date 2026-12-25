@@ -327,7 +327,8 @@ struct RemoteTip {
 /// moves a recorded `origin/HEAD` when the remote's moves. A fetch that
 /// fails is an error, never a stale commit, unless it brought the commit the
 /// remote named: one that finds another fetch of this repository writing the
-/// same refs, by whatever process, fails only once it has.
+/// same refs, or a worktree being added to it, by whatever process, fails
+/// only once it has.
 async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
     let remotes = succeeded(repository, "remote", ["remote"]).await?;
     if !remotes.lines().any(|remote| remote == REMOTE) {
@@ -380,9 +381,20 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
 }
 
 /// Whether `repository` has `commit` with all it holds, as git checks what a
-/// fetch brought: also when no ref names it yet.
+/// fetch brought: also when no ref names it yet. Unlike git's own check it
+/// leaves out what each worktree has checked out (`--all`), since one being
+/// added has no valid `HEAD` for a moment, which fails that check.
 async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeError> {
-    let walk = ["rev-list", "--quiet", "--objects", commit, "--not", "--all"];
+    let walk = [
+        "rev-list",
+        "--quiet",
+        "--objects",
+        commit,
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+    ];
     // A partial clone asks the remote for a commit it lacks.
     match supervised(repository, "rev-list", walk).await {
         Ok(_) => Ok(true),
