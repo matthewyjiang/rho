@@ -5,6 +5,7 @@
 //! already [`Effect::Reads`], so check what its handler does with it.
 
 use crate::{
+    methods::ControlAction,
     server_bot::BotCall,
     server_browser::BrowserCall,
     server_calls::ServiceCall,
@@ -101,7 +102,6 @@ impl ServiceCall {
             | Self::AnswerSession(_)
             | Self::AnswerQuestion(_)
             | Self::AnswerQuestionByAgent(_)
-            | Self::ControlAct(_)
             | Self::HoldSession(_)
             | Self::SurfaceAction(_)
             | Self::ConfigureSession(_)
@@ -149,6 +149,7 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::RefreshModels(_) => Effect::Changes,
+            Self::ControlAct(params) => params.action.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
@@ -157,6 +158,19 @@ impl ServiceCall {
             Self::Host(call) => call.effect(),
             Self::Triggers(call) => call.effect(),
             Self::Bot(call) => call.effect(),
+        }
+    }
+}
+
+impl ControlAction {
+    fn effect(self) -> Effect {
+        match self {
+            // `read` and `wait` observe the session on a connection of their
+            // own, or a linked machine's. The observe is a call there, which
+            // restores the worktree of a session the daemon has not loaded
+            // and removes it again whatever becomes of this one.
+            Self::List | Self::Read | Self::Wait => Effect::Reads,
+            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Answer => Effect::Changes,
         }
     }
 }
