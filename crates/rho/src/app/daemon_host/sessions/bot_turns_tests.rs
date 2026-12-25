@@ -60,7 +60,7 @@ impl Answers {
 
     /// With the session knowing that it is the channel's, as one that was
     /// opened there does.
-    async fn as_the_channels(self) -> Self {
+    async fn in_its_channel(self) -> Self {
         let id = self.session.id.clone();
         self.sessions.loaded().remove(&id);
         let session = Arc::into_inner(self.session).unwrap();
@@ -164,7 +164,7 @@ async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
         // One more for the reminder that the asker has no answer.
         let said = ["One.", "Two.", "Three."].map(text);
         let answers = Answers::on(scripted(said)).await;
-        let answers = answers.as_the_channels().await;
+        let answers = answers.in_its_channel().await;
         let session = &answers.session;
         let owners = message("owner's", Owner::Person);
         session.queue_message(&owners).unwrap();
