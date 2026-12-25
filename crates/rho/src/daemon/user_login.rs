@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 
 #[cfg(unix)]
 use crate::process_tree::kill_group;
+use crate::{caller_context, client_variables};
 
 /// How long the login shell may take to print its environment.
 //
@@ -59,7 +60,8 @@ enum Environment {
     /// anew. A shell that failed fast is asked again; one that hung keeps
     /// its fallback, so no call waits on it twice.
     Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
-    /// No login, as on Windows or when the lookup failed: the daemon's own.
+    /// No login, as on Windows or when the lookup failed: the daemon's own,
+    /// [outside any session](outside_sessions).
     Daemon,
     /// A test's, standing for what a login shell printed.
     #[cfg(test)]
@@ -130,7 +132,8 @@ impl UserLogin {
         std::sync::Arc::clone(LOGIN.get_or_init(|| std::sync::Arc::new(Self::of_this_account())))
     }
 
-    /// `login`, or with none this process's own environment.
+    /// `login`, or with none this process's own environment, outside any
+    /// session.
     pub(crate) fn new(login: Option<Login>) -> Self {
         Self(match login {
             Some(login) => Environment::Login(login, Mutex::default()),
@@ -154,9 +157,9 @@ impl UserLogin {
 
     /// The environment a login shell starts with: what the user's login
     /// shell printed or, when it failed, what it would have started from.
-    /// With no login shell, the daemon's own. The `rho/fs/*`, `rho/git/*`
-    /// and `rho/forge/*` calls run git and `gh` with it, so each is the one
-    /// the user's shell would find.
+    /// With no login shell, the daemon's own, outside any session. The
+    /// `rho/fs/*`, `rho/git/*` and `rho/forge/*` calls run git and `gh` with
+    /// it, so each is the one the user's shell would find.
     pub(crate) async fn environment(&self) -> ClientEnvironment {
         self.environment_and_origin().await.0
     }
@@ -165,7 +168,12 @@ impl UserLogin {
     pub(crate) async fn environment_and_origin(&self) -> (ClientEnvironment, Origin) {
         let (login, read) = match &self.0 {
             Environment::Login(login, read) => (login, read),
-            Environment::Daemon => return (ClientEnvironment::of_this_process(), Origin::Fallback),
+            Environment::Daemon => {
+                return (
+                    outside_sessions(ClientEnvironment::of_this_process()),
+                    Origin::Fallback,
+                )
+            }
             #[cfg(test)]
             Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
         };
@@ -205,6 +213,20 @@ impl UserLogin {
         }
         answer
     }
+}
+
+/// `environment` without what says which session a process is of, which the
+/// daemon's own has when a command of one started it: a login is in none.
+fn outside_sessions(environment: ClientEnvironment) -> ClientEnvironment {
+    let of_session = |name: &str| {
+        let context = caller_context::ENV_NAMES;
+        let mut names = context.iter().chain([&caller_context::SESSION_ID_ENV]);
+        names.any(|of_session| client_variables::same_name(name, of_session))
+    };
+    environment
+        .into_iter()
+        .filter(|(name, _)| !of_session(name))
+        .collect()
 }
 
 /// What `login`'s shell prints as its environment, or what it starts from

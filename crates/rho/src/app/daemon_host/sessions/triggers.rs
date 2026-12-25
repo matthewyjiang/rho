@@ -25,6 +25,7 @@ use tokio::{task::JoinSet, time::Instant};
 use super::{
     super::jobs::{JobRegistry, SessionJob},
     errors::stopping,
+    grant::carrying,
     new::Opener,
     open::session_environment,
     reopen::parse_session,
@@ -33,7 +34,8 @@ use super::{
 };
 use crate::{
     app::triggers::{
-        Destination, Opened, Refused, TriggerHost, Triggers, Undelivered, CLOCK_LOOK, START_GAP,
+        Destination, Opened, Refused, Rights, TriggerHost, Triggers, Undelivered, CLOCK_LOOK,
+        START_GAP,
     },
     daemon::user_login::UserLogin,
     session_environment::{Ambient, SessionEnvironment},
@@ -102,12 +104,16 @@ impl TriggerHost for Host {
             };
         }
         match self.jobs.session_job(&id) {
-            SessionJob::Last(job) => match SavedOpening::of_job(&job, OpenedFor::DaemonTurn) {
-                Ok(_) => Ok(job.workspace.clone()),
-                Err(why) => Err(why.to_string()),
-            },
+            SessionJob::Last(job) if job.presence.is_there() => {
+                match SavedOpening::of_job(&job, OpenedFor::DaemonTurn) {
+                    Ok(_) => Ok(job.workspace.clone()),
+                    Err(why) => Err(why.to_string()),
+                }
+            }
             SessionJob::Busy(_) => Err("another program has this session open".to_owned()),
-            SessionJob::New => Err(format!("Rho has run no session {}", session.as_str())),
+            SessionJob::Last(_) | SessionJob::New => {
+                Err(format!("Rho has run no session {}", session.as_str()))
+            }
         }
     }
 
@@ -115,8 +121,24 @@ impl TriggerHost for Host {
         self.settings.max_output_bytes()
     }
 
-    fn check_environment(&self) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + '_>> {
-        Box::pin(async {
+    fn rights(&self, session: &wire::SessionId) -> Option<Rights> {
+        let id = parse_session(session).ok()?;
+        let grant = match self.jobs.session_job(&id) {
+            SessionJob::Last(job) => job.grant,
+            SessionJob::Busy(job) => self.jobs.runs_under(&job)?.grant,
+            SessionJob::New => return None,
+        };
+        Some(Rights {
+            grant,
+            max_depth: self.settings.max_session_depth(),
+        })
+    }
+
+    fn check_environment<'a>(
+        &'a self,
+        session: Option<&'a wire::SessionId>,
+    ) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>> {
+        Box::pin(async move {
             let login = untrusting(self.login.environment().await);
             let ambient = session_environment(&login).unwrap_or_else(|error| {
                 // Only a variable no command can be given, which no shell
@@ -124,7 +146,15 @@ impl TriggerHost for Host {
                 tracing::warn!(%error, "could not read the login environment");
                 Ambient::Client(Arc::default())
             });
+            let rights = session.and_then(|session| self.rights(session));
+            let ambient = match rights {
+                Some(rights) => carrying(&rights.grant, &ambient),
+                None => ambient,
+            };
             let environment = SessionEnvironment::new(ambient);
+            if let Some(session) = session {
+                environment.name_session(session.as_str());
+            }
             if let Err(error) = environment.use_daemon_dirs(&self.rho_home, /*temp_dir*/ None) {
                 tracing::warn!(%error, "a check runs without this Rho's folders");
             }

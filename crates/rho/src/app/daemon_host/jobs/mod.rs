@@ -10,12 +10,11 @@
 //! daemon that restarts lists the jobs its predecessor ran and marks the
 //! ones it left unfinished as interrupted.
 //!
-//! A record is deleted with a session the daemon discards having saved
-//! nothing (see `sessions/unload.rs`), since no request could reopen it,
-//! and once an ended subagent or workflow run falls beyond the newest
-//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay, but for one a
-//! reopen registered that nothing used before its session unloaded
-//! ([`Keeping::OnceUsed`]), which never had a record file.
+//! A session's record is deleted with the session (see
+//! `sessions/forget.rs`), and an ended subagent or workflow run's also once
+//! it falls beyond the newest `retention::ENDED_RUNS_KEPT`. One a reopen
+//! registered that nothing used before its session unloaded goes then
+//! ([`Keeping::OnceUsed`]), and never had a record file.
 
 use std::path::PathBuf;
 
@@ -36,7 +35,7 @@ mod store;
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
-    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
+    Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
     TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
@@ -352,6 +351,11 @@ pub(super) struct JobRecord {
     /// hears that it ran, however long ago, and does not send it again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) queue_ran: Vec<rho_protocol::TurnId>,
+    /// Whether a session job's session is there, which decides whether
+    /// clients are shown the job and the runs under it. Other jobs keep
+    /// [`Presence::There`].
+    #[serde(default, skip_serializing_if = "Presence::is_there")]
+    pub(super) presence: Presence,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -698,6 +702,7 @@ impl JobRecord {
             peer_hops: Vec::new(),
             opening: None,
             queue_ran: Vec::new(),
+            presence: Presence::There,
             keeping: Keeping::Stored,
         }
     }

@@ -84,14 +84,19 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             TRIGGERS_REMOVE,
             TRIGGERS_RUN,
             TRIGGERS_SAVE,
+            BOT_ADD,
             BOT_CHANNEL_ADD,
             BOT_CHANNEL_CAN_READ,
             BOT_CHANNEL_LEVEL,
+            BOT_CHANNEL_OPEN,
             BOT_CHANNEL_REMOVE,
             BOT_CHANNEL_WRITERS,
             BOT_CHANNELS,
             BOT_DISCORD_ADD,
+            BOT_DISCORD_REMOVE,
+            BOT_OPEN,
             BOT_REMOVE,
+            BOT_SET,
         ] {
             assert_eq!(
                 client

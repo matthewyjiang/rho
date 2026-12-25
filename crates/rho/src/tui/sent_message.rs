@@ -7,7 +7,7 @@ use rho_protocol::{
         NotificationCard, NotificationDelivery, NotificationPreview, NotificationTone,
         NotificationVisibility,
     },
-    MessageOrigin, RhoNotice,
+    DiscordMessage, MessageOrigin, RhoNotice,
 };
 
 use super::daemon_events::DaemonView;
@@ -20,6 +20,32 @@ struct Sender {
     name: String,
     /// The line the expanded card shows first.
     from: String,
+}
+
+/// The view of a message `name`, whose account is `account`, wrote in
+/// `channel`, which ends `messages`: what they say in place of what the
+/// model gets.
+fn discord_view(
+    account: &str,
+    name: &str,
+    channel: &str,
+    messages: &[DiscordMessage],
+    older_left_out: bool,
+) -> DaemonView {
+    let asked = messages.last().map_or("", |asked| &asked.text);
+    let lines = messages.iter().map(|message| {
+        let DiscordMessage { name, text, .. } = message;
+        let bot = if message.bot { " (bot)" } else { "" };
+        // Indented, so no text looks like another's line.
+        format!("{name}{bot}: {}", text.replace('\n', "\n  "))
+    });
+    let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
+    let body: Vec<_> = left_out.into_iter().chain(lines).collect();
+    let sender = Sender {
+        name: format!("{name} in #{channel}"),
+        from: format!("from {name} on Discord ({account})"),
+    };
+    card(Some(sender), asked, body.join("\n"))
 }
 
 /// The view of user message `text`, written by `origin`: the person's row
@@ -49,6 +75,14 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
                 None => format!("from session {id}"),
             },
         }),
+        Some(MessageOrigin::Discord {
+            account,
+            name,
+            channel,
+            messages,
+            older_left_out,
+            ..
+        }) => return discord_view(account, name, channel, messages, *older_left_out),
         // A notification, or a notice a newer daemon sends: rho's.
         Some(MessageOrigin::Rho { .. }) => Some(Sender {
             name: "rho".to_owned(),
@@ -57,7 +91,12 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
         // A kind a newer daemon sends: not the person's, naming no sender.
         Some(_) => None,
     };
-    let first = placeholder(&text).unwrap_or_default();
+    card(sender, &text.clone(), text)
+}
+
+/// A card titled by `sender` and the first line of `text`, over `body`.
+fn card(sender: Option<Sender>, text: &str, body: String) -> DaemonView {
+    let first = placeholder(text).unwrap_or_default();
     let (title, subtitle) = match sender {
         Some(Sender { name, from }) => (format!("{name} · {first}"), Some(from)),
         None => (first, None),
@@ -73,7 +112,7 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
         visibility: NotificationVisibility::Conversation,
         reference: None,
         subtitle,
-        body: text,
+        body,
         output: None,
         details: Vec::new(),
     }))

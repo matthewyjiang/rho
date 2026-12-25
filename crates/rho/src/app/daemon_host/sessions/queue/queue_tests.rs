@@ -20,6 +20,7 @@ pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
         content: vec![ContentBlock::Text { text: text.into() }],
         author: PromptAuthor::Person,
         owner,
+        shell_of: None,
         written_by: None,
         grant: CallerContext::ROOT,
         timeout_ms: None,

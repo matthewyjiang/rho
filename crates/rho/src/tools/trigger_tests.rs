@@ -2,7 +2,10 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::{
-    app::triggers::{test_support::triggers_in, Opened},
+    app::triggers::{
+        test_support::{triggers_in, triggers_under},
+        Opened,
+    },
     caller_context::{Access, CallerContext, Scope, Workspaces},
     permission::PermissionMode,
     session_environment::Ambient,
@@ -36,7 +39,7 @@ enum Rights {
 
 /// What `tool` asks for `arguments`, in Supervised and in Plan.
 async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
-    let asked = match tool.parse(arguments) {
+    let asked = match tool.parse(arguments, None) {
         Ok(call) => tool.asks(&call).await,
         Err(error) => Err(error),
     };
@@ -103,22 +106,21 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         triggers.opened("opened-this", Opened::Session(own.clone()));
     });
     ran.unwrap();
+    let reads = CallerContext {
+        scope: Scope::of(Access::Read, Workspaces::Any),
+        ..CallerContext::ROOT
+    };
+    let limited = triggers_under(folder.path(), reads);
     let tool = |rights| {
-        let limited = CallerContext {
-            scope: Scope::of(Access::Read, Workspaces::Any),
-            ..CallerContext::ROOT
+        let triggers = match rights {
+            Rights::ReadsSessions => &limited,
+            Rights::Full | Rights::NoCommands | Rights::NoSessions => &triggers,
         };
-        let variables = match rights {
-            Rights::ReadsSessions => limited.env(),
-            Rights::Full | Rights::NoCommands | Rights::NoSessions => Vec::new(),
-        };
-        let variables: Vec<_> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
         TriggerTool {
             inbox: triggers.inbox(own.clone()),
             may_check: !matches!(rights, Rights::NoCommands),
             may_reach_sessions: !matches!(rights, Rights::NoSessions),
-            environment: SessionEnvironment::new(Ambient::client(&variables)),
-            max_session_depth: 3,
+            environment: SessionEnvironment::new(Ambient::client(&[])),
             max_output_bytes: 1_000,
         }
     };
@@ -155,7 +157,7 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     let mut requests = Vec::new();
     for action in ["run", "pause", "remove"] {
         let tool = tool(Rights::Full);
-        let call = tool.parse(json!({"action": action, "name": "elsewhere"}));
+        let call = tool.parse(json!({"action": action, "name": "elsewhere"}), None);
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
         requests.push(asked);
@@ -184,4 +186,69 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
             }
         }
     }
+}
+
+// Covers: an approval of an agent's own check letting it run a person's
+// trigger with the same check, which runs as no session's
+// Owner: trigger tool
+#[tokio::test]
+async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let target = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    for (name, by) in [("agents", By::Agent(&own)), ("persons", By::Person)] {
+        let mut trigger = Trigger::new(name, "Look at it.", target.clone());
+        trigger.check = Some("true".to_owned());
+        triggers.save(trigger, by).await.unwrap();
+    }
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let asked = async |call: Value| tool.asks(&tool.parse(call, None).unwrap()).await.unwrap();
+    let approved = asked(json!({
+        "action": "add", "name": "ci", "prompt": "Look at it.", "check": "true",
+    }))
+    .await;
+    for action in ["run", "resume"] {
+        let covered = [
+            asked(json!({"action": action, "name": "agents"})).await == approved,
+            asked(json!({"action": action, "name": "persons"})).await == approved,
+        ];
+        assert_eq!(covered, [true, false], "{action}");
+    }
+}
+
+// Covers: a trigger's folder on the network taken where the session's tools
+// take no network path.
+// Owner: trigger tool, on Windows.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_folder_on_the_network_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(SessionId::new("own")),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let workspace = Workspace::new(folder.path())
+        .unwrap()
+        .with_unrestricted_file_access()
+        .without_network_paths();
+    let path = r"\\localhost\C$\";
+    let refused = workspace.resolve(path).unwrap_err().to_string();
+
+    let call = json!({"action": "add", "name": "ci", "prompt": "Look.", "workspace": path});
+    let error = tool.parse(call, Some(&workspace)).err().unwrap();
+
+    assert_eq!(error.to_string(), invalid(refused).to_string());
 }

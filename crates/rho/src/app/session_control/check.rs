@@ -19,7 +19,7 @@ use super::{
     prompt_content,
     router::{starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
-    ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
+    ReadParams, SessionControl, SteerParams, WaitParams,
 };
 
 /// A call that passed [`SessionControl::check`].
@@ -178,7 +178,7 @@ impl SessionControl {
                         NewWorkspace::LeadFolder(LeadFolder::propose(caller, name)?)
                     }
                     (Asked::Named(workspace), Target::Local) => {
-                        let workspace = canonical(workspace)?;
+                        let workspace = canonical(caller, workspace)?;
                         caller.grant.reach(&workspace)?;
                         self.keep_briefs_apart(caller, &params, &workspace).await?;
                         NewWorkspace::Named(workspace)
@@ -198,7 +198,7 @@ impl SessionControl {
                     }
                 };
                 prompt_content(&params.prompt)?;
-                Self::check_depth(caller)?;
+                caller.check_depth()?;
                 // A machine out of reach fails now, before anyone approves.
                 self.reached(&target)?;
                 let acted_on = Some(ActedOn {
@@ -276,20 +276,6 @@ impl SessionControl {
                 "input request {request} of session {session} is not a question: only a person answers an approval or a plan approval"
             )),
         })
-    }
-
-    /// Refuses a start deeper than the caller's [`super::Limits::max_depth`].
-    /// A prompt runs its target at the target's own depth, so only a start
-    /// is counted.
-    fn check_depth(caller: &Caller) -> Result<(), Refusal> {
-        let asked = caller.depth.saturating_add(1);
-        if asked > caller.limits.max_depth {
-            return Err(Refusal::Depth {
-                limit: caller.limits.max_depth,
-                asked,
-            });
-        }
-        Ok(())
     }
 }
 

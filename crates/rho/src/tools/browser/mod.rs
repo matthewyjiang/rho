@@ -17,6 +17,7 @@ mod documents;
 mod downloads;
 mod inputs;
 mod keys;
+mod loading;
 mod opt_in;
 mod person;
 mod reads;

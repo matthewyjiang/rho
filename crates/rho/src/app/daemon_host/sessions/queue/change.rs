@@ -78,7 +78,7 @@ impl LoadedSession {
         &self,
         message: &Arc<Message>,
     ) -> io::Result<bool> {
-        if self.queue.holds(&message.turn) {
+        if message.owner == Owner::Bot || self.queue.holds(&message.turn) {
             return Ok(false);
         }
         self.save_file();

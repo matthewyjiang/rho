@@ -44,7 +44,7 @@ use crate::{
             self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
         },
     },
-    caller_context::{Access, CallerContext, Scope},
+    caller_context::{Access, CallerContext},
     session_environment::SessionEnvironment,
 };
 
@@ -118,28 +118,34 @@ fn session_cap(agent_concurrency: Option<NonZeroUsize>) -> Option<u32> {
     }
 }
 
+/// The limits a calling session is held to: [`session_cap`]'s, and sessions no
+/// deeper than `max_depth`.
+pub(super) fn limits(agent_concurrency: Option<NonZeroUsize>, max_depth: u32) -> Limits {
+    Limits {
+        max_sessions: session_cap(agent_concurrency),
+        max_depth,
+    }
+}
+
 /// Checks `call` from `session`, whose children see `environment`, and
 /// prepares it. Acting calls ask for approval of what the check found;
 /// watching calls read other sessions' transcripts, so they ask for the
 /// read of the session store `root` that searching history asks for. A
 /// session with an inbox, `peers`, is told of the turns its `new` and
-/// `prompt` start (see `app::peer_sessions`). The sessions it starts run no
-/// deeper than `max_session_depth`.
+/// `prompt` start (see `app::peer_sessions`). The session is held to `limits`. A
+/// folder `call` names follows the rules of `workspace`, the session's.
 pub(super) async fn prepare<'a>(
     call: Call,
     session: &str,
-    agent_concurrency: Option<NonZeroUsize>,
-    max_session_depth: u32,
+    limits: Limits,
     peers: Option<PeerInbox>,
     environment: &SessionEnvironment,
     root: &Result<PathBuf, String>,
+    workspace: Option<&rho_sdk::Workspace>,
 ) -> Result<PreparedToolInvocation<'a>, ToolError> {
-    let limits = Limits {
-        max_sessions: session_cap(agent_concurrency),
-        max_depth: max_session_depth,
-    };
     let caller = Caller {
         told: peers,
+        tool_workspace: workspace.cloned(),
         ..caller(SessionId::new(session), environment, limits)?
     };
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
@@ -242,32 +248,26 @@ fn caller(
 }
 
 /// What a trigger that sends `prompt` to `target` asks `session` to approve:
-/// what this tool's `prompt` or `new` would, by the same rules. A prompt
-/// here runs under its sender's grant, which a trigger's run can't carry, so
-/// a session with less than a full one sends to no other.
+/// what this tool's `prompt` or `new` would, by the same rules. The rules
+/// for triggers alone, and how deep a session may start one, are
+/// `app::triggers`' (`Triggers::permit`), which its caller asked.
 pub(in crate::tools) async fn trigger_target(
     session: &SessionId,
     environment: &SessionEnvironment,
-    max_depth: u32,
     target: &TriggerTarget,
     prompt: &str,
 ) -> Result<SessionControlTarget, ToolError> {
     let limits = Limits {
-        max_depth,
+        max_depth: u32::MAX,
         ..Limits::NONE
     };
     let caller = caller(session.clone(), environment, limits)?;
     let invalid = |message| ToolError::new(ToolErrorKind::InvalidArguments, message);
     let (action, arguments) = match target {
-        TriggerTarget::Session { .. } if caller.grant.scope != Scope::FULL => {
-            return Err(ToolError::new(
-                ToolErrorKind::PolicyDenied,
-                "this session's rights over others are limited, so its triggers run in it or in new sessions",
-            ))
-        }
-        TriggerTarget::Session { session } => {
-            (Action::Prompt, json!({"session": session, "prompt": prompt}))
-        }
+        TriggerTarget::Session { session } => (
+            Action::Prompt,
+            json!({"session": session, "prompt": prompt}),
+        ),
         TriggerTarget::Workspace { path } => {
             (Action::New, json!({"workspace": path, "prompt": prompt}))
         }
@@ -288,9 +288,8 @@ pub(in crate::tools) async fn trigger_target(
 
 /// What pausing or removing a trigger that sends to `target` asks `session`
 /// to approve. `act` says what is done, in place of the prompt, so allowing
-/// it for the session doesn't allow a run as well. The rights are those
-/// [`trigger_target`] asks for, but no session starts, so the folder may be
-/// gone and the nesting depth doesn't count.
+/// it for the session doesn't allow a run as well. No session starts, so the
+/// folder may be gone.
 pub(in crate::tools) async fn ended_trigger_target(
     session: &SessionId,
     environment: &SessionEnvironment,
@@ -298,14 +297,9 @@ pub(in crate::tools) async fn ended_trigger_target(
     act: &str,
 ) -> Result<SessionControlTarget, ToolError> {
     let TriggerTarget::Workspace { path } = target else {
-        return trigger_target(session, environment, /*max_depth*/ 0, target, act).await;
+        return trigger_target(session, environment, target, act).await;
     };
-    let grant = caller(session.clone(), environment, Limits::NONE)?.grant;
     let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
-    grant
-        .permit(Action::New)
-        .and_then(|()| grant.reach(&workspace))
-        .map_err(|refusal| tool_error(refusal.into()))?;
     Ok(SessionControlTarget::start(workspace, act))
 }
 

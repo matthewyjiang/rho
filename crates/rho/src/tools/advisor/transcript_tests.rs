@@ -267,7 +267,7 @@ fn clips_on_character_boundaries() {
 fn labels_compaction_context_without_user_attribution() {
     let todo = crate::tools::todo::TodoState::default();
     todo.replace(Some(
-        crate::tools::todo::TodoList::parse(json!({
+        serde_json::from_value::<crate::tools::todo::TodoList>(json!({
             "todos": [{"content": "ship", "status": "pending"}]
         }))
         .unwrap(),

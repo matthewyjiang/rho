@@ -97,6 +97,19 @@ impl LocalState {
         self.touched.retain(|target, _| kept(target));
         self.answers
             .retain(|group, answer| kept(group) && kept(answer));
+        self.carried
+            .retain(|control, item| kept(control) && kept(item));
+    }
+}
+
+/// Whether `value` is an answer, not an empty field, an empty box or a picker
+/// without a choice.
+fn is_entered(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(chosen) => !chosen.is_empty(),
+        Value::Bool(true) | Value::Number(_) | Value::Object(_) => true,
     }
 }
 
@@ -155,6 +168,9 @@ impl Snapshot {
                     previous.nodes == self.nodes
                 }
             });
+            local
+                .carried
+                .retain(|_, item| self.unchanged(item, &previous));
         }
         local
             .selections
@@ -178,6 +194,53 @@ impl Snapshot {
                 });
             }
         }
+    }
+
+    /// The controls beside a title whose value the event of `action`, pressed
+    /// in `scope`, brings to the session, each with its Collapsible. A control
+    /// the user left empty is no answer, and isn't among them.
+    pub(super) fn carried(
+        &self,
+        processor: &MessageProcessor,
+        surface: &str,
+        scope: &Scope,
+        action: &Action,
+    ) -> Vec<(Target, Target)> {
+        let mut carried = Vec::new();
+        let mut seen = HashSet::new();
+        for (item, component) in &self.nodes {
+            if component.kind != "Collapsible" {
+                continue;
+            }
+            let mut pending = Vec::new();
+            if let Some(actions) = component.properties.get("actions") {
+                surface_children(actions, &mut pending);
+            }
+            while let Some((component, scope_of)) = pending.pop() {
+                let target = Target {
+                    component,
+                    scope: scope_of,
+                };
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
+                let Some(node) = self.nodes.get(&target) else {
+                    continue;
+                };
+                let value = node.properties.get("value").and_then(Resolved::value);
+                if value.is_some_and(is_entered)
+                    && tree::binding(processor, surface, &target, "value")
+                        .is_some_and(|path| carries(action, scope, &path))
+                {
+                    carried.push((target, item.clone()));
+                } else {
+                    for value in node.properties.values() {
+                        surface_children(value, &mut pending);
+                    }
+                }
+            }
+        }
+        carried
     }
 
     fn unchanged(&self, group: &Target, before: &Self) -> bool {

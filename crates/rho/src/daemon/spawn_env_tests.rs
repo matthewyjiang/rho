@@ -7,7 +7,7 @@ use super::daemon_environment;
 // Covers: an auto-started daemon keeps what describes it and the machine,
 // and nothing that describes the client starting it. Each dropped name is
 // one a daemon once inherited and acted on for every later session: project
-// trust, the hook marker, session depth and scope, the client's journal
+// trust, the hook marker, session depth, scope and id, the client's journal
 // stream, and its credentials: API keys, tokens, the credential store
 // choice, its Ollama device key directory, and the session bus its keyring
 // is on. A variable nobody listed is
@@ -31,6 +31,7 @@ fn an_auto_started_daemon_keeps_only_allowed_variables() {
         ("RHO_IN_HOOK", "1"),
         ("RHO_SESSION_DEPTH", "2"),
         ("RHO_SESSION_SCOPE", "scope"),
+        ("RHO_SESSION_ID", "session"),
         ("JOURNAL_STREAM", "8:12345"),
         ("VIRTUAL_ENV", "/work/.venv"),
         ("SSH_AUTH_SOCK", "/tmp/agent.sock"),

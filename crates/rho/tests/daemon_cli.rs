@@ -372,6 +372,11 @@ mod identity;
 #[path = "support/daemon_grants.rs"]
 mod grants;
 
+// Unix: its sessions run shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_shell.rs"]
+mod trigger_shell;
+
 #[path = "support/daemon_doctor.rs"]
 mod doctor;
 

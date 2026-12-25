@@ -258,14 +258,7 @@ impl JobRegistry {
             return;
         }
         for id in &beyond {
-            let stored = jobs
-                .remove(id)
-                .is_some_and(|record| record.keeping == Keeping::Stored);
-            if stored {
-                if let Err(error) = self.store.remove(id) {
-                    tracing::error!(job = %id, %error, "could not delete job record");
-                }
-            }
+            self.forget(jobs, id);
         }
         tracing::info!(
             forgotten = beyond.len(),
@@ -731,22 +724,15 @@ impl JobRegistry {
         Ok(record.moved())
     }
 
-    /// Forgets job `id` and deletes its record. A record that cannot be
-    /// deleted is logged, and a restarted daemon lists the job again.
-    pub(in crate::app::daemon_host) fn remove(&self, id: &JobId) {
-        // Deleted under the lock every write takes, so no write of the job
-        // races the delete and writes its record back.
-        let mut jobs = self.lock();
-        let Some(removed) = jobs.remove(id) else {
-            return;
-        };
-        self.changed.notify_waiters();
-        match removed.keeping {
-            Keeping::Stored => {}
-            Keeping::MemoryOnly | Keeping::OnceUsed => return,
-        }
-        if let Err(error) = self.store.remove(id) {
-            tracing::error!(job = %id, %error, "could not delete job record");
+    /// Drops job `id` from `jobs`, the registry's, and deletes its record. A
+    /// record that cannot be deleted is logged, and a restarted daemon lists
+    /// the job again.
+    fn forget(&self, jobs: &mut BTreeMap<JobId, JobRecord>, id: &JobId) {
+        let removed = jobs.remove(id);
+        if removed.is_some_and(|record| record.keeping == Keeping::Stored) {
+            if let Err(error) = self.store.remove(id) {
+                tracing::error!(job = %id, %error, "could not delete job record");
+            }
         }
     }
 
@@ -919,6 +905,10 @@ use keeping::{persist, save};
 #[path = "registry_questions.rs"]
 mod questions;
 pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
+#[path = "registry_gone.rs"]
+mod gone;
+pub(in crate::app::daemon_host) use gone::Presence;
 
 #[path = "registry_hops.rs"]
 mod hops;

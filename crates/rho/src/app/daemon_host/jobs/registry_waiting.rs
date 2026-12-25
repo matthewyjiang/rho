@@ -19,7 +19,7 @@
 use rho_protocol::JobWaiting;
 use serde::{Deserialize, Serialize};
 
-use super::{persist, seen::turns_of, JobRegistry};
+use super::{persist, JobRegistry};
 use crate::{
     app::{
         daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
@@ -351,18 +351,6 @@ impl JobRegistry {
     /// so they came back to it, as with one whose turn starts at once.
     pub(in crate::app::daemon_host) fn person_queued(&self, id: &JobId) {
         self.change_waiting(id, |record| record.waiting.person_came());
-    }
-
-    /// Forgets what waited in `session`, which was deleted.
-    pub(in crate::app::daemon_host) fn forget_waiting(&self, session: &rho_sdk::SessionId) {
-        let mut jobs = self.lock();
-        for record in jobs.values_mut() {
-            if turns_of(record) == Some(session) && !record.waiting.is_empty() {
-                record.waiting = WaitingOnSurfaces::default();
-                persist(&self.store, record);
-                self.changed.notify_waiters();
-            }
-        }
     }
 
     /// Changes job `id`'s record with `change`, which touches only what

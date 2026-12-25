@@ -181,8 +181,22 @@ Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
 
 A `repo` or `worktree` search that finds nothing lists the folders whose
-sessions it covered in `searched`. That doesn't mean the topic never came up:
+sessions it covered in `searched`. With dates, `hint` says that a search without
+them is wider. An empty result doesn't mean the topic never came up:
 `all` is wider.
+
+Limit a search to messages saved from a date on with `since`, up to one with
+`until`, or both:
+
+```json
+{"action":"search","query":"cancellation","since":"2026-12-14","until":"2026-12-20"}
+```
+
+A day such as `2026-12-20` means the whole day in the time zone of the machine
+Rho runs on, so `until` includes it. A time works too: `2026-12-20 17:22`, or
+RFC 3339 with a zone of its own. The limit goes by when each message was saved,
+not by the session's last change. Every excerpt shows that time as `saved`; a
+message saved without a readable time has none, and no date limit leaves it out.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
@@ -537,6 +551,8 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 `rm` accepts one or more session ids or unique prefixes. It checks every id before deleting anything. If it can't delete a session, it reports it, deletes the rest, and exits non-zero. It deletes each session transcript unit (folder layout or legacy flat `.jsonl`), its web sidecar, and its session index row. Folder deletion also removes delegated runs nested under `subagents/`. Rho still removes older or legacy-session runs under `~/.rho/subagents/` when their `result.json` records the session as `parent_session_id`. Usage ledger rows are **not** deleted, so cost history remains.
 
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
+
+The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
 
 Delete refuses:
 

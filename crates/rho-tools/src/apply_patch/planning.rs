@@ -128,7 +128,7 @@ async fn plan_hunk(
             } else {
                 read_required(&source, &source_display, RequiredRead::Update).await?
             };
-            let new_content = derive_new_contents(&old_content, &source_display, chunks)?;
+            let (new_content, places) = derive_new_contents(&old_content, &source_display, chunks)?;
             if let Some(dest) = move_path {
                 let permissions = read_permissions(&source, &source_display).await?;
                 let target = resolve_path(dest)?;
@@ -144,6 +144,7 @@ async fn plan_hunk(
                     display_path: dest_display,
                     old_content: old_content.clone(),
                     new_content,
+                    places,
                     move_from: Some(MoveSource {
                         path: source,
                         display_path: source_display,
@@ -159,6 +160,7 @@ async fn plan_hunk(
                     display_path: source_display,
                     old_content,
                     new_content,
+                    places,
                     move_from: None,
                     route,
                 })

@@ -24,7 +24,8 @@ use super::{
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
-    open::{bind_session_agent, OpenWith},
+    open::OpenWith,
+    open_agent::bind_session_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
     setup::{Base, Setup},
@@ -42,7 +43,6 @@ use crate::{
     caller_context::CallerContext,
     display_transcript::side_label,
     permission::PermissionMode,
-    workspace::HooksSaid,
 };
 
 /// What a session an agent of another runtime can run brings to the
@@ -97,6 +97,11 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
+        if session.bot.is_some() {
+            // Its own tools would come with it.
+            let why = "the session is the machine's bot's, which runs on rho alone";
+            return Err(could_not(ErrorCode::InvalidParams, why));
+        }
         // As `rho/session/new` refuses an agent session, from the
         // environment the reopen opens it in.
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
@@ -305,11 +310,8 @@ impl Sessions {
         if let Some(rho) = rho {
             rho.shutdown().await;
         }
-        let with = OpenWith {
-            // To its clients it never closed.
-            hooks: HooksSaid::Trust(session.environment.project_trust().hooks),
-            ..OpenWith::of_open(session, grant)
-        };
+        // To its clients it never closed.
+        let with = OpenWith::of_open(session, grant);
         let reopened = self
             .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
             .await;

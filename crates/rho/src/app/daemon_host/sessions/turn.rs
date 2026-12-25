@@ -14,6 +14,7 @@ use std::{
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
+use tokio::task::JoinHandle;
 
 use super::{
     super::{
@@ -35,6 +36,7 @@ use super::{
 };
 use crate::{
     app::{
+        bot::Asker,
         prompt_content::Prompt,
         pull_requests::{unix_ms, PullRequests},
         session_commands::{
@@ -100,6 +102,8 @@ pub(super) enum TurnInput {
         /// The message's content, read.
         input: Prompt,
         admitted: PersistentReasoningTurn,
+        /// Who asked, for a session that answers in a channel.
+        asker: Asker,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -150,16 +154,23 @@ pub(super) struct TurnTask {
 }
 
 impl TurnTask {
-    /// Runs the turn of `message`, whose content reads as `input`, in a
-    /// daemon task, which tells [`StartedTurn::start`] how the turn began.
-    pub(super) fn spawn(self, input: Prompt, message: Arc<Message>) {
+    /// Runs the turn of `message`, whose content reads as `input` and which
+    /// `asker` asked for, in a daemon task, which tells
+    /// [`StartedTurn::start`] how the turn began.
+    pub(super) fn spawn(
+        self,
+        input: Prompt,
+        message: Arc<Message>,
+        asker: Asker,
+    ) -> JoinHandle<TurnEnd> {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             admitted: PersistentReasoningTurn::start(),
             message,
             input,
+            asker,
             user_key,
-        }));
+        }))
     }
 
     /// Runs `turn`, which the daemon started on its own, in a daemon task.
@@ -167,7 +178,8 @@ impl TurnTask {
         tokio::spawn(self.run(TurnInput::Daemon(turn)));
     }
 
-    async fn run(self, input: TurnInput) {
+    /// Returns how it ended, once the job says so too.
+    async fn run(self, input: TurnInput) -> TurnEnd {
         let Self {
             session,
             turn:
@@ -344,6 +356,7 @@ impl TurnTask {
                                     message,
                                     input,
                                     user_key,
+                                    asker,
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
@@ -353,6 +366,7 @@ impl TurnTask {
                                         input,
                                         author: message.author,
                                         written_by: message.written_by.clone(),
+                                        asker,
                                         user_key,
                                     };
                                     run_turn(
@@ -423,7 +437,7 @@ impl TurnTask {
             _ => None,
         };
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
-        view.end(outcome, end);
+        view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
@@ -436,6 +450,7 @@ impl TurnTask {
                 () = stopping.cancelled() => {}
             }
         }
+        end
     }
 }
 
@@ -629,6 +644,8 @@ struct PromptTurn {
     author: wire::PromptAuthor,
     /// Who wrote it, when the person did not.
     written_by: Option<wire::MessageOrigin>,
+    /// Who asked, for a session that answers in a channel.
+    asker: Asker,
     /// The key its user message is saved under, if any.
     user_key: Option<MessageKey>,
 }
@@ -652,6 +669,7 @@ async fn run_turn(
         input: prompt,
         author,
         written_by,
+        asker,
         user_key,
     }: PromptTurn,
     config: &Config,
@@ -664,6 +682,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -695,13 +714,19 @@ async fn run_turn(
         WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
     };
     let home = crate::paths::home_dir();
-    let command = {
+    let command = if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
+        // What people write there is no command.
+        Ok(PromptCommand::Turn {
+            input: input.clone(),
+            calls: Vec::new(),
+        })
+    } else {
         let commands = CommandScope::of(runtime, home.as_deref(), config);
         // Expansion can wait on an MCP server, so a cancel drops it.
         tokio::select! {
             biased;
             () = scope.cancellation().cancelled() => return Ok(Ran::Cancelled),
-            command = session_commands::resolve(input.clone(), &commands, DAEMON_COMMANDS) => command,
+            command = session_commands::resolve(input.clone(), &commands, view.session.commands()) => command,
         }
     };
     let command = command?;
@@ -782,6 +807,7 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
+    view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {

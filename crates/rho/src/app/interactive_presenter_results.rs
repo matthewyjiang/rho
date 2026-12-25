@@ -329,6 +329,11 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
             card.push_fact(ToolFact::Meta {
                 text: format!("stop requested: {process_id}"),
             });
+            if let Some(still_running) = header_value(header, "still running") {
+                card.push_fact(ToolFact::Meta {
+                    text: format!("still running {still_running}"),
+                });
+            }
             return card;
         }
         let state = header_value(header, "state");
@@ -343,10 +348,31 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
         {
             card.push_fact(ToolFact::Text { text: command });
         }
-        // Humans only need the command, exit code, and pending marker here.
+        // Humans need the command, how it ended, and what is left out.
         if let Some(code) = header_value(header, "exit") {
             card.push_fact(ToolFact::Meta {
                 text: format!("exit {code}"),
+            });
+        }
+        if let Some(signal) = header_value(header, "signal") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("signal {signal}"),
+            });
+        }
+        // Only a stop's answer has it.
+        if let Some(elapsed) = header_value(header, "ran") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("ran {elapsed}"),
+            });
+        }
+        if header_value(header, "start left out").is_some() {
+            card.push_fact(ToolFact::Meta {
+                text: "start of the output left out".into(),
+            });
+        }
+        if let Some(detail) = header_value(header, "detail") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("detail: {detail}"),
             });
         }
         if header.lines().any(|line| line == "pending") {
@@ -836,6 +862,37 @@ mod tests {
                     },
                     ToolFact::Meta {
                         text: "more output available".into(),
+                    },
+                ],
+            ),
+            (
+                "process_id: proc-1\nstop requested\nstill running: after 7s",
+                vec![
+                    ToolFact::Meta {
+                        text: "stop requested: proc-1".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "still running after 7s".into(),
+                    },
+                ],
+            ),
+            (
+                "process_id: proc-1\ncommand: npm start\nstate: terminated\nnext: 2\ndetail: left open\nran: 1m 05s\nsignal: 15\nstart left out: poll",
+                vec![
+                    ToolFact::Text {
+                        text: "npm start".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "signal 15".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "ran 1m 05s".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "start of the output left out".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "detail: left open".into(),
                     },
                 ],
             ),

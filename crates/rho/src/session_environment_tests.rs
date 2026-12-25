@@ -65,7 +65,7 @@ fn a_silent_prompt_keeps_what_the_opening_client_said_of_hooks() {
     for opened_with in [None, Some("0"), Some("1")] {
         let sent = opened_with.map(|value| (TRUST_PROJECT_HOOKS_ENV, value));
         let session = SessionEnvironment::new(Ambient::client(sent.as_slice()))
-            .with_hooks_trust(ProjectTrust::Trusted);
+            .with_hooks(HooksSaid::Nothing, ProjectTrust::Trusted);
         session.replace(Ambient::client(&[("PATH", "/prompt")]));
         assert_eq!(
             session.current(),
@@ -73,6 +73,61 @@ fn a_silent_prompt_keeps_what_the_opening_client_said_of_hooks() {
             "opened with {opened_with:?}"
         );
     }
+}
+
+// Covers: a session whose hooks trust Rho withheld takes a prompt whose
+// client still grants it, without trusting the hooks or telling its children
+// that they are trusted, and refuses every other difference; one that never
+// had the trust refuses the prompt. A miss locks the person out of a session
+// Rho opened by itself, or gives back the trust they took.
+// Owner: unit (session environment)
+#[test]
+fn a_session_goes_on_without_hooks_trust_that_rho_withheld() {
+    const HOOKS: (&str, &str) = (TRUST_PROJECT_HOOKS_ENV, "1");
+    const AGENTS: (&str, &str) = (TRUST_PROJECT_AGENTS_ENV, "1");
+    const UNTRUSTED: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
+    let refused = |variables: &[&'static str]| {
+        Some(TrustMismatch {
+            session_only: Vec::new(),
+            other_only: variables.to_vec(),
+        })
+    };
+    let cases = [
+        (HooksSaid::Withheld, &[HOOKS][..], None),
+        (HooksSaid::Withheld, &[][..], None),
+        (
+            HooksSaid::Withheld,
+            &[HOOKS, AGENTS][..],
+            refused(&[AGENTS.0]),
+        ),
+        (UNTRUSTED, &[HOOKS][..], refused(&[HOOKS.0])),
+    ];
+    for (opened, prompting, expected) in cases {
+        let session =
+            SessionEnvironment::new(Ambient::client(&[])).with_hooks(opened, ProjectTrust::Trusted);
+        let said = HooksSaid::of(&client(prompting));
+        assert_eq!(
+            session.trust_mismatch(&Ambient::client(prompting), said),
+            expected,
+            "opened {opened:?}, prompted with {prompting:?}"
+        );
+    }
+
+    let session = SessionEnvironment::new(Ambient::client(&[]))
+        .with_hooks(HooksSaid::Withheld, ProjectTrust::Trusted);
+    session.replace(Ambient::client(&[HOOKS, ("PATH", "/prompt")]));
+    assert_eq!(
+        (
+            session.current(),
+            session.project_trust(),
+            session.hooks_said()
+        ),
+        (
+            Ambient::client(&[("PATH", "/prompt")]),
+            ProjectTrusts::UNTRUSTED,
+            HooksSaid::Withheld,
+        )
+    );
 }
 
 // Covers: a client's environment reaches a session's processes without its

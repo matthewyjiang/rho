@@ -5,7 +5,7 @@ use crate::{
     file_mutation::FileMutationOutcome,
     host_files::{CommitError, HostTextFiles, TextRoute},
     seen_files::{FileVersion, SeenFiles},
-    text_view::format_chain_snapshot,
+    text_view::Receipt,
     tool::*,
 };
 use serde::Deserialize;
@@ -23,7 +23,7 @@ impl Tool for WriteFile {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "write".into(),
-            description: "Creates or fully rewrites a UTF-8 text file with complete contents. Prefer the selected edit tool for targeted changes. Successful writes return a bounded numbered snapshot for follow-up work without an extra `read_file`. Re-read only for lines outside that snapshot. Unified diff is tool metadata for UI cards.".into(),
+            description: "Creates or fully rewrites a UTF-8 text file with complete contents. Prefer the selected edit tool for targeted changes. Successful writes return the file's line count, and the lines an editor changed as it saved.".into(),
             input_schema: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
         }
     }
@@ -55,8 +55,8 @@ impl Tool for WriteFile {
 /// `seen` remembers; a file `seen` does not know is replaced as it is. A path
 /// the host serves takes its old text from the host and its new text goes to
 /// the host, unless the file on disk is not UTF-8 text, which no editor buffer
-/// holds. The result shows the text the file holds afterwards, which a host
-/// may have formatted.
+/// holds. The result shows only what the agent can't know: the lines a host
+/// changed as it saved them.
 pub(super) async fn write_file_content(
     path: &Path,
     display_path: &str,
@@ -113,6 +113,7 @@ pub(super) async fn write_file_content(
         }
     };
     seen.saw(path, FileVersion::of(written.as_bytes()));
+    let receipt = Receipt::new(&[], content, &written);
     let content = written.as_str();
     let existing_file_is_unreadable = matches!(old, OldFile::Binary(_) | OldFile::Unreadable(_));
     let old_content = match old {
@@ -141,14 +142,15 @@ pub(super) async fn write_file_content(
         }]
     };
     let action = if created { "created" } else { "wrote" };
-    // Model-facing chain contract: action line + bounded numbered snapshot.
-    // Unified diff stays on metadata for UI cards.
-    let snapshot = format_chain_snapshot(display_path, content, &[]);
-    let content = if existing_file_is_unreadable {
-        format!("{action} {display_path}\n\n{UNREADABLE_FILE_DIFF_MESSAGE}\n\n{snapshot}")
-    } else {
-        format!("{action} {display_path}\n\n{snapshot}")
-    };
+    let mut content = format!("{action} {display_path} ({})", receipt.length);
+    let notice = existing_file_is_unreadable.then_some(UNREADABLE_FILE_DIFF_MESSAGE);
+    for part in notice
+        .into_iter()
+        .chain((!receipt.detail.is_empty()).then_some(receipt.detail.as_str()))
+    {
+        content.push_str("\n\n");
+        content.push_str(part);
+    }
     Ok(FileMutationOutcome {
         content: truncate(content, max_output_bytes),
         display_paths: vec![display_path.to_string()],
@@ -221,8 +223,9 @@ mod tests {
         (dir, ctx)
     }
 
-    // Covers: a host that formats on save: the result's snapshot and file
-    // change show the text the host holds, so the model's next edit matches it.
+    // Covers: a host that formats on save: the result shows the lines it
+    // changed, and the file change the text it holds, so the model's next edit
+    // matches it.
     // Owner: write, through host_files
     #[tokio::test]
     async fn shows_the_text_a_formatting_host_saved() {
@@ -248,10 +251,7 @@ mod tests {
         assert_eq!(
             (outcome.content, outcome.file_changes),
             (
-                format!(
-                    "created a.txt\n\n{}",
-                    format_chain_snapshot("a.txt", "DRAFT\n", &[])
-                ),
+                "created a.txt (1 line)\n\nThe editor changed the text as it saved the file. It differs from what you sent: line 1\n1:DRAFT".to_string(),
                 vec![rho_sdk::tool::ToolFileChange::created(&path, "DRAFT\n")],
             )
         );
@@ -308,11 +308,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(path).unwrap(), "replacement");
-        assert!(result.content.contains(UNREADABLE_FILE_DIFF_MESSAGE));
-        assert!(
-            result.content.contains("binary.bin\n1:replacement"),
-            "{}",
-            result.content
+        assert_eq!(
+            result.content,
+            format!("wrote binary.bin (1 line)\n\n{UNREADABLE_FILE_DIFF_MESSAGE}")
         );
     }
 }

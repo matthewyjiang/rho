@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{marks::Sender, open::OpenWith, prompt_keys::KeyDigest, LoadedSession};
 use crate::{
-    app::mesh::addressed::Addressed, caller_context::CallerContext, session_environment::Ambient,
+    app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
+    caller_context::CallerContext,
+    session_environment::Ambient,
     workspace::HooksSaid,
 };
 
@@ -33,6 +35,9 @@ pub(in crate::app::daemon_host) enum Owner {
     Machine(DaemonId),
     /// An agent that named no session, as one over `rho mcp serve`.
     Agent,
+    /// The machine's bot, for whoever wrote in its channel. It keeps what it
+    /// owes itself, so its messages never wait here.
+    Bot,
 }
 
 /// A prompt a session took. The daemon's queue file holds it as it is here,
@@ -52,6 +57,10 @@ pub(in crate::app::daemon_host) struct Message {
     pub(in crate::app::daemon_host::sessions) content: Vec<ContentBlock>,
     pub(in crate::app::daemon_host::sessions) author: PromptAuthor,
     pub(in crate::app::daemon_host::sessions) owner: Owner,
+    /// The session in whose shell the client that sent it ran, as with
+    /// `rho run --detach`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::app::daemon_host::sessions) shell_of: Option<rho_protocol::SessionId>,
     /// Who wrote it, when the person did not.
     pub(in crate::app::daemon_host::sessions) written_by: Option<MessageOrigin>,
     /// What its turn may do through session control.
@@ -88,7 +97,7 @@ impl Message {
     pub(in crate::app::daemon_host::sessions) fn prompter(&self) -> Option<&Addressed> {
         match &self.owner {
             Owner::Session(session) => Some(session),
-            Owner::Person | Owner::Machine(_) | Owner::Agent => None,
+            Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
         }
     }
 
@@ -97,6 +106,7 @@ impl Message {
     pub(in crate::app::daemon_host::sessions) fn sender(&self) -> Sender {
         match self.owner {
             Owner::Person => Sender::Person,
+            Owner::Bot => Sender::SessionControl,
             _ if self.grant.is_root() => Sender::Person,
             Owner::Session(_) | Owner::Machine(_) | Owner::Agent => Sender::SessionControl,
         }
@@ -106,7 +116,26 @@ impl Message {
     pub(in crate::app::daemon_host::sessions) fn prompted_by(&self) -> PromptedBy {
         match self.owner {
             Owner::Person => PromptedBy::Person,
-            Owner::Session(_) | Owner::Machine(_) | Owner::Agent => PromptedBy::Agent,
+            Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
+        }
+    }
+
+    /// This daemon's session whose agent sent it, also one that only its
+    /// shell names.
+    pub(in crate::app::daemon_host::sessions) fn agent(&self) -> Option<rho_protocol::SessionId> {
+        let named = self.prompter().and_then(Addressed::local);
+        named
+            .cloned()
+            .map(session_to_wire)
+            .or_else(|| self.shell_of.clone())
+    }
+
+    /// Who asked for its turn, for a session that answers in a channel; the
+    /// bot says itself whom it answers.
+    pub(in crate::app::daemon_host::sessions) fn asker(&self) -> bot::Asker {
+        match self.prompted_by() {
+            PromptedBy::Person => bot::Asker::Owner,
+            _ => bot::Asker::Other,
         }
     }
 

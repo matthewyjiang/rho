@@ -34,8 +34,8 @@ use super::id_match::{matching_session_files, session_id, single_match, single_w
 pub(super) use super::layout::{
     ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
     session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, transcripts_on_disk, unix_timestamp_secs,
-    workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
+    set_private_file_permissions, timestamp, transcripts_in, unix_timestamp_secs, workspace_key,
+    SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
 /// Oldest session version this binary opens: the first whose files hold only
@@ -199,7 +199,7 @@ impl SessionStore {
             self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))?;
         if found.is_none() {
             let dir = session_dir_in_root(&self.root, &self.cwd);
-            if let Some((_, transcript)) = transcripts_on_disk(&dir, |saved| saved == id)?.first() {
+            if let Some((_, transcript)) = transcripts_in(&dir, |saved| saved == id)?.first() {
                 return Err(unread(id, transcript));
             }
         }
@@ -661,7 +661,7 @@ fn left_on_disk(root: &Path, ids: &HashSet<&str>) -> anyhow::Result<HashMap<Stri
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error).with_context(looked),
         }
-        let there = transcripts_on_disk(&dir, |id| ids.contains(id));
+        let there = transcripts_in(&dir, |id| ids.contains(id));
         found.extend(there.with_context(looked)?);
     }
     Ok(found)

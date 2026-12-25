@@ -42,7 +42,7 @@ impl ToolInventory {
     pub(super) fn extend(&mut self, tools: &[Arc<dyn Tool>], exposure: ContextExposure) {
         match exposure {
             ContextExposure::Direct => {}
-            ContextExposure::Kept | ContextExposure::Hidden => self
+            ContextExposure::Kept | ContextExposure::Alone | ContextExposure::Hidden => self
                 .exposed
                 .extend(tools.iter().map(|tool| (tool.clone(), exposure))),
         }

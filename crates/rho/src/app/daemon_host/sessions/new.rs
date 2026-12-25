@@ -26,7 +26,8 @@ use super::{
     },
     engine::Engine,
     grant, mode_cap,
-    open::{bind_external, config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    open_agent::bind_external,
     open_failed::{open_failed, ModeUnsupported},
     reopen,
     reopen::FirstTurn,
@@ -43,6 +44,7 @@ use crate::{
         session_runtime::StartedSessionDefaults,
     },
     display_transcript::NotificationRow,
+    paths::BotPlace,
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
@@ -183,6 +185,8 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
+    /// The machine's bot, for the session that talks in this place.
+    Bot(BotPlace),
 }
 
 impl Opener {
@@ -193,7 +197,11 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger | Self::Bot(BotPlace::Channel(_)) => {
+                Admission::SharedBudget
+            }
+            // Its owner waits for it, as in any session of theirs.
+            Self::Bot(BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -283,9 +291,10 @@ impl Sessions {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
-            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client | Opener::Trigger => {
-                (None, None)
-            }
+            Opener::LinkedMachine(RemoteStarter::Unnamed)
+            | Opener::Client
+            | Opener::Trigger
+            | Opener::Bot(_) => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -301,13 +310,22 @@ impl Sessions {
             runtime,
             runtime_options,
             permission_mode,
+            worktree_repos,
             ..
         } = query;
+        if !worktree && !worktree_repos.is_empty() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "`worktree_repos` names repositories to add worktrees of, but `worktree` is not set",
+            ));
+        }
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot(_)) => {
+                AskedMode::OpensIn(mode)
+            }
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -316,6 +334,7 @@ impl Sessions {
         };
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
+        self.check_bot_folder(workspace.path(), &opener)?;
         // Before the open resolves them, so one gone already fails it.
         self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
@@ -440,9 +459,16 @@ impl Sessions {
                     )?;
                 }
                 let start = crate::worktree::Start::of(&global);
-                let (workspace, added, opening) =
-                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
-                (workspace, Some(added), Some(opening))
+                let found = self
+                    .folder_repos()
+                    .look(self.forges(), workspace.path())
+                    .await;
+                let (root, named) = (&self.worktrees.root, &worktree_repos);
+                let stopping = &self.stopping;
+                let added =
+                    worktree::add_for_session(root, &workspace, &found, named, start, stopping)
+                        .await?;
+                (added.workspace, Some(added.worktree), Some(added.opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -527,7 +553,9 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger, _) => Ok(()),
+                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot(_), _) => {
+                            Ok(())
+                        }
                     }
                 })
             }

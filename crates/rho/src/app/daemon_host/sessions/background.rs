@@ -342,6 +342,16 @@ impl LoadedSession {
     pub(super) fn report_background(&self) {
         self.feed.update_background(|| self.background.pending());
     }
+
+    /// Stops all its background work that still runs.
+    pub(super) async fn stop_background(&self) {
+        for work in self.background.pending() {
+            if let Err(error) = self.background.stop(&work.item).await {
+                // Most often as it had ended.
+                tracing::debug!(session = %self.id, %error, "could not stop background work");
+            }
+        }
+    }
 }
 
 impl Sessions {

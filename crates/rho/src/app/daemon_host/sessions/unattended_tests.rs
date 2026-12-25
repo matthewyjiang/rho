@@ -99,7 +99,9 @@ fn a_saved_session_opens_with_the_rights_it_had() {
         ("RHO_SESSION_DEPTH", "0"),
     ]);
 
-    let with = saved.open_with(&login, grant.clone()).expect("it opens");
+    let with = saved
+        .open_with(&login, grant.clone(), TRUSTED)
+        .expect("it opens");
 
     let environment = &with.environment;
     assert_eq!(
@@ -508,7 +510,10 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
         );
         let starter = load(&sessions, &root, Load::Waking).await;
         let inbox = starter.peer_wake.inbox().expect("the starter hears");
-        let job = session_job(opening);
+        let job = JobRecord {
+            workspace: root.path().join("gone"),
+            ..session_job(opening)
+        };
         let (id, session) = (job.id.clone(), job.subject.session().unwrap().clone());
         sessions.jobs.register(job).unwrap();
         sessions.jobs.set_reports_to(&id, Some(&starter.address()));

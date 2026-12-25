@@ -35,6 +35,7 @@ use super::{
     writing, LoadedSession, SessionJobRecord, Sessions, TurnSlot,
 };
 use crate::{
+    agent::AgentCatalog,
     app::{
         daemon_host::{
             jobs::{JobId, JobRecord, Keeping, SessionJob},
@@ -44,7 +45,11 @@ use crate::{
         session_runtime::kept_model,
     },
     caller_context::ModeCap,
-    session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
+    session::{
+        InUseBy, SavedAgent, SavedRoot, Session as StoredSession, SessionEngine, SessionInUse,
+        SessionOrigin,
+    },
+    workspace::{ProjectTrust, ProjectTrusts},
 };
 
 impl Sessions {
@@ -137,6 +142,9 @@ impl Sessions {
             SessionJob::New => None,
         };
         if let Some(record) = &mut last {
+            // Its job may outlive it, and a worktree is added back for a
+            // session that is there only.
+            saved_workspace(id).await?;
             // Turns never get a checkout for reading.
             let _: Restored = self.restore_worktree(record, Restore::Turns).await?;
         }
@@ -406,4 +414,27 @@ pub(super) fn not_found(id: &SessionId) -> RpcError {
         ErrorCode::SessionNotFound,
         format!("no session is saved under {id}"),
     )
+}
+
+/// The project trust `stored` is read under, which no client is there to
+/// grant: none when the agents it was saved as are found without, so a
+/// project file never stands in for an agent saved without trust; else the
+/// project's agents and plugins, which a session saved as one of them
+/// needs. A read only parses them: it starts no hooks, tool sources, or
+/// turns.
+pub(super) fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
+    let catalog = AgentCatalog::discover(stored.cwd(), ProjectTrusts::UNTRUSTED)?;
+    let found = |saved: &SavedAgent| catalog.find(&saved.id).is_ok();
+    let (root, delegated) = (stored.root_agent()?, stored.delegated_agent()?);
+    let root = root.as_ref().map(SavedRoot::agent);
+    let found_untrusted = root.into_iter().chain(delegated.iter()).all(found);
+    Ok(if found_untrusted {
+        ProjectTrusts::UNTRUSTED
+    } else {
+        ProjectTrusts {
+            agents: ProjectTrust::Trusted,
+            plugins: ProjectTrust::Trusted,
+            ..ProjectTrusts::UNTRUSTED
+        }
+    })
 }

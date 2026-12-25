@@ -8,12 +8,17 @@ use rho_protocol::{
     TriggersSaveParams,
 };
 
+use anyhow::Context as _;
+
 use super::{
     daemon_cli::{self, Reach},
     sessions_cli,
     triggers::{added, facts, ran, time_of, when, why_failed, Standing},
 };
-use crate::{cli::TriggersCommand, daemon::ConnectAs, subagent::unix_now_secs};
+use crate::{
+    caller_context::SESSION_ID_ENV, cli::TriggersCommand, daemon::ConnectAs,
+    subagent::unix_now_secs,
+};
 
 /// Runs `command`; without one, lists, as JSON when `json`.
 pub(super) async fn run(command: Option<TriggersCommand>, json: bool) -> anyhow::Result<()> {
@@ -55,7 +60,12 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             let mut trigger = Trigger::new(name, prompt.join(" "), target);
             trigger.when = time_of(every.as_deref(), at.as_deref()).map_err(anyhow::Error::msg)?;
             trigger.check = check;
-            let params = TriggersSaveParams::new(trigger.clone());
+            let agent = calling_session()?;
+            if agent.is_some() {
+                // As the `trigger` tool: one a person paused stays so.
+                trigger.paused = is_paused(client, &trigger.name).await?;
+            }
+            let params = TriggersSaveParams::new(trigger.clone()).asked_by(agent);
             let saved = client.request::<methods::TriggersSave>(&params).await?;
             println!("{}", added(&trigger, saved.printed.as_deref()));
         }
@@ -95,9 +105,26 @@ async fn connect() -> anyhow::Result<Client> {
 }
 
 async fn pause(client: &Client, name: &str, paused: bool) -> anyhow::Result<()> {
-    let params = TriggersPauseParams::new(name, paused);
+    let params = TriggersPauseParams::new(name, paused).asked_by(calling_session()?);
     client.request::<methods::TriggersPause>(&params).await?;
     Ok(())
+}
+
+async fn is_paused(client: &Client, name: &str) -> anyhow::Result<bool> {
+    let params = TriggersListParams::default();
+    let list = client.request::<methods::TriggersList>(&params).await?;
+    let mut triggers = list.triggers.into_iter().map(|listed| listed.trigger);
+    Ok(triggers.any(|trigger| trigger.name == name && trigger.paused))
+}
+
+/// The session whose agent runs this command, as Rho names it to each command
+/// it runs for one; `None` for a person's.
+fn calling_session() -> anyhow::Result<Option<SessionId>> {
+    match std::env::var(SESSION_ID_ENV) {
+        Ok(session) => Ok(Some(SessionId::new(session))),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error).context(SESSION_ID_ENV),
+    }
 }
 
 fn read_stdin() -> anyhow::Result<String> {

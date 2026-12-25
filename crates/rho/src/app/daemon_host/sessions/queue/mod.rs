@@ -319,7 +319,7 @@ impl Queue {
         match owner {
             Owner::Person => true,
             Owner::Session(_) => self.lock().messages.iter().all(|held| held.owner == *owner),
-            Owner::Machine(_) | Owner::Agent => false,
+            Owner::Machine(_) | Owner::Agent | Owner::Bot => false,
         }
     }
 

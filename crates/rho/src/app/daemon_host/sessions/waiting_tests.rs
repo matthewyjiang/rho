@@ -107,3 +107,31 @@ async fn a_push_that_reached_no_device_lets_the_next_question_try() {
     let asked: Vec<String> = bodies.iter().map(|body| open(body).1.question).collect();
     assert_eq!(asked, ["lost", "arrives"]);
 }
+
+// Covers: a push due for a session whose files are gone by then, as after
+// `rho sessions rm`, does not go: nobody could open what it leads to
+// Owner: daemon sessions -> push
+#[tokio::test]
+async fn nothing_is_pushed_for_a_session_that_is_not_there() {
+    let home = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let (job, session) = (JobId::generate(), rho_sdk::SessionId::new());
+    let record = JobRecord::new_session(job.clone(), home.path().to_owned(), session.clone());
+    jobs.register(record).unwrap();
+    let store = WaitingItem {
+        id: WaitingItemId::for_tests("store"),
+        title: Some("Which store?".to_owned()),
+    };
+    let began = jobs.set_waiting(&job, &[store], Found::New, Pushes::On);
+    let sessions = Sessions::new(Arc::clone(&jobs), home.path(), ScriptedForge::new());
+    let sent = recording();
+    sessions.push().set(Some(Arc::clone(&sent) as _));
+
+    jobs.files_away(&session);
+    let _ = sessions
+        .push_waiting(&job, Duration::ZERO, &(Arc::new(OneDevice) as _))
+        .await;
+
+    let sent = sent.sent.lock().unwrap().clone();
+    assert_eq!((began, sent), (Grace::Began, vec![]));
+}

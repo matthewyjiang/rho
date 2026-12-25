@@ -749,7 +749,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor keeps no queue, so a client tells one
     /// that does by this name until then.
     PromptQueue,
-    /// It keeps the bot people can @ in Discord and serves `rho/bot/*`.
+    /// It keeps the machine's bot and serves `rho/bot/*`.
     ///
     /// # Next major
     ///
@@ -758,6 +758,22 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Bot,
+    /// It adds a worktree for a session whose `cwd` is in no repository but
+    /// holds some: one of each repository named, on one branch, under one
+    /// folder the session works in
+    /// ([`super::SessionNewQuery::worktree_repos`]). An
+    /// earlier daemon refuses such a `cwd` with
+    /// [`crate::ErrorCode::SessionOpenFailed`] and ignores
+    /// `worktree_repos`, so a client offers a worktree for a folder of
+    /// repositories only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.
+    ///
+    /// A daemon of an earlier minor refuses the folder, so a client tells
+    /// one that takes it by this name until then.
+    RepoWorktrees,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

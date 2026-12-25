@@ -29,19 +29,19 @@
 //! and looks it up again: that reopens an unloaded session, and finds
 //! nothing saved for a discarded one.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Act,
+    engine::Engine,
+    self_questions::OwnQuestions,
+    worktree::{Act, Prune},
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::app::{
-    background_delivery::CountedWork,
-    daemon_host::{jobs::SessionJob, wire::session_to_wire},
-    peer_sessions::PeerInbox,
+    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
 };
 
 /// How long a session sits idle before the daemon unloads or discards it,
@@ -116,6 +116,36 @@ impl Sessions {
         if left {
             let _ = tokio::task::spawn_blocking(crate::daemon::release_freed_memory).await;
         }
+    }
+
+    /// Takes each session, loaded as its id, out of `loaded` and marks it
+    /// unloaded, all or none: none when the daemon is stopping or an id now
+    /// names another session; whether it did. Each comes with its turn
+    /// lock, held, so a request either used the session before this or
+    /// finds it gone and looks it up again. Under the lock `begin_stop`
+    /// takes, so a stop either drains the sessions first or finds them gone.
+    /// Lock order: the turn locks, then `loaded`.
+    pub(super) fn evict(
+        &self,
+        sessions: &mut [(&SessionId, &Arc<LoadedSession>, &mut TurnSlot)],
+    ) -> bool {
+        let mut loaded = self.loaded();
+        let current = sessions.iter().all(|(id, session, _)| {
+            loaded
+                .get(*id)
+                .is_some_and(|loaded| Arc::ptr_eq(loaded, session))
+        });
+        if self.stopping.is_cancelled() || !current {
+            return false;
+        }
+        for (id, _, turn) in sessions {
+            loaded.remove(*id);
+            if let Some(guest) = turn.guest.take() {
+                guest.cancel();
+            }
+            turn.residency = Residency::Unloaded;
+        }
+        true
     }
 
     /// Unloads `session`, loaded as `id`, or discards it when it saved
@@ -209,30 +239,15 @@ impl Sessions {
             );
         } else {
             // Nothing on disk could reopen a session that saved nothing, so
-            // its job goes with it, and its worktree when cleanup may
-            // remove it: nothing would remember it after.
+            // its job goes with it, and so does its worktree when cleanup
+            // may remove it and no other session worked there lately; a later pass checks one it keeps.
             let record = self.jobs.get(&session.job);
-            self.jobs.remove(&session.job);
-            self.pull_requests.forget(id);
-            self.triggers.forget(&session_to_wire(id.clone()));
-            self.background_history.forget(id);
-            self.queues.forget(id);
-            let kept = match record {
-                Some(record) => self.prune_worktree(&record, Act::Remove).await,
-                None => None,
-            };
-            // No record names it now, so nothing flags it stale later;
-            // cleanup checks it as a worktree no session owns.
-            if let Some(kept) = kept.filter(|kept| !kept.verdict.removes()) {
-                tracing::warn!(
-                    session = %id,
-                    branch = %kept.worktree.branch,
-                    path = %kept.worktree.path.display(),
-                    verdict = ?kept.verdict,
-                    "kept the worktree of a discarded unsaved session; cleanup checks it as one no session owns"
-                );
+            self.forget_session(id);
+            if let Some(record) = record {
+                self.prune_worktree(&record, Prune::Unasked, Act::Remove)
+                    .await;
             }
-            self.remove_dropped_folders(vec![Dropped::of(session)])
+            self.remove_dropped_folders(HashSet::from([session.workspace.clone()]))
                 .await;
             tracing::info!(
                 session = %id,

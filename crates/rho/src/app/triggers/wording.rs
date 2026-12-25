@@ -142,8 +142,8 @@ impl<'a> Standing<'a> {
     }
 }
 
-/// When a trigger runs next and did last, and where. The place comes last,
-/// for a narrow list to cut.
+/// When a trigger runs next and did last, where, and whose agent added it.
+/// What a narrow list may cut comes last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
         TriggerTarget::Session { session } => format!("session {}", short(session)),
@@ -159,7 +159,14 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .last_run
         .as_ref()
         .map(|run| format!("last {}", ran_at(run.at, run.due, now, zone)));
-    [next, last, Some(place)].into_iter().flatten().collect()
+    let added_by = listed
+        .added_by
+        .as_ref()
+        .map(|session| format!("added by session {}", short(session)));
+    [next, last, Some(place), added_by]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn short(session: &SessionId) -> String {

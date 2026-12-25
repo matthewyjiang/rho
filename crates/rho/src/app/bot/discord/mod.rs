@@ -24,6 +24,26 @@ const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 // asks for, 41 to 45 s, is what it takes for silence itself.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
+/// The hosts of the files people attach to messages.
+const FILES: [&str; 2] = ["cdn.discordapp.com", "media.discordapp.net"];
+
+/// The address `said`, which a message gave for its file, if it is one of
+/// Discord's own.
+fn file(said: &str) -> Option<Url> {
+    let url = Url::parse(said).ok()?;
+    let is_discords = is_plain(&url, "https") && FILES.contains(&url.host_str()?);
+    is_discords.then_some(url)
+}
+
+/// Whether `url` names a host by `scheme` and nothing about how to sign in
+/// or where to knock.
+fn is_plain(url: &Url, scheme: &str) -> bool {
+    url.scheme() == scheme
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 /// Where the token may go. Nothing a person can set changes it.
 #[derive(Clone, Debug)]
 pub(super) struct Hosts {
@@ -52,11 +72,7 @@ impl Hosts {
         const ASKED: &str = "/?v=10&encoding=json";
         let url = Url::parse(said).ok()?;
         let host = url.host_str()?;
-        let is_discords = url.scheme() == "wss"
-            && url.port().is_none()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && host.ends_with(".discord.gg");
+        let is_discords = is_plain(&url, "wss") && host.ends_with(".discord.gg");
         is_discords.then(|| format!("https://{host}{ASKED}"))
     }
 }

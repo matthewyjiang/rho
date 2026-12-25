@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    CommandKind, ContentBlock, ErrorCode, QueueRemoval, RpcError, SessionCapability,
+    CommandKind, ContentBlock, ErrorCode, PromptedBy, QueueRemoval, RpcError, SessionCapability,
     SessionQueueReadResponse, SessionQueueRemoveResponse, TurnId,
 };
 use rho_sdk::SessionId;
@@ -78,6 +78,11 @@ impl Sessions {
                         format!("could not save the message: {error}"),
                     )
                 })?;
+                // An agent's counts from now on, though it may be free of
+                // what a trigger began by the time this runs.
+                if message.prompted_by() == PromptedBy::Agent {
+                    self.message_spoke(session, message);
+                }
                 Ok(Entered::Queued {
                     turn: message.turn.clone(),
                     sent_again: false,
@@ -104,9 +109,12 @@ impl Sessions {
         {
             session.require(SessionCapability::Attachments)?;
         }
+        session.check_bot_place()?;
         // Before anything of the session changes: its job, its feed, and
-        // the clients attached to it stay as they were.
-        if let Some(Brought { environment, hooks }) = &message.brought {
+        // the clients attached to it stay as they were. The bot's trusts no
+        // project, whoever prompts it.
+        let brought = message.brought.as_ref().filter(|_| session.bot.is_none());
+        if let Some(Brought { environment, hooks }) = brought {
             if let Some(mismatch) = session.environment.trust_mismatch(environment, *hooks) {
                 return Err(trust_mismatch(&mismatch));
             }

@@ -3,7 +3,9 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::surface::tree::{Align, Failure, Focusable, Justify, RowItem, SurfaceTree, Target};
+use crate::tui::surface::tree::{
+    Align, ChoiceOption, Failure, Focusable, Justify, RowItem, SurfaceTree, Target,
+};
 
 fn row(nodes: Vec<Node>) -> Node {
     Node::Row {
@@ -311,6 +313,19 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
         },
         failures: Vec::new(),
     };
+    let picker = || Node::Choices {
+        label: String::new(),
+        options: [("File", true), ("Keyring", false)]
+            .map(|(label, selected)| ChoiceOption {
+                label: label.to_owned(),
+                selected,
+                focus: None,
+            })
+            .into(),
+        multiple: false,
+        chips: true,
+        failures: Vec::new(),
+    };
     let item = |title: &str, icon: Option<&str>, actions: Vec<Node>| Node::Collapsible {
         focus: 0,
         title: title.to_owned(),
@@ -341,6 +356,8 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 vec![text("**3** left"), button("Open")],
             ),
             item("Release", /*icon*/ None, vec![button("View")]),
+            item("Backend?", Some("help"), vec![picker()]),
+            item("Renew the key", /*icon*/ None, vec![checkbox("Done")]),
             item(
                 "Access?",
                 /*icon*/ None,
@@ -363,6 +380,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 scope: rho_a2ui::Scope::root(),
             },
             control,
+            locked: false,
         });
         framed(root, focusables.to_vec(), width)
     };
@@ -376,6 +394,8 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "▸ ? Changelog?                                 ✓ Yes         [ No      ]",
                 "▸ i Notes                                        3 left      [ Open    ]",
                 "▸   Release                                    [ View                  ]",
+                "▸ ? Backend?                                    ● File        ○ Keyring",
+                "▸   Renew the key                               □ Done",
                 "▸   Access?",
                 "    [ Only invited people           ]  [ All                           ]",
                 "▸   Nothing to decide",
@@ -401,6 +421,10 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "      3 left           [ Open          ]",
                 "▸   Release",
                 "    [ View                             ]",
+                "▸ ? Backend?",
+                "     ● File             ○ Keyring",
+                "▸   Renew the key",
+                "     □ Done",
                 "▸   Access?",
                 "    [ Only invited people              ]",
                 "    [ All                              ]",

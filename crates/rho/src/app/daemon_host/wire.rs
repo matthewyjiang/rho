@@ -146,6 +146,8 @@ pub(super) fn job_summary(
         agent,
         title,
         keeping: _,
+        // One whose session is not there is not listed at all.
+        presence: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
         // Not on the wire: the notices it makes are.
@@ -184,6 +186,11 @@ pub(super) fn job_summary(
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => (None, None),
     };
     let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
+    let bot_channel = crate::paths::rho_dir()
+        .ok()
+        .and_then(|rho_home| crate::paths::bot_channel(&workspace, &rho_home))
+        .filter(|_| crate::app::bot::is_on())
+        .map(|channel| channel.to_string());
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {
@@ -230,6 +237,7 @@ pub(super) fn job_summary(
         agent,
         engine,
         title,
+        bot_channel,
     }
 }
 

@@ -291,9 +291,13 @@ impl DaemonHost {
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
-    /// when it saved nothing, until the daemon starts stopping (#1661).
+    /// when it saved nothing, and forgets the sessions deleted without the
+    /// daemon, until the daemon starts stopping (#1661).
     pub(super) async fn unload_idle_sessions(&self, grace: Duration) {
-        self.sessions.unload_idle(grace).await;
+        tokio::join!(
+            self.sessions.unload_idle(grace),
+            self.sessions.forget_deleted_sessions(),
+        );
     }
 
     /// Deletes the sync journal if it expired while the daemon was down.

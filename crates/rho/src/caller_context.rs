@@ -33,8 +33,16 @@ pub(crate) const SESSION_DEPTH_ENV: &str = "RHO_SESSION_DEPTH";
 /// it starts. Absent when the scope is [`Scope::FULL`].
 pub(crate) const SESSION_SCOPE_ENV: &str = "RHO_SESSION_SCOPE";
 
-/// Both variables, for code that forwards or clears them together.
+/// Both variables of a context, for code that forwards or clears them together.
 pub(crate) const ENV_NAMES: [&str; 2] = [SESSION_DEPTH_ENV, SESSION_SCOPE_ENV];
+
+/// The variable that names a session to the commands it runs, which so say
+/// whose they are: `rho triggers` counts what one adds as that session's
+/// agent's. Only the daemon sets it, for each session it runs
+/// ([`crate::session_environment::SessionEnvironment::name_session`]), and
+/// none for what a person runs. A value a client sent reaches no command; in
+/// a prompt it says whose shell sent it.
+pub(crate) const SESSION_ID_ENV: &str = "RHO_SESSION_ID";
 
 /// The key of the context in a request's `_meta`, and of the experimental
 /// capability a server declares to say it reads it. A client sends the

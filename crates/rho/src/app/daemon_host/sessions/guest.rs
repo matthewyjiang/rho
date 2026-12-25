@@ -23,6 +23,7 @@ use super::{
     Entered, KeyDigest, LoadedSession, OpenWith, Sessions, TurnTask,
 };
 use crate::app::{
+    bot::Asker,
     daemon_http::{bridge_store, tokens::DaemonTokenSet},
     http_guard::sha256_hex,
     prompt_content::Prompt,
@@ -294,6 +295,7 @@ impl Grant {
                 content: content.to_vec(),
                 author: PromptAuthor::Person,
                 owner: Owner::Person,
+                shell_of: None,
                 written_by: None,
                 grant: with.grant.clone(),
                 timeout_ms: None,
@@ -306,7 +308,8 @@ impl Grant {
             // Revoke takes this same lock before cancellation. Never wait on it:
             // it may be joining this very connection.
             let _admission = sessions.sharing.active.try_lock().map_err(|_| Busy)?;
-            if !self.open() {
+            // The bot's session has nobody but its askers and its owner.
+            if !self.open() || session.bot.is_some() {
                 return Err(Closed);
             }
             let Entered::Started(started) = sessions
@@ -333,7 +336,8 @@ impl Grant {
             stopping: sessions.stopping.clone(),
             pull_requests: sessions.pull_requests.service().clone(),
         }
-        .spawn(prompt, message);
+        // A guest is not the owner.
+        .spawn(prompt, message, Asker::Other);
         sessions
             .answer_prompt(sent, /*sent_again*/ false)
             .await

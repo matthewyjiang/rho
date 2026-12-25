@@ -52,7 +52,7 @@ use crate::{
         },
         ForgeRegistry,
     },
-    git::is_missing,
+    git::{may_be_in_repository, may_have},
 };
 
 /// The longest a folder's search takes to answer, git included.
@@ -60,7 +60,7 @@ use crate::{
 // Reading a folder of 30 clones from their files takes a few milliseconds;
 // this is for a disk that stopped answering, or a git that hangs, so one
 // such folder adds no more than this to the list of every session.
-const SEARCH_LIMIT: Duration = Duration::from_secs(2);
+pub(in crate::app::daemon_host) const SEARCH_LIMIT: Duration = Duration::from_secs(2);
 
 /// The folders being searched, each by its one search under way; shared by
 /// every session and `rho/git/repos`.
@@ -89,7 +89,8 @@ pub(in crate::app::daemon_host) enum Found {
     InRepo,
     /// It is in none, and holds `repos`, most recently used first, if any.
     /// `cut_short` when the search stopped at its limit, so there may be
-    /// more, or, with none found, the folder may be in a repository.
+    /// more, or, with none found, the folder may be in a repository; or when
+    /// git did not say what some of `repos` have checked out.
     Folder {
         repos: Vec<Repo>,
         cut_short: Option<CutShort>,
@@ -100,11 +101,11 @@ pub(in crate::app::daemon_host) enum Found {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) struct Repo {
     /// Its folder, absolute.
-    pub(super) folder: PathBuf,
+    pub(in crate::app::daemon_host) folder: PathBuf,
     /// What it has checked out, when that is followed: a branch other than
     /// its `origin`'s default, or a commit its host's adapter is asked by,
     /// on a host the registry trusts. `None` too when the search was cut
-    /// short before it was read.
+    /// short before it was read, or git did not say.
     checkout: Option<Checkout>,
 }
 
@@ -134,7 +135,13 @@ impl Found {
         worktree: Worktree,
     ) -> Looked {
         match self {
-            Self::InRepo => checkout::resolve(forges, workspace, worktree).await.into(),
+            Self::InRepo => match checkout::resolve(forges, workspace, worktree).await {
+                Ok(checkout) => checkout.into(),
+                Err(checkout::Unanswered) => Looked {
+                    checkout: Checkout::NotGit,
+                    cut_short: Some(CutShort::Walking),
+                },
+            },
             Self::Folder { repos, cut_short } => Looked {
                 checkout: followed(repos),
                 cut_short,
@@ -261,7 +268,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
                                 None => Err(checkout::AskGit),
                             };
                             let checkout = match by_files {
-                                Ok(checkout) => checkout,
+                                Ok(checkout) => Ok(checkout),
                                 Err(checkout::AskGit) => {
                                     let _turn = gits.acquire().await;
                                     checkout::held_by_git(forges, &at).await
@@ -274,21 +281,25 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
                     }
                 },
                 Some((ix, checkout)) = checkouts.next() => {
-                    unread.remove(&repos[ix].1.folder);
-                    repos[ix].1.checkout = checkout;
+                    // One git said nothing of stays unread.
+                    if let Ok(checkout) = checkout {
+                        unread.remove(&repos[ix].1.folder);
+                        repos[ix].1.checkout = checkout;
+                    }
                 }
                 // The thread ended and every checkout is read.
                 else => break,
             }
         }
     };
-    let in_time = tokio::time::timeout(SEARCH_LIMIT, reading).await.is_ok();
+    // What it did not get to stays unread.
+    let _ = tokio::time::timeout(SEARCH_LIMIT, reading).await;
     if in_repo {
         return Found::InRepo;
     }
     let cut_short = if !ended {
         Some(CutShort::Walking)
-    } else if !in_time {
+    } else if !unread.is_empty() {
         Some(CutShort::Reading { unread })
     } else {
         None
@@ -321,10 +332,7 @@ async fn by_files(
 /// where the daemon's environment lets git read them as written; only that
 /// it is in a repository when it is, or may be. Blocking: it reads folders.
 fn walk(folder: &Path, tell: &mpsc::UnboundedSender<Walked>) {
-    if folder
-        .ancestors()
-        .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
-    {
+    if may_be_in_repository(folder) {
         // Nobody waits any more when this fails, as in `search`.
         let _ = tell.send(Walked::InRepo);
         return;
@@ -367,24 +375,6 @@ fn last_used(folder: &Path) -> Option<SystemTime> {
         .filter_map(|file| modified(&dot_git.join(file)).ok())
         .max();
     inside.or_else(|| modified(&dot_git).ok())
-}
-
-/// Whether `dir` may be a bare repository or a git dir itself: git takes
-/// one for it that has a `HEAD`, `objects` and `refs`, so a file that is
-/// only named `HEAD` is none.
-fn may_be_git_dir(dir: &Path) -> bool {
-    ["HEAD", "objects", "refs"]
-        .into_iter()
-        .all(|name| may_have(dir, name))
-}
-
-/// Whether `dir` has an entry `name`, or may: one that can't be looked at
-/// counts, so a repository is never taken for a folder of them.
-fn may_have(dir: &Path, name: &str) -> bool {
-    match std::fs::symlink_metadata(dir.join(name)) {
-        Ok(_) => true,
-        Err(error) => !is_missing(&error),
-    }
 }
 
 /// The folders in `dir` a walk goes into, by name: none hidden, no

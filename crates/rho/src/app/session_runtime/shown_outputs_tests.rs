@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::{
     model::{Message, ToolResult},
-    tool::{ToolMetadata, ToolOutput, ToolProgress},
+    tool::{OperationKind, ToolMetadata, ToolOutput, ToolProgress},
     RunEvent, ToolCallId, ToolCompletion, ToolExecution,
 };
 use serde_json::json;
@@ -14,6 +14,7 @@ fn finished(call: &str, diff: Option<&str>) -> FinishedCall {
         call: call.into(),
         diff: diff.map(str::to_owned),
         script_calls: None,
+        todo: None,
         surfaces: Vec::new(),
     }
 }
@@ -123,11 +124,12 @@ fn an_output_recorded_as_a_save_writes_waits_for_the_next() {
     assert_eq!((first, next), (0, vec![(Some("a"), 0)]));
 }
 
-// Covers: what a finished call showed is its diff and, for a script alone,
-// how many tools it called: another tool's own `calls` data is not saved.
+// Covers: what a finished call showed is its diff, for a script alone how
+// many tools it called, and for a `todo` change alone its list: another tool's
+// own `calls` data is not saved.
 // Owner: session runtime turn persistence
 #[test]
-fn only_a_scripts_call_count_is_taken() {
+fn only_a_scripts_call_count_and_a_todo_changes_list_are_taken() {
     let id = ToolCallId::from_string("call").unwrap();
     let shown = |name: &str, output: ToolOutput| {
         let mut outputs = CallWatcher::default();
@@ -144,11 +146,13 @@ fn only_a_scripts_call_count_is_taken() {
         })
     };
     let counted = || ToolOutput::text("done").with_structured_content(json!({"calls": 3}));
-    let output = |diff: Option<&str>, script_calls| {
+    let list = json!({"todos": [{"content": "a", "status": "pending"}]});
+    let output = |diff: Option<&str>, script_calls, todo| {
         Some(FinishedCall {
             call: "call".into(),
             diff: diff.map(str::to_owned),
             script_calls,
+            todo,
             surfaces: Vec::new(),
         })
     };
@@ -160,11 +164,20 @@ fn only_a_scripts_call_count_is_taken() {
                 "write",
                 counted().metadata(ToolMetadata::default().diff("+a"))
             ),
+            shown(
+                "todo",
+                ToolOutput::text("done")
+                    .with_structured_content(list.clone())
+                    .metadata(
+                        ToolMetadata::default().operation(OperationKind::Other("todo".into()))
+                    )
+            ),
         ],
         [
-            output(None, Some(3)),
-            output(None, None),
-            output(Some("+a"), None)
+            output(None, Some(3), None),
+            output(None, None, None),
+            output(Some("+a"), None, None),
+            output(None, None, Some(list))
         ]
     );
 }

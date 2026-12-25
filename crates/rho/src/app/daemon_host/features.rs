@@ -42,6 +42,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptRetries,
         DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
+        DaemonFeature::RepoWorktrees,
         DaemonFeature::RuntimeOptions,
         DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
