@@ -528,18 +528,22 @@ async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeErr
 }
 
 /// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving
-/// submodules alone, and `FETCH_HEAD` where git can.
+/// `FETCH_HEAD` and submodules alone.
 async fn fetch_branch(
     repository: &Path,
     branch: &str,
     programs: Programs,
 ) -> Result<(), WorktreeError> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-    let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
-    if !repository::git_before(repository, (2, 29)).await? {
-        fetch.push("--no-write-fetch-head");
-    }
-    fetch.extend([REMOTE, refspec.as_str()]);
+    let fetch = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        REMOTE,
+        refspec.as_str(),
+    ];
     supervised(repository, "fetch", fetch, programs)
         .await
         .map(drop)
