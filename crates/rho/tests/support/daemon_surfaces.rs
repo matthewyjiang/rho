@@ -342,7 +342,7 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
 async fn the_answers_row_never_holds_a_password() {
     const PASSWORD: &str = "hunter2";
     let sandbox = Sandbox::new();
-    let client = sandbox.start_daemon("tool-call").await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         idle_wake: IdleWake::Turn,
         ..drawing()
@@ -355,13 +355,21 @@ async fn the_answers_row_never_holds_a_password() {
         "arguments": {
             "express": r#"root = Column([user, password, go])
 user = TextField("User", $/login/user)
-password = TextField("Password", $/login/password, variant="obscured")
+password = TextField("Password", $/login/password, variant="shortText")
 go = Button(Text("Sign in"), action=Event("sign_in", {login: $/login}))"#,
             "surface": "merge",
         },
     });
     sandbox.prompt_tool_call(&client, &session, &form).await;
     follower.read_until(is_state(JobState::Completed)).await;
+    drop(follower);
+    sandbox.wait_unloaded(&session, 1).await;
+    // Reopen a form saved before ui stopped accepting obscured fields.
+    let path = sandbox.session_dir(&session).unwrap().join("session.jsonl");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, saved.replace("shortText", "obscured")).unwrap();
+    let (mut follower, _) = follow(&sandbox, &session).await;
+    follower.read_until(call_is(ToolStatus::Completed)).await;
 
     let action = json!({
         "version": "1.0",
