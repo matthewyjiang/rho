@@ -218,7 +218,6 @@ impl Fake {
     ) {
         let me = bots.state().record.discord().unwrap().account;
         let text = format!("<@{me}> look");
-        self.wrote(201, JOHN, CHANNEL, &text);
         let work = Work {
             approved: false,
             folder: folder.to_path_buf(),
