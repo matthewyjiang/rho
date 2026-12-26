@@ -253,6 +253,15 @@ async fn get<T: DeserializeOwned>(request: RequestBuilder) -> Result<Option<T>, 
 }
 
 impl Forge for GitCafeForge {
+    fn reference(
+        &self,
+        text: &str,
+        origin: Option<&RepoId>,
+    ) -> Result<super::target::Named, &'static str> {
+        let pr = PrId::parse(text, origin)?;
+        Ok(super::target::Named { url: pr.url(), pr })
+    }
+
     fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
         plan.chunks(RESOLVES_AT_ONCE)
     }
