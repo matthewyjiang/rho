@@ -24,14 +24,18 @@ pub(crate) struct HooksSave<'a> {
 impl HooksSave<'_> {
     /// Checks a save of the user's file at `path`, as a session loads it.
     pub(crate) fn check_user(&self, path: &Path) -> Result<(), HookConfigError> {
-        self.check(path, HookSource::User, None)
+        self.check(path, HookSource::User, /*root*/ None)
     }
 
     /// Checks a save of the file of the project at `root`, as a session that
     /// trusts it loads it: each program must be named by path, and one named
     /// so must exist.
     pub(crate) fn check_project(&self, root: &Path) -> Result<(), HookConfigError> {
-        self.check(&project_hooks_path(root), HookSource::Project, Some(root))
+        self.check(
+            &project_hooks_path(root),
+            HookSource::Project,
+            /*root*/ Some(root),
+        )
     }
 
     /// Fails with the first wrong entry that is new, changed or written by
