@@ -7,7 +7,7 @@
 //! while an approval, plan approval, or question is open, `running`
 //! otherwise. A request is never denied because no client is attached.
 
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
@@ -39,9 +39,9 @@ use crate::{
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
-            model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
-            PromptScope, SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
-            UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
+            model_scoped_config, turn_error, CommandRejected, InsertedMessage, PromptScope,
+            SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
+            UnsavedCompaction, WorkflowStart,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -577,36 +577,6 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
     session.feed.publish(usage.into_iter().chain(unread));
 }
 
-/// Wake an out-of-provider wait too, draining the run through the normal
-/// cancellation path so paired tool results and the cutoff are saved.
-async fn within_reasoning_deadline(
-    session: &LoadedSession,
-    deadline: Option<&PersistentReasoningTurn>,
-    turn: impl Future<Output = anyhow::Result<Ran>>,
-) -> anyhow::Result<Ran> {
-    let Some(deadline) = deadline else {
-        return turn.await;
-    };
-    tokio::pin!(turn);
-    if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
-        anyhow::bail!(REASONING_DEADLINE_REACHED);
-    }
-    let ended = tokio::select! {
-        biased;
-        () = deadline.expired() => {
-            session.cancel_turn_for(&session.turn(), CancelCause::ReasoningDeadline);
-            turn.await
-        }
-        ended = &mut turn => ended,
-    };
-    if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
-        anyhow::bail!(REASONING_DEADLINE_REACHED);
-    }
-    ended
-}
-
 /// A client's prompt, as its turn runs it.
 struct PromptTurn {
     wake_prompt: WakePrompt,
@@ -804,6 +774,22 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
+    // A trigger can disappear while the turn waits for a slot or during
+    // handoff. Skip only deliveries with no other results left to take.
+    let empty_delivery = |session: &LoadedSession| {
+        matches!(start, TurnStart::Continue)
+            && !session
+                .background
+                .awaited()
+                .is_some_and(|work| work.has_result())
+    };
+    let delivered_nothing = Ran::Completed(wire::TurnOutcome::Answered {
+        text: String::new(),
+        stop: wire::AnswerStop::Command,
+    });
+    if empty_delivery(&view.session) && !cancel.is_cancelled() {
+        return Ok(delivered_nothing);
+    }
     view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
@@ -816,11 +802,10 @@ async fn run_daemon_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
-    // The turn's input is never noted as a prompt (see
-    // `LiveEvents::prompt`), so clients are shown no user message for it
-    // live, as for a plan's implementation turn; they see the notice. The
-    // session still saves the input as the turn's user message, which a
-    // later replay shows as one.
+    if empty_delivery(&view.session) {
+        return Ok(delivered_nothing);
+    }
+    // Clients see the notice live, and the saved prompt on replay.
     view.session
         .feed
         .publish(notice.map(|text| wire::SessionEvent::Notice { text }));
@@ -984,8 +969,8 @@ use accepted::AcceptedPrompt;
 
 #[path = "turn_limit.rs"]
 mod limit;
-use limit::within_limit;
 pub(super) use limit::TurnLimit;
+use limit::{within_limit, within_reasoning_deadline};
 
 #[path = "turn_view.rs"]
 mod view;

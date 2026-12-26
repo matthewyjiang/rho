@@ -135,11 +135,19 @@ pub(crate) fn command_workflows(workspace: &Path) -> Vec<DiscoveredWorkflow> {
 /// Whether the slash token `name` (without `/`) starts a workflow, whatever
 /// [`resolve_launch`] then says of it.
 pub(crate) fn is_launch(name: &str) -> bool {
-    launch_target(name).is_some()
+    command_target(name).is_some()
 }
 
-/// What follows the prefix of the workflow command `name`.
-fn launch_target(name: &str) -> Option<&str> {
+/// Whether the command `name` starts a saved plan or resumes a run, which no
+/// session lists.
+pub(crate) fn names_saved_workflow(name: &str) -> bool {
+    command_target(name)
+        .is_some_and(|target| target.starts_with(PLAN_PREFIX) || target.starts_with(RUN_PREFIX))
+}
+
+/// What the slash token `name` names after its prefix, which matches without
+/// regard to ASCII case.
+fn command_target(name: &str) -> Option<&str> {
     name.get(..COMMAND_PREFIX.len())
         .filter(|prefix| prefix.eq_ignore_ascii_case(COMMAND_PREFIX))
         .map(|_| &name[COMMAND_PREFIX.len()..])
@@ -159,7 +167,7 @@ pub(crate) fn resolve_launch(
     name: &str,
     args: &str,
 ) -> Option<Result<WorkflowLaunch, String>> {
-    let target = launch_target(name)?;
+    let target = command_target(name)?;
     let args = args.trim();
     Some(if let Some(plan) = target.strip_prefix(PLAN_PREFIX) {
         match (PlanId::from_str(plan), args) {
