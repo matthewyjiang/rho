@@ -811,9 +811,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
             to_clear: tokio::sync::Notify::new(),
-            background_history: background_history::BackgroundHistory::open(
-                &rho_home.join("daemon"),
-            ),
+            background_history: background_history::BackgroundHistory::open(rho_home),
             hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
             index_build: search::IndexBuild::default(),
@@ -879,6 +877,8 @@ impl Sessions {
             ),
             None => (Vec::new(), None, Default::default()),
         };
+        // Before the lock every opening takes, and the first turn.
+        self.read_lost_runs(&session).await;
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
             job.job(),
@@ -949,7 +949,6 @@ impl Sessions {
             }
         };
         drop(choices);
-        self.background_history.wake_failed(&entry.id);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

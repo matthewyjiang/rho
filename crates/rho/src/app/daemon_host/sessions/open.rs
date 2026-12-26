@@ -749,7 +749,7 @@ async fn open_runtime(
             surfaces,
             pull_requests,
             triggers,
-            lost_processes: services.map(|services| services.lost_inbox(&id)),
+            lost_work: services.map(|services| services.lost_inbox(&id)),
             browser: browser.clone(),
             peer_sessions,
             starter_report,
