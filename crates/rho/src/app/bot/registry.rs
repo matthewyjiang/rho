@@ -182,6 +182,12 @@ impl BotRegistry {
 
     pub(crate) fn by_root(&self, root: BotRoot) -> Result<Bots, Refused> {
         let id = match root {
+            // A saved conversation can outlive a lost legacy record. It
+            // keeps its bot restrictions, but is not any bot's current seat.
+            BotRoot::Legacy if !self.legacy.retired() => {
+                self.readable()?;
+                return Ok(self.legacy.clone());
+            }
             BotRoot::Legacy => self.legacy.id(),
             BotRoot::Named(id) => id,
         };

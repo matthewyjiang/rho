@@ -155,6 +155,10 @@ async fn a_named_record_must_match_its_exact_address() {
             .unwrap()
     };
     let (legacy, named) = (add(), add());
+    fs::copy(fake.file(), fake.file().with_file_name("bot-backup.json")).unwrap();
+    let restored = BotRegistry::new(fake.bots());
+    assert!(restored.get(legacy.id()).is_ok());
+    assert!(restored.get(named.id()).is_ok());
     assert!(registry.by_root(BotRoot::Named(legacy.id())).is_err());
     assert!(super::super::canonical_id(&named.id().simple().to_string()).is_err());
     fs::copy(fake.file(), &named.0.identity.file).unwrap();
@@ -276,4 +280,22 @@ async fn legacy_record_keeps_its_conversations_and_access_in_place() {
     assert_eq!(same.open_approvals().len(), 1);
     assert!(fake.has_token());
     assert!(same.api().await.is_ok());
+}
+
+// Covers: losing the legacy record also making an old channel conversation
+// impossible to open or giving it the rights of an ordinary session.
+// Owner: bot workspace resolution
+#[tokio::test]
+async fn an_orphaned_legacy_conversation_is_still_a_channel() {
+    use super::super::test_support::CHANNEL;
+    let fake = Fake::start().await;
+    let original = fake.in_channel().await;
+    let talk = rho_sdk::SessionId::new();
+    original.set_session(CHANNEL, talk.as_str()).unwrap();
+    fs::remove_file(fake.file()).unwrap();
+    let registry = BotRegistry::new(fake.bots());
+    let owner = registry.by_root(BotRoot::Legacy).unwrap();
+    let seat = owner.session_in(CHANNEL.place(), &talk);
+    assert!(seat.channel().is_some() && !seat.is_current());
+    assert!(registry.get(owner.id()).is_err());
 }

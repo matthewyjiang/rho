@@ -89,7 +89,9 @@ pub(super) fn named(dir: &Path) -> anyhow::Result<Vec<Uuid>> {
             .strip_prefix("bot-")
             .and_then(|n| n.strip_suffix(".json"))
         {
-            ids.push(super::canonical_id(text)?);
+            if Uuid::try_parse(text).is_ok() {
+                ids.push(super::canonical_id(text)?);
+            }
         }
     }
     Ok(ids)
