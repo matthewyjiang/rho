@@ -11,9 +11,9 @@ fn item(label: &str) -> PickerItem {
 #[test]
 fn empty_match_message_distinguishes_invalid_regex() {
     let mut picker = UiPicker::new(
-        "Resume session",
+        "list",
         vec![item("alpha"), item("beta")],
-        PickerAction::ResumeSession,
+        PickerAction::Workflow,
     );
 
     picker.filter = "nope".into();
@@ -214,29 +214,40 @@ fn click_selects_nav_row_and_keeps_window() {
     );
 }
 
+// Covers: one wheel step down from no selection is the first row.
+// Owner: pure unit (picker selection)
+#[test]
+fn a_step_down_from_no_selection_is_the_first_row() {
+    let items = vec![item("alpha"), item("beta")];
+    let mut picker = UiPicker::new("list", items, PickerAction::Config);
+    picker.selected = picker.items.len();
+    picker.select_by_offset(1);
+    assert_eq!(picker.selected_index(), Some(0));
+}
+
 // Covers: after deleting a nearby row the reopened picker must land on the
 // following match, not jump back to the top of the list.
 // Owner: pure unit (picker cursor restore)
 #[test]
 fn restore_cursor_keeps_nearby_match_after_removal() {
     let items = (0..10)
-        .map(|i| item(&format!("session-{i:02}")))
+        .map(|i| item(&format!("row-{i:02}")))
         .collect::<Vec<_>>();
-    let mut picker = UiPicker::new("Sessions", items, PickerAction::ManageSessions);
+    let mut picker = UiPicker::new("list", items, PickerAction::Workflow);
     picker.select_by_offset(6);
-    assert_eq!(picker.selected_item().unwrap().value, "session-06");
+    assert_eq!(picker.selected_item().unwrap().value, "row-06");
     let cursor = picker.cursor();
     assert_eq!(cursor.match_index, 6);
 
     let remaining = (0..10)
         .filter(|i| *i != 6)
-        .map(|i| item(&format!("session-{i:02}")))
+        .map(|i| item(&format!("row-{i:02}")))
         .collect::<Vec<_>>();
-    let mut reopened = UiPicker::new("Sessions", remaining, PickerAction::ManageSessions);
+    let mut reopened = UiPicker::new("list", remaining, PickerAction::Workflow);
     reopened.restore_cursor(&cursor);
     assert_eq!(
         reopened.selected_item().unwrap().value,
-        "session-07",
+        "row-07",
         "cursor should advance to the next surviving neighbor"
     );
 }

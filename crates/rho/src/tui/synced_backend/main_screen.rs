@@ -21,8 +21,8 @@ use ratatui::{
 };
 
 use super::{
-    hyperlinks::{draw_linked, ScreenLink},
-    repaint_every_row, write_covered_cells_first, DefaultTerminal, SyncedBackend, TerminalScreen,
+    hyperlinks::ScreenLink, repaint_every_row, write_covered_cells_first, DefaultTerminal,
+    SyncedBackend, TerminalScreen,
 };
 
 /// Takes the main screen for session frames: scrolls the rows the shell, or a
@@ -30,7 +30,8 @@ use super::{
 /// makes the next draw paint every row.
 ///
 /// `cursor` is where that output ended. Query it while no event reader takes
-/// stdin, and with `terminal_events::cursor_after_reader` once one has.
+/// stdin, and with `terminal_input::terminal_events::cursor_after_reader` once
+/// one has.
 pub(crate) fn claim_main_screen(
     terminal: &mut DefaultTerminal,
     cursor: Option<Position>,
@@ -113,7 +114,7 @@ impl SyncedBackend {
                     ..link.clone()
                 })
                 .collect();
-            draw_linked(&mut self.inner, cells, &row_links)?;
+            self.draw_cells(cells, &row_links)?;
         }
         Ok(())
     }

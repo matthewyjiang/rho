@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::super::{
-    test_sessions::{load, Load, TEST_BUDGET},
+    test_sessions::{load, sessions_folder, Load, TEST_BUDGET},
     LoadedSession, Sessions,
 };
 use super::rewind_to_wire;
@@ -85,8 +85,22 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         home.path(),
         ScriptedForge::new(),
     );
-    let session = load(&sessions, &root, Load::Saved).await;
+    let session = load(&sessions, &root, Load::Unsaved).await;
     let tree = || sessions.tree(SessionTreeParams::new(session_to_wire(session.id.clone())));
+    // The tree reader must see later prompts even when a child edit
+    // created the file, without listing that save as a turn.
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(wire::PermissionMode::Supervised),
+            },
+        })
+        .await
+        .unwrap();
+    let initial = tree().await.unwrap();
+    assert_eq!(initial.rows.len(), 1);
+    assert_eq!(initial.rows[0].content, TreeRowContent::SessionStart);
     prompt(&session, "first", None).await;
     prompt(&session, "second", Some("live-key")).await;
     let before_branch = replayed(&session);
@@ -110,6 +124,19 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         })
         .await
         .unwrap();
+    // A settings-only edit on the old leaf must neither advance that
+    // leaf nor prevent the next display-only save on this branch.
+    let selected = tree().await.unwrap();
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(wire::PermissionMode::Plan),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(tree().await.unwrap(), selected);
     prompt(&session, "other", None).await;
     let after_branch = replayed(&session);
 
@@ -457,16 +484,6 @@ fn listed(tree: wire::SessionTreeResponse) -> (Vec<(String, usize)>, Option<wire
         })
         .collect();
     (turns, tree.current)
-}
-
-/// A folder named as a Rho home names the one its sessions are in, so the
-/// sessions [`load`] saves in it are found in `home`.
-fn sessions_folder(home: &Path) -> TempDir {
-    tempfile::Builder::new()
-        .prefix("sessions")
-        .rand_bytes(0)
-        .tempdir_in(home)
-        .unwrap()
 }
 
 /// Every file under `folder` with what it holds, but the index's, which a

@@ -165,6 +165,67 @@ fn unrestricted_file_access_resolves_reads_and_writes_outside_workspace() {
     );
 }
 
+/// `path`, on a drive, as this machine's own share of that drive has it.
+#[cfg(windows)]
+fn shared(path: &std::path::Path) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    let path = path.to_str().unwrap().trim_start_matches(r"\\?\");
+    let (drive, rest) = path.split_once(':').unwrap();
+    PathBuf::from(format!(r"\\localhost\{drive}${rest}"))
+}
+
+// Covers: a workspace without network paths taking one outside the project and
+// its added folders, or refusing one inside. The share is Windows' own of this
+// machine's drive, `C$`, which takes an administrator.
+// Owner: workspace paths, on Windows.
+#[cfg(windows)]
+#[test]
+fn network_paths_resolve_only_inside_the_workspace() {
+    use std::path::Path;
+
+    let project = TempDir::new().unwrap();
+    let other = TempDir::new().unwrap();
+    for dir in [&project, &other] {
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+    }
+    let there = shared(other.path()).join("a.txt");
+    let missing = shared(other.path()).join("missing.txt");
+    let anywhere = |root: &Path| {
+        Workspace::new(root)
+            .unwrap()
+            .with_unrestricted_file_access()
+    };
+    let local = anywhere(project.path());
+
+    let resolved = local.resolve_for_read(&there).unwrap();
+    let local = local.without_network_paths();
+    let refused = Err(WorkspacePathErrorKind::OutsideGrantedRoots);
+    for path in [&there, &missing] {
+        for answer in [local.resolve_for_read(path), local.resolve_for_write(path)] {
+            assert_eq!(answer.map_err(|error| error.kind()), refused, "{path:?}");
+        }
+    }
+    // One authorized as it resolved, as through a mapped drive, stays so.
+    local.revalidate(&resolved).unwrap();
+    local.resolve_for_read(other.path().join("a.txt")).unwrap();
+
+    let project = shared(project.path());
+    let on_share = anywhere(&project)
+        .with_granted_root(shared(other.path()))
+        .unwrap()
+        .without_network_paths();
+    for path in [
+        PathBuf::from("a.txt"),
+        project.join("a.txt"),
+        on_share.root().join("a.txt"),
+        there,
+    ] {
+        on_share
+            .resolve_for_read(&path)
+            .unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinks_require_deliberate_outside_root_grants_and_policy_grants() {
@@ -421,6 +482,13 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
     )
     .await
     .unwrap();
+    // The same command, for something the first approval didn't say.
+    authorize(
+        &services(&policy, &erased, &remembered, &audit),
+        process_request("cargo test").with_purpose("Every hour"),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(first, super::AuthorizationOutcome::AllowedForSession);
     assert_eq!(
@@ -435,13 +503,21 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
         repeated,
         super::AuthorizationOutcome::AllowedByRememberedApproval
     );
+    let reasons: Vec<_> = approvals
+        .requests
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .map(|request| request.reason().to_owned())
+        .collect();
+    let policy_reason = &reasons[0];
     assert_eq!(
-        approvals
-            .requests
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .len(),
-        2
+        reasons,
+        [
+            policy_reason.clone(),
+            policy_reason.clone(),
+            format!("Every hour ({policy_reason})"),
+        ]
     );
     assert_eq!(
         audit
@@ -452,6 +528,7 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
         vec![
             ApprovalAuditDecision::AllowedForSession,
             ApprovalAuditDecision::AllowedByRememberedApproval,
+            ApprovalAuditDecision::AllowedForSession,
             ApprovalAuditDecision::AllowedForSession,
         ]
     );

@@ -3,7 +3,7 @@
 use rho_protocol::{CompactionCounts, CompactionId, CompactionStatus, SessionEvent as WireEvent};
 
 use super::super::{card, FeedEvent};
-use crate::display_transcript::DisplayRow;
+use crate::display_transcript::{DisplayRow, INSTRUCTIONS_UPDATED};
 
 /// The events a replay sends for a saved `row`, a compaction's under the
 /// id `compaction` gives.
@@ -33,6 +33,10 @@ pub(super) fn replayed_row(
                 completed(id, counts),
             ]
         }
+        // The line it showed live, not a card.
+        DisplayRow::InstructionsUpdated => vec![FeedEvent::from(WireEvent::Notice {
+            text: INSTRUCTIONS_UPDATED.to_owned(),
+        })],
         DisplayRow::Notification(_) | DisplayRow::Notice(_) => vec![card(row)],
     }
 }

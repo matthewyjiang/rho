@@ -86,11 +86,12 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `@` | Open workspace file path autocomplete |
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
-| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode. When the empty message box suggests your next message in gray, put it in the box to edit or send; the suggestion is never sent by itself |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
+| `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
-| `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
+| `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
@@ -103,7 +104,9 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | `ctrl-g` | Open the current composer text in a non-empty `$VISUAL`, else `$EDITOR` |
-| `ctrl-end` | Jump the transcript viewport back to the bottom |
+| `alt-pageup` / `alt-pagedown` | Go to the previous or next message you sent. Configurable as `previous_message` and `next_message` |
+| `ctrl-home` / `ctrl-end` | Go to the top of the transcript, or back to the bottom. Configurable as `jump_to_top` and `jump_to_bottom` |
+| `alt-o` | Move the keyboard to the tool cards and code blocks. See [Cards from the keyboard](/interactive-tui/transcript#cards-from-the-keyboard). Configurable as `select_card` |
 | mouse wheel | Scroll the transcript viewport |
 | left-click and drag | Select transcript text and copy it on release |
 | right-click | Paste clipboard text into the composer |
@@ -150,11 +153,11 @@ The config menu and shortcut change the running TUI. Set `output_streaming` in `
 
 Type `/` at the start of the message box to open the command palette. Keep typing to filter commands, use `up` and `down` to select, press `tab` to complete the selected command, and press `enter` to run it. With the mouse, click a row to select it, scroll over the palette to move the selection, and double-click a row to complete it like `tab`. A double click never runs a command. Most built-in slash commands run locally. Commands that start agent work say so below.
 
-Suggestions reflect the current model's capabilities. `/fast` and its argument suggestions appear only for models that support fast mode, and switching models updates the suggestions immediately. You can still type a hidden command explicitly: unsupported actions explain why they cannot run. `/fast off` can disable the saved preference even on a model that does not support fast mode. `/agent:<name> <task>` commands, which orchestration tools such as T3 Code use to start a child agent, are never suggested, but typing one in full in a new session still turns it into that agent.
+Suggestions reflect what the session and its model can do. A session that runs on [another runtime](/daemon#external-agent-sessions), such as Claude Code, leaves out the commands that runtime can't run, such as `/compact`, `/hooks` and `/tree`; typing one in full says why. `/fast` and its argument suggestions appear only for models that support fast mode, and switching models updates the suggestions immediately. You can still type a hidden command explicitly: unsupported actions explain why they cannot run. `/fast off` can disable the saved preference even on a model that does not support fast mode. `/agent:<name> <task>` commands, which orchestration tools such as T3 Code use to start a child agent, are never suggested, but typing one in full in a new session still turns it into that agent.
 
 A single `/` as the first character opens the command palette. Any later `/` characters are treated as normal message text and do not reopen the palette.
 
-A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. A command that cannot run during a turn stays there too.
+A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. So does a command such as `/fast maybe`, whose argument is none of those it takes, and its usage shows. A command the session or a running turn cannot run stays there too.
 
 | Command | Action |
 | --- | --- |
@@ -168,46 +171,58 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/refresh-models` | Have the daemon refresh the cached model list of every signed-in provider, redownload the models.dev catalog, and, when agy is installed, ask Antigravity for its models. |
 | `/persistent [on\|off]` | Toggle [persistent reasoning](/providers/openai#persistent-reasoning-gpt-6-3-astra-beta) for GPT-6.3 Astra (beta). Up to 24 hours per turn, potentially much higher cost. Only for the loaded session; Codex endpoint unverified. |
 | `/fast [on\|off]` | Toggle or set fast mode for models that support it. The choice saves to configuration, appears as `(fast)` after the model name, and bills at a higher rate. Codex sends a priority service tier. SpaceXSI OAuth `grok-4.7` sends `grok-4.7-build-fast` and stays selected as `grok-4.7`. Subagents do not inherit it; set `fast: true` on an agent instead. |
-| `/resume [id]` | Resume a saved session by UUID or prefix. No args opens a picker for other sessions in the current workspace. In the picker, press `Delete` (`Fn+Delete` on a Mac laptop) to remove a session after confirmation. If the session reopens on a model that cannot read its history, as after the configured model changed, the first prompt hands the conversation off before it is sent. |
-| `/sessions` | Open the session manager for every directory. Sessions group under their directory, current directory first; worktrees of one Git repository share a section, and missing directories collect at the end. Press Enter on a session in the current directory to resume it, or on a directory row to narrow the list to that directory. Sessions from other directories remain available to inspect and delete, but must be resumed by starting Rho in their directory. Press `Delete` on a session to delete it, or on a directory row to delete the reviewed saved sessions in that directory, both after confirmation. The current session is never deleted. |
-| `/side [prompt]` | Open a side chat overlay to ask about the session without changing it. Its first message [forks](/daemon#forks) the session as last saved, so the session needs a message of its own first, and a session started with `--no-save` has no side chat. The fork reads the workspace freely, and the overlay denies every approval it asks for, such as an edit or a command, since it can't show one; tools that need no approval, such as MCP tools, still run. It has no subagents, questions, or `ui` surfaces, and the daemon keeps it in memory only. Nothing in it goes back to the session. Messages use the main transcript renderer, including Markdown in streamed replies and the same user-message styling. Click COPY on a code block to copy its source text. Tool activity shows names, not result cards. Empty `/side` opens the overlay, or closes it when already open (a running aside keeps going). `/side <prompt>` opens and sends. `/new` and resume discard it, deleting the fork. |
+| `/resume [id]` | List this folder's sessions in the [list of sessions](#all-sessions). With a UUID or prefix, open that session at once, whichever folder it's from. Works while a turn runs: [the turn goes on](/sessions#leave-a-session). If the session reopens on a model that cannot read its history, as after the configured model changed, the first prompt hands the conversation off before it is sent. |
+| `/sessions`, `/jobs` | Open the [list of all sessions](#all-sessions), as `Ctrl+T` does. |
+| `/side [prompt]` | Open a side chat overlay to ask about the session without changing it. Its first message [forks](/daemon#forks) the session as last saved, so the session needs a message of its own first, and a session started with `--no-save` has no side chat. The fork reads the workspace freely, and the overlay denies every approval it asks for, such as an edit or a command, since it can't show one; tools that need no approval, such as MCP tools, still run. It has no subagents, questions, or `ui` surfaces, and the daemon keeps it in memory only. Nothing in it goes back to the session. Messages use the main transcript renderer, including Markdown in streamed replies and the same user-message styling. Click COPY on a code block to copy its source text. Tool activity shows names, not result cards. Empty `/side` opens the overlay, or closes it when already open (a running aside keeps going). `/side <prompt>` opens and sends. Switching to another session keeps it for when you return, until you quit. |
 | `/btw [prompt]` | Alias for `/side`. |
 | `/tree` | Navigate turns and compaction states in the current session. Continuing from an older state creates a branch. |
+| `/triggers` | List the [triggers](/tools-workspace/triggers) of every project. `Enter` opens the session, `r` runs one, `p` pauses or resumes it, `d` deletes it. |
 | `/workflow:<name> [inputs JSON]` | Start one workspace workflow in the background without opening the list. See [Start a workflow by name](/workflows#start-a-workflow-by-name). |
 | `/workflow` | Open the workflow list. Start a local workflow or saved plan in the background, watch a run as a dependency graph, or press `Delete` to delete a plan/run. Ready runs also offer **Retry start** to launch the existing run after a startup failure; **Watch** only inspects it. The run id is appended to chat context and completion is delivered automatically. Reopen `/workflow` and press Enter on a run to watch; use arrows or `hjkl` to move between graph nodes. |
 | `/rewind [turn]` | Preview and restore native file-tool changes from a completed turn of the current branch and every turn after it, then return the conversation to before that turn while preserving the old branch. Enabled by default; opt out with `behavior.workspace_rewind = false` and restart Rho. It does not reverse shell, Git, process, network, database, or service effects (recorded untracked effects show a limited badge). Conflicting or unsupported paths stay unchanged, and a partial restore leaves conversation state unchanged. Checkpoints from the old experimental version cannot be rewound because they lack pre-turn conversation boundaries. See [checkpoint storage and budgets](/sessions#workspace-checkpoints). |
 | `/config` | Open the [settings](/configuration#changing-settings) screen: the session's own options, then the agent's and the TUI's setting categories, changed through the daemon. |
-| `/permissions [bypass\|auto\|allow_edits\|plan\|supervised]` | Show or change the [permission mode](/configuration/permissions), saving it to configuration. Auto prompts for a classifier model if needed. Available between turns. |
-| `/info` | Open a single-pane overlay immediately with the running Rho version, provider, model, reasoning level, permission mode, advisor mode, added workspace directories, and session usage (including session and latest-request cache hit rates, and re-billed cache misses). Claude Code and Antigravity status and session tree facts fill in after the overlay opens. Press `c` to copy the report, drag to select text, or press `Enter` or `Esc` to close. The report does not stay in the transcript. |
+| `/child-sessions` | Choose the model and runtime, reasoning level, and permission mode for new child sessions, even during a turn. Choose **Remove override** to follow the starter's settings again. |
+| `/permissions [bypass\|auto\|allow_edits\|plan\|supervised]` | Show or change this session's [permission mode](/configuration/permissions). It isn't saved: `/config` sets the mode new sessions start in. Auto prompts for a classifier model if needed. Available between turns. |
+| `/info` | Open a single-pane overlay immediately with the running Rho version, provider, model, reasoning level, permission mode, advisor mode, added workspace directories, and [session usage](#session-usage-in-info). Claude Code and Antigravity status and session tree facts fill in after the overlay opens. Press `c` to copy the report, drag to select text, or press `Enter` or `Esc` to close. The report does not stay in the transcript. |
 | `/context` | Open a single-pane overlay showing what fills the context window, by source: system prompt sections (Rho instructions, each instruction file, the skills listing, any model prompt), tool schemas (built-in, and each MCP server), messages (including any compaction summary), tool results grouped by tool, and request-only host context. The total matches `/info` and is calibrated to the last provider-reported prompt when available; rows are local estimates (about 4 characters per token) scaled to that total. Press `c` to copy the report, or `Enter` or `Esc` to close. Available between turns. |
 | `/changelog [latest]` | Show release notes for this installed version from the bundled changelog. `/changelog latest` fetches notes for the newest published release. |
 | `/compact [instructions]` | Immediately summarize older conversation history to reduce future model context. Optional instructions tell the summarizer what must survive, such as the current plan, specific file paths, or an unresolved error (`/compact keep the migration plan and the failing test name`). This works even when auto-compaction is disabled. Auto-compaction runs the same job before a turn when the context is over the threshold. Both show a compact card; the composer stays usable. Press `esc` to cancel. |
 | `/handoff [focus]` | Start the conversation over on the current model from a full summary, with none of the recent history kept word for word, for a long session whose context has gone stale. Optional text says what the summary should focus on, as `/compact`'s instructions do. It shows the same handoff card a model switch does. Press `esc` to cancel. |
 | `/skills` | Show available workspace skills and insert a `/skill:<name>` command for one. Running the inserted command loads the skill through the skill tool before the model responds. Add text after the command to include extra instructions in the same turn. |
 | `/theme` | Preview and apply a color theme. Lists the host terminal theme, built-in light/dark schemes, and custom files from `~/.rho/themes/`. Moving the selection previews colors; Enter saves. See [Theme](/interactive-tui/theme). |
-| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment, and a failed hook's latest failure. Also names any project hooks file ignored because the workspace is not trusted. Press `Enter` or `Esc` to close. |
+| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment, and a failed hook's latest failure. Also names any project hooks file ignored because projects' hooks are not trusted; `t` [trusts them](/hooks/protocol#trust) or stops. Press `Enter` or `Esc` to close. |
 | `/agents [create]` | With no argument, reload agent definitions and browse them grouped by source (yours, workflow, shared, built in, internal), after any files that could not load and why. Each agent shows a fact sheet (runtime `rho`, `claude-cli`, `antigravity`, `devin`, or `kiro`; model policy; reasoning; tools; source file) and a short prompt excerpt. Enter edits agents under `~/.rho/agents` or the project, configures the model of a reserved internal agent, and opens the full prompt read-only for everything else. Press Delete on one of your agents to delete its definition file after confirmation. `/agents create [request]` starts the guided agent creator when the active agent has `skill`, `questionnaire`, `read_file`, `write`, and `rho`. The creator writes the file with `write`, then checks it with `rho` action `agents`. |
 | `/create-agent [request]` | Alias for `/agents create`. |
 | `/init` | Survey the repository and create or update its root `AGENTS.md` with project-specific instructions. Preserves existing instructions with targeted edits. Start or switch sessions (`/new`, `/resume`) afterward to reload them. Requires skill, write, and file-edit tools; unavailable in Plan mode or during a model turn. See [Project and global instructions](/configuration#project-and-global-instructions). |
-| `/attach` | Open a picker of subagents from this directory and the sessions this one started. A subagent opens read-only in place; a session is followed, as `/jobs` attaches one. See [Activity rail](/interactive-tui/activity). |
+| `/attach` | Open a picker of subagents from this directory and the sessions this one started. A subagent opens read-only in place; a session is followed, as the list of sessions opens one. In a session that another one started, the first row goes back to that session. Works while a turn runs. See [Activity rail](/interactive-tui/activity). |
 | `/background` | List what the session runs in the background, and what ended. `Enter` opens one, `s` stops it. See [Background work](/interactive-tui/activity#background-work). |
 | `/diff` | Open a popup listing changed files under Staged, Unstaged, and Untracked, with the selected file's patch beside them. `↑↓` or `Tab`/`Shift+Tab` move between files, `→` scrolls the patch, and typing filters by path. Patches load per file on selection, and nothing is added to the transcript. A clean worktree opens the popup with a `worktree clean` notice. |
 | `/doctor` | Open a single-pane diagnostics dashboard. Rows are grouped into Authentication, Providers, Runtimes, Workspace, Extensions, and Daemon, each with a status marker (`✓` ok, `·` info, `!` warning, `✗` failure) and a hint under any issue. The overlay opens immediately with the instant checks; provider endpoints, the Claude Code binary and login, agy, rtk, and the [daemon](/daemon#checking-the-daemon) are probed in the background and fill in as they answer, so it works during a model turn. Authentication lists only signed-in auth modes plus the active one, which warns when its key is missing; unused providers without credentials are omitted. The Antigravity row stays informational when agy is missing or signed out; it runs `agy --version` and `agy models` and warns when agy is older than 1.5.0. No secrets are displayed. Press `Esc` or `Enter` to close. The same checks run headlessly with `rho doctor [--json]`; see [automation CLI](/automation-cli). |
-| `/jobs` | List every job the [daemon](/daemon) runs, grouped by project, with its [state](/daemon#sessions-and-jobs), title, model, run time, and cost. A listed job that failed shows why under its row. Ended runs leave the list, and so does a session once the daemon unloads it. Subagents, sessions a session started, and workflow runs show under the session that started them; a subagent, started session, or workflow node leads with the agent it runs as (unless it's the default agent), and the runtime when that isn't Rho: `Claude Code` for a Claude Code session, `planner (Claude Code)` for a Claude Code agent named `planner`. Keys: `↑`/`↓` select, `Tab` jumps to the next job that needs input, `y`, `a`, or `d` allow once, allow for the session, or deny a waiting permission prompt, `m` sends a message, `c` twice cancels the turn, `n` starts a session, `/` filters the listed jobs, by state too, and `Enter` attaches: a session is followed, and a subagent's run opens read-only in place, as `/attach` opens it. Press `Tab` while starting a session to give it its own [worktree](/daemon#sessions-in-worktrees). Attaching to a session of another project moves the TUI to that session's directory. Answer plan approvals and questions after you attach. |
+| `/pr [url or number]` | Open the session's [pull requests](#pull-requests): checks, review, unresolved threads, comments and description. With a URL or a number, link that pull request to the session first. |
 | `/mcp [reload \| login <server>]` | List configured MCP servers for this session, including in-flight connects. Connecting servers are not treated as failures. `reload` brings the servers in line with config; `login <server>` signs a server that needs it in with OAuth, in your browser. `/doctor` includes the same MCP health row. See [Model Context Protocol](/integrations/mcp). |
 | `/limits` | Open a single-pane overlay with the usage windows reported by connected providers. Codex OAuth, Kimi Code OAuth, SpaceXSI OAuth, and OpenCode Go are supported when logged in; absent windows are omitted. The overlay opens immediately, reads cached or last-observed values from the daemon, then fills in live windows as each provider responds. When Claude Code is signed in, Rho reads `/usage` in print mode (`claude-agent-acp --cli -p /usage`; the token stays in Claude) and shows those windows live. Last-observed windows remain as fallback if the read fails. When `agy` 1.5.22 or later is on the daemon’s `PATH`, Rho runs `agy usage --json` and shows each Antigravity model group's 5-hour and weekly quota. Press `esc` or `enter` to close. |
 | `/usage` | Alias for `/limits`. |
+| `/machines` | List the [machines](/mesh#in-the-terminal) linked with this one, whether each is online and what it may do here, and link another one over ssh or with a link code. It also [keeps settings the same](/mesh#syncing-settings-from-the-terminal) on them, and settles what waits here. Available during a turn too. |
 | `/todo` | Open the latest task checklist without a model request, including while the agent is working. The overlay updates live, highlights the in-progress item, and opens with it in view. Use `↑↓`, `PgUp`/`PgDn`, `Home`/`End`, or the mouse to scroll; `Enter`/`Esc` closes without moving the conversation. The checklist survives compaction and resume; `/new` clears it. |
 | `/spend` | Open a single-pane overlay that summarizes every model request in the [usage ledger](/usage-ledger) on this machine: the equivalent API cost, a spend chart, and cost and token tables for models, providers, and purpose. `Tab`/`Shift+Tab` (or `←`/`→`) switch between Today, 7 days, 30 days, and All time. It opens on Today, which charts spend per hour. Spend is split into **actual** (the cost the provider reported) and **computed** (tokens priced at today's cached models.dev rates when the provider reported none), so subscription usage shows its API equivalent rather than your bill. Models merge across routing prefixes (`x-ai/grok-4.6` and `grok-4.6` are one row). Prices come from the same models.dev lookup as the statusline (including a custom host's `catalog_mode`); a route with no price of its own borrows the same model's price from another provider. Each table shows its top five rows and folds the rest into one `N more` row. Built-in Ollama models show as `local`, rows with no price show `—`, and the summary counts unpriced requests. Reopening shows the last result at once while a fresh read runs. Press `c` to copy the visible range, or `Enter` or `Esc` to close. The ledger is opened read-only. |
 | `/export [path]` | Export the current session transcript. Formats: HTML (default), Markdown (`.md`), JSON (`.json`). Omit the path to write a timestamped file under `~/.rho/exports/` (or `$RHO_HOME/exports/`). A directory argument receives that default file name. The path extension selects the format. Existing files are not overwritten; choose a new path. HTML exports render assistant Markdown math (inline `$...$` or `\(...\)`, display `$$...$$` or `\[...\]`) with KaTeX. Live TUI math uses a narrower TXM path; see [Math rendering](/interactive-tui/math). |
 | `/copy` | Open an output tree for the current conversation, preview an assistant message, and press Enter to copy it. Works while a response is running and with `--no-save`. Esc closes without copying. |
-| `/new` | Start a new session and re-read global and project `AGENTS.md` instructions from disk. Switching to another session with `/resume` or tree selection also reloads instructions; model switches and same-session tree navigation keep the cache. Clears the transcript, composer, and attachments. The next message creates a new session folder. Unavailable while a model turn is running. |
+| `/new` | Start a new session and re-read global and project `AGENTS.md` instructions from disk. Switching to another session with `/resume` or tree selection also reloads instructions; model switches and same-session tree navigation keep the cache. The next message creates a new session folder. While a turn runs, [it goes on](/sessions#leave-a-session) in the session you leave. |
 | `/clear` | Alias for `/new`. |
 | `/title <name>` | Rename the current session. Replaces any auto-generated title. |
 | `/help` | Show keyboard shortcuts and composer controls in a searchable overlay. |
 | `/exit` | Quit the TUI. |
 
 Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. Submitting a template during a running turn queues it as a follow-up, as any command the session runs is queued: the session expands it once the turn ends and runs it as its next prompt. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
+
+### Session usage in `/info` {#session-usage-in-info}
+
+`/info` shows the session's input, output, cache read and cache write tokens, its cache hit rate, and its cost. The daemon reads them from the [usage ledger](/usage-ledger), so they are still right after you reopen the session or restart the daemon.
+
+- **What they include:** the tokens and the daemon's cost cover the same requests: the session's turns, compactions, titles, suggested messages, advisor and permission classifier, the pings that [keep its prompt cache warm](#status-line), and every request of the sessions it started directly, such as its subagents.
+- **Input tokens** leave out cached ones. Input, cache read, and cache write together are everything the prompts held.
+- **Cache hit** is the share of prompt tokens read from the provider's cache, over the requests whose provider reports cache reads. Without such a request there is no rate.
+- **Missing rows:** a count no provider reported has no row. A daemon before 3.35 reports none of them.
 
 ### Pickers
 
@@ -247,14 +262,14 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
 - **Panels and side chat** (`/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
-- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
+- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
 ## Status line
 
 Approval prompts are documented with [permission modes](/configuration/permissions). `plan`, `auto`, and `supervised` appear dim. `bypass` appears in warning style.
 
-Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
+Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. In a folder that is no repository itself, it names the repository too, as in `parcel #12`: for the newest linked pull request, else for one of the [repositories inside it](#pull-requests), an open one first. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
 
 | Color | Pull request |
 | --- | --- |
@@ -269,6 +284,36 @@ While the terminal has the focus, the daemon reads the pull request every 30 sec
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 
 While [advisor mode](/configuration/advisor-mode) is on, the top composer divider names the reviewing model, for example `advisor: anthropic/claude-fable-5`. It reads `advisor: no model` when the mode is on but no model is set. Nothing reviews the session in that state. Advice arrives as an `advisor` tool card.
+
+## Pull requests
+
+`/pr` shows the pull request of the branch and those linked to the session, one at a time, or a list of them when there are more than three, or when the folder holds more repositories than the daemon follows. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
+
+| Key | Action |
+| --- | --- |
+| `Tab`, `Shift+Tab` | Next or previous pull request |
+| `m` | Merge |
+| `c` | Write a comment; `Enter` sends it, `Shift+Enter` starts a new line, and `Esc` keeps it for later, until you leave Rho |
+| `r` | Mark a draft ready, or turn a ready one into a draft |
+| `o` | Open in the browser |
+| `u` | Unlink from the session |
+| `Esc` | Close |
+
+`/pr` offers what the forge lets Rho do, so on a forge whose [adapter](/integrations/forge-adapters) lists no actions, only the keys that need none show.
+
+A merge asks first. The question names the method, the commit, the checks that aren't green, and a review or a conflict that stands against it, and `Tab` changes the method where the repository allows several. `Enter` works once the question has been on screen for a moment, so one typed too early merges nothing. Only the commit in the question is merged: after a new push, Rho refuses and shows the new commit. For a pull request that changes [several repositories](/integrations/forge-adapters#pull-requests-across-repositories), the question names the commit in each, and a push to any of them counts.
+
+A session that started others always opens on the list, with the pull requests of all of them, at any depth. Failing ones come first, then those with conflicts, those ready to merge, and those that passed, are open or still running. A pull request is `ready` when its checks passed, nothing conflicts and no review is missing; `passed` speaks of its checks alone. Other drafts are folded into one row, and merged and closed ones by the session that led to them. A pull request several sessions link shows once. The work of another lead the session started isn't listed; the last line names it, along with sessions the daemon can't find and how many more repositories the folder holds than the 100 it follows.
+
+| Key | Action |
+| --- | --- |
+| Type | Search numbers, titles, repositories, states and sessions, folded rows included |
+| `Enter` | Open the pull request, with the keys above except `Tab`, or unfold the row |
+| `Esc` | Clear the search, or close the list; from a pull request, go back to the list |
+
+A pull request opened from the list says which sessions link it. `u` names the session it unlinks from, and `Tab` picks another where several link it.
+
+`/pr 15` links pull request 15 of the workspace's repository, and `/pr <url>` one of any repository the daemon can read. Linking needs a session, so send a message first in a new one.
 
 ## Removed commands
 
@@ -314,6 +359,39 @@ The daemon answers an expired form, not the TUI, so a form expires on time even
 with no client attached. Requests show one at a time, oldest first, and a form's
 countdown starts only once the requests before it close: a form queued behind
 another question or an approval then gets its whole timeout.
+
+## All sessions {#all-sessions}
+
+`Ctrl+T` opens a list of every session on this machine, in any folder, and closes it again. `/sessions` and `/jobs` open it too, and `/resume` opens it with only the sessions of this folder and of the worktrees Rho made from it. It works during a turn too. Each row leads with what the session is doing, and rows sort by it:
+
+| State | Meaning |
+| --- | --- |
+| `needs you` | An approval or a question waits for a person |
+| `failed`, `done` | Its last turn ended so, and nobody has seen it since |
+| `working`, `queued` | A turn runs, or waits for a slot |
+| `watching` | Between turns, while its agent watches an open pull request |
+| none | At rest |
+
+After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply. In a smaller window that goes below the list, and in a narrow one only an ask or an error shows, under its row.
+
+| Key | Action |
+| --- | --- |
+| Letters | Filter by title, project, folder, state, branch, agent, model, pull request number, session id, or first and last message |
+| `Up` / `Down`, `PgUp` / `PgDn`, `Home` / `End` | Select |
+| `Right` / `Left` | Unfold or fold what a session started |
+| `Enter` | Open the session. The TUI moves to its folder. A subagent's run opens read-only in place |
+| `Del` | Delete the session, after `Enter` |
+| `Tab` | Make letters act on the selected session, as below; the footer shows them. `Tab` again selects the next one that needs you |
+| `Esc` | Back, clear the filter, then close |
+| `Ctrl+C` | Back from a field or a confirmation, else close |
+
+After `Tab`, `y`, `a`, and `d` allow an approval once, allow it for the session, or deny it. `m` sends a message, `s` stops the turn after `Enter`, `r` renames, `n` starts a session, in its own [worktree](/daemon#sessions-in-worktrees) if you press `Tab` while typing, and `c` copies the session's id. To answer a question or a plan, open its session.
+
+Click a row to select it, and double-click to open it.
+
+The list leaves out sessions whose folder is gone. `rho sessions cleanup` deletes those, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
+
+What you were typing [stays with the session you leave](/sessions#leave-a-session). Under `--no-save`, no session can be opened from the list.
 
 ## Activity rail
 

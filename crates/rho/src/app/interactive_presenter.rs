@@ -31,7 +31,7 @@ mod todo_format;
 #[path = "interactive_presenter_tool_search.rs"]
 mod tool_search_format;
 use format::*;
-pub(crate) use format::{call_header, hosted_activity_card};
+pub(crate) use format::{call_header, hosted_activity_card, surface_card};
 pub(crate) use sessions_format::title_target as sessions_title_target;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,10 +358,14 @@ impl InteractiveToolPresenter {
             Some(diff) => ToolMetadata::default().diff(diff),
             None => ToolMetadata::default(),
         };
-        // As a script's live structured output names its count.
-        let data = shown
-            .and_then(|shown| shown.script_calls)
-            .map(|calls| serde_json::json!({ "calls": calls }));
+        // As the live structured output of a script names its count, and
+        // that of a `todo` call its list.
+        let data = shown.and_then(|shown| {
+            let calls = shown.script_calls;
+            calls
+                .map(|calls| serde_json::json!({ "calls": calls }))
+                .or_else(|| shown.todo.clone())
+        });
         let view = ToolView {
             kind: ToolKind::from_name(&call.name, &self.mcp_tools),
             name: call.name.clone(),
@@ -465,7 +469,7 @@ impl InteractiveToolPresenter {
     }
 
     /// `data` is the live structured output; replayed history has only a
-    /// script's call count.
+    /// script's call count and a changed checklist.
     fn finished_presentation(
         &self,
         view: &ToolView,

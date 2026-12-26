@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::super::{
     persistence::{session_dir_in_root, test_transcript},
-    SessionListing, SessionSummary,
+    SessionSummary,
 };
 use super::*;
 
@@ -30,7 +30,7 @@ fn save(root: &Path, cwd: &Path, saved_at: u64, prompts: &[&str]) {
 
 /// The one session saved in `cwd` under `root`, as a list reports it.
 fn listed(root: &Path, cwd: &Path) -> SessionSummary {
-    let sessions = Session::list_in_root_for_test(root, cwd, SessionListing::Everything).unwrap();
+    let sessions = Session::list_in_root_for_test(root, cwd).unwrap();
     let [session] = <[_; 1]>::try_from(sessions).expect("one session is saved");
     session
 }
@@ -169,4 +169,44 @@ fn an_unreadable_mark_reads_as_none_and_can_be_cleared() {
     mark(root, cwd, None);
 
     assert_eq!((read, column()), ((saved, Some(newer.to_owned())), None));
+}
+
+// Covers: a session the person snoozed or is done with sends no push for
+// what waits in it, but one whose snooze ended, or that went on since it
+// was done, by a save or by a turn that has saved nothing yet, does; only
+// the one that is done is not woken for a lost background task, since
+// nothing wakes a snoozed one for it later
+// Owner: session store
+#[test]
+fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
+    let (home, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (root, cwd) = (session_root_in(home.path()), cwd.path());
+    save(&root, cwd, SAVED_AT, &["first"]);
+    listed(&root, cwd);
+    let later = unix_timestamp_secs() + 1_000;
+    // (mark, last turn moved at, put away, done)
+    let cases = [
+        (None, SAVED_AT, false, false),
+        (Some(NewMark::Pinned), SAVED_AT, false, false),
+        (Some(NewMark::Snoozed { until: later }), later, true, false),
+        (
+            Some(NewMark::Snoozed { until: SAVED_AT }),
+            SAVED_AT,
+            false,
+            false,
+        ),
+        (Some(NewMark::Done), SAVED_AT, true, true),
+        (Some(NewMark::Done), later, false, false),
+    ];
+    for (asked, moved_at, put_away, done) in cases {
+        mark(&root, cwd, asked);
+        assert_eq!(
+            (
+                Session::is_put_away(home.path(), ID, moved_at).unwrap(),
+                Session::is_done(home.path(), ID, moved_at).unwrap(),
+            ),
+            (put_away, done),
+            "{asked:?} moved at {moved_at}"
+        );
+    }
 }

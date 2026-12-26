@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 
 use super::context_overflow::mentions_context_overflow;
 use crate::model::{ModelError, TransportError, TransportFailureKind};
+use crate::protocol::openai_responses::{public_incomplete_message, RESPONSE_INCOMPLETE};
 
 /// Converts an application [`ModelError`] into a sanitized public [`ProviderError`].
 ///
@@ -45,6 +46,17 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         ModelError::Credentials(_) => ProviderError::new(
             ProviderErrorKind::Authentication,
             "credential store operation failed",
+            Retryability::Permanent,
+        ),
+        ModelError::SignIn(message) => ProviderError::new(
+            ProviderErrorKind::Authentication,
+            message,
+            Retryability::Permanent,
+        ),
+        // rho's own words, which never quote what the command printed.
+        ModelError::CredentialCommand(message) => ProviderError::new(
+            ProviderErrorKind::Authentication,
+            message,
             Retryability::Permanent,
         ),
         ModelError::Interrupted => ProviderError::interrupted("provider stream interrupted"),
@@ -70,6 +82,12 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         )
         .with_diagnostic(sanitize_diagnostic(&details)),
         ModelError::RetryableInvalidResponse {
+            ref error_type,
+            ref message,
+        } if error.is_empty_assistant() => {
+            ProviderError::empty_response(sanitize_diagnostic(&format!("{error_type}: {message}")))
+        }
+        ModelError::RetryableInvalidResponse {
             error_type,
             message,
         } => ProviderError::new(
@@ -92,6 +110,16 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         }
         ModelError::ProviderReported { error_type, .. }
             if error_type == crate::protocol::openai_responses::REASONING_DEADLINE_EXCEEDED => persistent_timeout(),
+        ModelError::ProviderReported {
+            error_type,
+            message,
+            ..
+        } if error_type == RESPONSE_INCOMPLETE => ProviderError::new(
+            ProviderErrorKind::InvalidResponse,
+            public_incomplete_message(&message),
+            Retryability::Permanent,
+        )
+        .with_diagnostic(sanitize_diagnostic(&format!("{error_type}: {message}"))),
         ModelError::ProviderReported {
             kind,
             error_type,
@@ -158,7 +186,8 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
                 }
                 _ => format!("HTTP {status_code}"),
             };
-            let mut error = ProviderError::new(kind, message, retryability);
+            let mut error =
+                ProviderError::new(kind, message, retryability).with_http_status(status_code);
             if let Some(retry_after) = retry_after.filter(|delay| !delay.is_zero()) {
                 error = error.with_retry_after(retry_after);
             }

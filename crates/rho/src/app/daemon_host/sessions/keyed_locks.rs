@@ -49,6 +49,15 @@ impl<K: Clone + Eq + Hash> KeyedLocks<K> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether something waits for `key`'s lock, which the caller holds.
+    #[cfg(test)]
+    pub(super) fn is_waited_for(&self, key: &K) -> bool {
+        // The map's clone and the holder's guard are the others.
+        self.map()
+            .get(key)
+            .is_some_and(|lock| Arc::strong_count(lock) > 2)
+    }
+
     #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.map().is_empty()

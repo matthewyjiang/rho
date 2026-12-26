@@ -25,6 +25,7 @@ fn news(number: u32, changes: Vec<Change>, end: Option<End>) -> News {
         end,
         at: 0,
         pushed: false,
+        pushed_elsewhere: false,
         checks: None,
     }
 }

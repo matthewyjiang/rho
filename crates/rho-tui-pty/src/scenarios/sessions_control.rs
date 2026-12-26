@@ -62,7 +62,7 @@ fn exercise_cards(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("session titled:", STREAM)?;
     harness.assert_screen_contains("✓ listed  1 session")?;
     harness.inject_key(&Key::Ctrl('o'))?;
-    harness.wait_for_text_gone("1 more lines", SETTLE)?;
+    harness.wait_for_text_gone("1 more line", SETTLE)?;
     // The table names this session by its short id, which resumes it.
     let screen = harness.screen().contents();
     let session = screen

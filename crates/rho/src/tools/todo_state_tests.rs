@@ -8,7 +8,10 @@ use serde_json::json;
 use super::*;
 
 fn list(content: &str) -> TodoList {
-    TodoList::parse(json!({"todos": [{"content": content, "status": "pending"}]})).unwrap()
+    serde_json::from_value::<TodoList>(
+        json!({"todos": [{"content": content, "status": "pending"}]}),
+    )
+    .unwrap()
 }
 
 fn snapshot(history: Vec<Message>) -> SessionSnapshot {
@@ -84,12 +87,29 @@ fn todo_call(id: &str, list: &TodoList) -> [Message; 2] {
     ]
 }
 
+/// A call that adds `content` to the list, and its result.
+fn add_call(id: &str, content: &str) -> [Message; 2] {
+    let arguments = json!({"add": [{"content": content, "status": "pending"}]});
+    [
+        Message::Assistant(
+            vec![ContentBlock::ToolCall(ToolCall::new(
+                id.into(),
+                "todo".into(),
+                arguments,
+            ))]
+            .into(),
+        ),
+        Message::ToolResult(ToolResult::succeeded(id, "receipt").into()),
+    ]
+}
+
 fn checkpoint(list: Option<TodoList>, restate: bool) -> TodoCheckpoint {
     TodoCheckpoint { list, restate }
 }
 
 // Covers: the checklist reappears once, last, only when a real replacement no
-// longer ends its todo calls with it; unchanged output stays byte-identical.
+// longer ends its todo calls with it, single changes included; unchanged
+// output stays byte-identical.
 // Owner: host checklist retention across compaction.
 #[test]
 fn retain_restates_the_list_only_when_the_replacement_lost_it() {
@@ -104,7 +124,30 @@ fn retain_restates_the_list_only_when_the_replacement_lost_it() {
         vec![latest.clone()],
     ]
     .concat();
+    let both = TodoList {
+        todos: [older.todos.clone(), current.todos.clone()].concat(),
+    };
+    let changed = add_call("two", "current").to_vec();
+    let saved_by_an_older_rho = Message::User(
+        vec![
+            ContentBlock::Text("[task checklist restated after compaction] Your latest successful todo replacement, which a later todo call replaces. This is context, not a new request.".into()),
+            ContentBlock::Text(serde_json::to_string(&older).unwrap()),
+        ]
+        .into(),
+    );
     let cases = [
+        (
+            "changes since the kept call amount to the list",
+            checkpoint(Some(both.clone()), true),
+            [todo_call("one", &older).to_vec(), changed.clone()].concat(),
+            [todo_call("one", &older).to_vec(), changed.clone()].concat(),
+        ),
+        (
+            "a kept change lost the list it changed",
+            checkpoint(Some(both.clone()), true),
+            [vec![restated(&older)], changed.clone()].concat(),
+            [changed.clone(), vec![restated(&both)]].concat(),
+        ),
         (
             "summary dropped the call",
             checkpoint(Some(current.clone()), true),
@@ -132,6 +175,12 @@ fn retain_restates_the_list_only_when_the_replacement_lost_it() {
             "earlier restatement moves to the end",
             checkpoint(Some(current.clone()), true),
             vec![summary.clone(), restated(&older), latest.clone()],
+            vec![summary.clone(), latest.clone(), restated(&current)],
+        ),
+        (
+            "a restatement saved before calls could change single items",
+            checkpoint(Some(current.clone()), true),
+            vec![summary.clone(), saved_by_an_older_rho, latest.clone()],
             vec![summary.clone(), latest.clone(), restated(&current)],
         ),
         (

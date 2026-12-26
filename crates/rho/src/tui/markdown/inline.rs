@@ -2,7 +2,7 @@
 //! single-row `$...$` math, plus the stable-prefix rules that keep streamed
 //! lines visible while markers are still open.
 
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 
 #[cfg(test)]
 #[path = "inline_escape_tests.rs"]
@@ -17,6 +17,8 @@ use super::{
     escapes::{find_unescaped, is_escaped, unescape},
     math, LinkedRun,
 };
+
+const STRIKE: &str = "~~";
 
 /// `line`'s inline Markdown as styled segments. `linker` links workspace
 /// paths in prose and in code spans that hold nothing but a path; links,
@@ -47,6 +49,20 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                     segments.push(LinkedRun::plain(unescape(content), style));
                 }
                 rest = &rest[marked_end..];
+            }
+            Some(MarkdownSpan::Struck { start, end }) => {
+                if start > 0 {
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
+                }
+                // What it strikes out keeps its own markup, such as a link.
+                let struck = &rest[start + STRIKE.len()..end - STRIKE.len()];
+                segments.extend(markdown_inline_segments(struck, linker).into_iter().map(
+                    |mut run| {
+                        run.style = run.style.add_modifier(Modifier::CROSSED_OUT);
+                        run
+                    },
+                ));
+                rest = &rest[end..];
             }
             Some(MarkdownSpan::Image { start, end, alt }) => {
                 if start > 0 {
@@ -125,6 +141,11 @@ enum MarkdownSpan {
         end: usize,
         style: Style,
     },
+    /// `~~...~~`, including both markers.
+    Struck {
+        start: usize,
+        end: usize,
+    },
     Image {
         start: usize,
         end: usize,
@@ -157,6 +178,7 @@ fn next_markdown_span(line: &str) -> Option<MarkdownSpan> {
         next_delimited(line, "**", Theme::markdown_bold()),
         next_delimited(line, "*", Theme::markdown_italic()),
         next_delimited(line, "_", Theme::markdown_italic()),
+        next_struck(line),
     ];
     candidates
         .into_iter()
@@ -165,11 +187,21 @@ fn next_markdown_span(line: &str) -> Option<MarkdownSpan> {
             MarkdownSpan::Styled {
                 start, marker_len, ..
             } => (*start, std::cmp::Reverse(*marker_len)),
+            MarkdownSpan::Struck { start, .. } => (*start, std::cmp::Reverse(STRIKE.len())),
             MarkdownSpan::Image { start, .. } => (*start, std::cmp::Reverse(1)),
             MarkdownSpan::Link { start, .. } => (*start, std::cmp::Reverse(1)),
             MarkdownSpan::RawUrl { start, .. } => (*start, std::cmp::Reverse(1)),
             MarkdownSpan::InlineMath { start, .. } => (*start, std::cmp::Reverse(1)),
         })
+}
+
+fn next_struck(line: &str) -> Option<MarkdownSpan> {
+    let scan = complete_delimiter_ranges(line, STRIKE, &[]);
+    let range = scan.ranges.into_iter().next()?;
+    Some(MarkdownSpan::Struck {
+        start: range.start,
+        end: range.end,
+    })
 }
 
 fn next_markdown_image_span(line: &str) -> Option<MarkdownSpan> {
@@ -327,6 +359,15 @@ fn first_unresolved_inline_markdown_start(line: &str) -> Option<usize> {
     let bold = complete_delimiter_ranges(line, "**", &ignored_ranges);
     consider(bold.open_at);
     ignored_ranges.extend(bold.ranges);
+
+    let struck = complete_delimiter_ranges(line, STRIKE, &ignored_ranges);
+    consider(struck.open_at);
+    // A lone `~` at the end may still grow into an opener.
+    let last = line.len().saturating_sub(1);
+    if line.ends_with('~') && !is_escaped(line, last) && !is_inside_ranges(last, &struck.ranges) {
+        consider(Some(last));
+    }
+    ignored_ranges.extend(struck.ranges);
 
     consider(complete_delimiter_ranges(line, "*", &ignored_ranges).open_at);
     consider(complete_delimiter_ranges(line, "_", &ignored_ranges).open_at);

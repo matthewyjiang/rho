@@ -120,11 +120,15 @@ pub(crate) fn listed(root: &Path, cwd: Option<&Path>) -> Result<Listed, SearchEr
         CatalogError::RelativeCwd => SearchError::RelativeCwd,
         CatalogError::UnknownCursor(_) | CatalogError::Store(_) => SearchError::Store(error.into()),
     })?;
+    // What people wrote to the machine's bot is no hit of this search.
+    let rho_home = root.parent().unwrap_or(root);
+    let summaries = summaries
+        .into_iter()
+        .filter(|summary| summary.bot_channel(rho_home).is_none());
     let spelling = RootSpelling::of(root);
     let key = |path: &Path| spelling.to_stored(path).to_string_lossy().into_owned();
     Ok(Listed(
         summaries
-            .into_iter()
             .map(|summary| (key(&summary.path), summary))
             .collect(),
     ))
@@ -240,12 +244,8 @@ pub(crate) fn search(
                 shown.push(excerpt);
             }
         }
-        let mut summary = found.summary;
-        // Like the workspace, only the added directories still there, as a
-        // listing shows them.
-        summary.added_dirs.retain(|dir| dir.is_dir());
         hits.push(SearchHit {
-            summary,
+            summary: found.summary,
             matching_messages: found.matching,
             excerpts: shown,
         });

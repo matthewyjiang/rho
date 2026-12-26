@@ -201,14 +201,14 @@ impl Express {
         }
         let surface_id = string_arg(call, 0, "surfaceId")?.unwrap_or(default_surface);
         if let Some(catalog_id) = string_arg(call, 1, "catalogId")? {
-            if self.is_multi_catalog() {
+            if self.default_catalog().is_none() {
                 return Err(ExpressError::validation(format!(
                     "surface() names catalog {catalog_id:?}, but a surface names no catalog when \
                      several catalogs are active; put catalogId only on components and calls whose \
                      name several catalogs define"
                 )));
             }
-            self.catalog_for(catalog_id)?;
+            self.check_default(catalog_id)?;
         }
         let send_data_model = bool_kwarg(call, "sendDataModel")?;
         let update = bool_kwarg(call, "update")?.unwrap_or(false);
@@ -272,7 +272,7 @@ impl Express {
 
     /// The catalog a component or function call resolves against, and the
     /// catalog id to write on the compiled value: the explicit one, else
-    /// the resolved one when several catalogs are active.
+    /// the resolved one unless the surface already names it.
     fn resolve(
         &self,
         kind: Kind,
@@ -304,7 +304,7 @@ impl Express {
         match matches.as_slice() {
             [index] => Ok((
                 *index,
-                self.is_multi_catalog()
+                (*index != 0 || self.default_catalog().is_none())
                     .then(|| self.catalogs[*index].id().to_owned()),
             )),
             [] => Err(ExpressError::validation(self.unknown_message(kind, name))),
@@ -560,11 +560,8 @@ impl<'e, 'a> Compiler<'e, 'a> {
         }
         let mut create = Map::new();
         create.insert("surfaceId".to_owned(), Value::String(surface_id));
-        if !self.express.is_multi_catalog() {
-            create.insert(
-                "catalogId".to_owned(),
-                Value::from(self.express.catalogs[0].id()),
-            );
+        if let Some(default) = self.express.default_catalog() {
+            create.insert("catalogId".to_owned(), Value::from(default.id()));
         }
         if let Some(flag) = self.scope.send_data_model {
             create.insert("sendDataModel".to_owned(), Value::Bool(flag));
@@ -591,7 +588,14 @@ impl<'e, 'a> Compiler<'e, 'a> {
                 Some(id) => self.express.catalog_index(id).unwrap_or(0),
                 None => 0,
             };
-            if let Err(error) = self.express.validators[catalog].validate_component(component) {
+            let validator = &self.express.validators[catalog];
+            let checked =
+                if self.express.default_catalog().is_some() && self.express.catalogs.len() > 1 {
+                    validator.validate_component_with(component, &self.express.validators)
+                } else {
+                    validator.validate_component(component)
+                };
+            if let Err(error) = checked {
                 let id = component["id"].as_str().unwrap_or_default();
                 let name = component["component"].as_str().unwrap_or_default();
                 let error = ExpressError::validation(format!(

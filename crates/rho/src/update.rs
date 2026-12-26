@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use crate::app::daemon_install::{self, Installed};
+use crate::daemon_install::{self, Installed};
 use crate::installation::{
     self, cargo_install_root_contains_crate, cargo_update_root_for_exe, InstallHint,
     ManagedInstallation, Probe, ScoopInstallScope, ThisProcess,
@@ -30,10 +30,10 @@ pub(crate) use scoop::ScoopFolder;
 #[path = "update_unattended.rs"]
 mod unattended;
 pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
-pub(crate) use in_place::process_runs;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
-pub(crate) use lookup::latest_release_tag;
+pub(crate) use in_place::{hold_swaps, process_runs, verify_checksum};
+pub(crate) use lookup::{latest_release_tag, redirected_tag, LookupError};
 pub(crate) use unattended::{
     check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };

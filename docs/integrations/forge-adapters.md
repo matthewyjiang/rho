@@ -14,7 +14,7 @@ rho starts one process for each call. It runs your command with the verb as the 
 echo '{"host": "git.example.com"}' | rho-forge-gitea --url https://git.example.com describe
 ```
 
-An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It reads with up to 8 calls of one adapter at once, and what a person does, such as a merge, doesn't wait for those.
+An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It reads with up to 8 calls of one adapter at once, and what a person does, such as a merge, doesn't wait for those. Reads that wait for your forge, such as those of agents that start to watch a pull request, go out together, and one that several ask for is one call.
 
 You add an adapter under its host in `~/.rho/config.toml`, on the machine whose sessions use it:
 
@@ -39,9 +39,10 @@ An adapter runs in the background, with no client connected, so an adapter must 
 | Verb | Reads | Prints | Required |
 | --- | --- | --- | --- |
 | `describe` | `host` | What the adapter can do | Yes |
-| `branch` | `host`, `repo`, `branch` | A summary, or `null` | Yes |
+| `branch` | `host`, `repo`, `branch`, `head_oid` | A summary, or `null` | Yes |
 | `summary` | `host`, `repo`, `number` | A summary | Yes |
 | `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
+| `diff` | `host`, `repo`, `number` | What the pull request changes | If `verbs` lists it |
 | `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
 | `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | If `verbs` lists it |
 | `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
@@ -69,7 +70,7 @@ Rules for every answer:
 }
 ```
 
-`protocol` and `name` are required. `protocol` is `1`, the version of this format. An adapter may also offer [custom actions](#custom-actions) in `custom_actions`, and the menus they show in in `groups`.
+`protocol` and `name` are required. `protocol` is `1`, the version of this format. An adapter may also offer [custom actions](#custom-actions) in `custom_actions`, and the menus they show in in `groups`. `"lookup": "commit"` says that `branch` can find a pull request by its commit too ([by commit](#by-commit)).
 
 ### `branch`
 
@@ -86,6 +87,27 @@ Rules for every answer:
 Print its [summary](#summary), or `null` when it has none. Prefer an open pull request, then the newest. Leave out one that merges from a branch of the same name in another repository, such as a fork of this one.
 
 The summary's `repo` is the one the pull request is in. That may be another repository on the same host than the one in the request. When the branch is in a fork, for example, its pull request is usually in the repository the fork was made from.
+
+#### By commit
+
+On some forges a review comes from commits rather than from a branch: a change is pushed for review from a detached head, or from commits on the default branch, or from a local branch the forge never sees. An adapter for such a forge gives `"lookup": "commit"` in `describe`. rho runs `describe` before its first `branch` request, so even the first one after the daemon starts has the commit. It then sends `head_oid`, the commit the checkout's head is at, whole, in every `branch` request, and also asks `branch`:
+
+- for a detached head, with `branch` left out, unless `origin`'s default branch has the commit;
+- for the default branch, when it has a commit that `origin`'s doesn't. At `origin`'s commit, rho asks nothing.
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c"
+}
+```
+
+Print the summary of the pull request whose head is that commit, or that the commit is part of, or else the one of `branch`, as above. rho asks anew when the head moves. Until it finds a pull request, clients show the detached head or the default branch, as without `lookup`.
+
+After another local commit, the forge may not know the new head yet. While that lookup finds nothing, rho keeps showing the pull request it found for the nearest of the up to 64 commits below the head that `origin`'s default branch doesn't have. Once the head no longer builds on that commit, as after a rebase, it shows what the head's own lookup finds.
+
+An adapter without `lookup`, or with `"lookup": "branch"`, gets `branch` requests as before: always with `branch`, never with `head_oid`. rho never looks a commit up on github.com.
 
 ### `summary`
 
@@ -130,6 +152,7 @@ It prints:
 | `merged_at` | When it merged. |
 | `mergeable` | Whether it merges into its base: `clean`, `conflicting` or `undetermined`. `undetermined` says that the forge is still working it out, so leave `mergeable` out if you don't read it. A list of pull requests shows this and `review` from the summary, so give both here if one call reads them. |
 | `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
+| `repos` | Each repository it changes, with its head there, when it changes more than one. See [below](#pull-requests-across-repositories). |
 
 ### `detail`
 
@@ -191,6 +214,7 @@ It prints:
       "id": "58",
       "path": "src/login.rs",
       "line": 40,
+      "side": "new",
       "state": "open",
       "comments": [
         { "id": "58", "author": "ben", "at": "2026-12-21T20:00:00Z", "body": "Why 302?" }
@@ -203,7 +227,43 @@ It prints:
 
 - **Check.** `name` and `status` are required. `status` is `failed`, `running`, `pending`, `cancelled`, `passed`, `neutral` or `skipped`.
 - **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`.
-- **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
+- **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. `side` says which version of the file `line` counts in: `old`, the one before the pull request, for a line it removes, or `new`. Without it, clients open the file and not the line, so leave it out only when the forge doesn't say. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
+
+### `diff`
+
+`diff` reads what `summary` reads, and prints what the pull request changes, so clients can show it without a browser. Without this verb, they can't.
+
+```json
+{
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "files": 3,
+  "patch": "diff --git a/src/login.rs b/src/login.rs\nindex 83db48f..bf269f4 100644\n--- a/src/login.rs\n+++ b/src/login.rs\n@@ -40 +40 @@\n-    redirect(302)\n+    redirect(303)\ndiff --git a/logo.png b/logo.png\nindex 1b2c3d4..5e6f7a8 100644\nBinary files a/logo.png and b/logo.png differ\n",
+  "left_out": [
+    { "path": "Cargo.lock", "additions": 9120, "deletions": 8744, "why": "no_text" }
+  ]
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `head_oid` | Required. The head commit the changes were read at. |
+| `files` | Required. How many files the pull request changes, as the forge counts them. |
+| `patch` | Required. The changes since the pull request left its base, as `git diff` prints them. Empty when there are none to show. |
+| `left_out` | The files that aren't in `patch`, each with `path`, `additions`, `deletions` and `why`, all required. |
+
+- **Leave nothing out silently.** Each file is in `patch`, or in `left_out`. One the forge doesn't even name is only counted in `files`, so a client can say that some are missing. rho refuses an answer with more files than `files`.
+- **`patch`.** Each file starts with its `diff --git a/<path> b/<path>` line. rho looks for that line, so a forge that gives only the hunks needs it written, with `rename from` and `rename to` lines for a renamed file. A pure rename or an empty file is in the patch with its header alone. A binary file needs the `Binary files ... differ` line too, or it reads as empty: one your forge doesn't tell apart belongs in `left_out`, as `no_text`.
+- **`why`.** `no_text` when the forge gives no text for a file, as for one that is too large, or when its text isn't UTF-8, which JSON can't hold. `limit` when it doesn't fit in the 8 MiB of an answer. Leave out whole files, and count what JSON's escapes add. rho cuts the patch further when a client asks for less.
+- **`head_oid`.** When the forge's diff doesn't say which commit it is of, read the head before and after, and read again if it moved.
+- **Several repositories.** For a pull request with [`repos`](#pull-requests-across-repositories), print the changes in `repo`, and its head there.
+
+What some forges give:
+
+| Forge | The patch | The files and their counts |
+| --- | --- | --- |
+| GitLab | `merge_requests/<number>/raw_diffs`. GitLab's diff limits apply to it, so compare its files with the count. | `diffStatsSummary` and `diffStats` in GraphQL. `diffs` marks a file without text as `too_large` or `collapsed`. |
+| Gitea, Forgejo | `pulls/<number>.diff`, which is git's own. | `pulls/<number>/files`, by page. |
+| Bitbucket Cloud | `pullrequests/<number>/diff`, after a redirect. | `pullrequests/<number>/diffstat`, by page. |
 
 ### `status`
 
@@ -261,6 +321,50 @@ rho merges only the commit the person saw:
 ```
 
 Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looked. Gitea takes it as `head_commit_id`, and GitLab as `sha`. Bitbucket Cloud's merge call takes no commit. There, read the head again right before you merge and fail if it differs. A push between those two calls can still get in.
+
+## Pull requests across repositories
+
+Some forges have one review for a change to several repositories. An adapter for one lists the repositories in each summary of such a review:
+
+```json
+{
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "title": "Move login to the shared client",
+  "url": "https://git.example.com/reviews/12",
+  "state": "open",
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "repos": [
+    { "repo": { "owner": "team", "name": "app" }, "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c" },
+    { "repo": { "owner": "team", "name": "client" }, "head_oid": "0123456789abcdef0123456789abcdef01234567" }
+  ]
+}
+```
+
+- **`repos`.** Each repository the pull request changes, each once, with `head_oid`, its head there. It may hold `repo`. Each `head_oid` is required when `head_oid` is: when the adapter can [merge](#merging) or offers a `pinned` action.
+- **Its head.** `head_oid` stays the head in `repo`, and clients show it as the pull request's head. They also get `repos`, so they show every repository it changes. rho reads the detail again when any repository's head moves, and refuses a merge or a pinned action that the person saw before that push.
+- **`act`.** A merge, or a pinned custom action, sends the summary's own `head_oid`, which the person saw, and `repos`, each with the head the person saw there. Pass each to the forge as you would `head_oid`.
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "action": {
+    "kind": "merge",
+    "method": "squash",
+    "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+    "repos": [
+      { "repo": { "owner": "team", "name": "app" }, "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c" },
+      { "repo": { "owner": "team", "name": "client" }, "head_oid": "0123456789abcdef0123456789abcdef01234567" }
+    ]
+  }
+}
+```
+
+- **An older rho.** A rho from before `repos` reads a summary without it, and asks `act` with `head_oid` alone. It has checked that one head, and no other. So when the pull request changes more than one repository and a merge or a pinned action comes without `repos`, refuse it: fail with a message that says to update rho. Don't merge at `head_oid` alone.
+
+Without `repos`, rho reads and acts as before.
 
 ## Links and references
 
@@ -500,10 +604,10 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 
 - **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
 - **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your adapter gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
-- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
+- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`. With `"lookup": "commit"` it also asks for a detached head and the default branch ([by commit](#by-commit)).
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute, one on screen every 30 seconds, and one in a list every 5 minutes, or every minute while `mergeable` is `undetermined`. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
-- **When the forge is down.** rho reads up to 100 summaries and 25 details of a host in one go. A call that takes 5 seconds or more and then fails may mean that the forge is down, unless its answer was `not_found`, `signed_out` or JSON that breaks the format. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that go fails without a call, until the next read. Give your requests a timeout: giving up takes one or two times that long, and without one up to 2 minutes.
+- **When the forge is down.** A call that takes 5 seconds or more and then fails may mean that the forge is down, unless its answer was `not_found`, `signed_out` or JSON that breaks the format. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that read fails without a call, until the next read. Give your requests a timeout: giving up takes one or two times that long, and without one up to 2 minutes.
 
 ### Addresses rho misreads
 
@@ -528,7 +632,7 @@ An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/ap
 rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
 ```
 
-It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. With `"lookup": "commit"` it also asks `branch`, with no `branch`, about a commit no repository has, which must find nothing, and about the pull request's `head_oid`, which should find it. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
 
 It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
 
@@ -552,3 +656,5 @@ Nothing else was tried:
 - No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
 - On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
 - [Custom actions](#custom-actions) were tried only with the test adapters in rho's own tests, not on a forge.
+- [`diff`](#diff) was tried only with the test adapters in rho's own tests. The calls its table names were read once each on gitlab.com, codeberg.org and bitbucket.org.
+- [Lookups by commit](#by-commit) were tried only with the test adapters in rho's own tests, not on a forge.

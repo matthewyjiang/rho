@@ -89,6 +89,7 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
         approval_receiver: None,
         prompt_template: Some(template),
         prompt: active,
+        next_prompt: Default::default(),
         diagnostics,
         tool_sources: None,
         provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,

@@ -1,7 +1,28 @@
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::*;
+
+/// The assistant message a chat request sends for `message`.
+fn built_message(
+    message: &Message,
+    target: Option<&ModelIdentity>,
+    replay: ChatReasoningReplay,
+) -> Result<OpenAiMessage, ModelError> {
+    match to_openai_message_for_target(message.into(), target, replay)? {
+        Some(ChatMessage::Built(message)) => Ok(message),
+        _ => panic!("an assistant message is built up front"),
+    }
+}
+
+/// The input items a Responses request to `target` sends for `message`.
+fn responses_items(message: &Message, target: &ModelIdentity) -> Vec<Value> {
+    codex_input_items_for_target(std::slice::from_ref(message), &mut Vec::new(), Some(target))
+        .unwrap()
+        .iter()
+        .map(InputItem::json)
+        .collect()
+}
 
 #[test]
 fn chat_handoff_keeps_foreign_reasoning_summary_as_tagged_text() {
@@ -15,12 +36,11 @@ fn chat_handoff_keeps_foreign_reasoning_summary_as_tagged_text() {
         provider_context: Vec::new(),
     });
 
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &message,
         Some(&target),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     let content = converted.content.unwrap().as_str().unwrap().to_string();
 
@@ -55,12 +75,11 @@ fn chat_handoff_replays_reasoning_content_for_exact_model() {
         }],
     });
 
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &message,
         Some(&identity),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert_eq!(
         converted
@@ -99,12 +118,11 @@ fn chat_handoff_omits_reasoning_content_for_foreign_model() {
         }],
     });
 
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &message,
         Some(&target),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert!(converted.reasoning.is_none());
     assert_eq!(converted.content.unwrap().as_str().unwrap(), "answer");
@@ -132,7 +150,7 @@ fn chat_handoff_rejects_unknown_replay_context_kinds() {
         }],
     });
 
-    let err = match to_openai_message_for_target(
+    let err = match built_message(
         &message,
         Some(&identity),
         ChatReasoningReplay::ReasoningContent,
@@ -172,12 +190,11 @@ fn chat_handoff_injects_empty_reasoning_content_for_same_model_tool_turns() {
         reasoning_summary: None,
         provider_context: Vec::new(),
     });
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &same_model_tool_turn,
         Some(&identity),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert_eq!(
         converted
@@ -193,12 +210,11 @@ fn chat_handoff_injects_empty_reasoning_content_for_same_model_tool_turns() {
         reasoning_summary: None,
         provider_context: Vec::new(),
     });
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &same_model_text_turn,
         Some(&identity),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert!(converted.reasoning.is_none());
 
@@ -210,12 +226,11 @@ fn chat_handoff_injects_empty_reasoning_content_for_same_model_tool_turns() {
         reasoning_summary: None,
         provider_context: Vec::new(),
     });
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &non_deepseek_tool_turn,
         Some(&non_deepseek),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert!(converted.reasoning.is_none());
 
@@ -227,12 +242,11 @@ fn chat_handoff_injects_empty_reasoning_content_for_same_model_tool_turns() {
         reasoning_summary: None,
         provider_context: Vec::new(),
     });
-    let converted = to_openai_message_for_target(
+    let converted = built_message(
         &foreign_tool_turn,
         Some(&foreign_target),
         ChatReasoningReplay::ReasoningContent,
     )
-    .unwrap()
     .unwrap();
     assert!(converted.reasoning.is_none());
 }
@@ -286,7 +300,7 @@ fn codex_handoff_restores_replay_item_position() {
         }],
     });
 
-    let input = codex_input_items_for_target(&[message], &mut Vec::new(), Some(&source)).unwrap();
+    let input = responses_items(&message, &source);
 
     assert_eq!(input[0]["type"], "reasoning");
     assert_eq!(input[1]["role"], "assistant");
@@ -353,8 +367,7 @@ fn codex_handoff_restores_original_order_for_multiple_replay_items() {
             reasoning_summary: None,
             provider_context: case.provider_context,
         });
-        let input =
-            codex_input_items_for_target(&[message], &mut Vec::new(), Some(&source)).unwrap();
+        let input = responses_items(&message, &source);
         let order = input
             .iter()
             .map(|item| {
@@ -393,22 +406,11 @@ fn codex_remote_compaction_marker_replays_item_without_portable_text() {
         .with_portable_fallback("portable summary"),
     );
 
-    let exact = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&source),
-    )
-    .unwrap();
-    let foreign = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&crate::model::ModelIdentity::new(
-            "anthropic",
-            "anthropic-messages",
-            "claude-test",
-        )),
-    )
-    .unwrap();
+    let exact = responses_items(&message, &source);
+    let foreign = responses_items(
+        &message,
+        &crate::model::ModelIdentity::new("anthropic", "anthropic-messages", "claude-test"),
+    );
 
     assert_eq!(exact.len(), 1);
     assert_eq!(exact[0]["type"], "compaction");
@@ -437,22 +439,11 @@ fn codex_handoff_keeps_reasoning_native_or_uses_foreign_summary() {
         }],
     });
 
-    let exact = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&source),
-    )
-    .unwrap();
-    let foreign = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&crate::model::ModelIdentity::new(
-            "anthropic",
-            "anthropic-messages",
-            "claude-test",
-        )),
-    )
-    .unwrap();
+    let exact = responses_items(&message, &source);
+    let foreign = responses_items(
+        &message,
+        &crate::model::ModelIdentity::new("anthropic", "anthropic-messages", "claude-test"),
+    );
 
     assert!(exact
         .iter()
@@ -485,22 +476,11 @@ fn codex_handoff_replays_async_true_only_for_matching_target() {
         provider_context: Vec::new(),
     });
 
-    let exact = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&source),
-    )
-    .unwrap();
-    let foreign = codex_input_items_for_target(
-        std::slice::from_ref(&message),
-        &mut Vec::new(),
-        Some(&crate::model::ModelIdentity::new(
-            "anthropic",
-            "anthropic-messages",
-            "claude-test",
-        )),
-    )
-    .unwrap();
+    let exact = responses_items(&message, &source);
+    let foreign = responses_items(
+        &message,
+        &crate::model::ModelIdentity::new("anthropic", "anthropic-messages", "claude-test"),
+    );
 
     let exact_call = exact
         .iter()

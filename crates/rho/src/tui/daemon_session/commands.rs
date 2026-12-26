@@ -55,7 +55,7 @@ impl DaemonSession {
                 };
             }
             let answer = on_attachment(&mut target, |link, session| async move {
-                link.request::<SessionCommandsRefresh>(&SessionCommandsRefreshParams::new(session))
+                link.ask::<SessionCommandsRefresh>(&SessionCommandsRefreshParams::new(session))
                     .await
             })
             .await;

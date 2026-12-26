@@ -3,28 +3,48 @@ use rho_sdk::{SessionId, SessionSnapshot};
 
 use super::append_cursor::AppendCursor;
 use super::display_rows::StoredDisplayRow;
+use super::lease::Saving;
 use super::loaded_history::insert_interrupted_tool_placeholders;
 use super::persistence::{timestamp, PersistedSessionState, SessionEntry};
+use super::settled_turn::{TurnMark, TurnSave, UserRow};
 use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(test)]
 use super::tree::SessionTreeFacts;
 use super::tree::{
     DisplayMarks, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
-    StoredCompactionFacts, StoredStateTransition, TurnEnd,
+    StoredCompactionFacts, StoredStateTransition,
 };
 use super::{index, Session};
 
 #[cfg(test)]
 #[path = "snapshot_store_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 thread_local! {
     static FAIL_NEXT_LEAF_COMMIT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    static INTERRUPT_NEXT_APPEND: std::cell::RefCell<Option<(std::path::PathBuf, Interrupted)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// How a save ends whose record is already in the file.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Interrupted {
+    /// As when neither the sync nor the rollback after it works.
+    Fails,
+    Panics,
 }
 
 impl Session {
+    #[cfg(test)]
+    pub(super) fn interrupt_next_append_for_tests(&self, how: Interrupted) {
+        INTERRUPT_NEXT_APPEND.with(|interrupt| {
+            *interrupt.borrow_mut() = Some((self.path.clone(), how));
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_next_leaf_commit_for_tests(&self) {
         FAIL_NEXT_LEAF_COMMIT.with(|path| *path.borrow_mut() = Some(self.path.clone()));
@@ -44,35 +64,20 @@ impl Session {
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
-    /// `display_tail`: the key a live turn showed a row under, and the run
-    /// an `agent` call result links.
-    pub(crate) fn save_snapshot_keyed(
+    /// [`Self::save_snapshot`] for the turn under way, `turn` saying where in
+    /// it and how it ended, with the [`DisplayMarks`] of some of
+    /// `display_tail`: the key a live turn showed a row under, and the run an
+    /// `agent` call result links.
+    pub(crate) fn save_turn(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         display: DisplayMarks,
+        turn: TurnMark,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             display,
-            ..NodeMarks::default()
-        };
-        self.save_node(snapshot, display_tail, marks)?;
-        Ok(())
-    }
-
-    /// [`Self::save_snapshot_keyed`] for the save that settles a turn, which
-    /// records how the turn ended on its node.
-    pub(crate) fn save_settled_turn(
-        &self,
-        snapshot: &SessionSnapshot,
-        display_tail: &[Message],
-        display: DisplayMarks,
-        turn_end: TurnEnd,
-    ) -> anyhow::Result<()> {
-        let marks = NodeMarks {
-            display,
-            turn_end: Some(turn_end),
+            turn,
             ..NodeMarks::default()
         };
         self.save_node(snapshot, display_tail, marks)?;
@@ -81,15 +86,21 @@ impl Session {
 
     /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
     /// `display_tail`, by their place in it, returning the saved node, whose
-    /// display rows are `display_tail` in order.
+    /// display rows are `display_tail` in order. `first` says what the first
+    /// of them is.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         display: DisplayMarks,
+        first: UserRow,
     ) -> anyhow::Result<NodeId> {
         let marks = NodeMarks {
             display,
+            turn: match first {
+                UserRow::Prompt => TurnSave::Start.into(),
+                UserRow::Context => TurnMark::default(),
+            },
             ..NodeMarks::default()
         };
         let (node, _) = self.save_node(snapshot, display_tail, marks)?;
@@ -97,13 +108,15 @@ impl Session {
     }
 
     /// Saves `snapshot`, which `outcome` compacted, as a compaction node,
-    /// marked as a handoff when `handoff` names one.
+    /// marked as a handoff when `handoff` names one, and as no activity of
+    /// the session when it is `quiet`.
     pub(crate) fn save_compaction_snapshot(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
         handoff: Option<rho_protocol::ContextHandoff>,
+        quiet: bool,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
@@ -113,6 +126,8 @@ impl Session {
                 current_tokens: outcome.current_tokens(),
                 cost_usd_micros: outcome.cost_usd_micros(),
                 handoff,
+                instructions: None,
+                quiet,
             }),
             ..NodeMarks::default()
         };
@@ -167,8 +182,19 @@ impl Session {
                     .unwrap_or_default(),
                 cost_usd_micros: None,
                 handoff: None,
+                instructions: None,
+                quiet: false,
             })
         });
+        // Whichever save writes the compaction: the snapshot says whether it
+        // moved the session to other instructions.
+        let compaction_facts = match compaction_facts {
+            Some(facts) => Some(StoredCompactionFacts {
+                instructions: self.instructions_moved_to(&tree, snapshot)?,
+                ..facts
+            }),
+            None => None,
+        };
         // A compacted baseline shares no delta continuity with its predecessor.
         let transition = if compaction_changed {
             StoredStateTransition::Snapshot {
@@ -186,6 +212,7 @@ impl Session {
                     },
                 )
         };
+        let saving = self.lease.saving();
         // Before the node's rows are encoded in the header's format.
         self.prepare_header_for(compaction_facts.as_ref(), &mut cursor, &mut tree)?;
         let node_timestamp = timestamp();
@@ -209,28 +236,35 @@ impl Session {
             display_subagents: marks.display.subagents,
             display_origins: marks.display.origins,
             display_outputs: marks.display.outputs,
-            turn_end: marks.turn_end,
+            turn: marks.turn,
         };
 
         self.commit_tree_entry(&mut cursor, &mut tree, SessionEntry::Node { node })?;
-        let record = self.record_mirrored_index(&tree);
+        let record = self.record_mirrored_index(&tree, saving);
         store_cached_tree(&mut cursor, &self.path, tree);
         Ok((id, record))
     }
 
-    fn record_mirrored_index(&self, tree: &SessionTree) -> Option<super::SessionIndexRecord> {
-        match tree.summary_record(&self.path, &self.cwd) {
-            Ok(record) => {
-                let _ = index::record_snapshot_record(self, &record);
-                Some(record)
-            }
-            Err(err) => {
+    fn record_mirrored_index(
+        &self,
+        tree: &SessionTree,
+        saving: Saving<'_>,
+    ) -> Option<super::SessionIndexRecord> {
+        let record = tree
+            .summary_record(&self.path, &self.cwd)
+            .inspect_err(|err| {
                 tracing::warn!(
                     "failed to generate session index summary from in-memory tree: {err:#}"
                 );
-                None
-            }
+            })
+            .ok();
+        let written = record
+            .as_ref()
+            .is_some_and(|record| index::record_snapshot_record(self, record).is_ok());
+        if written {
+            saving.wrote_row();
         }
+        record
     }
 
     #[cfg(test)]
@@ -259,6 +293,8 @@ impl Session {
                 current_tokens: 0,
                 cost_usd_micros: None,
                 handoff: Some(handoff),
+                instructions: None,
+                quiet: false,
             }),
             ..NodeMarks::default()
         };
@@ -373,6 +409,7 @@ impl Session {
             return Ok(None);
         }
         let ts = timestamp();
+        let saving = self.lease.saving();
         self.commit_tree_entry(
             &mut cursor,
             &mut tree,
@@ -381,7 +418,7 @@ impl Session {
                 target_id: target_id.clone(),
             },
         )?;
-        let record = self.record_mirrored_index(&tree);
+        let record = self.record_mirrored_index(&tree, saving);
         store_cached_tree(&mut cursor, &self.path, tree);
         Ok(record)
     }
@@ -390,6 +427,86 @@ impl Session {
     /// active leaf. See [`SessionTree::newest_node_metadata`].
     pub(crate) fn session_metadata(&self, key: &str) -> anyhow::Result<Option<String>> {
         self.with_session_tree(|tree| Ok(tree.newest_node_metadata(key).map(str::to_owned)))
+    }
+
+    /// Reads the exact local session's starter without taking its lease.
+    pub(crate) fn started_by_id(cwd: &std::path::Path, id: &str) -> anyhow::Result<Option<String>> {
+        super::agent_identity::read_started_by(&super::resolve_saved(cwd, id)?.path)
+    }
+
+    /// Updates the node read by [`Self::session_metadata`] without selecting
+    /// it or recording activity. Returns false only before the first snapshot.
+    /// Writes no index row, so `entries` must hold nothing a list shows.
+    pub(crate) fn replace_session_metadata(
+        &self,
+        entries: &[(&str, &str)],
+    ) -> anyhow::Result<bool> {
+        let mut cursor = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let tree = load_cached_tree(&mut cursor, &self.path)?;
+        let Some(newest) = tree.nodes_in_storage_order().last() else {
+            return Ok(false);
+        };
+        // A display-only save shares its parent's revision. Restore (also
+        // in older rho) requires identical state at the same revision.
+        let mut update: std::collections::HashSet<_> = tree
+            .nodes_in_storage_order()
+            .filter(|node| node.facts().revision == newest.facts().revision)
+            .map(|node| node.id().clone())
+            .collect();
+        let (header, mut rest) = self.read_for_rewrite()?;
+        let mut replacements = Vec::new();
+        let mut start = rest.len();
+        for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
+            let end = start;
+            start -= line.len();
+            let line = std::str::from_utf8(line)?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut node = match serde_json::from_str::<SessionEntry>(line) {
+                Ok(SessionEntry::Node { node }) => node,
+                Ok(SessionEntry::SetLeaf { .. }) => continue,
+                Ok(SessionEntry::Session { .. }) => anyhow::bail!("duplicate session header"),
+                // Like SessionTree::read, ignore an interrupted final append.
+                Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if !update.remove(&node.id) {
+                continue;
+            }
+            match node.transition {
+                StoredStateTransition::Snapshot { snapshot } => {
+                    let mut snapshot = *snapshot;
+                    for &(key, value) in entries {
+                        snapshot = snapshot.with_metadata(key, value);
+                    }
+                    node.transition = StoredStateTransition::Snapshot {
+                        snapshot: Box::new(snapshot),
+                    };
+                }
+                StoredStateTransition::SnapshotDelta { ref mut delta } => {
+                    delta.replace_metadata(entries);
+                }
+            }
+            let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
+            record.push(b'\n');
+            replacements.push((start..end, record));
+            if update.is_empty() {
+                break;
+            }
+        }
+        anyhow::ensure!(
+            update.is_empty(),
+            "session changed while saving child settings"
+        );
+        for (range, record) in replacements {
+            rest.splice(range, record);
+        }
+        self.replace_file(&mut cursor, &header, &rest)?;
+        Ok(true)
     }
 
     pub(crate) fn snapshot_for_resume(
@@ -456,7 +573,20 @@ impl Session {
             cursor.invalidate_tree();
             anyhow::bail!("injected durable leaf commit failure");
         }
-        match self.append_tree_entry(cursor, tree, entry) {
+        let appended = self.append_tree_entry(cursor, tree, entry);
+        #[cfg(test)]
+        let appended = appended.and_then(|()| {
+            match INTERRUPT_NEXT_APPEND.with(|interrupt| {
+                interrupt
+                    .borrow_mut()
+                    .take_if(|(path, _)| *path == self.path)
+            }) {
+                Some((_, Interrupted::Fails)) => anyhow::bail!("injected failure after the append"),
+                Some((_, Interrupted::Panics)) => panic!("injected panic after the append"),
+                None => Ok(()),
+            }
+        });
+        match appended {
             Ok(()) => Ok(()),
             Err(error) => {
                 cursor.invalidate_tree();
@@ -601,8 +731,8 @@ struct NodeMarks {
     /// The compaction's counts, for a save that compacted; else derived
     /// from the snapshot when the save turns out to compact.
     compaction: Option<StoredCompactionFacts>,
-    /// How the turn ended, for the save that settles it.
-    turn_end: Option<TurnEnd>,
+    /// The save's place in its turn, and how that ended.
+    turn: TurnMark,
     /// What some of the save's display rows are marked with.
     display: DisplayMarks,
 }

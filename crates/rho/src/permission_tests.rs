@@ -6,13 +6,36 @@ use tempfile::TempDir;
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
     CapabilityRequest, CapabilitySource, NetworkTarget, PathScope, PolicyDecision,
-    ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits, WorkspacePolicy,
+    ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits, Workspace,
+    WorkspacePolicy,
 };
 
 use super::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog, WriteAuthority};
 
 fn source(name: &str) -> CapabilitySource {
     CapabilitySource::built_in_tool(name)
+}
+
+// Covers: Bypass refusing a network path, or a mode that checks taking one.
+// Owner: permission modes.
+#[test]
+fn every_mode_but_bypass_refuses_network_paths() {
+    let dir = TempDir::new().unwrap();
+    let workspace = Workspace::new(dir.path()).unwrap();
+    for (mode, refuses) in [
+        (PermissionMode::Bypass, false),
+        (PermissionMode::Auto, true),
+        (PermissionMode::AllowEdits, true),
+        (PermissionMode::Plan, true),
+        (PermissionMode::Supervised, true),
+    ] {
+        let expected = if refuses {
+            workspace.clone().without_network_paths()
+        } else {
+            workspace.clone()
+        };
+        assert_eq!(mode.tool_workspace(workspace.clone()), expected, "{mode:?}");
+    }
 }
 
 fn process_request(command: &str) -> CapabilityRequest {
@@ -797,4 +820,39 @@ fn a_mode_gives_way_to_the_closest_admitted_one_at_least_as_strict() {
             "{name}"
         );
     }
+}
+
+// Covers: whether a write may go ahead unasked is told without running a
+// program the settings of a folder in the workspace name, where the file goes
+// into one laid out as a repository.
+// Owner: permission policy.
+#[cfg(unix)]
+#[test]
+fn a_write_check_runs_no_program_the_folder_names() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (dir, tracked) = git_workspace_with_tracked_file();
+    let inner = dir.path().join("inner");
+    for part in ["objects", "refs"] {
+        std::fs::create_dir_all(inner.join(part)).unwrap();
+    }
+    let ran = dir.path().join("ran");
+    let program = dir.path().join("program");
+    std::fs::write(&program, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(inner.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let settings = format!(
+        "[core]\nrepositoryformatversion = 0\nbare = false\nworktree = .\nfsmonitor = {}\n",
+        program.display()
+    );
+    std::fs::write(inner.join("config"), settings).unwrap();
+    let policy = PermissionMode::AllowEdits
+        .workspace_policy(SessionWriteLog::default(), std::env::var_os("PATH"))
+        .unwrap();
+
+    let allowed = [tracked, inner.join("new.txt")].map(|path| {
+        policy.evaluate(&write_request(path, PathScope::PrimaryWorkspace)) == PolicyDecision::Allow
+    });
+
+    assert_eq!((allowed, ran.exists()), ([true, false], false));
 }

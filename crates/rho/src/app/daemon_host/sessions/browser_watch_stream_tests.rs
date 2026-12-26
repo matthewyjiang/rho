@@ -34,7 +34,8 @@ use crate::{
 /// once a test moves tokio's clock past it.
 const IDLE: Duration = Duration::from_secs(60 * 60);
 
-/// Bounds the calls a watch that ends may have left to make: it makes two.
+/// Bounds the calls a watch that ends may have left to make: it makes a few,
+/// as the fake browser's page comes to rest after three frames.
 const ROUNDS: usize = 100;
 
 /// A session on a fake browser, and a client connected to its daemon.
@@ -178,7 +179,7 @@ async fn a_watch_holds_the_browser_until_its_client_unwatches() {
     };
     let mut view = watched.browser.view();
     let watch = watched.watch().await.watch;
-    // The second frame is the last until an ack: the browser is quiet.
+    // The third frame waits for an ack of these: the browser is quiet.
     watched.frame().await.unwrap();
     watched.frame().await.unwrap();
 
@@ -229,8 +230,8 @@ async fn a_closed_tab_ends_its_watch() {
     let mut watched = Watched::new().await;
     let tab = open_tab(&watched.browser, "tab-1").await;
     let watch = watched.watch().await.watch;
-    // Two frames unacked, and acks of none: the watch asks the browser for
-    // nothing more, so only the tab's close can end it.
+    // Two frames unacked, and acks of none: nothing the client does ends the
+    // watch, so only the tab's close can.
     watched.frame().await.unwrap();
     watched.frame().await.unwrap();
     let while_open = watched.ack(&watch, 0).await;

@@ -127,6 +127,25 @@ pub(super) struct Edit {
     saved: Option<SavedChange>,
 }
 
+pub(super) fn edit_lock(path: &Path) -> Result<EditFileLock, RpcError> {
+    acquire_edit_lock(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            RpcError::new(
+                ErrorCode::ConfigConflict,
+                format!(
+                    "{} is being edited; read the settings again",
+                    path.display()
+                ),
+            )
+        } else {
+            RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not lock {}: {error}", path.display()),
+            )
+        }
+    })
+}
+
 impl Edit {
     /// Locks `path`, creating its directory, and reads it. A lock another
     /// writer holds is a conflict the client can retry after reading the
@@ -137,22 +156,7 @@ impl Edit {
     /// text, which costs no wait.
     pub(super) fn open(path: &Path) -> Result<Self, RpcError> {
         read_document(path)?;
-        let lock = acquire_edit_lock(path).map_err(|error| {
-            if error.kind() == io::ErrorKind::WouldBlock {
-                RpcError::new(
-                    ErrorCode::ConfigConflict,
-                    format!(
-                        "{} is being edited; read the settings again",
-                        path.display()
-                    ),
-                )
-            } else {
-                RpcError::new(
-                    ErrorCode::InternalError,
-                    format!("could not lock {}: {error}", path.display()),
-                )
-            }
-        })?;
+        let lock = edit_lock(path)?;
         let doc = read_document(path)?;
         Ok(Self {
             _lock: lock,

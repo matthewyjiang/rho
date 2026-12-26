@@ -11,7 +11,8 @@ fn write(dir: &std::path::Path, relative: &str, text: &str) {
 }
 
 // Covers: the TUI reads its client settings and its local theme and chords
-// from their own files, with defaults for anything unset.
+// from their own files, with defaults for anything unset. A setting rho has
+// removed since the file was written does not keep it from loading.
 // Owner: TUI settings
 #[test]
 fn loads_client_and_local_files() {
@@ -19,7 +20,7 @@ fn loads_client_and_local_files() {
     write(
         dir.path(),
         "clients/tui.toml",
-        "zen_mode = true\noutput_streaming = \"paragraph\"\nprompt_history_limit = 0\nediting_mode = \"vim\"\n",
+        "zen_mode = true\ncache_miss_notices = true\noutput_streaming = \"paragraph\"\nprompt_history_limit = 0\nediting_mode = \"vim\"\n",
     );
     write(
         dir.path(),
@@ -225,4 +226,21 @@ fn served_client_values_replace_client_settings() {
     expected.keybindings.editing_mode = EditingMode::Vim;
     expected.prompt_history_limit = 7;
     assert_eq!(current.with_client_values(&values), expected);
+}
+
+// Covers: chords someone saves in `tui.toml` while rho saves a theme there
+// stay, and the save says it did not happen.
+// Owner: TUI settings
+#[test]
+fn a_theme_never_replaces_an_edit_saved_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "tui.toml", "theme = \"dracula\"\n");
+    let path = dir.path().join("tui.toml");
+    let theirs = "[keybindings]\nsearch_transcript = \"ctrl+f\"\n";
+    let saved_to = path.clone();
+    crate::config_writer::meanwhile::before_next(move || std::fs::write(saved_to, theirs).unwrap());
+
+    super::save_theme(dir.path(), "nord").unwrap_err();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
 }

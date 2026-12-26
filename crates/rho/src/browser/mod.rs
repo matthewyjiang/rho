@@ -16,6 +16,8 @@ pub(crate) mod drive;
 #[cfg(all(test, unix, feature = "browser"))]
 pub(crate) mod fake_browser;
 #[cfg(feature = "browser")]
+mod free_space;
+#[cfg(feature = "browser")]
 pub(crate) mod navigation;
 #[cfg(feature = "browser")]
 mod service;

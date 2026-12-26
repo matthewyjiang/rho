@@ -16,15 +16,12 @@ use rho_protocol::{
 };
 
 use super::{
-    absolute, failed, gh_command, log_call, status::find, supervised_output,
+    absolute, failed, gh_command, log_call, serving::Login, supervised_output,
     supervised_output_with_input, within_deadline, Machine,
 };
+use crate::app::pull_requests::gh_failure;
 #[cfg(doc)]
 use crate::app::pull_requests::ForgeRegistry;
-use crate::{
-    app::pull_requests::{gh_failure, holds_sign_in, no_forge, PrId, RepoId, Runs},
-    config::ForgeProgram,
-};
 
 /// Answers `rho/forge/act`: does the action through the forge that serves
 /// the pull request's host ([`ForgeRegistry::serving`]). Refuses what
@@ -39,57 +36,17 @@ pub(super) async fn act_by_host(
     let ForgeActParams {
         mut pull_request,
         action,
+        seen,
         ..
     } = params;
     pull_request.host.make_ascii_lowercase();
     log_act(&caller, FORGE_ACT, &pull_request, &action, None);
     // Only an adapter offers custom actions, which `gh` is refused below.
-    let pr = match &action {
-        ForgePullRequestAction::Custom { .. } => None,
-        _ => Some(pr(action.clone())?),
-    };
+    validate(&action)?;
     within_deadline(async {
-        let host = pull_request.host.as_str();
-        let (environment, origin) = machine.login_environment_and_origin().await;
-        let locate = |program: ForgeProgram| async {
-            let shown = program.to_string();
-            let found = find(program, &environment, origin).await?;
-            found.map(|(gh, _)| gh).ok_or_else(|| {
-                failed(format!(
-                    "There's no {shown} on this machine to run for {host}."
-                ))
-            })
-        };
-        let signed_in = || async {
-            let gh = locate(ForgeProgram::gh()).await?;
-            let held = holds_sign_in(gh_command(&gh, &environment), host).await;
-            held.map_err(|error| failed(error.to_string()))
-        };
-        let served = machine.forges().serving(host, signed_in).await?;
-        let program = match served.ok_or_else(|| failed(no_forge(host)))?.runs {
-            Runs::Gh(program) => program,
-            Runs::Adapter(adapter) => {
-                let PullRequestId { owner, name, .. } = &pull_request;
-                let id = PrId {
-                    repo: RepoId {
-                        host: host.to_owned(),
-                        owner: owner.clone(),
-                        name: name.clone(),
-                    },
-                    number: pull_request.number,
-                };
-                let acted = adapter.act(&id, action).await;
-                return acted.map_err(|error| failed(error.message));
-            }
-        };
-        let pr = pr.ok_or_else(|| {
-            RpcError::new(
-                ErrorCode::InvalidParams,
-                format!("The forge for {host} offers no custom actions."),
-            )
-        })?;
-        let gh = locate(program).await?;
-        run(&gh, &environment, &pull_request, pr).await
+        let login = Login::of(machine).await;
+        let forge = login.serving(machine, &pull_request.host).await?;
+        forge.act(&login, &pull_request, action, seen).await
     })
     .await?;
     Ok(ForgeActResponse::default())
@@ -142,7 +99,7 @@ fn log_act(
 
 /// Runs `gh pr` on the pull request with `--repo`, so it reads no checkout.
 /// When `gh` fails, so does this, with the first line it said.
-async fn run(
+pub(super) async fn run(
     gh: &Path,
     environment: &ClientEnvironment,
     pull_request: &PullRequestId,
@@ -187,7 +144,7 @@ fn kind(action: &ForgePullRequestAction) -> &'static str {
 }
 
 /// The `gh pr` command that does an action.
-struct Pr {
+pub(super) struct Pr {
     verb: &'static str,
     /// After the pull request and its repository. Each value is given after
     /// `=`, so one that starts with `-` is never read as an option.
@@ -203,7 +160,7 @@ struct Pr {
 /// passes `--match-head-commit`, so a head the person hasn't seen is never
 /// merged, and never `--delete-branch`: a session may still work on the
 /// branch.
-fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
+pub(super) fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
     let (verb, options, input) = match action {
         ForgePullRequestAction::Comment { body } => (
             "comment",
@@ -236,6 +193,23 @@ fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
         options,
         input,
     })
+}
+
+/// Reject malformed requests before even probing a host for a sign-in.
+fn validate(action: &ForgePullRequestAction) -> Result<(), RpcError> {
+    match action {
+        ForgePullRequestAction::Merge { head_oid, method } => match method {
+            PullRequestMergeMethod::Merge
+            | PullRequestMergeMethod::Squash
+            | PullRequestMergeMethod::Rebase => whole_commit(head_oid),
+            _ => Err(unknown("merge method")),
+        },
+        ForgePullRequestAction::Comment { .. }
+        | ForgePullRequestAction::Ready
+        | ForgePullRequestAction::Draft
+        | ForgePullRequestAction::Custom { .. } => Ok(()),
+        _ => Err(unknown("action")),
+    }
 }
 
 /// Refuses a `head_oid` that isn't a whole commit id: 40 hex digits in a

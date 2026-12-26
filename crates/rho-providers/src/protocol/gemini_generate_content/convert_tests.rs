@@ -541,8 +541,10 @@ fn blocked_response_reports_usage_before_error() {
     assert!(matches!(error, ModelError::InvalidResponse(message) if message.contains("blocked")));
     assert!(matches!(
         events.as_slice(),
-        [crate::model::ModelEvent::Usage(usage)]
-            if usage.total_tokens == Some(4) && usage.input_tokens.is_none()
+        [
+            crate::model::ModelEvent::Usage(usage),
+            crate::model::ModelEvent::Stopped(rho_sdk::model::ModelStopReason::Refusal),
+        ] if usage.total_tokens == Some(4) && usage.input_tokens.is_none()
     ));
 }
 
@@ -668,15 +670,17 @@ fn empty_gemini_assistant_is_retryable() {
     }
 }
 
-// Covers: a MAX_TOKENS finish keeps its output and reaches the SDK as a typed stop
+// Covers: a token limit or a safety stop keeps its output and reaches the SDK as
+// a typed stop
 // Owner: gemini generateContent response conversion
 #[test]
-fn max_tokens_finish_reports_a_truncated_turn() {
+fn early_finishes_report_a_typed_stop() {
     use rho_sdk::model::ModelStopReason;
 
     for (finish_reason, expected) in [
         ("STOP", None),
         ("MAX_TOKENS", Some(ModelStopReason::MaxTokens)),
+        ("SAFETY", Some(ModelStopReason::Refusal)),
     ] {
         let response: GenerateContentResponse = serde_json::from_value(json!({
             "candidates": [{

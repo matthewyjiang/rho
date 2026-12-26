@@ -2,12 +2,17 @@
 //! `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `cargo test -p rho-coding-agent --lib tools::browser::actions -- --ignored`.
 
+use super::super::keys;
+use super::super::schema::Action;
 use super::*;
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::target::CreateBrowserContext;
 use rho_browser::cdp::BackendNodeId;
 use rho_browser::tab::Tab;
 use rho_browser::{Browser, LaunchOptions, PageSession};
+use rho_sdk::tool::{tool_progress_channel, ToolContext};
+use rho_sdk::CancellationToken;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// How long `/slow` takes to answer: long enough that a call returning
@@ -15,6 +20,21 @@ use std::time::Duration;
 const SLOW: Duration = Duration::from_millis(500);
 
 const NEEDS_BROWSER: &str = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE";
+
+/// A context whose policy denies everything, for tests that act where
+/// nothing is asked.
+pub(in crate::tools::browser) fn denying() -> ToolContext {
+    let (progress, _) = tool_progress_channel(NonZeroUsize::MIN);
+    ToolContext::new(/*workspace*/ None, CancellationToken::new(), progress)
+}
+
+/// As when the policy allowed the page `open` shows now.
+pub(in crate::tools::browser) async fn asks<'a>(
+    open: &OpenTab,
+    context: &'a ToolContext,
+) -> Asks<'a> {
+    Asks::allowed(open.url().await, context, Action::LeftClick)
+}
 
 /// A browser with one tab, which serves `page` at `/`, a page titled
 /// `slow` at `/slow` after [`SLOW`], and a page titled `next` anywhere
@@ -52,6 +72,11 @@ impl Fixture {
         }
     }
 
+    /// As when the policy allowed the page, and denies all else.
+    fn asks<'a>(&self, context: &'a ToolContext) -> Asks<'a> {
+        Asks::allowed(self.start.clone(), context, Action::LeftClick)
+    }
+
     /// Loads the page afresh.
     async fn reload(&mut self) {
         self.open.load(&self.start).await.unwrap();
@@ -77,8 +102,9 @@ impl Fixture {
             .unwrap()["node"]["backendNodeId"]
             .as_i64()
             .unwrap();
-        self.open.document().await.unwrap();
-        self.open.refs.name(BackendNodeId(node))
+        let document = self.open.tab().page_frame().await.unwrap().document;
+        self.open.refs.follow(&document);
+        self.open.refs.name(&document, BackendNodeId(node))
     }
 
     async fn read(&mut self, expression: &str) -> Value {
@@ -133,12 +159,24 @@ const CLICKS: &str = r##"<title>start</title>
 <button id="under" style="position: absolute; left: 10px; top: 220px" onclick="document.title = 'under'">under</button>
 <div style="position: absolute; left: 0; top: 200px; width: 300px; height: 100px"></div>
 <button style="position: absolute; left: 500px; top: 20px; width: 100px; height: 30px" onclick="document.title = 'point'">point</button>
+<label style="position: absolute; left: 500px; top: 80px">
+<input id="check" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0" onchange="document.title = 'checked'">
+<span id="icon" style="display: block; position: relative"></span></label>
+<script>document.getElementById('icon').attachShadow({ mode: 'open' }).innerHTML = '<b style="display: block; width: 30px; height: 30px">x</b>'</script>
+<label style="position: absolute; left: 500px; top: 120px">
+<input id="agree" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0">
+<a href="/next" style="display: block; position: relative; width: 30px; height: 30px">terms</a></label>
+<label style="position: absolute; left: 500px; top: 160px">
+<input id="outer" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0">
+<label for="far" style="display: block; position: relative; width: 30px; height: 30px">far</label></label>
 <div style="height: 3000px"></div>
 <button id="far" onclick="document.title = 'far'">far</button>"##;
 
 // Covers: a click on a ref lands on that element, with the click count,
 // button and modifiers asked for, and a hover moves over it; an element
-// off screen is scrolled to first, and one inside a link clicks the link;
+// off screen is scrolled to first, one inside a link clicks the link, and a
+// checkbox takes a click on what its label draws over it, but not on a
+// link or another control's label;
 // a click on a covered or hidden element fails rather than landing
 // elsewhere; a click by coordinate lands there; a click on a link returns
 // once the next page is ready.
@@ -147,6 +185,8 @@ const CLICKS: &str = r##"<title>start</title>
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_click_lands_on_its_target_or_fails() {
     let mut fixture = Fixture::new(CLICKS).await;
+    let context = denying();
+    let asks = fixture.asks(&context);
     let cases = [
         ("#plain", Pointer::Left, Modifiers::NONE, true, "plain 1"),
         ("#plain", Pointer::Double, Modifiers::NONE, true, "plain 2"),
@@ -161,6 +201,9 @@ async fn a_click_lands_on_its_target_or_fails() {
         ("#hover", Pointer::Hover, Modifiers::NONE, true, "hovered"),
         ("#bold", Pointer::Left, Modifiers::NONE, true, "inner"),
         ("#far", Pointer::Left, Modifiers::NONE, true, "far"),
+        ("#check", Pointer::Left, Modifiers::NONE, true, "checked"),
+        ("#agree", Pointer::Left, Modifiers::NONE, false, "start"),
+        ("#outer", Pointer::Left, Modifiers::NONE, false, "start"),
         ("#link", Pointer::Left, Modifiers::NONE, true, "next"),
         ("#under", Pointer::Left, Modifiers::NONE, false, "start"),
         ("#hidden", Pointer::Left, Modifiers::NONE, false, "start"),
@@ -174,6 +217,7 @@ async fn a_click_lands_on_its_target_or_fails() {
             *pointer,
             &Target::Ref(element),
             *modifiers,
+            &asks,
         )
         .await;
         let title = fixture.read("document.title").await;
@@ -181,7 +225,14 @@ async fn a_click_lands_on_its_target_or_fails() {
     }
     fixture.reload().await;
     let at = Target::Point { x: 550, y: 35 };
-    let clicked = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE).await;
+    let clicked = point(
+        &mut fixture.open,
+        Pointer::Left,
+        &at,
+        Modifiers::NONE,
+        &asks,
+    )
+    .await;
     outcomes.push((
         "(550, 35)",
         clicked.is_ok(),
@@ -216,6 +267,8 @@ const PLACES: &str = r##"<title>start</title>
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_click_by_ref_says_where_its_element_was() {
     let mut fixture = Fixture::new(PLACES).await;
+    let context = denying();
+    let asks = fixture.asks(&context);
     let mut refs = Vec::new();
     let mut placed = Vec::new();
     let mut far = [0.0, 0.0];
@@ -228,7 +281,7 @@ async fn a_click_by_ref_says_where_its_element_was() {
         fixture.reload().await;
         let element = fixture.refer(selector).await;
         let target = Target::Ref(element.clone());
-        let done = point(&mut fixture.open, pointer, &target, Modifiers::NONE)
+        let done = point(&mut fixture.open, pointer, &target, Modifiers::NONE, &asks)
             .await
             .unwrap();
         refs.push(element);
@@ -243,10 +296,16 @@ async fn a_click_by_ref_says_where_its_element_was() {
     }
     fixture.reload().await;
     let at = Target::Point { x: 20, y: 30 };
-    let by_point = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE)
-        .await
-        .unwrap()
-        .placed;
+    let by_point = point(
+        &mut fixture.open,
+        Pointer::Left,
+        &at,
+        Modifiers::NONE,
+        &asks,
+    )
+    .await
+    .unwrap()
+    .placed;
 
     let expected = [
         BrowserRect::new(10, 20, 101, 31),
@@ -281,6 +340,8 @@ const FIELDS: &str = r##"<title>start</title>
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn typed_text_and_keys_reach_the_focused_field() {
     let mut fixture = Fixture::new(FIELDS).await;
+    let context = denying();
+    let asks = fixture.asks(&context);
     fixture.reload().await;
     let field = fixture.refer("#field").await;
     point(
@@ -288,29 +349,30 @@ async fn typed_text_and_keys_reach_the_focused_field() {
         Pointer::Left,
         &Target::Ref(field),
         Modifiers::NONE,
+        &asks,
     )
     .await
     .unwrap();
     // The field's value, or the title of the page that replaced it.
     let value = "document.querySelector('#field')?.value ?? document.title";
     let mut seen = Vec::new();
-    type_text(&mut fixture.open, "héllo wörld 👋")
+    type_text(&mut fixture.open, "héllo wörld 👋", &asks)
         .await
         .unwrap();
     seen.push(fixture.read(value).await);
     for keys in ["alt+a", "meta+a", "ctrl+a", "x", "BackSpace"] {
         let chords = keys::sequence(keys).unwrap();
-        press_keys(&mut fixture.open, keys, &chords, 1)
+        press_keys(&mut fixture.open, keys, &chords, 1, &asks)
             .await
             .unwrap();
         seen.push(fixture.read(value).await);
     }
-    type_text(&mut fixture.open, "ab").await.unwrap();
+    type_text(&mut fixture.open, "ab", &asks).await.unwrap();
     let left = keys::sequence("Left").unwrap();
-    press_keys(&mut fixture.open, "Left", &left, 2)
+    press_keys(&mut fixture.open, "Left", &left, 2, &asks)
         .await
         .unwrap();
-    type_text(&mut fixture.open, "c\n").await.unwrap();
+    type_text(&mut fixture.open, "c\n", &asks).await.unwrap();
     seen.push(fixture.read(value).await);
 
     assert_eq!(
@@ -451,11 +513,13 @@ async fn form_input_sets_fields_as_a_user_would() {
         ("#fenced", json!("x"), false, untouched.clone()),
         ("#plain", json!("x"), false, untouched.clone()),
     ];
+    let context = denying();
+    let asks = fixture.asks(&context);
     let mut outcomes = Vec::new();
     for (selector, value, _, _) in &cases {
         fixture.reload().await;
         let element = fixture.refer(selector).await;
-        let set = form_input(&mut fixture.open, &element, value).await;
+        let set = form_input(&mut fixture.open, &element, value, &asks).await;
         outcomes.push((*selector, set.is_ok(), fixture.read(state).await));
     }
     let expected: Vec<_> = cases
@@ -492,6 +556,8 @@ fn script_outcome(done: Result<String, ToolError>) -> Result<String, ()> {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_script_runs_in_the_page_and_says_what_it_returned() {
     let mut fixture = Fixture::new(SCRIPTED).await;
+    let context = denying();
+    let asks = fixture.asks(&context);
     fixture.reload().await;
     let cases = [
         ("secret", Ok("42")),
@@ -508,7 +574,7 @@ async fn a_script_runs_in_the_page_and_says_what_it_returned() {
     ];
     let mut outcomes = Vec::new();
     for (script, _) in &cases {
-        let done = run(&mut fixture.open, &Act::Script((*script).to_owned())).await;
+        let done = run(&mut fixture.open, &Act::Script((*script).to_owned()), &asks).await;
         outcomes.push((*script, script_outcome(done.map(|done| done.text))));
     }
 
@@ -544,6 +610,8 @@ const FILE_INPUTS: &str = r##"<title>start</title>
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_file_input_takes_the_files_it_can_hold() {
     let mut fixture = Fixture::new(FILE_INPUTS).await;
+    let context = denying();
+    let asks = fixture.asks(&context);
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "a").unwrap();
     std::fs::write(dir.path().join("b.txt"), "b").unwrap();
@@ -572,6 +640,7 @@ async fn a_file_input_takes_the_files_it_can_hold() {
                 element,
                 files: files(names),
             },
+            &asks,
         )
         .await;
         let held = fixture
@@ -592,7 +661,7 @@ async fn a_file_input_takes_the_files_it_can_hold() {
         element,
         files: files(&["a.txt"]),
     };
-    run(&mut fixture.open, &upload).await.unwrap();
+    run(&mut fixture.open, &upload, &asks).await.unwrap();
     let changed = fixture.read("document.title").await;
 
     let expected: Vec<_> = cases

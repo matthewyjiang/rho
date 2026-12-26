@@ -1,16 +1,19 @@
 //! A session's ended background work through a real daemon: a client that
 //! connects only once the work ended, and the daemon unloaded the session,
 //! lists how each piece ended, and still does after the daemon restarts;
-//! past the cap the oldest is dropped, and the answer says so.
+//! past the cap the oldest is dropped, and the answer says so. A process the
+//! daemon's restart took from a session wakes its agent in the next daemon.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionBackgroundEnded, BackgroundItem, BackgroundStatus, Client, IdleWake,
+    methods::SessionBackgroundEnded, BackgroundItem, BackgroundStatus, Client, IdleWake, JobState,
     SessionBackgroundEndedParams, SessionBackgroundEndedResponse, SessionId, SessionSetup,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{through_codemode, Sandbox, UNLOAD_SOON, WORKFLOW, WORKFLOW_AGENT};
+use super::sessions::{
+    settled_job, through_codemode, Sandbox, UNLOAD_SOON, WORKFLOW, WORKFLOW_AGENT,
+};
 
 /// The fixture that makes the tool calls a prompt spells out as JSON.
 const MODE: &str = "tool-call";
@@ -82,8 +85,13 @@ fn process(id: &str, command: &str) -> Value {
 
 /// Restarts the sandbox's daemon, and connects to the new one.
 async fn restart(sandbox: &Sandbox) -> Client {
-    stop(sandbox);
-    sandbox.start_daemon_with(MODE, DAEMON_ARGS).await
+    let status = sandbox
+        .rho(MODE)
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    sandbox.connect().await
 }
 
 fn stop(sandbox: &Sandbox) {
@@ -204,6 +212,233 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
             },
             Some("exit 0"),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a daemon that restarts ends the task and the service of sessions no
+// client opens again. The next daemon gives the session with the task a
+// turn of its own that names it, once: a third daemon gives it none. The
+// session with only a service is not woken. Before this the agent waited
+// for its task for good.
+// Owner: daemon wake for lost background tasks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_a_restart_ended_wakes_its_session_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let setup = || SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let mut sessions = Vec::new();
+    for kind in ["service", "task"] {
+        let session = sandbox.new_session_with_setup(&client, setup()).await;
+        let start = json!({
+            "id": "start",
+            "name": "process",
+            "arguments": {"action": "start", "command": "exec sleep 600", "kind": kind},
+        });
+        sandbox.prompt_tool_call(&client, &session, &start).await;
+        settled_job(&sandbox, &client, &session).await;
+        sessions.push(session);
+    }
+    let [service, task] = <[_; 2]>::try_from(sessions).unwrap();
+    // The cards a session's file holds of notices its agent got that the
+    // daemon ended its process. Not the notice's text: the two may be saved
+    // in one record or in two.
+    let notices = |session: &SessionId| {
+        let records = sandbox.session_records(session);
+        let notices = records.iter().filter(|record| {
+            // The card is saved as JSON in a string, its quotes escaped.
+            let record = record.to_string().replace('\\', "");
+            record.contains("exec sleep 600") && record.contains(r#""outcome":"interrupted""#)
+        });
+        notices.count()
+    };
+    drop(client);
+
+    let client = restart(&sandbox).await;
+    sandbox
+        .poll_until("the agent to hear of its lost task", async || {
+            (notices(&task) > 0).then_some(())
+        })
+        .await;
+    let woken = settled_job(&sandbox, &client, &task).await.state;
+    // Unloaded, so what it lost was all it waited for.
+    sandbox.wait_unloaded(&task, /*times*/ 1).await;
+    let first = (notices(&task), notices(&service));
+    drop(client);
+
+    // A prompt to the other session shows it hears of its service with its
+    // next turn.
+    let client = restart(&sandbox).await;
+    sandbox.prompt(&client, &service).await.unwrap();
+    settled_job(&sandbox, &client, &service).await;
+    let then = (notices(&task), notices(&service));
+
+    assert_eq!(
+        (woken, first, then),
+        (JobState::Completed, (1, 0), (1, 1)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a restart that cuts off a turn, inside a script whose poll already
+// had a process's exit, loses that answer with the script, so the next
+// daemon wakes the session to tell it, though nothing ran any more. A turn
+// the stop cut off is not one a person cancelled, which stays asleep.
+// Owner: daemon wake for lost background tasks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_exit_a_cut_off_script_had_is_told_again() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(&client, setup).await;
+    let script = r#"
+started = call_tool("process", {"action": "start", "command": "exit 3"})
+process = started["data"]["process_id"]
+call_tool("process", {"action": "poll", "process_id": process, "wait_seconds": 30})
+call_tool("bash", {"command": "touch polled && exec sleep 600"})
+"#;
+    let call = json!({"id": "script", "name": "codemode", "arguments": {"script": script}});
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    let polled = sandbox.workspace.join("polled");
+    sandbox
+        .poll_until("the script to have the exit", async || {
+            polled.exists().then_some(())
+        })
+        .await;
+    drop(client);
+
+    let _client = restart(&sandbox).await;
+
+    sandbox
+        .poll_until("the agent to hear of the exit", async || {
+            let records = sandbox.session_records(&session);
+            let told = records.iter().any(|record| {
+                let record = record.to_string();
+                record.contains("[process notification]") && record.contains("exit 3")
+            });
+            told.then_some(())
+        })
+        .await;
+}
+
+// Covers: a service that ended with nobody told, as its result starts no turn,
+// outlives the idle session's unload: the session's next turn has it, and a
+// later one not again. Before this the agent never heard of it.
+// Owner: daemon idle unload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_result_nobody_heard_outlives_an_idle_unload() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let session = sandbox.new_session(&client).await;
+    let service = json!({
+        "id": "start",
+        "name": "process",
+        "arguments": {"action": "start", "command": "until [ -e go ]; do sleep 0.05; done; exit 3", "kind": "service"},
+    });
+    sandbox.prompt_tool_call(&client, &session, &service).await;
+    settled_job(&sandbox, &client, &session).await;
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    // The records of its exit the session's file holds. The call that started
+    // it answered before it ended.
+    let notices = || {
+        let records = sandbox.session_records(&session);
+        let told = |record: &&Value| record.to_string().contains("exited with code 3");
+        records.iter().filter(told).count()
+    };
+    let mut heard = Vec::new();
+    for unloads in 1..=2 {
+        sandbox.wait_unloaded(&session, unloads).await;
+        heard.push(notices());
+        sandbox.prompt(&client, &session).await.unwrap();
+        settled_job(&sandbox, &client, &session).await;
+        heard.push(notices());
+    }
+    let [unheard, first, unloaded_again, second] = heard[..] else {
+        panic!("{heard:?}");
+    };
+    // How many records one notice takes is the store's affair.
+    assert_eq!(
+        (unheard, first > 0, unloaded_again, second),
+        (0, true, first, first),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a daemon that restarts ends a session's running subagent. The next
+// daemon gives its parent one turn that names it and its session, and a third
+// daemon none; it is listed lost, not cancelled, which nobody asked for.
+// Before this the parent waited for it for good.
+// Owner: daemon wake for lost background work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_a_restart_ended_wakes_its_parent_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let parent = sandbox.new_session_with_setup(&client, setup).await;
+    let work = json!({
+        "id": "work",
+        "name": "bash",
+        "arguments": {"command": "touch working && exec sleep 600"},
+    });
+    let call = json!({
+        "id": "child",
+        "name": "agent",
+        "arguments": {"agent_id": "worker", "prompt": work.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &parent, &call).await;
+    settled_job(&sandbox, &client, &parent).await;
+    let working = sandbox.workspace.join("working");
+    sandbox
+        .poll_until("the subagent to work", async || {
+            working.exists().then_some(())
+        })
+        .await;
+    // The cards the parent's file holds of notices that the daemon ended its
+    // subagent.
+    let notices = || {
+        let records = sandbox.session_records(&parent);
+        let notices = records.iter().filter(|record| {
+            // The card is saved as JSON in a string, its quotes escaped.
+            let record = record.to_string().replace('\\', "");
+            record.contains(r#""outcome":"interrupted""#)
+        });
+        notices.count()
+    };
+    drop(client);
+
+    let client = restart(&sandbox).await;
+    sandbox
+        .poll_until("the parent to hear of its lost subagent", async || {
+            (notices() > 0).then_some(())
+        })
+        .await;
+    let woken = settled_job(&sandbox, &client, &parent).await.state;
+    let listed = list(&client, &parent).await.work;
+    drop(client);
+    let client = restart(&sandbox).await;
+    sandbox.prompt(&client, &parent).await.unwrap();
+    settled_job(&sandbox, &client, &parent).await;
+
+    let listed: Vec<_> = listed.iter().map(|ended| ended.work.status).collect();
+    assert_eq!(
+        (woken, listed, notices()),
+        (JobState::Completed, vec![BackgroundStatus::Lost], 1),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

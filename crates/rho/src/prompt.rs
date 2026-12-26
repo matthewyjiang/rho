@@ -93,6 +93,9 @@ pub struct SystemPrompt {
     /// Problems with other models' prompt files, for the person and never
     /// for the model. Empty for a prompt rendered without reading the files.
     pub(crate) ignored_model_prompts: Vec<model_prompts::ModelPromptProblem>,
+    /// Where `text` holds the section of the agent's instructions, empty for
+    /// an agent without any; `None` for a prompt with no place for one.
+    pub(crate) agent_section: Option<std::ops::Range<usize>>,
 }
 
 /// How plugin skills are supplied to system prompt assembly.
@@ -191,6 +194,7 @@ fn system_prompt_template_with_home_and_plugin_skills(
     text.push_str(CWD_PROMPT_LABEL);
     text.push_str(&crate::paths::prompt_data(cwd));
     text.push('\n');
+    text.push_str(&crate::worktree::prompt_lines(cwd).unwrap_or_default());
     let before_model = std::mem::take(&mut text);
     // The advisor's model belongs here rather than on the `advisor` tool
     // description, which must stay fixed once written: `/advisor` can change the
@@ -219,7 +223,7 @@ Prefer the `grep` tool over shell `rg` or `grep` for workspace content search. U
     {
         text.push_str(
             r#"
-Use `codemode` to batch independent tool calls, chain dependent ones, or filter large output, instead of many separate calls. Tools that are not declared, such as MCP tools and those under "More tools", are called only through it.
+Before each step, send everything that doesn't depend on a result you don't have yet: several calls at once, or a `codemode` script. Read the range you need instead of a whole large file, and filter long output. Tools that are not declared, such as MCP tools and those under "More tools", are called only through `codemode`.
 "#,
         );
     }
@@ -369,8 +373,7 @@ pub(crate) fn codemode_mode_context(mode: crate::config::CodemodeMode) -> (Strin
     use crate::config::CodemodeMode;
     let body = match mode {
         CodemodeMode::On => {
-            "Direct tools are declared again next to `codemode`. Call them directly for \
-single steps; prefer `codemode` for multi-step work, MCP tools, or filtering large output."
+            "Direct tools are declared again next to `codemode`, so you can call them directly."
         }
         CodemodeMode::Only => {
             "Direct tools are hidden. Call them with `call_tool` or `call_tools` inside a \

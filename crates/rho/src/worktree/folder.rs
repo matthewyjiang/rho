@@ -6,26 +6,35 @@
 //! the folder ([`Unfit`]): commits of another repository inside it, or
 //! anything unreadable. The exceptions are what is inside a folder git
 //! ignores, which goes unread, commits only the worktree's reflog still names,
-//! as amending leaves behind, and what a clean filter of the repository's
-//! leaves out of a commit, such as a notebook's output.
+//! as amending leaves behind, and what a clean filter of the person's own
+//! leaves out of a commit, such as a notebook's output. One that only the
+//! repository's settings name doesn't run, so what it leaves out counts.
 //!
 //! Git is told where the repository is rather than finding it from the
 //! folder, so a folder set aside reads as it did in its place, and git
 //! records nothing about where it is meanwhile.
+//!
+//! A folder that is no worktree itself may hold worktrees, of one repository
+//! or several. It is read as one: each of them by the rules of a single one,
+//! then every file outside them. Which it holds is only ever read from disk.
 
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    process::Stdio,
-    time::UNIX_EPOCH,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use rho_protocol::WorktreeLoss;
+use rho_protocol::{WorktreeInFolderLoss, WorktreeLoss, WorktreeLossInFolder};
 use sha2::{Digest as _, Sha256};
-use tokio::io::AsyncWriteExt as _;
 
-use super::{answered, canonical, command, mounts, repository, succeeded, WorktreeError};
+use super::{
+    answered, canonical, mounts, repository,
+    scan::{scan, walk},
+    succeeded,
+    told::git_on,
+    unowned, WorktreeError,
+};
 
 /// What a folder of the worktree directory is.
 #[derive(Clone, Debug)]
@@ -33,9 +42,49 @@ pub(crate) enum Folder {
     /// A git worktree, and what it had checked out when last read: by
     /// [`identify`], then by each [`survey`].
     Worktree(Linked, Head),
+    /// A folder that is no worktree, and holds at least one: these, by their
+    /// place in it.
+    Worktrees(Vec<InFolder>),
     /// No longer a git worktree: it has no `.git` file, or one naming a
     /// place that is gone.
     Leftover,
+}
+
+impl Folder {
+    /// When the checkout of a worktree in it last moved.
+    pub(crate) fn moved_at(&self) -> Option<SystemTime> {
+        match self {
+            Self::Worktree(linked, _) => linked.moved_at(),
+            Self::Worktrees(worktrees) => worktrees
+                .iter()
+                .filter_map(|worktree| worktree.linked.moved_at())
+                .max(),
+            Self::Leftover => None,
+        }
+    }
+}
+
+/// A git worktree in a folder that is none itself.
+#[derive(Clone, Debug)]
+pub(crate) struct InFolder {
+    /// Where it is, relative to the folder.
+    pub(crate) place: PathBuf,
+    pub(crate) linked: Linked,
+    /// As [`Folder::Worktree`] has it.
+    pub(crate) head: Head,
+    /// The repository's main checkout, or its Git directory when bare.
+    pub(crate) origin: PathBuf,
+}
+
+impl InFolder {
+    pub(super) async fn read(place: PathBuf, linked: Linked) -> Result<Self, WorktreeError> {
+        Ok(Self {
+            head: linked.head().await?,
+            origin: unowned::main_checkout(&linked.common).await?,
+            place,
+            linked,
+        })
+    }
 }
 
 /// A git worktree, by what its repository keeps of it.
@@ -76,6 +125,9 @@ pub(crate) enum Unfit {
     HoldsRepository(PathBuf),
     /// Git or rho couldn't read all of it.
     Unreadable(String),
+    /// The worktree at this path inside it can't be, for a reason whose own
+    /// paths are inside that worktree.
+    InWorktree(PathBuf, Box<Unfit>),
 }
 
 impl From<WorktreeError> for Unfit {
@@ -93,31 +145,41 @@ pub(crate) struct Survey {
     pub(crate) seen: String,
 }
 
-impl Survey {
-    /// Whether the folder holds anything no commit does.
-    pub(crate) fn has_changes(&self) -> bool {
-        !matches!(
-            self.loss,
-            WorktreeLoss::Worktree {
-                changed: 0,
-                untracked: 0,
-                ..
-            }
-        )
-    }
-}
-
 /// What the folder at `dir`, canonical and in its place, is.
 pub(crate) async fn identify(dir: &Path) -> Result<Folder, Unfit> {
-    let Some(admin) = admin_named_by(dir)? else {
+    if let Some(admin) = admin_named_by(dir)? {
+        let linked = linked(dir, admin, dir).await?;
+        let head = linked.head().await?;
+        return Ok(Folder::Worktree(linked, head));
+    }
+    // Once a worktree itself.
+    if super::present(&dir.join(".git"))? {
         return Ok(Folder::Leftover);
-    };
+    }
+    // What it can't be deleted for is for the survey to say.
+    let found = scan(dir, HashSet::new()).await;
+    let mut worktrees = Vec::new();
+    for (place, admin) in found.worktrees {
+        let read = async {
+            let linked = linked(&dir.join(&place), admin, dir).await?;
+            Ok::<_, Unfit>(InFolder::read(place.clone(), linked).await?)
+        };
+        let read = read.await;
+        worktrees.push(read.map_err(|unfit| Unfit::InWorktree(place, Box::new(unfit)))?);
+    }
+    Ok(match worktrees.is_empty() {
+        true => Folder::Leftover,
+        false => Folder::Worktrees(worktrees),
+    })
+}
+
+/// The worktree at `dir`, in its place in the folder `holder` or that folder
+/// itself, whose `.git` file names `admin`.
+async fn linked(dir: &Path, admin: PathBuf, holder: &Path) -> Result<Linked, Unfit> {
     // The other way around, before git runs here: git records a copy of a
     // worktree as the worktree itself when it runs in the copy.
-    let gitdir = admin.join("gitdir");
-    let named = crate::git::read_small(&gitdir)
-        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", gitdir.display())))?;
-    let named = admin.join(named.trim_end_matches(['\r', '\n']));
+    let named = repository::dot_git_named_by(&admin)
+        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", admin.display())))?;
     let of = named.parent().and_then(|parent| canonical(parent).ok());
     if of.as_deref() != Some(dir) {
         return Err(Unfit::Unreadable(format!(
@@ -126,24 +188,24 @@ pub(crate) async fn identify(dir: &Path) -> Result<Folder, Unfit> {
         )));
     }
     let checkout = repository::checkout(dir).await?;
-    if checkout.root != dir
-        || checkout.admin != admin
-        || checkout.admin == checkout.common
-        || checkout.common.starts_with(dir)
-    {
+    if checkout.root != dir || checkout.admin != admin || checkout.admin == checkout.common {
         return Err(Unfit::Unreadable("it is not a linked worktree".to_owned()));
     }
-    let linked = Linked {
+    if checkout.common.starts_with(holder) {
+        return Err(Unfit::Unreadable(format!(
+            "its repository, {}, is in the same folder",
+            checkout.common.display()
+        )));
+    }
+    Ok(Linked {
         admin,
         common: checkout.common,
-    };
-    let head = linked.head().await?;
-    Ok(Folder::Worktree(linked, head))
+    })
 }
 
 /// The canonical directory the `.git` file of `dir` names, `None` when it
 /// has no such file or that directory is gone.
-fn admin_named_by(dir: &Path) -> Result<Option<PathBuf>, Unfit> {
+pub(super) fn admin_named_by(dir: &Path) -> Result<Option<PathBuf>, Unfit> {
     let pointer = dir.join(".git");
     let unreadable = |detail: String| Unfit::Unreadable(format!("{}: {detail}", pointer.display()));
     let metadata = match std::fs::symlink_metadata(&pointer) {
@@ -178,10 +240,14 @@ pub(crate) async fn survey(dir: &Path, folder: &mut Folder) -> Result<Survey, Un
     }
     match folder {
         Folder::Worktree(linked, head) => {
-            let (survey, surveyed) = linked.survey(dir).await?;
+            let (loss, seen, surveyed) = linked.survey(dir).await?;
             *head = surveyed;
-            Ok(survey)
+            Ok(Survey {
+                loss: loss.into(),
+                seen,
+            })
         }
+        Folder::Worktrees(worktrees) => survey_worktrees(dir, worktrees).await,
         Folder::Leftover => {
             if admin_named_by(dir)?.is_some() {
                 return Err(Unfit::Unreadable("it became a git worktree".to_owned()));
@@ -191,8 +257,82 @@ pub(crate) async fn survey(dir: &Path, folder: &mut Folder) -> Result<Survey, Un
     }
 }
 
+/// [`survey`] of a folder that holds `worktrees`. It is refused when it no
+/// longer holds those alone: one more would go uncounted. Files where one was
+/// whose repository is gone, or away, are counted by its place, since nobody
+/// can bring it back.
+async fn survey_worktrees(dir: &Path, worktrees: &mut [InFolder]) -> Result<Survey, Unfit> {
+    let found = scan(dir, HashSet::new()).await;
+    if let Some(unfit) = found.refused {
+        return Err(unfit);
+    }
+    let known = worktrees
+        .iter()
+        .map(|worktree| (&worktree.place, &worktree.linked.admin));
+    if !known.eq(found.worktrees.iter().map(|(place, admin)| (place, admin))) {
+        return Err(Unfit::Unreadable(
+            "a git worktree was added to it or taken from it meanwhile".to_owned(),
+        ));
+    }
+    let mut digest = Sha256::new();
+    add(&mut digest, b"worktrees");
+    let mut losses = Vec::new();
+    for worktree in worktrees {
+        let InFolder {
+            place,
+            linked,
+            head,
+            ..
+        } = worktree;
+        let surveyed = linked.survey(&dir.join(&*place)).await;
+        let (loss, seen, now) =
+            surveyed.map_err(|unfit| Unfit::InWorktree(place.clone(), Box::new(unfit)))?;
+        *head = now;
+        add(&mut digest, place.as_os_str().as_encoded_bytes());
+        add(&mut digest, linked.admin.as_os_str().as_encoded_bytes());
+        add(&mut digest, seen.as_bytes());
+        losses.push(WorktreeLossInFolder::new(place.clone(), loss));
+    }
+    let mut loose = found.files;
+    // The deepest first: one may be in another.
+    let mut lost = Vec::new();
+    for place in found.lost.into_iter().rev() {
+        let (there, others) = loose.into_iter().partition(|file| file.starts_with(&place));
+        loose = others;
+        lost.push((place, there));
+    }
+    lost.reverse();
+    for (place, files) in lost {
+        let files: Vec<PathBuf> = files;
+        add(&mut digest, b"lost");
+        add(&mut digest, place.as_os_str().as_encoded_bytes());
+        add_files(&mut digest, dir, &files);
+        let files = files.len() as u64;
+        losses.push(WorktreeLossInFolder::new(
+            place,
+            WorktreeInFolderLoss::Leftover { files },
+        ));
+    }
+    add(&mut digest, b"loose");
+    add_files(&mut digest, dir, &loose);
+    Ok(Survey {
+        loss: WorktreeLoss::Worktrees {
+            worktrees: losses,
+            loose_files: loose.len() as u64,
+        },
+        seen: hex::encode(digest.finalize()),
+    })
+}
+
 async fn survey_leftover(dir: &Path) -> Result<Survey, Unfit> {
-    let files = walk(dir, HashSet::new()).await?;
+    let found = scan(dir, HashSet::new()).await;
+    if let Some(unfit) = found.refused {
+        return Err(unfit);
+    }
+    if let Some((place, _)) = found.worktrees.into_iter().next() {
+        return Err(Unfit::HoldsRepository(place));
+    }
+    let files = found.files;
     let mut digest = Sha256::new();
     add(&mut digest, b"leftover");
     add_files(&mut digest, dir, &files);
@@ -205,28 +345,61 @@ async fn survey_leftover(dir: &Path) -> Result<Survey, Unfit> {
 }
 
 impl Linked {
-    /// The worktree of `path`, deleted and now at `dir`, if its repository
-    /// still has it.
-    pub(crate) fn left_at(dir: &Path, path: &Path) -> Result<Option<Self>, Unfit> {
-        let Some(admin) = admin_named_by(dir)? else {
-            return Ok(None);
+    /// The worktree now at `dir`, if its repository has it at `below` in
+    /// `root`, canonical, whether it is there or not.
+    pub(super) fn left_at(dir: &Path, root: &Path, below: &Path) -> Result<Option<Self>, Unfit> {
+        match admin_named_by(dir)? {
+            Some(admin) => Self::of_place(admin, root, below),
+            None => Ok(None),
+        }
+    }
+
+    /// What the repository with the Git directory `common` keeps of a
+    /// worktree at `below` in `root`, canonical, whether it is there or not.
+    pub(super) fn kept_for(
+        common: &Path,
+        root: &Path,
+        below: &Path,
+    ) -> Result<Option<Self>, WorktreeError> {
+        let worktrees = common.join("worktrees");
+        let failed = |error| WorktreeError::Io {
+            path: worktrees.clone(),
+            error,
         };
+        let entries = match std::fs::read_dir(&worktrees) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed(error)),
+        };
+        for entry in entries {
+            // Git takes one it can't read for none, too.
+            let kept = canonical(&entry.map_err(failed)?.path())
+                .map(|admin| Self::of_place(admin, root, below));
+            if let Ok(Ok(Some(linked))) = kept {
+                return Ok(Some(linked));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The worktree `admin` is of, if that is at `below` in `root`.
+    fn of_place(admin: PathBuf, root: &Path, below: &Path) -> Result<Option<Self>, Unfit> {
         let read = |name: &str| {
             let file = admin.join(name);
             crate::git::read_small(&file)
                 .map(|named| admin.join(named.trim_end_matches(['\r', '\n'])))
                 .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", file.display())))
         };
-        // A path that is gone: only the folder it was in can be resolved.
-        let same = read("gitdir")?.parent().is_some_and(|named| {
-            named.file_name() == path.file_name()
-                && named
-                    .parent()
-                    .and_then(|root| canonical(root).ok())
-                    .as_deref()
-                    == path.parent()
-        });
-        if !same {
+        // The path may be gone: only what is above it can be resolved.
+        let named = read("gitdir")?;
+        let mut above = named.parent();
+        for part in below.components().rev() {
+            above = above
+                .filter(|at| at.file_name() == Some(part.as_os_str()))
+                .and_then(Path::parent);
+        }
+        let above = above.and_then(|above| canonical(above).ok());
+        if above.as_deref() != Some(root) {
             return Ok(None);
         }
         let common = canonical(&read("commondir")?)?;
@@ -239,7 +412,7 @@ impl Linked {
     }
 
     /// When its checkout last moved, by a commit, checkout, or reset in it.
-    pub(crate) fn moved_at(&self) -> Option<std::time::SystemTime> {
+    pub(crate) fn moved_at(&self) -> Option<SystemTime> {
         super::moved_at(&self.admin)
     }
 
@@ -293,12 +466,17 @@ impl Linked {
     /// everything the repository keeps of it. Branches stay. Git refuses a
     /// locked one.
     pub(crate) async fn forget(&self, path: &Path) -> Result<(), WorktreeError> {
-        let args: [&OsStr; 4] = [
-            "worktree".as_ref(),
-            "remove".as_ref(),
-            "--force".as_ref(),
-            path.as_os_str(),
-        ];
+        self.remove(path, &["--force"]).await
+    }
+
+    /// [`Self::forget`], also when it is locked.
+    pub(super) async fn forget_locked(&self, path: &Path) -> Result<(), WorktreeError> {
+        self.remove(path, &["--force", "--force"]).await
+    }
+
+    async fn remove(&self, path: &Path, force: &[&str]) -> Result<(), WorktreeError> {
+        let remove = ["worktree", "remove"].iter().chain(force);
+        let args = remove.map(OsStr::new).chain([path.as_os_str()]);
         succeeded(
             &self.common,
             "worktree remove",
@@ -308,9 +486,11 @@ impl Linked {
         .map(drop)
     }
 
-    /// What deleting it, now at `dir`, loses, and the head that is of.
-    async fn survey(&self, dir: &Path) -> Result<(Survey, Head), Unfit> {
-        self.refuse_hidden_commits().await?;
+    /// What deleting it, now at `dir`, loses, what stands for that as
+    /// [`Survey::seen`] does, and the head it is of.
+    async fn survey(&self, dir: &Path) -> Result<(WorktreeInFolderLoss, String, Head), Unfit> {
+        self.refuse_submodules()?;
+        self.refuse_own_refs().await?;
         self.refuse_unfinished().await?;
         let head = self.head().await?;
         let listed = ["ls-files", "-v", "-s", "-z"];
@@ -346,39 +526,35 @@ impl Linked {
             add(&mut digest, entry);
         }
         add_files(&mut digest, dir, &status.files);
-        let survey = Survey {
-            loss: WorktreeLoss::Worktree {
-                changed: status.changed,
-                untracked: status.untracked,
-                commits,
-            },
-            seen: hex::encode(digest.finalize()),
+        let loss = WorktreeInFolderLoss::Worktree {
+            changed: status.changed,
+            untracked: status.untracked,
+            commits,
         };
-        Ok((survey, head))
+        Ok((loss, hex::encode(digest.finalize()), head))
     }
 
-    /// Refuses a worktree whose repository keeps commits for it that go
-    /// with it and that no count shows.
-    async fn refuse_hidden_commits(&self) -> Result<(), Unfit> {
-        // A submodule's own repository, which stays when the submodule is
-        // no longer checked out.
+    /// Refuses a worktree with the repository of a submodule, which goes with
+    /// it, and stays when the submodule is no longer checked out.
+    pub(super) fn refuse_submodules(&self) -> Result<(), Unfit> {
         let modules = self.admin.join("modules");
-        if let Some(module) = first_repository(&modules)
-            .map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))?
-        {
-            return Err(Unfit::HoldsRepository(module));
+        let first = first_repository(&modules);
+        match first.map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))? {
+            Some(module) => Err(Unfit::HoldsRepository(module)),
+            None => Ok(()),
         }
-        let own = [
-            "for-each-ref",
-            "--count=1",
-            "--format=%(refname)",
-            "refs/worktree/",
-        ];
+    }
+
+    /// Refuses a worktree with refs of its own, whose commits no count shows.
+    pub(super) async fn refuse_own_refs(&self) -> Result<(), Unfit> {
+        let own = ["for-each-ref", "--format=%(refname)", "refs/worktree/"];
         let own = in_git_dir(&self.admin, own);
         let own = succeeded(&self.admin, "for-each-ref", own).await?;
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
-                "only this worktree has {own}, which goes with it; delete that ref first"
+                "only this worktree has {}, which would go with it; keep what you need with `git --git-dir {admin} branch <name> <ref>`, then delete each with `git --git-dir {admin} update-ref -d <ref>`",
+                own.replace('\n', ", "),
+                admin = self.admin.display()
             )));
         }
         Ok(())
@@ -388,7 +564,7 @@ impl Linked {
     /// or stashed changes nothing else does, such as those a rebase has yet
     /// to replay. Git names them in many places, so any such operation keeps
     /// the worktree, not only one known to hold some.
-    async fn refuse_unfinished(&self) -> Result<(), Unfit> {
+    pub(super) async fn refuse_unfinished(&self) -> Result<(), Unfit> {
         // Each there only while its operation is under way.
         const FILES: [(&str, &str); 5] = [
             ("rebase-merge", "rebase"),
@@ -427,7 +603,7 @@ impl Linked {
 
     /// How many commits `head` has that are on no other branch, tag or
     /// remote branch.
-    async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
+    pub(super) async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
         let own = head.branch().map(|branch| format!("--exclude={branch}"));
         let args = ["rev-list", "--count", head.commit(), "--not"]
             .into_iter()
@@ -521,8 +697,7 @@ impl Linked {
         Ok((copy, path))
     }
 
-    /// What `git args` prints about the folder now at `dir`, with the
-    /// worktree's own index or `index`, reading `input`.
+    /// [`git_on`] with the worktree's own Git directory.
     async fn git(
         &self,
         dir: &Path,
@@ -530,56 +705,57 @@ impl Linked {
         args: &[&str],
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, WorktreeError> {
-        let action = args[0];
-        let mut all: Vec<OsString> = vec!["--git-dir".into(), self.admin.clone().into()];
-        all.extend(["--work-tree".into(), dir.into()]);
-        // Neither a watcher's word for what changed nor the index's, and
-        // every `skip-worktree` mark: in a sparse checkout git otherwise
-        // leaves out that of a file on disk, but trusts its records.
-        for setting in [
-            "core.fsmonitor=false",
-            "core.ignoreStat=false",
-            "sparse.expectFilesOutsideOfPatterns=true",
-        ] {
-            all.extend(["-c".into(), setting.into()]);
-        }
-        all.push("--no-optional-locks".into());
-        all.extend(args.iter().map(OsString::from));
-        let mut command = command(dir, all, &[]);
-        if let Some(index) = index {
-            command.env("GIT_INDEX_FILE", index);
-        }
-        command
-            .stdin(match input {
-                Some(_) => Stdio::piped(),
-                None => Stdio::null(),
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(WorktreeError::NoGit)?;
-        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
-            // Git closing it early fails the command, which says why.
-            let _ = stdin.write_all(input).await;
-        }
-        let output = child
-            .wait_with_output()
-            .await
-            .map_err(WorktreeError::NoGit)?;
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if output.status.success() {
-            return Ok(output.stdout);
-        }
-        Err(WorktreeError::Git {
-            action: action.to_owned(),
-            repository: dir.to_owned(),
-            detail: stderr,
-        })
+        git_on(&self.admin, dir, index, args, input).await
     }
+}
+
+/// Whether `dir` holds nothing but files that `commit`, of the repository
+/// with `git_dir`, has, as it has them. It may lack some.
+pub(super) async fn lacks_only(
+    git_dir: &Path,
+    dir: &Path,
+    commit: &str,
+) -> Result<bool, WorktreeError> {
+    let own = tempfile::tempdir().map_err(WorktreeError::NoGit)?;
+    let index = own.path().join("index");
+    let index = Some(index.as_path());
+    git_on(git_dir, dir, index, &["read-tree", commit], None).await?;
+    // What is there beside the commit's files is read from the disk: git says
+    // nothing of files where a submodule goes.
+    let listed = git_on(git_dir, dir, index, &["ls-files", "-z"], None).await?;
+    let known: HashSet<PathBuf> = records(&listed)
+        .map(os_path)
+        .chain([PathBuf::from(".git")])
+        .collect();
+    let only_known = matches!(mounts::inside(dir), Ok(None))
+        && walk(dir, HashSet::new())
+            .await
+            .is_ok_and(|files| files.iter().all(|file| known.contains(file)));
+    if !only_known {
+        return Ok(false);
+    }
+    let status = [
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--untracked-files=no",
+        "--ignore-submodules=none",
+        "--no-renames",
+    ];
+    let printed = git_on(git_dir, dir, index, &status, None).await?;
+    // What is staged is this commit, which may not be the repository's
+    // `HEAD`: only the second letter is of the files.
+    let lacks_only = records(&printed)
+        .all(|record| matches!(record, [b'1', b' ', _, b'D' | b'.', b' ', ..] | [b'#', ..]));
+    Ok(lacks_only)
 }
 
 /// `args` for git, told that the repository is `git_dir`, which a setting of
 /// the person's may keep it from finding in there itself.
-fn in_git_dir(git_dir: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Vec<OsString> {
+pub(super) fn in_git_dir(
+    git_dir: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> Vec<OsString> {
     let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
     ["--git-dir".into(), git_dir.into()]
         .into_iter()
@@ -734,61 +910,6 @@ fn changed_at(metadata: &std::fs::Metadata) -> Vec<u8> {
 #[cfg(not(unix))]
 fn changed_at(_metadata: &std::fs::Metadata) -> Vec<u8> {
     Vec::new()
-}
-
-/// Every file in `dir` outside `ignored`, sorted, unless a folder there
-/// holds a repository or can't be read.
-async fn walk(dir: &Path, ignored: HashSet<PathBuf>) -> Result<Vec<PathBuf>, Unfit> {
-    let dir = dir.to_owned();
-    tokio::task::spawn_blocking(move || walk_blocking(&dir, &ignored))
-        .await
-        .map_err(|error| Unfit::Unreadable(error.to_string()))?
-}
-
-fn walk_blocking(dir: &Path, ignored: &HashSet<PathBuf>) -> Result<Vec<PathBuf>, Unfit> {
-    let mut files = Vec::new();
-    let mut pending = vec![PathBuf::new()];
-    while let Some(inside) = pending.pop() {
-        let at = dir.join(&inside);
-        let read = || -> std::io::Result<Vec<(OsString, bool)>> {
-            std::fs::read_dir(&at)?
-                .map(|entry| {
-                    let entry = entry?;
-                    Ok((entry.file_name(), entry.file_type()?.is_dir()))
-                })
-                .collect()
-        };
-        let entries =
-            read().map_err(|error| Unfit::Unreadable(format!("{}: {error}", at.display())))?;
-        let has = |name: &str, dir: bool| entries.iter().any(|(n, d)| n == name && *d == dir);
-        let top = inside.as_os_str().is_empty();
-        // Its own `.git` file is the caller's to read.
-        let checked_out = !top
-            && entries
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(".git"));
-        let bare = has("HEAD", /*dir*/ false)
-            && has("objects", /*dir*/ true)
-            && has("refs", /*dir*/ true);
-        if checked_out || bare {
-            return Err(Unfit::HoldsRepository(match top {
-                true => PathBuf::from("."),
-                false => inside,
-            }));
-        }
-        for (name, is_dir) in entries {
-            let path = inside.join(name);
-            if ignored.contains(&path) {
-                continue;
-            }
-            match is_dir {
-                true => pending.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
 }
 
 /// The path in `modules`, where a repository keeps its submodules'

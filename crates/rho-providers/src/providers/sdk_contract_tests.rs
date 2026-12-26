@@ -515,6 +515,20 @@ fn maps_model_errors_to_sanitized_provider_errors() {
     }
 }
 
+// Covers: an empty answer, as every protocol reports it, that the SDK can't
+// tell from another temporary failure, or takes one of those for it
+// Owner: provider SDK error mapping
+#[test]
+fn only_an_empty_answer_is_marked_as_one() {
+    let other = ModelError::RetryableInvalidResponse {
+        error_type: "malformed_generation".into(),
+        message: "try again".into(),
+    };
+    let marked = [ModelError::empty_assistant(), other]
+        .map(|error| provider_error_from_model_error(error).is_empty_response());
+    assert_eq!(marked, [true, false]);
+}
+
 #[test]
 fn http_error_messages_include_status_without_bodies() {
     let converted = provider_error_from_model_error(ModelError::HttpStatus {
@@ -525,6 +539,7 @@ fn http_error_messages_include_status_without_bodies() {
 
     assert_eq!(converted.kind(), ProviderErrorKind::Authentication);
     assert_eq!(converted.message(), "HTTP 403");
+    assert_eq!(converted.http_status(), Some(403));
     assert_eq!(converted.is_retryable(), false);
     assert!(!converted.message().contains("super-secret"));
     assert!(!converted.to_string().contains("super-secret"));
@@ -1051,4 +1066,36 @@ fn rate_limit_http_errors_carry_retry_after() {
     assert_eq!(converted.kind(), ProviderErrorKind::RateLimit);
     assert_eq!(converted.retry_after(), Some(Duration::from_secs(45)));
     assert_eq!(converted.diagnostic(), Some("slow down"));
+}
+
+// Covers: an answer that ended early says why in plain words, and free text in
+// place of a reason stays out of the public message
+// Owner: provider error sanitization
+#[test]
+fn answers_ended_early_name_a_reason_but_no_provider_text() {
+    for (reason, expected) in [
+        (
+            "content_filter",
+            "the provider's content filter stopped the answer",
+        ),
+        (
+            "max_output_tokens",
+            "the answer was cut off at the provider's output token limit",
+        ),
+        (
+            "new_reason",
+            "the provider ended the answer early: new_reason",
+        ),
+        (
+            "made-up private text",
+            "the provider ended the answer early without a known reason",
+        ),
+    ] {
+        let error = provider_error_from_model_error(ModelError::ProviderReported {
+            kind: crate::model::ProviderReportedErrorKind::InvalidResponse,
+            error_type: "response_incomplete".into(),
+            message: format!("incomplete response returned, reason: {reason}"),
+        });
+        assert_eq!((error.message(), error.is_retryable()), (expected, false));
+    }
 }

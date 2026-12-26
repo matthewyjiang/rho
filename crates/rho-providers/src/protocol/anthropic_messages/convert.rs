@@ -1,5 +1,6 @@
 use crate::{
-    model::{handoff::prepare_assistant, ReasoningShift, WireMessage},
+    model::{handoff::prepare_assistant, ReasoningShift},
+    protocol::shared_content::{SharedText, UserContent, UserPart, WireEntry},
     provider_backend::{
         ContentBlock, Message, ModelError, ModelResponse, ModelUsage, ToolCall, ToolSpec,
     },
@@ -59,30 +60,29 @@ pub(crate) fn split_system_and_messages(
     target: &crate::model::ModelIdentity,
     provider_context_replay: ProviderContextReplay,
 ) -> Result<AnthropicConversation, ModelError> {
-    let messages = crate::protocol::late_tool_results::normalize_late_tool_results(messages);
     let mut system = Vec::new();
     let mut converted = Vec::new();
     let mut reasoning_shifts = Vec::new();
-    for message in messages.iter().map(std::borrow::Cow::as_ref) {
-        match message.wire() {
-            WireMessage::System(content) => system.push(content),
-            WireMessage::User(blocks) => push_entry(
+    for entry in crate::protocol::late_tool_results::normalize_late_tool_results(messages) {
+        match entry {
+            WireEntry::System(content) => system.push(content),
+            WireEntry::User(content) => push_entry(
                 &mut converted,
                 &mut reasoning_shifts,
                 AnthropicRole::User,
-                blocks.iter().map(user_block).collect(),
+                user_blocks(&content),
             ),
-            WireMessage::Assistant(blocks) => push_entry(
+            WireEntry::Assistant(blocks) => push_entry(
                 &mut converted,
                 &mut reasoning_shifts,
                 AnthropicRole::Assistant,
                 blocks.iter().map(assistant_block).collect(),
             ),
-            WireMessage::ReasoningShift(shift) => reasoning_shifts.push(PlacedReasoningShift {
+            WireEntry::ReasoningShift(shift) => reasoning_shifts.push(PlacedReasoningShift {
                 at: converted.len(),
                 shift: *shift,
             }),
-            WireMessage::EnrichedAssistant(message) => {
+            WireEntry::EnrichedAssistant(message) => {
                 let mut message = message.clone();
                 if provider_context_replay == ProviderContextReplay::Disabled {
                     message.retain_portable_context();
@@ -113,7 +113,7 @@ pub(crate) fn split_system_and_messages(
                     content,
                 );
             }
-            WireMessage::AbortedAssistant(message) => {
+            WireEntry::AbortedAssistant(message) => {
                 let content = message
                     .content
                     .iter()
@@ -155,14 +155,14 @@ pub(crate) fn split_system_and_messages(
                     content,
                 );
             }
-            WireMessage::ToolResult(result) => push_entry(
+            WireEntry::ToolResult(result) => push_entry(
                 &mut converted,
                 &mut reasoning_shifts,
                 AnthropicRole::User,
                 vec![AnthropicContentBlock::ToolResult {
                     tool_use_id: result.id.clone(),
-                    content: result.content.clone(),
                     is_error: result.is_failure(),
+                    content: SharedText::ToolOutput(result),
                     cache_control: None,
                 }],
             ),
@@ -201,24 +201,25 @@ fn push_entry(
     }
 }
 
-fn user_block(block: &ContentBlock) -> AnthropicContentBlock {
-    match block {
-        ContentBlock::Text(text) => AnthropicContentBlock::Text {
-            text: text.clone(),
-            cache_control: None,
-        },
-        ContentBlock::Image(image) => AnthropicContentBlock::Image {
-            source: AnthropicImageSource {
-                kind: "base64".into(),
-                media_type: image.mime_type.clone(),
-                data: image.data.clone(),
+fn user_blocks(content: &UserContent) -> Vec<AnthropicContentBlock> {
+    let text = |text| AnthropicContentBlock::Text {
+        text,
+        cache_control: None,
+    };
+    content
+        .parts()
+        .map(|part| match part {
+            UserPart::Text(content) => text(content.into_owned()),
+            UserPart::ToolCall(call) => text(render_tool_call(call)),
+            UserPart::Image(image) => AnthropicContentBlock::Image {
+                source: AnthropicImageSource {
+                    kind: "base64".into(),
+                    media_type: image.mime_type.clone(),
+                    data: SharedText::ImageData(image),
+                },
             },
-        },
-        ContentBlock::ToolCall(call) => AnthropicContentBlock::Text {
-            text: render_tool_call(call),
-            cache_control: None,
-        },
-    }
+        })
+        .collect()
 }
 
 fn assistant_block(block: &ContentBlock) -> AnthropicContentBlock {

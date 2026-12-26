@@ -47,6 +47,15 @@ impl<'a> SessionTools<'a> {
         Self(tools)
     }
 
+    /// The names of all it can call, those only a script can too, sorted.
+    #[cfg(test)]
+    pub(crate) fn names(self) -> Vec<String> {
+        let tools = self.0.tools().iter();
+        let mut names: Vec<_> = tools.map(|tool| tool.spec().name).collect();
+        names.sort();
+        names
+    }
+
     /// Whether the session offers a tool named `name`.
     pub(crate) fn contains(self, name: &str) -> bool {
         self.0.contains(name)
@@ -74,6 +83,11 @@ impl<'a> SessionTools<'a> {
     /// offers the pull request tools.
     pub(crate) fn pull_requests(self) -> Option<&'a crate::app::pull_requests::PullRequestInbox> {
         self.0.pull_requests()
+    }
+
+    /// The session's side of the daemon's triggers, when the daemon wakes it.
+    pub(crate) fn triggers(self) -> Option<&'a crate::app::triggers::TriggerInbox> {
+        self.0.triggers()
     }
 
     /// The session's todo checklist, shared with its `todo` tool.

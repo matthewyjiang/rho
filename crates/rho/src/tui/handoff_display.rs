@@ -1,4 +1,4 @@
-//! The handoff card, the compact card's twin (`compaction_display.rs`) for a
+//! The handoff card, the compact card's twin (`presentation::compaction`) for a
 //! compaction that moves the session to another model, or starts it over on
 //! its own, from a summary ([`ContextHandoff`]). It takes the compaction's
 //! call id, so it holds the same place in a turn and closes the same way.
@@ -8,7 +8,7 @@ use rho_protocol::{
     ContextHandoff, PermissionModeChange,
 };
 
-use super::compaction_display::{completed_facts, CompactionDisplayFacts};
+use crate::presentation::compaction::{completed_facts, CompactionDisplayFacts};
 use crate::{agent, display_transcript::side_label, permission::PermissionMode};
 
 /// A handoff that ended, with what it moved between.
@@ -96,6 +96,9 @@ pub(super) fn running_card(handoff: &ContextHandoff) -> ToolCard {
 
 /// What the status line says while `handoff` runs.
 pub(super) fn running_status(handoff: &ContextHandoff) -> String {
+    if handoff.from == handoff.to {
+        return "continuing from a summary".into();
+    }
     format!("handing off to {}", side_label(&handoff.to))
 }
 

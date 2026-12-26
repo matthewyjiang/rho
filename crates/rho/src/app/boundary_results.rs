@@ -9,6 +9,9 @@
 use crate::{
     app::{
         boundary_sources::Reserved,
+        lost_processes::{self, LostProcess},
+        lost_subagents::{self, SubagentEnd},
+        lost_work::LostBatch,
         subagent_messaging::{NoticeDelivery, SubagentNotice},
     },
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
@@ -62,11 +65,14 @@ impl BoundaryResults<'_> {
                     NoticeDelivery::NextTurn => AgentEvent::Update,
                     NoticeDelivery::ParentActionRequired => AgentEvent::ActionRequired,
                 };
-                rows.push(DisplayRow::Notification(Box::new(agent_row(
+                let run = CardRun::known(
                     manager,
                     &notice.run_id,
                     &notice.agent_id,
                     /*title*/ None,
+                );
+                rows.push(DisplayRow::Notification(Box::new(agent_row(
+                    run,
                     event,
                     notice.message.clone(),
                 ))));
@@ -77,8 +83,15 @@ impl BoundaryResults<'_> {
                 Reserved::Subagents(_, notifications) => {
                     model.push(crate::tools::agent::notification_prompt(notifications));
                     for notification in notifications {
-                        rows.push(DisplayRow::Notification(Box::new(subagent_result_row(
+                        let snapshot = &notification.snapshot;
+                        let run = CardRun::known(
                             manager,
+                            &snapshot.id,
+                            &snapshot.agent_id,
+                            snapshot.title.as_deref(),
+                        );
+                        rows.push(DisplayRow::Notification(Box::new(subagent_result_row(
+                            run,
                             notification,
                         ))));
                     }
@@ -95,17 +108,26 @@ impl BoundaryResults<'_> {
                         DisplayRow::Notification(Box::new(notification.row()))
                     }));
                 }
+                Reserved::LostWork(_, lost) => {
+                    let cards = lost_work(lost, &mut model);
+                    rows.extend(
+                        cards
+                            .into_iter()
+                            .map(|row| DisplayRow::Notification(Box::new(row))),
+                    );
+                }
                 Reserved::Surfaces(_, actions) => {
-                    for crate::tools::ui::SurfaceAction { surface, action } in actions {
+                    for crate::tools::ui::SurfaceAction {
+                        surface, action, ..
+                    } in actions
+                    {
                         model.push(format!(
                             "The user acted on surface `{surface}`, which the `ui` tool showed. The A2UI action:\n\n{action}"
                         ));
-                        let name = action.get("name").and_then(serde_json::Value::as_str);
-                        rows.push(DisplayRow::Notice(format!(
-                            "surface action\n{} on surface {surface}",
-                            name.unwrap_or("action")
-                        )));
                     }
+                    rows.push(DisplayRow::Notification(Box::new(
+                        crate::tools::ui::answered_row(actions),
+                    )));
                 }
                 Reserved::PullRequests(_, news) => {
                     model.push(news.prompt());
@@ -113,6 +135,13 @@ impl BoundaryResults<'_> {
                         news.news
                             .iter()
                             .map(|news| DisplayRow::Notification(Box::new(news.row()))),
+                    );
+                }
+                Reserved::Triggers(_, runs) => {
+                    model.push(runs.prompt());
+                    rows.extend(
+                        runs.rows()
+                            .map(|row| DisplayRow::Notification(Box::new(row))),
                     );
                 }
                 Reserved::Peers(_, notices) => {
@@ -139,10 +168,41 @@ impl BoundaryResults<'_> {
     }
 }
 
-fn subagent_result_row(
-    manager: Option<&SubagentManager>,
-    notification: &SubagentNotification,
-) -> NotificationRow {
+/// Adds what the model reads of `lost` to `model`; a card for each piece.
+fn lost_work(lost: &LostBatch, model: &mut Vec<String>) -> Vec<NotificationRow> {
+    let (processes, subagents) = (lost.processes(), lost.subagents());
+    let results: Vec<_> = subagents
+        .iter()
+        .filter_map(|subagent| match subagent.end {
+            SubagentEnd::Finished(state) => Some((subagent.result(state), subagent.kept_in())),
+            SubagentEnd::ByDaemon | SubagentEnd::OutOfSight => None,
+        })
+        .collect();
+    if !processes.is_empty() {
+        model.push(lost_processes::prompt(&processes));
+    }
+    model.extend(lost_subagents::cut_off_prompt(&subagents));
+    if !results.is_empty() {
+        model.push(crate::tools::agent::lost_results_prompt(&results));
+    }
+    let subagents = subagents.into_iter().map(|subagent| {
+        let run = CardRun {
+            id: &subagent.run,
+            agent: subagent.agent_id(),
+            task: subagent.task.clone(),
+            session: subagent.session.clone(),
+        };
+        match subagent.end {
+            SubagentEnd::Finished(state) => subagent_result_row(run, &subagent.result(state)),
+            SubagentEnd::OutOfSight => agent_row(run, AgentEvent::LostWithDaemon, String::new()),
+            SubagentEnd::ByDaemon => agent_row(run, AgentEvent::EndedWithDaemon, String::new()),
+        }
+    });
+    let processes = processes.into_iter().map(LostProcess::row);
+    processes.chain(subagents).collect()
+}
+
+fn subagent_result_row(run: CardRun<'_>, notification: &SubagentNotification) -> NotificationRow {
     let snapshot = &notification.snapshot;
     let event = match snapshot.status.state {
         RunState::Queued | RunState::Starting | RunState::Running => AgentEvent::Update,
@@ -158,14 +218,7 @@ fn subagent_result_row(
         .cloned()
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut row = agent_row(
-        manager,
-        &snapshot.id,
-        &snapshot.agent_id,
-        snapshot.title.as_deref(),
-        event,
-        body,
-    );
+    let mut row = agent_row(run, event, body);
     row.card.details.push(format!(
         "elapsed: {:.1}s · turns: {}",
         snapshot.elapsed.as_secs_f64(),
@@ -186,24 +239,50 @@ enum AgentEvent {
     Completed,
     Failed,
     Stopped,
+    EndedWithDaemon,
+    LostWithDaemon,
 }
 
-/// A subagent's card, typed as one item about its run: the run's own
-/// session, when the manager knows it, lets a client open it.
-fn agent_row(
-    manager: Option<&SubagentManager>,
-    run_id: &str,
-    sender: &str,
-    title: Option<&str>,
-    event: AgentEvent,
-    body: String,
-) -> NotificationRow {
-    let identity = manager.and_then(|manager| manager.task_identity(run_id));
-    let task = title
-        .filter(|title| !title.trim().is_empty())
-        .map(str::to_owned)
-        .or_else(|| identity.as_ref().map(|identity| identity.task.clone()))
-        .unwrap_or_else(|| "Delegated task".into());
+/// The run a card is about.
+struct CardRun<'a> {
+    id: &'a str,
+    agent: &'a str,
+    task: String,
+    /// Its own session, which lets a client open it.
+    session: Option<rho_sdk::SessionId>,
+}
+
+impl<'a> CardRun<'a> {
+    /// Run `id`, shown as `title`, else as `manager` names it.
+    fn known(
+        manager: Option<&SubagentManager>,
+        id: &'a str,
+        agent: &'a str,
+        title: Option<&str>,
+    ) -> Self {
+        let identity = manager.and_then(|manager| manager.task_identity(id));
+        let task = title
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| identity.as_ref().map(|identity| identity.task.clone()))
+            .unwrap_or_else(|| "Delegated task".into());
+        Self {
+            id,
+            agent,
+            task,
+            session: identity.and_then(|identity| identity.session),
+        }
+    }
+}
+
+/// A subagent's card, typed as one item about its run.
+fn agent_row(run: CardRun<'_>, event: AgentEvent, body: String) -> NotificationRow {
+    let CardRun {
+        id: run_id,
+        agent: sender,
+        task,
+        session,
+    } = run;
     let (label, tone, preview, outcome) = match event {
         AgentEvent::Update => (
             "Update",
@@ -235,13 +314,23 @@ fn agent_row(
             NotificationPreview::Truncated,
             NotificationOutcome::Stopped,
         ),
+        AgentEvent::EndedWithDaemon => (
+            "Ended with the daemon",
+            NotificationTone::Warning,
+            NotificationPreview::Truncated,
+            NotificationOutcome::Interrupted,
+        ),
+        AgentEvent::LostWithDaemon => (
+            "Lost with the daemon",
+            NotificationTone::Warning,
+            NotificationPreview::Truncated,
+            NotificationOutcome::Interrupted,
+        ),
     };
     let title = format!("{label} · {task}");
     let subject = NotificationSubject::Subagent {
         run: run_id.to_owned(),
-        session: identity
-            .and_then(|identity| identity.session)
-            .map(|session| SessionId::new(session.to_string())),
+        session: session.map(|session| SessionId::new(session.to_string())),
     };
     let card = NotificationCard {
         title,

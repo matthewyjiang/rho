@@ -2,7 +2,7 @@
 
 /// Identifies which child pipe a captured chunk came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StreamKind {
+pub enum StreamKind {
     Stdout,
     Stderr,
 }
@@ -18,41 +18,40 @@ impl StreamKind {
 
 /// Last bytes of one child stream that fell past the retained output budget.
 ///
-/// The model-facing capture keeps the start of the output. Readers of the
-/// process result, such as lifecycle hooks, need its end, where errors usually
-/// are, so this keeps at most `limit` of the dropped bytes. `lost` reports that
-/// bytes between the retained start and this tail are gone.
+/// The capture keeps the start of the output. Readers also need its end,
+/// where errors usually are, so this keeps the last `limit` dropped bytes.
+/// [`Self::lost`] counts those gone between the retained start and this tail.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct StreamTail {
-    bytes: Vec<u8>,
+    /// Up to twice `limit`, so that a push seldom moves the kept bytes.
+    recent: Vec<u8>,
     limit: usize,
-    lost: bool,
+    pushed: usize,
 }
 
 impl StreamTail {
     pub(crate) fn new(limit: usize) -> Self {
         Self {
-            bytes: Vec::new(),
+            recent: Vec::new(),
             limit,
-            lost: false,
+            pushed: 0,
         }
     }
 
     pub(crate) fn push(&mut self, dropped: &[u8]) {
-        self.bytes.extend_from_slice(dropped);
-        let excess = self.bytes.len().saturating_sub(self.limit);
-        if excess > 0 {
-            self.bytes.drain(..excess);
-            self.lost = true;
+        self.pushed += dropped.len();
+        self.recent.extend_from_slice(dropped);
+        if self.recent.len() > self.limit.saturating_mul(2) {
+            self.recent.drain(..self.recent.len() - self.limit);
         }
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.recent[self.recent.len().saturating_sub(self.limit)..]
     }
 
-    pub(crate) fn lost(&self) -> bool {
-        self.lost
+    pub(crate) fn lost(&self) -> usize {
+        self.pushed.saturating_sub(self.limit)
     }
 }
 

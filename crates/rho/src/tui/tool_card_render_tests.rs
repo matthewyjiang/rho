@@ -144,6 +144,37 @@ fn multi_file_diff_connects_body_under_section_headers() {
     );
 }
 
+// Covers: a diff's file heading was measured without its counts, and a note
+// without its word wrap, so a card they made one row too tall could not expand
+// Owner: pure TUI layout
+#[test]
+fn a_card_cut_by_a_wrapped_heading_or_note_can_expand() {
+    let width = 40;
+    for first in [
+        DiffRow::file_header("a/path/of/thirty/columns/x.txt", Some((1, 0))),
+        // 36 columns fit: cut at the width this takes 2 rows, by words 3.
+        DiffRow::new(
+            DiffRowKind::Meta,
+            None,
+            format!("{} {} {}", "a".repeat(20), "b".repeat(20), "c".repeat(20)),
+        ),
+    ] {
+        let card = ToolCard::new(
+            ToolCardStatus::Ok,
+            ToolFamily::FileDiff,
+            ToolHeader::call("apply_patch", Some("2 files".into())),
+        )
+        .with_body(ToolBody::Diff(vec![
+            first,
+            DiffRow::new(DiffRowKind::Added, Some(1), "A"),
+        ]));
+
+        let children = render(&card, width).len() - 1;
+        assert!(card_is_toggleable(&card, width, children - 1), "{card:?}");
+        assert!(!card_is_toggleable(&card, width, children), "{card:?}");
+    }
+}
+
 // Covers: fact wrap prefers whitespace over hard mid-word cuts (same as headers).
 // Owner: pure TUI layout
 #[test]
@@ -615,5 +646,55 @@ fn live_shell_elapsed_requires_shell_header_and_running_status() {
             Some(started),
         );
         assert_eq!(live_shell_elapsed(&entry).is_some(), expected);
+    }
+}
+
+// Covers: a folded shell card keeps the end of its output, and the rows it
+// shows and counts as hidden add up to the whole
+// Owner: pure TUI layout
+#[test]
+fn folded_shell_card_keeps_start_and_end_of_output() {
+    let shell = || ToolHeader::shell("$", Some("make".into()));
+    let read = || ToolHeader::call("read_file", Some("a.rs".into()));
+    let cases: [(ToolHeader, usize, usize, &[&str]); 7] = [
+        // Everything fits.
+        (shell(), 3, 3, &["r1", "r2", "r3"]),
+        (
+            shell(),
+            20,
+            8,
+            &[
+                "r1",
+                "r2",
+                "... 12 more lines",
+                "r15",
+                "r16",
+                "r17",
+                "r18",
+                "r19",
+                "r20",
+            ],
+        ),
+        (shell(), 5, 4, &["r1", "... 1 more line", "r3", "r4", "r5"]),
+        // Too few rows for both: the end wins.
+        (shell(), 9, 3, &["... 6 earlier lines", "r7", "r8", "r9"]),
+        (shell(), 9, 1, &["... 8 earlier lines", "r9"]),
+        // Other cards read from the start.
+        (read(), 9, 3, &["r1", "r2", "r3", "... 6 more lines"]),
+        (read(), 9, 1, &["r1", "... 8 more lines"]),
+    ];
+    for (header, rows, budget, want) in cases {
+        let mut card = ToolCard::new(ToolCardStatus::Ok, ToolFamily::FileCommand, header);
+        card.body = ToolBody::Lines((1..=rows).map(|row| format!("r{row}")).collect());
+        let mut lines = Vec::new();
+        push_tool_card(
+            &mut lines, &card, 40, budget, /*expanded*/ false, /*live_elapsed*/ None,
+        );
+        let shown: Vec<String> = lines
+            .iter()
+            .map(|line| line_text(line).trim().to_string())
+            .skip(1)
+            .collect();
+        assert_eq!(shown, want, "{rows} rows, {budget} kept");
     }
 }

@@ -15,7 +15,26 @@
 
 use rho_protocol::SessionReport;
 
-use super::{daemon_events::ReportRefusal, App, ComposerMode, Entry, PanelOverlay};
+use super::{App, ComposerMode, Entry, PanelOverlay};
+use crate::hooks::HookReport;
+
+/// Why the daemon did not answer a report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReportRefusal {
+    pub(super) message: String,
+    /// The session was in a turn or a change: the report can be read once
+    /// that ends.
+    pub(super) busy: bool,
+}
+
+impl From<String> for ReportRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            busy: false,
+        }
+    }
+}
 
 /// Where the open `/info` overlay's read of a daemon session's Compaction
 /// section stands. Each step returns the next state and whether to ask the
@@ -79,16 +98,28 @@ impl App {
     /// Asks the daemon to reload the followed session's hooks, then for its
     /// hooks report, for `/hooks`.
     pub(super) fn reload_daemon_hooks(&mut self) {
+        // Nothing to reload yet, but the files may be right by now.
+        if self.info.session.daemon.is_draft() {
+            self.read_missing_hooks();
+        }
         let asked = self.info.session.daemon.reload_hooks();
         self.await_daemon_report(SessionReport::Hooks, asked);
     }
 
-    /// `/hooks` could not reload the hooks; the report that follows shows
-    /// the hooks the session keeps. Dropped once the person moved on.
-    pub(super) fn show_hooks_not_reloaded(&mut self, reason: &str) {
-        if self.awaited_daemon_report == Some(SessionReport::Hooks) {
+    /// Says why `/hooks` could not reload the hooks, once until the reason
+    /// changes or a reload works. The report that follows shows the hooks
+    /// the session keeps. A refusal is dropped once the person moved on.
+    pub(super) fn show_hooks_reload(&mut self, refused: Option<String>) {
+        if refused.is_some() && self.awaited_daemon_report != Some(SessionReport::Hooks) {
+            return;
+        }
+        if refused == self.hooks_refusal_shown {
+            return;
+        }
+        if let Some(reason) = &refused {
             self.insert_entry(&Entry::Error(format!("could not reload hooks: {reason}")));
         }
+        self.hooks_refusal_shown = refused;
     }
 
     fn await_daemon_report(&mut self, report: SessionReport, asked: anyhow::Result<()>) {
@@ -173,6 +204,11 @@ impl App {
             return self.show_daemon_info_compaction(result);
         }
         let result = result.map_err(|refusal| refusal.message);
+        if let (SessionReport::Hooks, Ok(value)) = (report, &result) {
+            if let Ok(report) = serde_json::from_value::<HookReport>(value.clone()) {
+                self.show_missing_hooks(report.missing);
+            }
+        }
         // An answer to a report the person asked for before another, or
         // before moving on, is not what they wait on.
         if self.awaited_daemon_report != Some(report) {

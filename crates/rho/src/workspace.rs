@@ -1,5 +1,14 @@
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
+use rho_protocol::ClientEnvironment;
+
+use crate::{
+    client_variables::{self, ClientVariables},
+    worktree::{project_files_of, ProjectFiles},
+};
+
 /// Environment variable that grants a workspace's project hooks.
 pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
 /// Environment variable that grants a workspace's project agent definitions.
@@ -13,13 +22,23 @@ pub const TRUST_PROJECT_OPENAPI_ENV: &str = "RHO_TRUST_PROJECT_OPENAPI";
 ///
 /// Shared by project hooks, agents, Agent Plugins, and OpenAPI sources.
 /// Each feature has its own env var; only the exact value `1` grants trust.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProjectTrust {
     Trusted,
     Untrusted,
 }
 
 impl ProjectTrust {
+    /// The word of `config`'s setting on projects' hooks, for a session whose
+    /// client says nothing of them ([`HooksSaid`]).
+    pub(crate) fn of_hooks_setting(config: &crate::config::Config) -> Self {
+        match config.trust_project_hooks {
+            Some(true) => Self::Trusted,
+            Some(false) | None => Self::Untrusted,
+        }
+    }
+
     fn from_env(value: Option<&str>) -> Self {
         if value == Some("1") {
             Self::Trusted
@@ -33,6 +52,44 @@ impl ProjectTrust {
     }
 }
 
+/// What whoever opens or prompts a session, or lists the hooks one would
+/// load, says of its project's hooks. [`Self::decide`] is the one rule for
+/// whether they are trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HooksSaid {
+    /// Whether it trusts them: what its `RHO_TRUST_PROJECT_HOOKS` says, or
+    /// no when it sends none and may not know Rho's setting, as its own
+    /// switch may be off.
+    Trust(ProjectTrust),
+    /// Nothing, knowing that Rho's setting then decides.
+    Nothing,
+    /// No, by Rho itself: it opened the session with no client and withheld
+    /// the trust the session had, as its setting is off or was never set.
+    Withheld,
+}
+
+impl HooksSaid {
+    pub(crate) fn of(environment: &ClientEnvironment) -> Self {
+        let sent = client_variables::find(environment.iter(), TRUST_PROJECT_HOOKS_ENV)
+            .filter(|value| !value.is_empty());
+        match sent {
+            None if environment.knows_hooks_setting() => Self::Nothing,
+            sent => Self::Trust(ProjectTrust::from_env(sent)),
+        }
+    }
+
+    /// Whether the hooks are trusted: as said, or `otherwise`, which is the
+    /// setting's word ([`ProjectTrust::of_hooks_setting`]) where a
+    /// session opens, and an open session's own trust where it is prompted.
+    pub(crate) fn decide(self, otherwise: ProjectTrust) -> ProjectTrust {
+        match self {
+            Self::Trust(trust) => trust,
+            Self::Nothing => otherwise,
+            Self::Withheld => ProjectTrust::Untrusted,
+        }
+    }
+}
+
 /// A workspace's [`ProjectTrust`] for each feature that asks for it, as one
 /// environment grants them.
 ///
@@ -41,7 +98,11 @@ impl ProjectTrust {
 /// environment, or, in the daemon, the client's (#1779). Nothing reads the
 /// variables later, so what a session loaded when it opened and what it
 /// loads afterwards agree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Saved with a daemon session's job (see `sessions/unattended.rs`). A
+/// feature it does not know is refused there, never dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectTrusts {
     pub hooks: ProjectTrust,
     pub agents: ProjectTrust,
@@ -58,7 +119,8 @@ impl ProjectTrusts {
         openapi: ProjectTrust::Untrusted,
     };
 
-    /// The trust the environment `read` reads grants.
+    /// The trust the variables `read` reads grant. Whether a session's hooks
+    /// are trusted without one is [`HooksSaid::decide`]'s to say.
     pub fn read(read: impl Fn(&str) -> Option<String>) -> Self {
         let trust = |name| ProjectTrust::from_env(read(name).as_deref());
         Self {
@@ -72,8 +134,43 @@ impl ProjectTrusts {
     /// The variables that grant what `self` trusts and `other` does not, in
     /// the order the struct lists the features.
     pub fn variables_beyond(self, other: Self) -> Vec<&'static str> {
-        // Destructured so that a new feature cannot be left out: two trusts
-        // that differ always differ in a variable named here.
+        self.by_variable()
+            .into_iter()
+            .zip(other.by_variable())
+            .filter(|((_, own), (_, others))| own.is_trusted() && !others.is_trusted())
+            .map(|((variable, _), _)| variable)
+            .collect()
+    }
+
+    /// Makes `variables` grant exactly this trust, whatever they granted,
+    /// but for hooks: these may be trusted by Rho's setting, which the
+    /// variable would outlive in the session's children. So it only loses a
+    /// value that grants them, and [`HooksSaid`] says whether they are
+    /// trusted.
+    pub(crate) fn set_in(self, variables: &mut ClientVariables) {
+        for (variable, trust) in self.by_variable() {
+            match trust {
+                _ if variable == TRUST_PROJECT_HOOKS_ENV => {
+                    if ProjectTrust::from_env(variables.get(variable)).is_trusted() {
+                        variables.remove(variable);
+                    }
+                }
+                ProjectTrust::Trusted => variables.insert(variable.to_owned(), "1".to_owned()),
+                ProjectTrust::Untrusted => variables.remove(variable),
+            }
+        }
+    }
+
+    /// The variables that grant any trust, in the order the struct lists the
+    /// features.
+    pub(crate) fn variables() -> [&'static str; 4] {
+        Self::UNTRUSTED.by_variable().map(|(variable, _)| variable)
+    }
+
+    /// Each feature's trust beside the variable that grants it, in the
+    /// order the struct lists them.
+    fn by_variable(self) -> [(&'static str, ProjectTrust); 4] {
+        // Destructured so that a new feature cannot be left out.
         let Self {
             hooks,
             agents,
@@ -81,17 +178,11 @@ impl ProjectTrusts {
             openapi,
         } = self;
         [
-            (TRUST_PROJECT_HOOKS_ENV, hooks, other.hooks),
-            (TRUST_PROJECT_AGENTS_ENV, agents, other.agents),
-            (TRUST_PROJECT_PLUGINS_ENV, plugins, other.plugins),
-            (TRUST_PROJECT_OPENAPI_ENV, openapi, other.openapi),
+            (TRUST_PROJECT_HOOKS_ENV, hooks),
+            (TRUST_PROJECT_AGENTS_ENV, agents),
+            (TRUST_PROJECT_PLUGINS_ENV, plugins),
+            (TRUST_PROJECT_OPENAPI_ENV, openapi),
         ]
-        .into_iter()
-        .filter(|(_, own, others)| {
-            *own == ProjectTrust::Trusted && *others != ProjectTrust::Trusted
-        })
-        .map(|(variable, _, _)| variable)
-        .collect()
     }
 
     /// The trust this process's environment grants, for a command that acts
@@ -102,13 +193,70 @@ impl ProjectTrusts {
     }
 }
 
+/// The folders whose project files (`AGENTS.md`, agents, skills, hooks,
+/// prompt templates, plugins) apply to work in `cwd`, outermost first: from
+/// its repository's root down to it, or `cwd` alone in no repository.
+///
+/// In a folder of worktrees rho made, they are those of the folder it was
+/// asked for ([`ProjectFiles`]), so a session there finds what one in that
+/// folder does, and nothing an agent wrote in the new one.
+///
+/// Where rho does not know whose files apply they are those there, which an
+/// agent may have written: what runs a command from them asks
+/// [`known_project_root`].
 pub fn project_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let ancestors: Vec<_> = cwd.ancestors().map(Path::to_path_buf).collect();
-    let Some(root_index) = ancestors.iter().position(|path| path.join(".git").exists()) else {
-        return vec![cwd.to_path_buf()];
-    };
+    match project_place(cwd) {
+        Place::Known(place) | Place::Unknown(place) => own_ancestor_dirs(&place),
+    }
+}
 
-    ancestors[..=root_index].iter().rev().cloned().collect()
+/// The root of the project whose files apply in `cwd`: the first of
+/// [`project_ancestor_dirs`]. `None` where rho does not know whose apply
+/// ([`ProjectFiles::Unknown`]).
+pub(crate) fn known_project_root(cwd: &Path) -> Option<PathBuf> {
+    match project_place(cwd) {
+        Place::Known(place) => own_ancestor_dirs(&place).into_iter().next(),
+        Place::Unknown(_) => None,
+    }
+}
+
+/// Where the project files that apply in a folder are looked for.
+enum Place {
+    /// Those of this one apply.
+    Known(PathBuf),
+    /// Those of another apply, which rho can't name; this one was made from
+    /// it.
+    Unknown(PathBuf),
+}
+
+fn project_place(cwd: &Path) -> Place {
+    let mut place = cwd.to_path_buf();
+    loop {
+        match project_files_of(&place) {
+            // It may be in such a folder itself.
+            ProjectFiles::Of(original) => place = original,
+            ProjectFiles::Own => return Place::Known(place),
+            ProjectFiles::Unknown => return Place::Unknown(place),
+        }
+    }
+}
+
+/// [`project_ancestor_dirs`] as a program that knows nothing of rho's
+/// worktrees, such as another agent's, finds them from `cwd`.
+pub(crate) fn own_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let root = git_root(cwd).unwrap_or(cwd);
+    let mut dirs: Vec<_> = cwd
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.reverse();
+    dirs
+}
+
+/// The closest folder at or above `cwd` with a `.git`.
+pub(crate) fn git_root(cwd: &Path) -> Option<&Path> {
+    cwd.ancestors().find(|dir| dir.join(".git").exists())
 }
 
 #[cfg(test)]

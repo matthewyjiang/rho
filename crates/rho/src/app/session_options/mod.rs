@@ -112,21 +112,29 @@ fn build(
             .then_some(fast_mode),
         permission_mode: wire::PermissionModeOptions {
             current: permission_mode.into(),
-            // Auto runs only with a classifier model, so a host offers it
-            // only then, or while the session already runs it.
-            available: PermissionMode::ALL
-                .into_iter()
-                .filter(|mode| {
-                    *mode != PermissionMode::Auto
-                        || permission_mode == PermissionMode::Auto
-                        || crate::permission_classifier::model_configured(process_config)
-                })
-                .map(Into::into)
-                .collect(),
+            available: permission_modes(permission_mode, process_config),
         },
         commands,
         added_dirs: Vec::new(),
     }
+}
+
+/// The modes a session in `current` may run in. Auto runs only with a
+/// classifier model, so a host offers it only then, or while the session
+/// already runs it.
+pub(crate) fn permission_modes(
+    current: PermissionMode,
+    process_config: &Config,
+) -> Vec<wire::PermissionMode> {
+    PermissionMode::ALL
+        .into_iter()
+        .filter(|mode| {
+            *mode != PermissionMode::Auto
+                || current == PermissionMode::Auto
+                || crate::permission_classifier::model_configured(process_config)
+        })
+        .map(Into::into)
+        .collect()
 }
 
 /// The auths `credentials` can use, whose models a session may switch to.

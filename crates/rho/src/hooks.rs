@@ -43,12 +43,14 @@ mod dispatch;
 mod entries;
 mod matcher;
 mod protocol;
+mod trigger_held;
+mod watch;
 
 use std::sync::Arc;
 
 use crate::{
     session_environment::{Ambient, SessionEnvironment},
-    workspace::ProjectTrusts,
+    workspace::{known_project_root, ProjectTrust, ProjectTrusts},
 };
 
 pub(crate) use catalog::{
@@ -56,11 +58,15 @@ pub(crate) use catalog::{
 };
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
 pub use config::HookConfigError;
-pub(crate) use diagnostics::{HookActivityView, HookContractView, HookListedStatus};
+pub(crate) use diagnostics::{
+    HookActivityView, HookContractView, HookListedStatus, InvalidHooksFileView, MissingHookView,
+};
 pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;
 pub(crate) use entries::{apply_hook_changes, hook_entries, HookEditError};
+pub(crate) use trigger_held::run_for_held_trigger;
+pub(crate) use watch::{Presence, Watch};
 
 /// Marker that tells a nested Rho it is running inside a hook program.
 ///
@@ -95,8 +101,10 @@ impl HookSource {
 /// reuse the same engine, queue, and worker rather than starting new ones.
 ///
 /// The gate is installed only when blocking hooks exist at start; the observer
-/// only when observational hooks exist. Adding a class of hook that was absent
-/// at session start still requires a restart, matching the empty-catalog case.
+/// only when observational hooks exist. A hook whose entry is wrong counts, so
+/// a reload runs it once its file is right. Adding a class of hook that was
+/// absent at session start still requires a restart, matching the
+/// empty-catalog case.
 pub struct HookPipeline {
     engine: Arc<HookEngine>,
     gate: Option<Arc<dispatch::CommandHookGate>>,
@@ -122,11 +130,14 @@ impl HookPipeline {
         environment: SessionEnvironment,
         cancellation: rho_sdk::CancellationToken,
     ) -> Option<Self> {
-        if catalog.is_empty() || running_inside_hook(&environment.current()) {
+        let nothing_configured = catalog.is_empty() && catalog.problems().is_empty();
+        if nothing_configured || running_inside_hook(&environment.current()) {
             return None;
         }
-        let has_blocking = catalog.has_blocking_hooks();
-        let has_observational = catalog.has_observational_hooks();
+        let has_blocking = catalog.has_blocking_hooks() || catalog.may_miss_a_block().is_some();
+        let blocking_only = catalog.is_blocking_only();
+        let has_observational =
+            !blocking_only && (catalog.has_observational_hooks() || !catalog.problems().is_empty());
         let engine = Arc::new(HookEngine::new(
             catalog,
             rho_sdk::hooks::HookPayloadBounds::default(),
@@ -195,13 +206,27 @@ impl HookPipeline {
     /// Reload cannot install a gate or observer that was absent at start, so a
     /// catalog that needs one is refused (see [`HookPorts`]).
     pub fn reload_for_cwd(&self, cwd: &std::path::Path) -> Result<(), HookReloadError> {
-        let mut discard = |_message: String| {};
-        let catalog = discover_for_cwd(cwd, self.engine.project_trust(), &mut discard)?;
-        if let Some(kind) = HookPorts::of(Some(self)).missing(&catalog) {
-            return Err(HookReloadError::NeedsReopen(kind));
-        }
+        self.reload(discovered(cwd, self.engine.environment()))
+    }
+
+    /// Runs `found`, what the hooks files hold now, from here on.
+    fn reload(&self, found: HookCatalog) -> Result<(), HookReloadError> {
+        let catalog = reloadable(
+            self.for_session(found),
+            self.engine.environment(),
+            HookPorts::of(Some(self)),
+        )?;
         self.engine.reload(catalog);
         Ok(())
+    }
+
+    /// What of `found` is for this session: the blocking hooks alone if it
+    /// started with those alone ([`HookCatalog::retain_blocking`]).
+    fn for_session(&self, mut found: HookCatalog) -> HookCatalog {
+        if self.engine.catalog().is_blocking_only() {
+            found.retain_blocking();
+        }
+        found
     }
 
     /// Runs queued observational hooks for a bounded window, then stops.
@@ -239,7 +264,7 @@ impl HookPorts {
     pub(crate) fn missing(self, catalog: &HookCatalog) -> Option<HookKind> {
         if catalog.has_blocking_hooks() && !self.blocking {
             Some(HookKind::Blocking)
-        } else if catalog.has_observational_hooks() && !self.observing {
+        } else if catalog.has_session_observers() && !self.observing {
             Some(HookKind::Observing)
         } else {
             None
@@ -268,7 +293,7 @@ impl std::fmt::Display for HookKind {
 /// Why a session's hooks were not reloaded; it keeps the hooks it ran.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum HookReloadError {
-    /// A hooks file that loads could not be read or validated.
+    /// The files may miss a blocking hook ([`HookCatalog::may_miss_a_block`]).
     #[error(transparent)]
     Invalid(#[from] HookConfigError),
     /// The files add a kind of hook the session started without.
@@ -289,74 +314,94 @@ pub fn running_inside_hook(environment: &Ambient) -> bool {
     environment.read_os(IN_HOOK_ENV).is_some()
 }
 
-/// Reports the hooks of a session running `hooks` in the workspace
-/// containing `cwd`: its hooks files read again and checked against what it
-/// runs, without changing what it runs. `inside_hook` is
-/// [`running_inside_hook`] for the session's environment, and `trust` its
-/// project trust.
+/// Reports the hooks of a session in `environment` running `hooks` in the
+/// workspace containing `cwd`: its hooks files read again and checked against
+/// what it runs, without changing what it runs, and the hooks it misses.
 ///
 /// A file that does not load is reported, not raised: the report shows it
 /// with the hooks the session runs.
-pub fn read_snapshot(
+pub(crate) fn read_snapshot(
     hooks: Option<&HookPipeline>,
     cwd: &std::path::Path,
-    trust: ProjectTrusts,
-    inside_hook: bool,
+    environment: &SessionEnvironment,
 ) -> HookSnapshot {
     // A Rho a hook started runs without hooks (#1659).
-    if hooks.is_none() && inside_hook {
+    if hooks.is_none() && running_inside_hook(&environment.current()) {
         return HookSnapshot::disabled();
     }
-    let mut discard = |_message: String| {};
-    HookSnapshot::checked(hooks, discover_for_cwd(cwd, trust, &mut discard))
+    let files = discovered(cwd, environment);
+    HookSnapshot::checked(hooks, files, environment.watch().missing())
 }
 
 /// Reloads the hooks of a session running `hooks` in the workspace
 /// containing `cwd` from their files, as `/hooks` asks
-/// (`rho/session/hooks/reload`). `inside_hook` and `trust` are as for
-/// [`read_snapshot`].
+/// (`rho/session/hooks/reload`), in `environment`, the session's.
 ///
 /// On an error the session keeps the hooks it ran (see
 /// [`HookPipeline::reload_for_cwd`]). A session that started without hooks
 /// cannot start them here: installing a gate or worker means rebuilding its
 /// SDK runtime, so hooks added since load when it is opened again.
-pub fn reload_for_session(
+pub(crate) fn reload_for_session(
     hooks: Option<&HookPipeline>,
     cwd: &std::path::Path,
-    trust: ProjectTrusts,
-    inside_hook: bool,
+    environment: &SessionEnvironment,
 ) -> Result<(), HookReloadError> {
     if let Some(hooks) = hooks {
         return hooks.reload_for_cwd(cwd);
     }
     // A Rho a hook started runs without hooks (#1659).
-    if inside_hook {
+    if running_inside_hook(&environment.current()) {
         return Err(HookReloadError::InsideHook);
     }
+    let found = discovered(cwd, environment);
+    reloadable(found, environment, HookPorts::default()).map(|_| ())
+}
+
+/// The hooks the files for `cwd` hold now, for a session in `environment`.
+fn discovered(cwd: &std::path::Path, environment: &SessionEnvironment) -> HookCatalog {
     let mut discard = |_message: String| {};
-    let catalog = discover_for_cwd(cwd, trust, &mut discard)?;
-    match HookPorts::default().missing(&catalog) {
-        Some(kind) => Err(HookReloadError::NeedsReopen(kind)),
-        None => Ok(()),
+    discover_for_cwd(cwd, environment.project_trust(), &mut discard)
+}
+
+/// `catalog`, just read, for a session in `environment`, which has `ports`,
+/// to reload. Refused while the files may miss a blocking hook, which the
+/// session may still run; any other wrong entry is left out and told.
+fn reloadable(
+    catalog: HookCatalog,
+    environment: &SessionEnvironment,
+    ports: HookPorts,
+) -> Result<HookCatalog, HookReloadError> {
+    if let Some(problem) = catalog.may_miss_a_block() {
+        return Err(problem.clone().into());
     }
+    if let Some(kind) = ports.missing(&catalog) {
+        return Err(HookReloadError::NeedsReopen(kind));
+    }
+    environment.watch().replace(catalog.problems());
+    Ok(catalog)
 }
 
 /// How long queued observational hooks may finish after a session ends.
 pub const DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Why a session did not start: a blocking hook may be missing, and nobody
+/// is there to see the warning, or the client shows none.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a hook that can block tools may be missing, and no one would see a warning: {0}")]
+pub struct BlockingHookMissing(HookConfigError);
+
 /// Starts hooks for the workspace containing `cwd`, run in `environment`, the
 /// session's, and trusted as it trusts the project; none when the session is
 /// a hook program's own (see [`HookPipeline::start`]).
 ///
-/// A hooks file that fails validation must not take the session down. The
-/// failure is logged and the session runs without hooks, which is the same
-/// outcome as having none configured.
-pub fn start_for_cwd(
+/// What is wrong in a hooks file costs only itself, and `environment`'s
+/// [`Watch`] keeps it to tell the person. With nobody
+/// there, a blocking hook that may be missing is an error instead.
+pub(crate) fn start_for_cwd(
     cwd: &std::path::Path,
     environment: SessionEnvironment,
-) -> Option<HookPipeline> {
-    let catalog = catalog_for_cwd(cwd, &environment)?;
-    HookPipeline::start(catalog, environment, rho_sdk::CancellationToken::new())
+) -> Result<Option<HookPipeline>, BlockingHookMissing> {
+    start_catalog(catalog_for_cwd(cwd, &environment), environment)
 }
 
 /// [`start_for_cwd`] with the blocking gate alone, for a session Rho runs
@@ -366,23 +411,60 @@ pub fn start_for_cwd(
 pub(crate) fn start_gate_for_cwd(
     cwd: &std::path::Path,
     environment: SessionEnvironment,
-) -> Option<HookPipeline> {
-    let mut catalog = catalog_for_cwd(cwd, &environment)?;
+) -> Result<Option<HookPipeline>, BlockingHookMissing> {
+    let mut catalog = catalog_for_cwd(cwd, &environment);
     catalog.retain_blocking();
-    HookPipeline::start(catalog, environment, rho_sdk::CancellationToken::new())
+    start_catalog(catalog, environment)
+}
+
+/// Starts `catalog` in `environment`: the one place that decides what a
+/// session does when a blocking hook may be missing.
+fn start_catalog(
+    catalog: HookCatalog,
+    environment: SessionEnvironment,
+) -> Result<Option<HookPipeline>, BlockingHookMissing> {
+    if running_inside_hook(&environment.current()) {
+        return Ok(None);
+    }
+    match (environment.watch().presence(), catalog.may_miss_a_block()) {
+        (Presence::NobodyThere, Some(problem)) => return Err(BlockingHookMissing(problem.clone())),
+        (Presence::NobodyThere, None) | (Presence::PersonThere, _) => {}
+    }
+    environment.watch().tell(catalog.problems());
+    Ok(HookPipeline::start(
+        catalog,
+        environment,
+        rho_sdk::CancellationToken::new(),
+    ))
+}
+
+/// Tells the terminal which hooks a command's session, or what it started,
+/// runs without, but for the first `said`, told already. How many it has now
+/// told.
+pub(crate) fn warn_on_stderr(watch: &Watch, said: usize) -> usize {
+    use std::io::Write;
+
+    let missing = watch.missing();
+    for problem in missing.iter().skip(said) {
+        // A command that cannot say so still runs.
+        let _ = writeln!(
+            std::io::stderr(),
+            "rho: warning: {}",
+            MissingHookView::from(&diagnostics::missing_hook(problem)).warning()
+        );
+    }
+    missing.len()
 }
 
 /// The hooks a session in `environment` starts for the workspace containing
-/// `cwd`, or `None`, logged, when its hooks files do not load.
-fn catalog_for_cwd(cwd: &std::path::Path, environment: &SessionEnvironment) -> Option<HookCatalog> {
+/// `cwd`, with what is wrong in their files logged.
+fn catalog_for_cwd(cwd: &std::path::Path, environment: &SessionEnvironment) -> HookCatalog {
     let mut report = |message: String| tracing::info!(target: "rho::hooks", "{message}");
-    match discover_for_cwd(cwd, environment.project_trust(), &mut report) {
-        Ok(catalog) => Some(catalog),
-        Err(error) => {
-            tracing::warn!(target: "rho::hooks", "hooks are disabled: {error}");
-            None
-        }
+    let catalog = discover_for_cwd(cwd, environment.project_trust(), &mut report);
+    for problem in catalog.problems() {
+        tracing::warn!(target: "rho::hooks", "a hook does not run: {problem}");
     }
+    catalog
 }
 
 /// Discovers the hooks that apply to the workspace containing `cwd`.
@@ -395,17 +477,28 @@ pub fn discover_for_cwd(
     cwd: &std::path::Path,
     trust: ProjectTrusts,
     report: &mut dyn FnMut(String),
-) -> Result<HookCatalog, HookConfigError> {
-    let project_root = project_root(cwd);
+) -> HookCatalog {
+    let project_root = known_project_root(cwd);
     let rho_home = crate::paths::rho_dir().ok();
-    let catalog = HookCatalog::discover(rho_home.as_deref(), Some(&project_root), trust.hooks)?;
+    let catalog = HookCatalog::discover(rho_home.as_deref(), project_root.as_deref(), trust.hooks);
     if let Some(skipped) = catalog.skipped_untrusted() {
         report(format!(
-            "ignoring {} because this workspace is not trusted; set {TRUST_PROJECT_HOOKS_ENV}=1 to load it",
+            "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
             crate::paths::display(&skipped.path)
         ));
     }
-    Ok(catalog)
+    catalog
+}
+
+/// Whether a session that trusts the project containing `cwd` would run a
+/// hook of its hooks file, or miss one that may block tools because the file
+/// is wrong.
+pub(crate) fn project_may_have_hooks(cwd: &std::path::Path) -> bool {
+    let Some(root) = known_project_root(cwd) else {
+        return false;
+    };
+    let catalog = HookCatalog::discover(None, Some(&root), ProjectTrust::Trusted);
+    !catalog.is_empty() || catalog.may_miss_a_block().is_some()
 }
 
 /// The hooks files a session in `cwd` would load under `trust`, each with
@@ -416,17 +509,8 @@ pub(crate) fn configured_for_cwd(
     trust: ProjectTrusts,
 ) -> Vec<rho_protocol::HooksFile> {
     let rho_home = crate::paths::rho_dir().ok();
-    let project_root = cwd.map(project_root);
+    let project_root = cwd.and_then(known_project_root);
     configured::configured_files(rho_home.as_deref(), project_root.as_deref(), trust.hooks)
-}
-
-/// The project whose `.rho/hooks.toml` applies to `cwd`: its repository's
-/// root, else `cwd` itself.
-pub(crate) fn project_root(cwd: &std::path::Path) -> std::path::PathBuf {
-    crate::workspace::project_ancestor_dirs(cwd)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| cwd.to_path_buf())
 }
 
 #[cfg(test)]

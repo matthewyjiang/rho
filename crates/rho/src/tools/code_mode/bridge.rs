@@ -17,12 +17,12 @@ use rho_sdk::{Error as SdkError, ToolHost, ToolHostCall, ToolHostEvent, ToolHost
 use serde_json::Value;
 use thiserror::Error;
 
-use super::call_log::{NestedCallRecord, NestedCallStatus};
+use super::call_log::{NestedCallRecord, NestedCallStatus, Unsaid};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
-use super::shown::Shown;
+use super::shown::{Shown, ShownSurfaces};
 use super::unknown_tool::UnknownTool;
-use crate::tools::mcp::exported_name::resolve_foreign_spelling;
+use crate::tools::{mcp::exported_name::resolve_foreign_spelling, ui::ReportedSurface};
 
 pub(crate) const CODEMODE_TOOL_NAME: &str = "codemode";
 /// Existing runaway-loop tripwire; failures name the limit and requested count.
@@ -59,6 +59,9 @@ pub(super) struct ToolHostBridge {
     /// Held while a rendered snapshot is sent, so concurrent calls cannot
     /// deliver an older snapshot after a newer one.
     log: tokio::sync::Mutex<CallLog>,
+    /// Beside the log, whose lock is held while a report waits to be read:
+    /// a cancelled call has to end at once.
+    surfaces: std::sync::Mutex<ShownSurfaces>,
 }
 
 /// The script's nested calls: one row each in codemode's progress, and
@@ -82,6 +85,7 @@ impl ToolHostBridge {
             catalog: OnceLock::new(),
             calls: AtomicUsize::new(0),
             log: tokio::sync::Mutex::default(),
+            surfaces: std::sync::Mutex::default(),
         })
     }
 
@@ -131,11 +135,25 @@ impl ToolHostBridge {
         self.log.lock().await.records.len()
     }
 
+    /// Which nested commands still run, and which calls failed and why.
+    pub(super) async fn unsaid(&self) -> Unsaid {
+        Unsaid::of(&self.log.lock().await.records)
+    }
+
     /// What the script's nested calls showed besides text, for codemode's
     /// output: the latest presentation, and every image.
     pub(super) async fn take_shown(&self) -> (ToolMetadata, Vec<ImageContent>) {
         let shown = std::mem::take(&mut self.log.lock().await.shown);
         (shown.metadata(), shown.into_images())
+    }
+
+    /// How the script's call ends once it is cancelled.
+    pub(super) fn cancelled(&self) -> ToolError {
+        self.surfaces().cancelled()
+    }
+
+    fn surfaces(&self) -> std::sync::MutexGuard<'_, ShownSurfaces> {
+        self.surfaces.lock().expect("script surfaces")
     }
 
     pub(super) async fn call_tool(
@@ -191,6 +209,7 @@ impl ToolHostBridge {
         }
         let name = self.resolve(&name).to_owned();
         let started = Instant::now();
+        let is_shell = matches!(name.as_str(), "bash" | "powershell");
         let record = NestedCallRecord::running(&name, &arguments);
         let index = {
             let mut log = self.log.lock().await;
@@ -204,19 +223,28 @@ impl ToolHostBridge {
         let result: Result<ToolOutput, BridgeError> = async {
             UnknownTool::check(&name, self.tools.iter().map(ScriptTool::name))
                 .map_err(BridgeError::UnknownTool)?;
+            if name == crate::tools::ui::TOOL_NAME {
+                if let Some(refused) = self.surfaces().refused() {
+                    return Ok(ToolOutput::text(refused).failed());
+                }
+            }
             let run = self.host.start(ToolHostCall::new(name, arguments))?;
-            self.report(index, |_, _| {}).await;
+            self.report(index, /*presents*/ None, |_, _| {}).await;
             Ok(self.run_nested(run, index).await?)
         }
         .await;
+        let still_running = is_shell && result.as_ref().is_ok_and(rho_tools::is_still_running);
         let cancelled = self.parent.cancellation().is_cancelled();
-        self.report(index, |record, shown| {
+        let presents = result.as_ref().ok().map(ToolOutput::presentation);
+        self.report(index, presents, |record, shown| {
             if let Ok(output) = &result {
-                shown.present(output.presentation());
                 shown.add_images(output.images());
             }
             record.duration_ms = Some(started.elapsed().as_millis() as u64);
             match &result {
+                Ok(output) if still_running => {
+                    record.set_still_running(output.content());
+                }
                 Ok(output) if !output.is_failure() => {
                     record.status = NestedCallStatus::Ok;
                     record.detail = None;
@@ -236,17 +264,38 @@ impl ToolHostBridge {
             }
         })
         .await;
+        if still_running {
+            // No script is to take it for a finished command.
+            return result.map(ToolOutput::failed);
+        }
         result
     }
 
-    /// Updates one call's record and what the calls show, then relays every
-    /// row as the parent's progress text, with the latest presentation: each
-    /// progress replaces the last, so a surface a waiting call showed stays
-    /// in every later one.
-    async fn report(&self, index: usize, update: impl FnOnce(&mut NestedCallRecord, &mut Shown)) {
+    /// Updates one call's record and what the calls show, now also what the
+    /// call `presents`, then relays every row as the parent's progress text.
+    /// Each progress replaces the last, so it repeats the latest
+    /// presentation, but a surface goes out once, with the report of the
+    /// call that showed it: clients get it as a call of its own.
+    async fn report(
+        &self,
+        index: usize,
+        presents: Option<&ToolMetadata>,
+        update: impl FnOnce(&mut NestedCallRecord, &mut Shown),
+    ) {
         let mut log = self.log.lock().await;
         let CallLog { records, shown } = &mut *log;
         update(&mut records[index], shown);
+        let mut metadata = shown.metadata();
+        if let Some(presents) = presents {
+            if let Some(surface) = ReportedSurface::of(presents) {
+                self.surfaces().present(&surface.shown);
+                let report = presents.assets().iter().cloned();
+                metadata = report.fold(metadata, ToolMetadata::asset);
+            } else {
+                shown.present(presents);
+                metadata = shown.metadata();
+            }
+        }
         let rendered = records
             .iter()
             .map(NestedCallRecord::row)
@@ -255,7 +304,7 @@ impl ToolHostBridge {
         let _ = self
             .parent
             .progress()
-            .send(ToolProgress::new(rendered).with_metadata(shown.metadata()))
+            .send(ToolProgress::new(rendered).with_metadata(metadata))
             .await;
     }
 
@@ -274,9 +323,8 @@ impl ToolHostBridge {
                 }
                 event = run.next_event() => match event {
                     Some(ToolHostEvent::Progress(progress)) => {
-                        self.report(index, |record, shown| {
+                        self.report(index, Some(progress.metadata()), |record, _| {
                             record.set_progress(progress.message());
-                            shown.present(progress.metadata());
                         })
                         .await;
                     }

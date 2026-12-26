@@ -7,13 +7,13 @@ use super::markdown::{
     escapes::{find_unescaped, unescape},
     is_closing_fence, parse_opening_fence,
 };
-use super::{feed_image::FeedImage, Entry};
+use super::{bot_talk::Speaker, feed_image::FeedImage, Entry};
 use ratatui_image::picker::Picker;
 
 const MAX_MARKDOWN_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_MARKDOWN_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_MARKDOWN_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_MARKDOWN_IMAGE_REFERENCES: usize = 8;
-const MAX_CONCURRENT_IMAGE_READS: usize = 4;
+pub(super) const MAX_CONCURRENT_IMAGE_READS: usize = 4;
 const IMAGE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// An `![alt](path)` image reference found in assistant markdown.
@@ -120,27 +120,28 @@ pub(super) fn next_markdown_image(
 }
 
 /// Resolves an image path from markdown against the session working
-/// directory. Absolute paths are used as-is and `~` expands to the home
-/// directory; anything else is relative to `cwd`.
+/// directory. Absolute paths are used as-is and `~/` expands to the home
+/// directory; anything else is relative to `cwd`. A picture is a file on this
+/// machine, so a path that names another computer resolves to nothing. That
+/// is asked of the path as written: `cwd` and home may be on a share.
 pub(super) fn resolve_markdown_image_path(path: &str, cwd: &Path) -> Option<PathBuf> {
-    if path.starts_with("file://") {
-        return url::Url::parse(path).ok()?.to_file_path().ok();
-    }
-    if path.contains("://") {
+    let (base, named) = if let Some(rest) = path.strip_prefix("file://") {
+        // Asked here too, as the URL parser folds the slashes after the host.
+        let after_host = &rest[rest.find(['/', '\\'])?..];
+        if crate::paths::names_another_computer(Path::new(after_host)) {
+            return None;
+        }
+        let named = url::Url::parse(path).ok()?.to_file_path().ok()?;
+        (cwd.to_path_buf(), named)
+    } else if path.contains("://") {
         return None;
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return crate::paths::home_dir().map(|home| home.join(rest));
-    }
-    if path == "~" {
-        return crate::paths::home_dir();
-    }
-    let path = PathBuf::from(path);
-    if path.is_absolute() {
-        Some(path)
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        (crate::paths::home_dir()?, PathBuf::from(rest))
     } else {
-        Some(cwd.join(path))
-    }
+        (cwd.to_path_buf(), PathBuf::from(path))
+    };
+    // An absolute path replaces the base.
+    (!crate::paths::names_another_computer(&named)).then(|| base.join(named))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -150,10 +151,9 @@ struct ImageReference {
     path: PathBuf,
 }
 
-type ImageReadTask = (
-    PathBuf,
-    tokio::task::JoinHandle<Option<super::feed_image::DecodedFeedImage>>,
-);
+pub(super) type ImageRead = tokio::task::JoinHandle<Option<super::feed_image::DecodedFeedImage>>;
+
+type ImageReadTask = (PathBuf, ImageRead);
 
 /// Loads, decodes, and caches a bounded set of markdown images. Render state is
 /// created on the UI thread only after background decoding completes.
@@ -216,13 +216,7 @@ impl MarkdownImageCache {
             let Some(path) = self.queued.pop_front() else {
                 break;
             };
-            let task_path = path.clone();
-            let handle = tokio::spawn(async move {
-                tokio::time::timeout(IMAGE_READ_TIMEOUT, read_and_decode_image(task_path))
-                    .await
-                    .ok()
-                    .flatten()
-            });
+            let handle = spawn_image_read(path.clone());
             self.tasks.push((path, handle));
         }
     }
@@ -233,15 +227,8 @@ impl MarkdownImageCache {
         let mut changed = false;
         let mut remaining = Vec::with_capacity(self.tasks.len());
         for (path, mut handle) in self.tasks.drain(..) {
-            use std::{
-                future::Future,
-                pin::Pin,
-                task::{Context, Poll},
-            };
-            let waker = std::task::Waker::noop();
-            let mut context = Context::from_waker(waker);
-            match Pin::new(&mut handle).poll(&mut context) {
-                Poll::Ready(Ok(image)) => {
+            match finished_image_read(&mut handle) {
+                Some(image) => {
                     self.pending.remove(&path);
                     let cached_bytes = self
                         .loaded
@@ -256,11 +243,7 @@ impl MarkdownImageCache {
                     changed |= image.is_some();
                     self.loaded.insert(path, image);
                 }
-                Poll::Ready(Err(_)) => {
-                    self.pending.remove(&path);
-                    self.loaded.insert(path, None);
-                }
-                Poll::Pending => remaining.push((path, handle)),
+                None => remaining.push((path, handle)),
             }
         }
         self.tasks = remaining;
@@ -309,6 +292,32 @@ impl MarkdownImageCache {
                 Some((source_index, image.to_feed_image(picker)))
             })
             .collect()
+    }
+}
+
+/// Reads and decodes the picture at `path` in the background, within the size
+/// and time limits of a reply's pictures.
+pub(super) fn spawn_image_read(path: PathBuf) -> ImageRead {
+    tokio::spawn(async move {
+        tokio::time::timeout(IMAGE_READ_TIMEOUT, read_and_decode_image(path))
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
+/// What `read` found, once it has finished: `None` within for no picture.
+pub(super) fn finished_image_read(
+    read: &mut ImageRead,
+) -> Option<Option<super::feed_image::DecodedFeedImage>> {
+    use std::{
+        future::Future,
+        pin::Pin,
+        task::{Context, Poll, Waker},
+    };
+    match Pin::new(read).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(read) => Some(read.ok().flatten()),
+        Poll::Pending => None,
     }
 }
 
@@ -371,10 +380,12 @@ impl super::App {
                 .enumerate()
                 .skip(dirty_from)
                 .filter_map(|(index, entry)| {
-                    let Entry::Assistant(assistant) = entry else {
-                        return None;
+                    let text = match entry {
+                        Entry::Assistant(assistant) => &assistant.text,
+                        Entry::Said(said) if said.by != Speaker::Other => &said.text,
+                        _ => return None,
                     };
-                    let sources = collect_markdown_image_sources(&assistant.text);
+                    let sources = collect_markdown_image_sources(text);
                     if sources.is_empty() {
                         None
                     } else {

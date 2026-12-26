@@ -10,7 +10,8 @@ use std::{
 use crate::{
     agent::{AgentOrigin, PromptPolicy, ToolCapability, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
-    app::sdk_config,
+    config::{provider_auths_with_credentials, AuthOrigin},
+    sdk_config,
     workflow::{
         freeze_directory_identity, freeze_executable_identity, ExecutableIdentity, HandleLaunch,
         NodeExecution, ResolvedAgent, ResolvedCommand, ResolvedNode,
@@ -336,7 +337,13 @@ fn resolve_agent(
             config,
             capabilities,
         } => {
-            let chosen = config.require_conversation_model()?;
+            // The run keeps the auth frozen here, so it is settled now, as a
+            // new conversation's.
+            let mut chosen = config.require_conversation_model()?.clone();
+            if chosen.auth_origin == AuthOrigin::Inferred {
+                let auths = provider_auths_with_credentials(&chosen.provider, host.credentials());
+                chosen.settle_inferred_auth(&auths);
+            }
             ResolvedAgent {
                 provider: Some(chosen.provider.clone()),
                 model: Some(chosen.model.clone()),
@@ -472,6 +479,7 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
                     | ToolCapability::PullRequests
                     | ToolCapability::Questionnaire
                     | ToolCapability::Rho
+                    | ToolCapability::Triggers
                     | ToolCapability::Workflow
             )
         })

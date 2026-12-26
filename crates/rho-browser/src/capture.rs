@@ -6,6 +6,10 @@
 //! waits on for a load. The tab's cross-site frames and workers are captured
 //! the same way, from the tab's session.
 //!
+//! The browser doesn't pause one kind of frame, a sandboxed `srcdoc` one that
+//! moves to its own process. The requests it sent before capture listened, and
+//! the exceptions of its first document, are missed. Its console is not.
+//!
 //! A page can tell when `Runtime.enable` is on, so capture leaves it off:
 //! `Console` and `Log` give the messages, and [`page_script.js`](self) the
 //! exceptions, without stacks. [`TabCapture::stacks`] turns it on for one
@@ -19,7 +23,7 @@ use crate::cdp::page::{
 };
 use crate::cdp::runtime::{self, ExceptionThrown, RunIfWaitingForDebugger};
 use crate::cdp::target::{AttachedToTarget, SetAutoAttach};
-use crate::cdp::{SessionId, TargetId};
+use crate::cdp::{FrameId, SessionId, TargetId};
 use crate::connection::Answered;
 use crate::{CdpError, Connection, Event, PageSession, StreamEnd};
 use std::collections::{HashMap, HashSet};
@@ -36,11 +40,14 @@ pub use requests::{
 pub use restart::{RESTART_AFTER, RESTART_AT_LATEST};
 use store::Store;
 pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
+pub(crate) use under_way::UnderWay;
+pub use under_way::{OpenRequest, Resource};
 
 mod console;
 mod requests;
 mod restart;
 mod store;
+mod under_way;
 
 /// How many bytes of response bodies the browser keeps for a tab's
 /// documents, in all and for one response, for [`TabCapture::response_body`].
@@ -97,8 +104,12 @@ impl Capture {
             sessions: Arc::default(),
             answered: Arc::default(),
         };
-        let paused = connection.paused_targets();
-        tokio::spawn(capture.clone().run(connection.clone(), paused, redact));
+        // Only so that a page whose process died can be told of with a reason.
+        if let Err(error) = connection.tell_crashes().await {
+            tracing::warn!(%error, "the browser will not say how a page's process died");
+        }
+        let attached = connection.attached_targets();
+        tokio::spawn(capture.clone().run(connection.clone(), attached, redact));
         connection
             .call(&SetAutoAttach { only: Some("page") })
             .await?;
@@ -150,16 +161,16 @@ impl Capture {
         });
     }
 
-    /// Takes on each target the browser pauses, and lets it go.
+    /// Takes on each target the browser attaches to, and lets it go.
     async fn run(
         self,
         connection: Connection,
-        mut paused: UnboundedReceiver<Event>,
+        mut targets: UnboundedReceiver<Event>,
         redact: Redact,
     ) {
-        while let Some(event) = paused.recv().await {
+        while let Some(event) = targets.recv().await {
             let Some(Ok(attached)) = event.parse::<AttachedToTarget>() else {
-                tracing::warn!("could not read which target the browser paused");
+                tracing::warn!("could not read which target the browser attached to");
                 // Let go uncaptured, rather than left to hold up its opener.
                 if let Some(session) = event.params["sessionId"].as_str() {
                     let session = connection.session(&"".into(), &session.into());
@@ -176,6 +187,12 @@ impl Capture {
                 None => (TabCapture::new(redact), Origin::Page),
             };
             self.sessions().insert(attached.session_id, tab.clone());
+            let target = attached.target_info;
+            tab.lock().sessions.push(Attached {
+                session: session.clone(),
+                // A worker may name the frame that started it.
+                parent_frame: target.parent_frame_id.filter(|_| target.kind == "iframe"),
+            });
             tokio::spawn(self.clone().listen(session, tab, origin));
         }
     }
@@ -184,7 +201,6 @@ impl Capture {
     async fn listen(self, session: PageSession, tab: TabCapture, origin: Origin) {
         let mut events = session.events();
         let marker = marker();
-        tab.lock().sessions.push(session.clone());
         // Sent in this order without waiting for an answer in between, so
         // the target is let go whatever becomes of the rest. A worker has no
         // `Page` domain and refuses its commands.
@@ -238,7 +254,7 @@ impl Capture {
         self.sessions().remove(session.session_id());
         let mut held = tab.lock();
         held.sessions
-            .retain(|open| open.session_id() != session.session_id());
+            .retain(|open| open.session.session_id() != session.session_id());
         held.store.requests.target_gone(&session);
         drop(held);
         if origin == Origin::Page {
@@ -321,7 +337,7 @@ impl Listener {
         self.tab.lock().store.event(
             event,
             &self.session,
-            &self.origin,
+            &mut self.origin,
             &self.marker,
             &mut self.last_report,
         );
@@ -389,7 +405,14 @@ pub struct TabCapture {
 struct Held {
     store: Store,
     /// The live sessions of the tab, its frames and its workers.
-    sessions: Vec<PageSession>,
+    sessions: Vec<Attached>,
+}
+
+#[derive(Debug)]
+struct Attached {
+    session: PageSession,
+    /// The frame around it, for a frame.
+    parent_frame: Option<FrameId>,
 }
 
 impl TabCapture {
@@ -406,6 +429,21 @@ impl TabCapture {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The tab's frames with sessions of their own, each with the frame around
+    /// it.
+    pub(crate) fn isolated_frames(&self) -> Vec<(FrameId, PageSession)> {
+        let held = self.lock();
+        let mut seen = HashSet::new();
+        // One that moves to another process has two for a moment, the newer
+        // one last.
+        let newest = held.sessions.iter().rev().filter_map(|attached| {
+            let parent = attached.parent_frame.clone()?;
+            seen.insert(attached.session.target_id())
+                .then(|| (parent, attached.session.clone()))
+        });
+        newest.collect()
+    }
+
     /// What the tab logged after `after`, a number an earlier read gave.
     pub fn console(&self, after: u64) -> Console {
         self.lock().store.console(after)
@@ -414,6 +452,17 @@ impl TabCapture {
     /// The tab's requests that began, or changed, after `after`.
     pub fn network(&self, after: u64) -> Network {
         self.lock().store.network(after)
+    }
+
+    /// What its page waits for now.
+    pub(crate) fn under_way(&self) -> UnderWay {
+        self.lock().store.under_way()
+    }
+
+    /// Why the document `loader` was to load did not come, such as
+    /// `net::ERR_CONNECTION_REFUSED`, if it was seen to fail.
+    pub(crate) fn document_failure(&self, loader: &str) -> Option<String> {
+        self.lock().store.document_failure(loader)
     }
 
     /// One request, if it is still kept.
@@ -447,13 +496,19 @@ impl TabCapture {
     pub async fn stacks(&self) -> Result<Stacks, CdpError> {
         let (sessions, redact) = {
             let held = self.lock();
-            (held.sessions.clone(), held.store.redact())
+            let sessions: Vec<PageSession> = held
+                .sessions
+                .iter()
+                .map(|attached| attached.session.clone())
+                .collect();
+            (sessions, held.store.redact())
         };
         let mut stacks = Stacks::default();
         for session in sessions {
             match stacks.read(&session, redact).await {
-                // A frame or worker that went away meanwhile.
-                Ok(()) | Err(CdpError::Detached { .. }) => {}
+                // A frame or worker that went away meanwhile, or whose process
+                // died.
+                Ok(()) | Err(CdpError::Detached { .. } | CdpError::Crashed { .. }) => {}
                 Err(error) => return Err(error),
             }
         }

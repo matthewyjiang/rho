@@ -712,7 +712,7 @@ async fn provider_retry(
         .is_multiple_of(2)
     {
         super::release::consume_release(RELEASE_MARKER)?;
-        // No retry-after, so the status says it retries without a countdown.
+        // No retry-after, so the run waits its own first backoff.
         return Err(ProviderError::new(
             ProviderErrorKind::RateLimit,
             "deterministic rate limit",

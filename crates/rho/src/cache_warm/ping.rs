@@ -39,8 +39,8 @@ pub(crate) struct CacheWarmPing {
 
 /// What one ping cost and whether the provider failed it.
 ///
-/// A capped ping normally ends as an `incomplete` response error after
-/// reporting usage, so `error` only matters when no usage arrived.
+/// A capped ping without any text ends as an error after reporting usage, so
+/// `error` only matters when no usage arrived.
 #[derive(Debug, Default)]
 pub(crate) struct CacheWarmOutcome {
     pub(crate) usage: ModelUsage,

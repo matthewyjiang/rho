@@ -107,7 +107,7 @@ fn surface(tools: Vec<Arc<dyn Tool>>) -> Arc<CodeModeSurface> {
 
 fn host(probe: StubTool) -> ToolHost {
     ToolHost::builder()
-        .event_capacity(crate::app::sdk_config::parallel_tool_limit())
+        .event_capacity(crate::sdk_config::parallel_tool_limit())
         .tool(CodeModeTool::new(surface(vec![Arc::new(probe)])))
         .build()
         .unwrap()
@@ -211,6 +211,65 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         .unwrap(),
         json!(3.0)
     );
+}
+
+// Covers: a script that ends with nothing for the model to read, after calls
+// failed that it did not check, says which failed and the first one's whole
+// error, within the output limit; one that printed or returned something, or
+// whose calls all succeeded, says nothing of them.
+// Owner: codemode ToolHost output boundary.
+#[tokio::test]
+async fn a_silent_script_says_which_calls_failed() {
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let error = format!("broken block\n{} at line 7", "x".repeat(200));
+    let long = format!("broken block\n{}", "é".repeat(limit));
+    let calls = r#"call_tools([("fine", {"path": "f"}), ("bad", {"path": "a"}), ("worse", {"path": "b"})])"#;
+    for (name, error, source, reported) in [
+        ("silent", &error, calls.to_owned(), true),
+        ("long error", &long, calls.to_owned(), true),
+        ("printed", &error, format!("{calls}\nprint(1)"), false),
+        ("returned", &error, format!("{calls}\nresult = 1"), false),
+        ("succeeded", &error, "call_tool(\"fine\")".to_owned(), false),
+    ] {
+        let tools: [Arc<dyn Tool>; 3] = [
+            Arc::new(StubTool {
+                name: "fine",
+                ..StubTool::output(ToolOutput::text("ok"))
+            }),
+            Arc::new(StubTool {
+                name: "bad",
+                ..StubTool::output(ToolOutput::text(error.clone()).failed())
+            }),
+            Arc::new(StubTool {
+                name: "worse",
+                ..StubTool::output(ToolOutput::text("later error").failed())
+            }),
+        ];
+        let host = ToolHost::builder()
+            .tool(CodeModeTool::new(surface(tools.into())))
+            .build()
+            .unwrap();
+
+        let output = host
+            .invoke(ToolHostCall::new(
+                CODEMODE_TOOL_NAME,
+                json!({"script": source}),
+            ))
+            .await
+            .unwrap();
+
+        let content = output.content();
+        let says = |text: &str| content.contains(text);
+        assert_eq!(
+            (says("bad a"), says("worse b"), says("broken block")),
+            (reported, reported, reported),
+            "{name}: {content:.300}"
+        );
+        assert!(!says("fine") && !says("later error"), "{name}");
+        assert_eq!(says(error), reported && error.len() < limit, "{name}");
+        assert!(content.len() <= limit, "{name}: {}", content.len());
+        assert!(!output.is_failure(), "{name}");
+    }
 }
 
 #[derive(Clone)]
@@ -707,7 +766,7 @@ async fn nested_events_reach_parent_and_finish() {
     );
     let runtime = Rho::builder()
         .provider(provider.clone())
-        .max_parallel_tools(crate::app::sdk_config::parallel_tool_limit())
+        .max_parallel_tools(crate::sdk_config::parallel_tool_limit())
         .tool(CodeModeTool::new(surface(vec![Arc::new(StubTool {
             progress: true,
             ask: true,
@@ -873,7 +932,7 @@ impl RendezvousTool {
 // Owner: codemode batch bridge.
 #[tokio::test]
 async fn call_tools_runs_batch_concurrently_in_order() {
-    let width = crate::app::sdk_config::parallel_tool_limit().get();
+    let width = crate::sdk_config::parallel_tool_limit().get();
     let surface = surface(vec![Arc::new(RendezvousTool {
         barrier: tokio::sync::Barrier::new(width),
         release_first: tokio::sync::Notify::new(),
@@ -968,7 +1027,7 @@ impl ApprovalHandler for RendezvousApproval {
 // Owner: codemode batch bridge.
 #[tokio::test]
 async fn call_tools_awaits_every_approval_at_once() {
-    let batch = crate::app::sdk_config::parallel_tool_limit().get() + 2;
+    let batch = crate::sdk_config::parallel_tool_limit().get() + 2;
     let host = ToolHost::builder()
         .tool(CodeModeTool::new(surface(vec![Arc::new(DeclaredTool)])))
         .workspace_policy(RequireApproval)

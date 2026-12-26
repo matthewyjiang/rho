@@ -3,20 +3,28 @@ use serde_json::json;
 
 use super::super::codex_continuation::CodexContinuationCandidate;
 use super::{PendingSteer, SteerMatch, SteerMode};
+use crate::protocol::openai_responses::InputItem;
+
+fn properties() -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        ("model".into(), "gpt-6-astra".into()),
+        ("stream".into(), true.into()),
+    ])
+}
 
 fn pending(steer_items: Vec<serde_json::Value>) -> PendingSteer {
     PendingSteer {
-        request_properties: json!({"model": "gpt-6-astra", "stream": true}),
-        request_input: vec![json!({"role": "user", "content": "one"})],
-        steer_items,
+        request_properties: properties(),
+        request_input: vec![json!({"role": "user", "content": "one"}).into()],
+        steer_items: steer_items.into_iter().map(InputItem::parse).collect(),
         mode: SteerMode::AutoContinuation,
     }
 }
 
 fn candidate(input: Vec<serde_json::Value>) -> CodexContinuationCandidate {
     CodexContinuationCandidate {
-        request_properties: json!({"model": "gpt-6-astra", "stream": true}),
-        input,
+        request_properties: properties(),
+        input: input.into_iter().map(InputItem::parse).collect(),
     }
 }
 
@@ -82,14 +90,21 @@ fn pending_steer_context_match_table() {
     use crate::model::Message;
     use crate::protocol::openai_responses::codex_input_items;
 
-    let context =
-        |text: &str| codex_input_items(&[Message::model_context(text)], &mut Vec::new()).unwrap();
+    let context = |text: &str| {
+        codex_input_items(&[Message::model_context(text)], &mut Vec::new())
+            .unwrap()
+            .iter()
+            .map(InputItem::json)
+            .collect::<Vec<_>>()
+    };
     let original_context = context("original");
     let steer = vec![json!({"role":"user","content":"S1"})];
     let mut active = pending(steer.clone());
-    active.request_input.extend(original_context.clone());
+    active
+        .request_input
+        .extend(original_context.iter().cloned().map(InputItem::parse));
     let history = vec![
-        active.request_input[0].clone(),
+        active.request_input[0].json(),
         json!({"role":"assistant","content":"partial"}),
         steer[0].clone(),
     ];
@@ -124,7 +139,7 @@ fn pending_steer_context_match_table() {
     // A suffix that overlaps the prefix is not an extension and must not panic.
     let pending = pending(vec![json!({"role":"user","content":"one"})]);
     assert_eq!(
-        pending.matches(&candidate(pending.request_input.clone())),
+        pending.matches(&candidate(vec![json!({"role":"user","content":"one"})])),
         SteerMatch::FullReplay
     );
 }

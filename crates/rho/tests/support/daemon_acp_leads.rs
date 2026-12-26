@@ -73,8 +73,6 @@ fn end() -> Value {
 
 impl Stage {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let sandbox = Sandbox::new();
         sandbox.set_permission_mode("bypass");
         let root = sandbox.workspace.parent().unwrap().join("fake-claude");
@@ -85,17 +83,17 @@ if [ "${1-}" = "--cli" ]; then printf '%s\n' '{"loggedIn":true}'; exit 0; fi
 turn="$(basename "$PWD")"
 n=1
 while ! mkdir "ROOT/$turn.turn$n" 2>/dev/null; do n=$((n+1)); done
+printf '%s' "${RHO_SESSION_ID-unset}" > "ROOT/$turn.$n.session"
 i=0
 while [ ! -e "ROOT/$turn.$n.json" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done
 RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.json" --journal "ROOT/$turn.$n.jsonl"
 "#;
-        std::fs::write(
+        rho_tui_pty::write_program(
             &adapter,
-            shim.replace("ROOT", root.to_str().unwrap())
+            &shim
+                .replace("ROOT", root.to_str().unwrap())
                 .replace("'RHO'", &format!("'{}'", env!("CARGO_BIN_EXE_rho"))),
-        )
-        .unwrap();
-        std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let path = format!("{}:{}", root.display(), std::env::var("PATH").unwrap());
         let environment = sandbox
             .client_environment()
@@ -309,7 +307,8 @@ async fn configure(
 // the lead's own instructions, effort and tools: Claude's in place of rho's,
 // rho's that the lead lists served beside them, and no subagents, which it
 // does not list. It stays a lead on Claude Code in the session list, in its
-// file, and when a daemon started after a crash reopens it.
+// file, and when a daemon started after a crash reopens it. Its commands name
+// the session each time.
 // Owner: daemon sessions on an external runtime (new, open, reopen).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lead_opens_and_reopens_on_claude_code() {
@@ -341,7 +340,7 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
         "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
         "refused": ["Task", "Agent"],
         "effort": "high",
-        "served": ["questionnaire", "sessions"],
+        "served": ["process", "questionnaire", "sessions"],
     });
     let mut given = [
         stage.given(1, "session/new"),
@@ -354,10 +353,12 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
             }
         }
     }
+    let named = [1, 2].map(|turn| std::fs::read_to_string(stage.file(turn, "session")).unwrap());
     let header = &sandbox.session_records(&session)[0];
     assert_eq!(
         (
             (first, second),
+            named.each_ref().map(String::as_str),
             given,
             [listed, relisted],
             [
@@ -368,6 +369,7 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
         ),
         (
             (JobState::Completed, JobState::Completed),
+            [session.as_str(); 2],
             [lead.clone(), lead],
             [json!(["lead", "claude-cli"]), json!(["lead", "claude-cli"])],
             [&json!(6), &json!("agent_session"), &json!("claude-cli")],

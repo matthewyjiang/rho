@@ -8,7 +8,8 @@ use crate::{
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
-    config::{AuthOrigin, Config, ConversationModel},
+    cli::Cli,
+    config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
 
@@ -104,9 +105,25 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
     tools
 }
 
+/// The host tools a session of `role` gets under the launch flags in `cli`.
+pub(super) fn host_capabilities(cli: &Cli, config: &Config, role: AgentRole) -> AgentCapabilities {
+    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
+    if launch == LaunchTools::None {
+        return AgentCapabilities::default();
+    }
+    let mut tools = root_host_tools(config, launch);
+    if role != AgentRole::InteractiveRoot {
+        tools.remove(&ToolCapability::Questionnaire);
+    }
+    tools
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    /// Where the catalog entry of its id came from as it was bound, whatever
+    /// instructions a saved session keeps; `None` when no catalog was read.
     pub(super) origin: Option<crate::agent::AgentOrigin>,
+    role: AgentRole,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -141,6 +158,25 @@ impl BoundAgent {
             fingerprint: self.fingerprint.to_string(),
             prompt: Some(self.definition.prompt.clone()),
         }
+    }
+
+    /// This agent with `prompt` as its instructions; its tools, model and
+    /// runtime stay as they were bound.
+    pub(in crate::app) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
+        let definition = AgentDefinition {
+            prompt,
+            ..(*self.definition).clone()
+        };
+        Self {
+            fingerprint: definition.fingerprint(),
+            definition: Arc::new(definition),
+            ..self.clone()
+        }
+    }
+
+    /// What it was bound to run as.
+    pub(super) fn role(&self) -> AgentRole {
+        self.role
     }
 
     pub(crate) fn runtime(&self) -> &BoundRuntime {
@@ -352,7 +388,11 @@ impl AgentBinder {
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.
-        let configured = crate::agent::configured_model(&definition, &host_config.internal_agents)?;
+        let configured = crate::agent::configured_model_to_run(
+            &definition,
+            &host_config.internal_agents,
+            store,
+        )?;
         let runtime = match &definition.runtime {
             AgentRuntimeSpec::Rho {
                 tools,
@@ -369,6 +409,7 @@ impl AgentBinder {
                     reasoning,
                     host_config,
                     model_override,
+                    invocation.role,
                     store,
                 )?;
                 // Every Rho session, root or child, binds here, so none
@@ -405,10 +446,11 @@ impl AgentBinder {
         };
         Ok(BoundAgent {
             origin: None,
+            role: invocation.role,
             definition,
             fingerprint,
             runtime,
-            step_limit: super::sdk_config::run_step_limit().get() as u64,
+            step_limit: crate::sdk_config::run_step_limit().get() as u64,
         })
     }
 
@@ -439,6 +481,7 @@ impl AgentBinder {
             ),
             OnRuntime::ClaudeCode { config, listed } => Ok(BoundAgent {
                 origin: None,
+                role: invocation.role,
                 fingerprint: definition.fingerprint(),
                 runtime: bind_claude_runtime(
                     &definition,
@@ -448,7 +491,7 @@ impl AgentBinder {
                     host_config,
                 )?,
                 definition,
-                step_limit: super::sdk_config::run_step_limit().get() as u64,
+                step_limit: crate::sdk_config::run_step_limit().get() as u64,
             }),
         }
     }
@@ -538,11 +581,12 @@ fn bind_rho_capabilities(
 fn may_omit_unavailable_tool(tool: &ToolCapability, role: AgentRole) -> bool {
     match tool {
         // Only a session whose client draws A2UI surfaces offers `ui`, and
-        // only a daemon root session offers the pull request and browser
-        // tools.
+        // only a daemon root session offers the pull request, trigger and
+        // browser tools.
         ToolCapability::Questionnaire
         | ToolCapability::Ui
         | ToolCapability::PullRequests
+        | ToolCapability::Triggers
         | ToolCapability::Browser => true,
         ToolCapability::Agent
         | ToolCapability::Agents
@@ -564,7 +608,9 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
     else {
         return host_config.clone();
     };
-    let Ok(configured) = crate::agent::configured_model(definition, &host_config.internal_agents)
+    let store = &crate::credential_store::AppCredentialStore;
+    let Ok(configured) =
+        crate::agent::configured_model_to_run(definition, &host_config.internal_agents, store)
     else {
         return host_config.clone();
     };
@@ -576,7 +622,8 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         reasoning,
         host_config,
         /*model_override*/ None,
-        &crate::credential_store::AppCredentialStore,
+        AgentRole::InteractiveRoot,
+        store,
     )
     .unwrap_or_else(|_| host_config.clone())
 }
@@ -587,13 +634,14 @@ fn bind_rho_config(
     reasoning: Option<ReasoningLevel>,
     host_config: &Config,
     model_override: Option<ModelOverride<'_>>,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<Config> {
     let mut config = match model_override {
         Some(reference) => model_override::bind_config(agent_id, reference, host_config, store)?,
         None => {
             let mut config = host_config.clone();
-            apply_rho_model_policy(agent_id, model, &mut config, store)?;
+            apply_rho_model_policy(agent_id, model, &mut config, role, store)?;
             config
         }
     };
@@ -646,6 +694,7 @@ fn apply_rho_model_policy(
     agent_id: &str,
     model: &ModelPolicy,
     config: &mut Config,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<()> {
     match model {
@@ -671,7 +720,7 @@ fn apply_rho_model_policy(
             let provider = resolved.provider.or_else(|| selection.provider.clone());
             let bound = bound_provider_auth(
                 agent_id,
-                config.conversation_model.as_ref(),
+                config,
                 provider.as_deref(),
                 selection.auth.as_deref(),
                 store,
@@ -690,13 +739,25 @@ fn apply_rho_model_policy(
             // host; a pin replaces the provider after both.
             crate::config::ensure_serves_chat(&provider)
                 .map_err(|error| anyhow::anyhow!("agent '{agent_id}': {error}"))?;
-            config.conversation_model = Some(ConversationModel {
+            let mut chosen = ConversationModel {
                 provider,
                 model: resolved.model,
                 auth,
                 auth_origin,
                 alias: resolved.alias,
-            });
+            };
+            if chosen.auth_origin == AuthOrigin::Inferred {
+                let available = provider_auths_with_credentials(&chosen.provider, store);
+                match role {
+                    AgentRole::Delegated => chosen.settle_parents_auth(&available),
+                    // No parent: a filled-in auth is only the default.
+                    AgentRole::InteractiveRoot
+                    | AgentRole::DaemonRoot
+                    | AgentRole::AutomationRoot
+                    | AgentRole::Workflow => chosen.settle_inferred_auth(&available),
+                }
+            }
+            config.conversation_model = Some(chosen);
             Ok(())
         }
     }
@@ -710,17 +771,19 @@ struct BoundProviderAuth {
 }
 
 /// Applies optional provider/auth pins from an agent definition over the
-/// host's conversation model, `host`; `None` when neither names a provider.
+/// host's conversation model in `config`; `None` when neither names a
+/// provider.
 ///
 /// - Explicit `auth` wins and must resolve to a known profile. When `provider` is
 ///   also set, it must accept that auth.
-/// - Provider without `auth` keeps compatible host auth; otherwise it selects
-///   an available target-provider login using the catalog's preference order,
+/// - Provider without `auth` keeps compatible host auth, or takes the auth
+///   `config` names for it when that has credentials; otherwise it selects an
+///   available target-provider login using the catalog's preference order,
 ///   falling back to the provider default when none is available.
 /// - Auth without `provider` sets both from the auth profile.
 fn bound_provider_auth(
     agent_id: &str,
-    host: Option<&ConversationModel>,
+    config: &Config,
     provider: Option<&str>,
     auth: Option<&str>,
     store: &dyn CredentialStore,
@@ -735,6 +798,7 @@ fn bound_provider_auth(
         auth: auth.to_string(),
         auth_origin: AuthOrigin::Configured,
     };
+    let host = config.conversation_model.as_ref();
     match (provider, auth) {
         (None, None) => Ok(host.map(|host| BoundProviderAuth {
             provider: host.provider.clone(),
@@ -761,6 +825,12 @@ fn bound_provider_auth(
                         auth_origin: host.auth_origin,
                     }));
                 }
+            }
+            let named = config.named_auth(provider).filter(|auth| {
+                rho_providers::credentials::auth_has_credentials(store, auth).unwrap_or(false)
+            });
+            if let Some(named) = named {
+                return Ok(Some(chosen(provider, named)));
             }
             // A retired name such as `xai-oauth` chose its auth. Otherwise
             // it is picked with credentials now; a session settles it again.

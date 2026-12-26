@@ -61,6 +61,18 @@ pub(super) const MCP_HOLD_TAKE_BACK_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup_slow_mcp);
 
+pub(super) const MCP_HOLD_LEAVE_SCENARIO: Scenario = Scenario::new(
+    "mcp_hold_leave",
+    "Leave a session whose first turn is held during MCP connect",
+    PtySize {
+        rows: 30,
+        cols: 120,
+    },
+    MCP_HOLD_LEAVE_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_slow_mcp);
+
 pub(super) const MCP_CONNECT_RELEASE_SCENARIO: Scenario = Scenario::new(
     "mcp_connect_release",
     "Start a turn held during MCP connect once the servers settle",
@@ -181,6 +193,32 @@ const MCP_HOLD_TAKE_BACK_STEPS: &[Step] = &[
     Step::AssertText("hold-turn-xyz"),
     Step::Phase("take_back_with_esc"),
     Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "hold-turn-xyz",
+        timeout: SETTLE,
+    },
+    Step::CtrlCExit,
+];
+
+const MCP_HOLD_LEAVE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("submit_during_connect"),
+    Step::SubmitText("hold-turn-xyz"),
+    Step::WaitText {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
+    // Nothing can open the session again, so the next new one has the message.
+    Step::Phase("leave"),
+    Step::SubmitText("/new"),
+    Step::WaitTextGone {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
     Step::WaitText {
         text: "hold-turn-xyz",
         timeout: SETTLE,

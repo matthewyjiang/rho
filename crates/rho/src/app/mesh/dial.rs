@@ -19,12 +19,12 @@
 //! Carrying each once open is the bridge's relay
 //! (`crate::app::daemon_http::peer`).
 
-use std::fmt;
+use std::{fmt, time::Instant};
 
 use reqwest::StatusCode;
 use rho_protocol::{
-    BridgeUrl, Client, ClientError, ClientHello, ClientInfo, DaemonId, DaemonIdentity, LinkOpener,
-    Notifications,
+    BridgeUrl, Client, ClientError, ClientHello, ClientInfo, DaemonId, DaemonIdentity,
+    HandshakeOptions, LinkOpener, Notifications,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -227,12 +227,14 @@ pub(super) async fn connect(
     let ws = dial(url, Endpoint::Client, token.secret(), budget)
         .await
         .map_err(outdated)?;
+    // The far bridge connects to its daemon before it accepts a WebSocket.
+    let reached = Instant::now();
     let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
     halves.asking.spawn({
         let (peer, close) = (peer.clone(), close.clone());
         async move { peer::carry_client(ws, remote, &peer, close.cancelled()).await }
     });
-    let (client, notifications) = handshake(local, &peer.id, &mut halves.asking, budget)
+    let (client, notifications, pid) = handshake(local, &peer.id, &mut halves.asking, budget)
         .await
         .map_err(outdated)?;
     let reverse = dial(url, Endpoint::Reverse, token.secret(), budget)
@@ -254,26 +256,32 @@ pub(super) async fn connect(
         notifications,
         opened_by: LinkOpener::ThisMachine,
         dialer: this.clone(),
+        pid,
+        reached,
         halves,
         close,
     })
 }
 
 /// Takes `stream`, a reverse channel this machine's bridge opened for
-/// linked machine `peer`, which dialed it, once `peer`'s daemon answers on
-/// it as `peer` within `budget`.
+/// linked machine `peer`, whose daemon dialed it, and that reached this one
+/// by `reached`, once `peer`'s daemon answers on it as `peer` within `budget`.
 pub(super) async fn accept(
     stream: ReverseStream,
     peer: &DaemonIdentity,
+    reached: Instant,
     budget: DialBudget,
 ) -> Result<Opened, DialFailed> {
     let mut halves = Halves::default();
-    let (client, notifications) = handshake(stream, &peer.id, &mut halves.asking, budget).await?;
+    let (client, notifications, pid) =
+        handshake(stream, &peer.id, &mut halves.asking, budget).await?;
     Ok(Opened {
         client,
         notifications,
         opened_by: LinkOpener::Peer,
         dialer: peer.id.clone(),
+        pid,
+        reached,
         halves,
         close: CancellationToken::new(),
     })
@@ -286,6 +294,12 @@ pub(super) struct Opened {
     pub(super) opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     pub(super) dialer: DaemonId,
+    /// The process of the peer's daemon that answered on it.
+    pub(super) pid: u32,
+    /// A time by which it had reached that daemon, which so ran by then:
+    /// once the far bridge accepted it, or, as the peer's daemon dialed, once
+    /// it came.
+    pub(super) reached: Instant,
     /// The tasks it runs on: its I/O and relays.
     pub(super) halves: Halves,
     /// Ends the relays gracefully.
@@ -293,18 +307,19 @@ pub(super) struct Opened {
 }
 
 /// Handshakes on `stream` with linked machine `expected`'s daemon, running
-/// its I/O in `parts`: the client and its notifications once the daemon
-/// answered as `expected`, within `budget`'s first answer.
+/// its I/O in `parts`: the client, its notifications and the daemon's pid
+/// once the daemon answered as `expected`, within `budget`'s first answer.
 async fn handshake<S>(
     stream: S,
     expected: &DaemonId,
     parts: &mut JoinSet<()>,
     budget: DialBudget,
-) -> Result<(Client, Notifications), DialFailed>
+) -> Result<(Client, Notifications, u32), DialFailed>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let (handshake, io) = Client::handshake_with_io(stream, hello());
+    let options = HandshakeOptions::default().with_hooks_setting();
+    let (handshake, io) = Client::handshake_with_io_options(stream, hello(), options);
     parts.spawn(io);
     let handshaken = budget.bound(DialStop::Hello, handshake).await;
     let (client, notifications, answered) = match handshaken {
@@ -325,7 +340,9 @@ where
         }
     };
     match client.daemon_identity() {
-        Some(identity) if identity.id == *expected => Ok((client, notifications)),
+        Some(identity) if identity.id == *expected => {
+            Ok((client, notifications, answered.daemon.pid))
+        }
         Some(identity) => Err(DialFailed::Unreachable(format!(
             "its daemon answered as another machine ({})",
             identity.id

@@ -1,10 +1,12 @@
 //! Asking the service manager that runs a saved `rho mcp serve --http` or
 //! `rho daemon serve --http` service to start or stop it: systemd's user
-//! manager, or launchd on macOS; and running a request to a service
-//! manager, which `user_scope` shares.
+//! manager, or launchd on macOS; and finding the user's systemd manager
+//! and running a request to a service manager, which `user_scope` shares.
 
 use std::{
+    ffi::{OsStr, OsString},
     io,
+    os::unix::fs::MetadataExt,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -21,6 +23,9 @@ const BOOTOUT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const BOOTOUT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Where logind makes each user's runtime directory, named by uid.
+const RUNTIME_DIRS: &str = "/run/user";
+
 /// Stops the saved service `unit` and keeps its manager from starting it
 /// again. Returns once the manager has let go of it, so its port is free
 /// and it can be loaded again. The error carries what the manager printed,
@@ -30,7 +35,7 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     match manager {
         ServiceManager::Systemd => {
             // `disable --now` waits for the stop job.
-            run_manager_command("systemctl", &["--user", "disable", "--now", unit])
+            run_manager_request(user_manager_request("systemctl").args(["disable", "--now", unit]))
         }
         ServiceManager::Launchd => {
             let target = format!("{}/{unit}", launchd_domain());
@@ -105,7 +110,9 @@ fn wait_until_gone(
 /// `not-found`.
 pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<()> {
     match manager {
-        ServiceManager::Systemd => run_manager_command("systemctl", &["--user", "daemon-reload"]),
+        ServiceManager::Systemd => {
+            run_manager_request(user_manager_request("systemctl").arg("daemon-reload"))
+        }
         // launchd reads an agent's file as `start_service` loads it.
         ServiceManager::Launchd => Ok(()),
         ServiceManager::TaskScheduler => Err(no_task_scheduler()),
@@ -123,7 +130,7 @@ pub(in crate::daemon) fn start_service(
 ) -> io::Result<()> {
     match manager {
         ServiceManager::Systemd => {
-            run_manager_command("systemctl", &["--user", "enable", "--now", unit])
+            run_manager_request(user_manager_request("systemctl").args(["enable", "--now", unit]))
         }
         ServiceManager::Launchd => {
             let target = format!("{}/{unit}", launchd_domain());
@@ -169,12 +176,67 @@ pub(super) fn launchd_domain() -> String {
     format!("gui/{}", unsafe { libc::geteuid() })
 }
 
+/// `program --user`, the start of a request to this user's systemd manager
+/// through `systemctl` or `busctl`, in an environment that finds the
+/// manager ([`find_user_manager`]).
+pub(super) fn user_manager_request(program: &str) -> Command {
+    // SAFETY: geteuid has no arguments or memory-safety preconditions.
+    let user = unsafe { libc::geteuid() };
+    let mut request = Command::new(program);
+    request.arg("--user");
+    find_user_manager(&mut request, Path::new(RUNTIME_DIRS), user, |name| {
+        std::env::var_os(name)
+    });
+    request
+}
+
+/// Has `request` look for the bus of `user`'s manager where logind puts it,
+/// in the user's directory in `runtime_dirs`, when `env`, which it inherits,
+/// names neither a bus nor a runtime directory, as over ssh or in a clean
+/// environment. An empty variable names nothing. A directory that is not
+/// the user's is never trusted to hold their bus.
+fn find_user_manager(
+    request: &mut Command,
+    runtime_dirs: &Path,
+    user: libc::uid_t,
+    env: impl Fn(&str) -> Option<OsString>,
+) {
+    let mut named = false;
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if env(name).is_some_and(|value| !value.is_empty()) {
+            named = true;
+        } else {
+            // `busctl` tries an empty bus address, and `systemctl` an empty
+            // runtime directory, and fails even where the other is good.
+            request.env_remove(name);
+        }
+    }
+    if named {
+        return;
+    }
+    let dir = runtime_dirs.join(user.to_string());
+    if std::fs::symlink_metadata(&dir)
+        .is_ok_and(|metadata| metadata.is_dir() && metadata.uid() == user)
+    {
+        request.env("XDG_RUNTIME_DIR", dir);
+    }
+}
+
 /// Runs `program` with `args`, a request to a service manager. The error
 /// names the command and carries what it printed.
 pub(super) fn run_manager_command(program: &str, args: &[&str]) -> io::Result<()> {
-    let ran = format!("{program} {}", args.join(" "));
-    let output = Command::new(program)
-        .args(args)
+    run_manager_request(Command::new(program).args(args))
+}
+
+/// Runs `request`, as [`run_manager_command`] does, in the environment it
+/// sets.
+pub(super) fn run_manager_request(request: &mut Command) -> io::Result<()> {
+    let ran = std::iter::once(request.get_program())
+        .chain(request.get_args())
+        .map(OsStr::to_string_lossy)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output = request
         .stdin(Stdio::null())
         .output()
         .map_err(|error| io::Error::new(error.kind(), format!("could not run `{ran}`: {error}")))?;

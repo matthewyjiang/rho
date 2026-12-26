@@ -8,7 +8,7 @@ use rho_sdk::model::ToolSpec;
 use serde_json::{json, Map, Value};
 
 use crate::protocol::openai_responses::{
-    codex_input_items_for_target, to_responses_lite_tool, ToolStrictness,
+    codex_input_items_for_target, to_responses_lite_tool, InputItem, ResponsesBody, ToolStrictness,
 };
 
 use super::reasoning;
@@ -31,7 +31,7 @@ impl XaiHostedTools {
 /// Lowered fields used only by the Responses create body.
 struct XaiCreateLowered {
     instructions: String,
-    input: Vec<Value>,
+    input: Vec<InputItem>,
     prompt_cache_key: Option<String>,
     reasoning_effort: Option<&'static str>,
 }
@@ -101,7 +101,7 @@ pub(super) fn build_xai_responses_body(
     reasoning: &reasoning::XaiReasoningProfile,
     request: ModelRequest<'_>,
     hosted: XaiHostedTools,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let tools = xai_responses_tools(request.tools, hosted);
     let XaiCreateLowered {
         instructions,
@@ -109,26 +109,26 @@ pub(super) fn build_xai_responses_body(
         prompt_cache_key,
         reasoning_effort,
     } = lower_xai_create_request(provider, model, reasoning, request)?;
-    let mut body = Value::Object(Map::from_iter([
+    let mut members = Map::from_iter([
         ("model".into(), model.into()),
-        ("input".into(), Value::Array(input)),
+        ("input".into(), Value::Null),
         ("store".into(), Value::Bool(false)),
         ("stream".into(), Value::Bool(true)),
         ("include".into(), json!(["reasoning.encrypted_content"])),
-    ]));
+    ]);
     // Hosted x_search is always present. Image generation is host-gated.
-    body["tools"] = Value::Array(tools);
-    body["tool_choice"] = json!("auto");
+    members.insert("tools".into(), Value::Array(tools));
+    members.insert("tool_choice".into(), json!("auto"));
     if !instructions.is_empty() {
-        body["instructions"] = Value::String(instructions);
+        members.insert("instructions".into(), Value::String(instructions));
     }
     if let Some(prompt_cache_key) = prompt_cache_key {
-        body["prompt_cache_key"] = Value::String(prompt_cache_key);
+        members.insert("prompt_cache_key".into(), Value::String(prompt_cache_key));
     }
     if let Some(effort) = reasoning_effort {
-        body["reasoning"] = json!({ "effort": effort });
+        members.insert("reasoning".into(), json!({ "effort": effort }));
     }
-    Ok(body)
+    Ok(ResponsesBody::new(members, input))
 }
 
 /// Builds a unary `/responses/compact` body.
@@ -140,28 +140,26 @@ pub(super) fn build_xai_compact_body(
     provider: &'static str,
     model: &str,
     request: ModelRequest<'_>,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let target = ModelIdentity::new(provider, "openai-responses", model);
     let input = xai_compact_input_items(request.messages, &target)?;
-    Ok(Value::Object(Map::from_iter([
-        ("model".into(), model.into()),
-        ("input".into(), Value::Array(input)),
-    ])))
+    let members = Map::from_iter([("model".into(), model.into())]);
+    Ok(ResponsesBody::new(members, input))
 }
 
 /// Converts history for compact: system messages stay in `input` in order.
 fn xai_compact_input_items(
     messages: &[Message],
     target: &ModelIdentity,
-) -> Result<Vec<Value>, ModelError> {
+) -> Result<Vec<InputItem>, ModelError> {
     let mut input = Vec::new();
     for message in messages {
         match message {
             Message::System(content) => {
-                input.push(json!({
+                input.push(InputItem::from(json!({
                     "role": "system",
                     "content": content,
-                }));
+                })));
             }
             other => {
                 let mut peeled = Vec::new();

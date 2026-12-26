@@ -76,7 +76,10 @@ impl fmt::Display for SessionId {
 ///
 /// Its `RHO_TRUST_PROJECT_*` variables are the session's project trust
 /// when it opens or reopens the session: the daemon's own environment
-/// grants none. A later prompt's do not change it.
+/// grants none. A later prompt's do not change it. Without
+/// `RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting
+/// decides for a client that knows it ([`super::HelloQuery::hooks_setting`]),
+/// and any other's trusts no hooks.
 ///
 /// Its credential variables, such as `OPENAI_API_KEY`, and its
 /// `RHO_CREDENTIAL_STORE` are the session's too, from when it opens or
@@ -86,7 +89,12 @@ impl fmt::Display for SessionId {
 /// store.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct ClientEnvironment(BTreeMap<String, String>);
+pub struct ClientEnvironment {
+    variables: BTreeMap<String, String>,
+    /// [`Self::knows_hooks_setting`]; never sent.
+    #[serde(skip)]
+    knows_hooks_setting: bool,
+}
 
 impl ClientEnvironment {
     /// This process's environment. A variable whose name or value is not
@@ -110,12 +118,27 @@ impl ClientEnvironment {
 
     /// Whether it has no variable.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.variables.is_empty()
+    }
+
+    /// This environment, from a client that knows the daemon's setting that
+    /// trusts projects' hooks. The connection marks each environment it
+    /// reads so once its hello said it does ([`super::HelloQuery::hooks_setting`]).
+    pub fn knowing_hooks_setting(mut self) -> Self {
+        self.knows_hooks_setting = true;
+        self
+    }
+
+    /// Whether leaving out `RHO_TRUST_PROJECT_HOOKS` means the daemon's
+    /// setting decides. It means no trust in any other environment, as one
+    /// just read or built is.
+    pub fn knows_hooks_setting(&self) -> bool {
+        self.knows_hooks_setting
     }
 
     /// Every variable, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
+        self.variables
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
     }
@@ -123,7 +146,10 @@ impl ClientEnvironment {
 
 impl FromIterator<(String, String)> for ClientEnvironment {
     fn from_iter<I: IntoIterator<Item = (String, String)>>(variables: I) -> Self {
-        Self(variables.into_iter().collect())
+        Self {
+            variables: variables.into_iter().collect(),
+            knows_hooks_setting: false,
+        }
     }
 }
 
@@ -132,7 +158,7 @@ impl IntoIterator for ClientEnvironment {
     type IntoIter = std::collections::btree_map::IntoIter<String, String>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.variables.into_iter()
     }
 }
 
@@ -141,7 +167,7 @@ impl fmt::Debug for ClientEnvironment {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ClientEnvironment")
-            .field("len", &self.0.len())
+            .field("len", &self.variables.len())
             .finish_non_exhaustive()
     }
 }
@@ -162,7 +188,7 @@ pub struct SessionNewParams {
     /// agent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose
     /// definition names another runtime than rho's, except that runtime's
     /// built-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What
-    /// runs the agent is [`SessionNewQuery::runtime`]. A session reopened
+    /// runs the agent is [`super::SessionNewQuery::runtime`]. A session reopened
     /// later runs as the agent, and on the runtime, it was saved with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
@@ -207,8 +233,10 @@ pub struct SessionNewParams {
     /// it. The branch starts from the `origin` remote's default branch,
     /// fetched first, or from the repository's `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or the daemon's
-    /// `git.worktree_from_remote` is off. A `cwd` in no git repository, or
-    /// one git cannot add a worktree of, is
+    /// `git.worktree_from_remote` is off. A `cwd` in no git repository that
+    /// holds some, up to two folders below it, gets one of each that
+    /// [`super::SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git
+    /// repository that holds none, or one git cannot add a worktree of, is
     /// [`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass
     /// removes the worktree once it is clean, merged, not locked, and unused
     /// for a day, and [`super::WORKTREE_PRUNE`] does without waiting the
@@ -217,172 +245,6 @@ pub struct SessionNewParams {
     /// [`super::JobSummary::worktree`] name it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
-}
-
-/// What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and
-/// what that struct cannot take in a protocol minor. A client that sends
-/// only [`SessionNewParams`] opens a session on the runtime its `agent`
-/// names, rho's own loop by default; one that sends this type asks with
-/// [`super::SessionNewQueried`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
-///
-/// `SessionNewParams` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`SESSION_NEW`]'s params as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionNewQuery {
-    #[serde(flatten)]
-    pub params: SessionNewParams,
-    /// What runs the session's turns ([`super::RUNTIME_LIST`] lists them).
-    /// `rho` runs the agent `params` names on rho's own loop. Another
-    /// runtime runs the session as its built-in agent, whose id is the
-    /// runtime's name, when `params` names none, and `claude-cli` also as
-    /// an agent of rho's that can run there
-    /// ([`super::AgentInfo::runtimes`]). An agent that cannot run on the
-    /// runtime is [`crate::ErrorCode::InvalidParams`], whose message says
-    /// why. Absent, the agent `params` names runs on its own runtime. An
-    /// agent of the user's whose runtime is not rho never runs a session:
-    /// [`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does
-    /// not know is [`crate::ErrorCode::InvalidParams`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime: Option<super::AgentRuntime>,
-    /// The session on another machine whose turn starts this one, for a
-    /// session a linked machine starts through session control: what
-    /// `params.parent` names for a session of this daemon. The daemon
-    /// takes it only from the linked machine it names
-    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
-    /// machine with [`crate::ErrorCode::InvalidParams`], and records it as
-    /// the new session's [`super::JobSummary::parent_address`] and
-    /// [`super::DetailedSessionSummary::parent_address`]. A daemon that
-    /// does not name [`super::DaemonFeature::Mesh`] ignores it.
-    ///
-    /// NEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_by: Option<super::SessionAddress>,
-    /// The linked machine whose call starts this session with no session
-    /// of its own, as an outside agent's call there does: what
-    /// [`Self::started_by`] names for a session's call, and never sent
-    /// with it. The daemon takes it only from the linked machine it names
-    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
-    /// machine, or comes with `started_by`, with
-    /// [`crate::ErrorCode::InvalidParams`], and records it as the new
-    /// session's [`super::JobSummary::started_by_machine`] and
-    /// [`super::DetailedSessionSummary::started_by_machine`]. A daemon that
-    /// does not name [`super::DaemonFeature::MachineStarter`] ignores it.
-    ///
-    /// NEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_by_machine: Option<super::MachineStarter>,
-    /// Options the runtime's agent opens the session with, by the id of
-    /// one of its ACP select config options, such as Devin's `platform`:
-    /// one of [`super::RuntimeInfo::options`]. An option left out keeps the
-    /// agent's own default. The session keeps them and sets them as each
-    /// turn starts its agent; [`super::SessionChange::RuntimeOptions`]
-    /// replaces them until a turn's prompt first reaches its agent.
-    ///
-    /// Options on rho's own loop, the option the runtime's model is (choose
-    /// it with [`super::SessionChange::Model`]), or, once the daemon has seen
-    /// the runtime's options, one of the agent's model or mode category
-    /// (set the mode with [`super::SessionChange::PermissionMode`]) or an
-    /// option its agent does not offer, are
-    /// [`crate::ErrorCode::InvalidParams`], naming the option. Values are
-    /// the first turn's to check, against what the agent offers then: a
-    /// turn whose agent does not take an option or its value fails before
-    /// its prompt, naming the values it takes when the value is the
-    /// problem, and leaves them to change. A
-    /// daemon that does not name [`super::DaemonFeature::RuntimeOptions`]
-    /// ignores them.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub runtime_options: BTreeMap<String, String>,
-    /// The permission mode the session opens in, in place of the one its
-    /// config or its starter's choice would give it
-    /// ([`super::SessionChange::StartedSessionPermissionMode`]); absent,
-    /// that one. Checked as [`super::SessionChange::PermissionMode`] is on
-    /// an open session: a mode its runtime does not take, such as one
-    /// stricter than Bypass on Devin, is
-    /// [`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it
-    /// takes ([`super::RuntimeInfo::permission_modes`] lists them first),
-    /// [`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier
-    /// minor, as is the config's mode when it names none, and one more
-    /// permissive
-    /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
-    /// as a linked machine's grant caps it) is
-    /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes
-    /// no session's mode, opens one only in a mode no more permissive than
-    /// the session would open in without it; a looser one is
-    /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
-    /// does not take is [`crate::ErrorCode::SessionOpenFailed`], once the
-    /// session opened in its config's mode, which the runtime must take. A
-    /// refused open leaves no session, though a worktree added for it
-    /// stays. A daemon that does not name
-    /// [`super::DaemonFeature::NewSessionPermissionMode`]
-    /// ignores it and opens the session in that other mode, which the
-    /// answer's options show.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<super::PermissionMode>,
-}
-
-impl SessionNewQuery {
-    /// `params` on `runtime`, `None` for the runtime `params.agent` names.
-    pub fn new(params: SessionNewParams, runtime: Option<super::AgentRuntime>) -> Self {
-        Self {
-            params,
-            runtime,
-            started_by: None,
-            started_by_machine: None,
-            runtime_options: BTreeMap::new(),
-            permission_mode: None,
-        }
-    }
-
-    /// The query, opening the session in `mode` ([`Self::permission_mode`]).
-    #[must_use]
-    pub fn permission_mode(self, mode: super::PermissionMode) -> Self {
-        Self {
-            permission_mode: Some(mode),
-            ..self
-        }
-    }
-
-    /// The query, its runtime's agent opening the session with `options`
-    /// ([`Self::runtime_options`]).
-    #[must_use]
-    pub fn runtime_options(self, options: BTreeMap<String, String>) -> Self {
-        Self {
-            runtime_options: options,
-            ..self
-        }
-    }
-
-    /// The query, started by `machine`, a linked machine with no session of
-    /// its own in the call ([`Self::started_by_machine`]).
-    #[must_use]
-    pub fn started_by_machine(self, machine: super::MachineStarter) -> Self {
-        Self {
-            started_by_machine: Some(machine),
-            ..self
-        }
-    }
-
-    /// The query, started by `started_by`, a session of another machine
-    /// ([`Self::started_by`]).
-    #[must_use]
-    pub fn started_by(self, started_by: super::SessionAddress) -> Self {
-        Self {
-            started_by: Some(started_by),
-            ..self
-        }
-    }
-}
-
-impl From<SessionNewParams> for SessionNewQuery {
-    fn from(params: SessionNewParams) -> Self {
-        Self::new(params, /*runtime*/ None)
-    }
 }
 
 /// Result of [`SESSION_NEW`]: the session is loaded and its job is

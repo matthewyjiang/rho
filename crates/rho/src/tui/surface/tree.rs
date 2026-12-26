@@ -6,7 +6,7 @@
 //! types and never look a property up by name. A component or property
 //! this module does not know draws as a placeholder.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rho_a2ui::{
     resolve_path, Action, ChildRef, Expr, MessageProcessor, Pointer, Property, Resolved,
@@ -14,9 +14,11 @@ use rho_a2ui::{
 };
 use serde_json::Value;
 
+use super::search::{LongList, Search};
+
 /// How many components one surface draws. A template over a long list
 /// draws a component per item, and a surface that large is cut off here.
-const MAX_NODES: usize = 2_000;
+pub(super) const MAX_NODES: usize = 2_000;
 
 /// How deep components nest before the rest is cut off.
 const MAX_DEPTH: usize = 64;
@@ -25,9 +27,13 @@ const MAX_DEPTH: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceTree {
     pub(super) root: Node,
+    /// A button can repeat a field's required check. Show the same failure once, beside the field.
+    pub(super) field_checks: HashSet<Failure>,
     /// The controls the keyboard reaches, in the order they are drawn.
     /// A [`Node`] names its control by its index here.
     pub(super) focusables: Vec<Focusable>,
+    /// The long lists, which a [`Node::LongList`] names by index.
+    pub(super) lists: Vec<LongList>,
 }
 
 /// A component instance: one component, in the scope it was resolved in.
@@ -42,15 +48,22 @@ pub(super) struct Target {
 pub(super) struct Focusable {
     pub(super) target: Target,
     pub(super) control: Control,
+    /// Whether its value was sent, and takes no change until the lock ends. A
+    /// button's own lock is in its [`Button`].
+    pub(super) locked: bool,
 }
 
 /// What a control does, and what it writes to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Control {
-    /// Runs its action; `None` while one of its checks fails.
-    Button {
-        action: Option<Action>,
+    Button(Button),
+    Collapsible {
+        open: bool,
     },
+    /// The search of a long list.
+    Search,
+    /// A row of a long list that has no control of its own: a place to be.
+    Row,
     /// Shows or hides a modal's content.
     Modal,
     /// Switches among this many tabs.
@@ -79,6 +92,14 @@ pub(super) enum Control {
     },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Button {
+    Ready { action: Box<Action>, group: Target },
+    Invalid,
+    Sent,
+    Locked,
+}
+
 /// What a text field takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FieldKind {
@@ -93,6 +114,18 @@ pub(super) enum FieldKind {
     },
 }
 
+impl FieldKind {
+    /// What a `TextField` of `variant` takes.
+    pub(super) fn of_text(variant: Option<&str>) -> Self {
+        match variant {
+            Some("longText") => Self::Long,
+            Some("number") => Self::Number,
+            Some("obscured") => Self::Obscured,
+            _ => Self::Short,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ButtonVariant {
     Default,
@@ -102,9 +135,22 @@ pub(super) enum ButtonVariant {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MediaKind {
-    Image,
+    /// With the size to draw the picture at. `None` stays a line: an icon or
+    /// an avatar, too small for a terminal to draw, and one among the actions
+    /// of a Collapsible, which show while it is closed.
+    Image(Option<PictureSize>),
     Video,
     Audio,
+}
+
+/// How large the agent wants a picture, by A2UI's `variant`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PictureSize {
+    Small,
+    Medium,
+    Large,
+    /// As wide as it can be.
+    Header,
 }
 
 /// How much a `Text` weighs among the text around it.
@@ -115,9 +161,29 @@ pub(super) enum TextRole {
     Caption,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Justify {
+    Start,
+    Center,
+    End,
+    Between,
+    Around,
+    Evenly,
+    Stretch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
 /// A check that failed, as the surface shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Failure {
+    pub(super) required: Option<Pointer>,
     pub(super) message: String,
     pub(super) blocks: bool,
 }
@@ -128,6 +194,13 @@ pub(super) struct ChoiceOption {
     pub(super) selected: bool,
     /// Its control, when the picker's value is bound.
     pub(super) focus: Option<usize>,
+}
+
+/// A row gives its remaining width to children with a positive weight.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RowItem {
+    pub(super) node: Node,
+    pub(super) weight: Option<f64>,
 }
 
 /// Something to draw. `focus` is the control's index in
@@ -146,8 +219,18 @@ pub(super) enum Node {
         url: String,
     },
     Divider,
-    Row(Vec<Node>),
-    Column(Vec<Node>),
+    VerticalRule,
+    Row {
+        items: Vec<RowItem>,
+        justify: Justify,
+        align: Align,
+    },
+    Column {
+        children: Vec<Node>,
+        align: Align,
+    },
+    /// A vertical list with a search, by its index in [`SurfaceTree::lists`].
+    LongList(usize),
     Card(Box<Node>),
     Tabs {
         focus: usize,
@@ -159,6 +242,13 @@ pub(super) enum Node {
         focus: usize,
         label: String,
         /// The content, while the modal is open.
+        content: Option<Box<Node>>,
+    },
+    Collapsible {
+        focus: usize,
+        title: String,
+        icon: Option<String>,
+        actions: Vec<Node>,
         content: Option<Box<Node>>,
     },
     Button {
@@ -174,6 +264,7 @@ pub(super) enum Node {
         failures: Vec<Failure>,
     },
     Field {
+        touched: bool,
         focus: Option<usize>,
         label: String,
         value: String,
@@ -201,9 +292,110 @@ pub(super) enum Node {
     Placeholder(String),
 }
 
-/// What the user chose on a surface that its data model does not hold:
-/// the tab showing, and whether a modal is open, by component.
-pub(super) type LocalState = HashMap<Target, usize>;
+impl SurfaceTree {
+    /// The address of every `Image` in it that is drawn as a picture.
+    pub(super) fn picture_urls(&self) -> Vec<&str> {
+        let mut urls = Vec::new();
+        self.root.picture_urls(&mut urls);
+        for row in self.lists.iter().flat_map(|list| &list.rows) {
+            row.node.picture_urls(&mut urls);
+        }
+        urls
+    }
+}
+
+impl Node {
+    /// Adds the address of every `Image` in it that is drawn as a picture.
+    fn picture_urls<'a>(&'a self, urls: &mut Vec<&'a str>) {
+        match self {
+            Self::Media {
+                kind: MediaKind::Image(Some(_)),
+                url,
+                ..
+            } => urls.push(url),
+            Self::Row { items, .. } => {
+                for item in items {
+                    item.node.picture_urls(urls);
+                }
+            }
+            Self::Column { children, .. } => {
+                for child in children {
+                    child.picture_urls(urls);
+                }
+            }
+            Self::Card(content)
+            | Self::Tabs {
+                body: Some(content),
+                ..
+            }
+            | Self::Modal {
+                content: Some(content),
+                ..
+            }
+            | Self::Collapsible {
+                content: Some(content),
+                ..
+            } => content.picture_urls(urls),
+            // Its rows are in the tree's lists, not in it.
+            Self::LongList(_)
+            | Self::Text { .. }
+            | Self::Icon(_)
+            | Self::Media { .. }
+            | Self::Divider
+            | Self::VerticalRule
+            | Self::Tabs { body: None, .. }
+            | Self::Modal { content: None, .. }
+            | Self::Collapsible { content: None, .. }
+            | Self::Button { .. }
+            | Self::CheckBox { .. }
+            | Self::Field { .. }
+            | Self::Choices { .. }
+            | Self::Slider { .. }
+            | Self::Placeholder(_) => {}
+        }
+    }
+
+    /// The checks of its own that failed.
+    pub(super) fn failures(&self) -> &[Failure] {
+        match self {
+            Self::Button { failures, .. }
+            | Self::CheckBox { failures, .. }
+            | Self::Field { failures, .. }
+            | Self::Choices { failures, .. }
+            | Self::Slider { failures, .. } => failures,
+            Self::Text { .. }
+            | Self::Icon(_)
+            | Self::Media { .. }
+            | Self::Divider
+            | Self::VerticalRule
+            | Self::Row { .. }
+            | Self::Column { .. }
+            | Self::LongList(_)
+            | Self::Card(_)
+            | Self::Tabs { .. }
+            | Self::Modal { .. }
+            | Self::Collapsible { .. }
+            | Self::Placeholder(_) => &[],
+        }
+    }
+}
+
+/// Reader choices that the surface's data model does not hold.
+#[derive(Default)]
+pub(super) struct LocalState {
+    pub(super) selections: HashMap<Target, usize>,
+    pub(super) sections: HashMap<Target, bool>,
+    /// By the list each is of.
+    pub(super) searches: HashMap<Target, Search>,
+    /// The button whose answer the session accepted, by group.
+    pub(super) answers: HashMap<Target, Target>,
+    /// The controls beside a title whose value an accepted event brought to
+    /// the session, with the Collapsible each stands beside.
+    pub(super) carried: HashMap<Target, Target>,
+    /// The fields the user edited or left, with the data each was bound to:
+    /// a field bound elsewhere starts untouched.
+    pub(super) touched: HashMap<Target, Pointer>,
+}
 
 /// Reads `surface` out of `processor`, or `None` when it has no such
 /// surface or the surface has no `root` yet.
@@ -216,7 +408,13 @@ pub(super) fn build(
         processor,
         surface,
         local,
+        section: None,
+        parent: None,
+        field_checks: HashSet::new(),
         focusables: Vec::new(),
+        among_actions: false,
+        lists: Vec::new(),
+        in_long_list: false,
         nodes: 0,
     };
     let root = ChildRef {
@@ -227,23 +425,49 @@ pub(super) fn build(
     let root = builder.node(&root, 0);
     Some(SurfaceTree {
         root,
+        field_checks: builder.field_checks,
         focusables: builder.focusables,
+        lists: builder.lists,
     })
 }
 
-struct Builder<'a> {
-    processor: &'a MessageProcessor,
-    surface: &'a str,
-    local: &'a LocalState,
-    focusables: Vec<Focusable>,
-    nodes: usize,
+/// Where in the data model `property` of `target` is bound, for a two-way
+/// binding to write what the user enters. A literal or a computed value has
+/// no such place.
+pub(super) fn binding(
+    processor: &MessageProcessor,
+    surface: &str,
+    target: &Target,
+    property: &str,
+) -> Option<Pointer> {
+    let component = processor.surface(surface)?.component(&target.component)?;
+    let Property::Value(Expr::Path(path)) = component.properties().get(property)? else {
+        return None;
+    };
+    Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
+}
+
+pub(super) struct Builder<'a> {
+    pub(super) processor: &'a MessageProcessor,
+    pub(super) surface: &'a str,
+    pub(super) local: &'a LocalState,
+    section: Option<Target>,
+    parent: Option<Target>,
+    field_checks: HashSet<Failure>,
+    pub(super) focusables: Vec<Focusable>,
+    /// Whether it reads the actions of a Collapsible.
+    among_actions: bool,
+    pub(super) lists: Vec<LongList>,
+    /// A list in a row of a long one is part of that row, without a search.
+    pub(super) in_long_list: bool,
+    pub(super) nodes: usize,
 }
 
 /// A resolved component's properties, read by name.
-struct Properties<'a>(&'a BTreeMap<String, Resolved>);
+pub(super) struct Properties<'a>(pub(super) &'a BTreeMap<String, Resolved>);
 
 impl<'a> Properties<'a> {
-    fn text(&self, name: &str) -> String {
+    pub(super) fn text(&self, name: &str) -> String {
         self.0
             .get(name)
             .and_then(Resolved::text)
@@ -281,24 +505,35 @@ impl<'a> Properties<'a> {
 }
 
 impl Builder<'_> {
-    fn node(&mut self, child: &ChildRef, depth: usize) -> Node {
+    pub(super) fn node(&mut self, child: &ChildRef, depth: usize) -> Node {
+        self.item(child, depth).node
+    }
+
+    fn item(&mut self, child: &ChildRef, depth: usize) -> RowItem {
         if self.nodes == MAX_NODES || depth == MAX_DEPTH {
-            return Node::Placeholder("more".to_owned());
+            return RowItem {
+                node: Node::Placeholder("more".to_owned()),
+                weight: None,
+            };
         }
         self.nodes += 1;
         let Some(resolved) = self
             .processor
             .resolve(self.surface, &child.id, &child.scope)
         else {
-            return Node::Placeholder(child.id.clone());
+            return RowItem {
+                node: Node::Placeholder(child.id.clone()),
+                weight: None,
+            };
         };
         let target = Target {
             component: child.id.clone(),
             scope: child.scope.clone(),
         };
         let properties = Properties(&resolved.properties);
-        let failures = failures(&resolved);
-        match resolved.kind.as_str() {
+        let failures = self.failures(&target, &resolved);
+        let parent = self.parent.replace(target.clone());
+        let node = match resolved.kind.as_str() {
             "Text" => Node::Text {
                 text: properties.text("text"),
                 role: match properties.literal("variant") {
@@ -308,18 +543,56 @@ impl Builder<'_> {
                 },
             },
             "Icon" => Node::Icon(properties.literal("name").unwrap_or_default().to_owned()),
-            "Image" => media(MediaKind::Image, &properties),
+            "Image" => {
+                let size = match properties.literal("variant") {
+                    _ if self.among_actions => None,
+                    Some("icon" | "avatar") => None,
+                    Some("smallFeature") => Some(PictureSize::Small),
+                    Some("largeFeature") => Some(PictureSize::Large),
+                    Some("header") => Some(PictureSize::Header),
+                    _ => Some(PictureSize::Medium),
+                };
+                media(MediaKind::Image(size), &properties)
+            }
             "Video" => media(MediaKind::Video, &properties),
             "AudioPlayer" => media(MediaKind::Audio, &properties),
+            "Divider" if properties.literal("axis") == Some("vertical") => Node::VerticalRule,
             "Divider" => Node::Divider,
-            "Row" => Node::Row(self.nodes_of(properties.children("children"), depth)),
-            "Column" => Node::Column(self.nodes_of(properties.children("children"), depth)),
-            "List" => {
-                let items = self.nodes_of(properties.children("children"), depth);
-                if properties.literal("direction") == Some("horizontal") {
-                    Node::Row(items)
+            "Row" | "Column" | "List" => {
+                let children = properties.children("children");
+                let justify = match properties.literal("justify") {
+                    Some("center") => Justify::Center,
+                    Some("end") => Justify::End,
+                    Some("spaceAround") => Justify::Around,
+                    Some("spaceBetween") => Justify::Between,
+                    Some("spaceEvenly") => Justify::Evenly,
+                    Some("stretch") => Justify::Stretch,
+                    _ => Justify::Start,
+                };
+                let align = match properties.literal("align") {
+                    Some("center") => Align::Center,
+                    Some("end") => Align::End,
+                    Some("start") => Align::Start,
+                    _ => Align::Stretch,
+                };
+                if resolved.kind == "Row" || properties.literal("direction") == Some("horizontal") {
+                    let items = children
+                        .iter()
+                        .map(|child| self.item(child, depth + 1))
+                        .collect();
+                    Node::Row {
+                        items,
+                        justify,
+                        align,
+                    }
                 } else {
-                    Node::Column(items)
+                    let long = (resolved.kind == "List")
+                        .then(|| self.long_list(&target, children, align, depth))
+                        .flatten();
+                    long.unwrap_or_else(|| Node::Column {
+                        children: self.nodes_of(children, depth),
+                        align,
+                    })
                 }
             }
             "Card" => match properties.child("child") {
@@ -332,7 +605,11 @@ impl Builder<'_> {
                     .child("trigger")
                     .map(|trigger| self.label(trigger, depth + 1))
                     .unwrap_or_default();
-                let open = self.local.get(&target).is_some_and(|open| *open != 0);
+                let open = self
+                    .local
+                    .selections
+                    .get(&target)
+                    .is_some_and(|open| *open != 0);
                 let focus = self.focusable(target, Control::Modal);
                 let content = properties
                     .child("content")
@@ -344,17 +621,50 @@ impl Builder<'_> {
                     content,
                 }
             }
+            "Collapsible" => {
+                let section = self.section.replace(target.clone());
+                let open = self
+                    .local
+                    .sections
+                    .get(&target)
+                    .copied()
+                    .unwrap_or_else(|| properties.flag("open"));
+                let focus = self.focusable(target, Control::Collapsible { open });
+                let outside = std::mem::replace(&mut self.among_actions, true);
+                let actions = self.nodes_of(properties.children("actions"), depth);
+                self.among_actions = outside;
+                let content = properties
+                    .child("content")
+                    .filter(|_| open)
+                    .map(|child| Box::new(self.node(child, depth + 1)));
+                self.section = section;
+                Node::Collapsible {
+                    focus,
+                    title: properties.text("title"),
+                    icon: properties.literal("icon").map(str::to_owned),
+                    actions,
+                    content,
+                }
+            }
             "Button" => {
                 let label = properties
                     .child("child")
                     .map(|child| self.label(child, depth + 1))
                     .unwrap_or_default();
-                let action = match resolved.properties.get("action") {
-                    Some(Resolved::Action(action)) if !blocked(&failures) => Some(action.clone()),
-                    _ => None,
+                let group = self.section.as_ref().or(parent.as_ref()).unwrap_or(&target);
+                let button = match self.local.answers.get(group) {
+                    Some(sent) if sent == &target => Button::Sent,
+                    Some(_) => Button::Locked,
+                    None => match resolved.properties.get("action") {
+                        Some(Resolved::Action(action)) if !blocked(&failures) => Button::Ready {
+                            action: Box::new(action.clone()),
+                            group: group.clone(),
+                        },
+                        _ => Button::Invalid,
+                    },
                 };
                 Node::Button {
-                    focus: self.focusable(target, Control::Button { action }),
+                    focus: self.focusable(target, Control::Button(button)),
                     label,
                     variant: match properties.literal("variant") {
                         Some("primary") => ButtonVariant::Primary,
@@ -373,12 +683,7 @@ impl Builder<'_> {
                 failures,
             },
             "TextField" => {
-                let kind = match properties.literal("variant") {
-                    Some("longText") => FieldKind::Long,
-                    Some("number") => FieldKind::Number,
-                    Some("obscured") => FieldKind::Obscured,
-                    _ => FieldKind::Short,
-                };
+                let kind = FieldKind::of_text(properties.literal("variant"));
                 self.field(target, &properties, kind, failures)
             }
             "DateTimeInput" => {
@@ -417,6 +722,11 @@ impl Builder<'_> {
                 }
             }
             _ => Node::Placeholder(resolved.kind),
+        };
+        self.parent = parent;
+        RowItem {
+            node,
+            weight: properties.number("weight").filter(|w| *w > 0.0),
         }
     }
 
@@ -443,6 +753,7 @@ impl Builder<'_> {
         };
         let active = self
             .local
+            .selections
             .get(&target)
             .copied()
             .unwrap_or(0)
@@ -467,10 +778,19 @@ impl Builder<'_> {
         kind: FieldKind,
         failures: Vec<Failure>,
     ) -> Node {
+        let binding = self.binding(&target, "value");
+        let touched = binding.is_some() && self.local.touched.get(&target) == binding.as_ref();
+        let mut failures = failures;
+        for failure in &mut failures {
+            if failure.required != binding {
+                failure.required = None;
+            }
+        }
+        self.field_checks
+            .extend(failures.iter().filter(|f| f.required.is_some()).cloned());
         Node::Field {
-            focus: self
-                .binding(&target, "value")
-                .map(|binding| self.focusable(target, Control::Field { binding, kind })),
+            touched,
+            focus: binding.map(|binding| self.focusable(target, Control::Field { binding, kind })),
             label: properties.text("label"),
             value: properties.text("value"),
             placeholder: properties.text("placeholder"),
@@ -533,23 +853,17 @@ impl Builder<'_> {
         }
     }
 
-    fn focusable(&mut self, target: Target, control: Control) -> usize {
-        self.focusables.push(Focusable { target, control });
+    pub(super) fn focusable(&mut self, target: Target, control: Control) -> usize {
+        self.focusables.push(Focusable {
+            locked: self.local.carried.contains_key(&target),
+            target,
+            control,
+        });
         self.focusables.len() - 1
     }
 
-    /// Where in the data model `property` of `target` is bound, for a
-    /// two-way binding to write what the user enters. A literal or a
-    /// computed value has no such place.
     fn binding(&self, target: &Target, property: &str) -> Option<Pointer> {
-        let component = self
-            .processor
-            .surface(self.surface)?
-            .component(&target.component)?;
-        let Property::Value(Expr::Path(path)) = component.properties().get(property)? else {
-            return None;
-        };
-        Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
+        binding(self.processor, self.surface, target, property)
     }
 
     /// The text of the component at `child` and of everything under it, on
@@ -607,20 +921,68 @@ fn media(kind: MediaKind, properties: &Properties<'_>) -> Node {
     }
 }
 
-fn failures(resolved: &ResolvedComponent) -> Vec<Failure> {
-    resolved
-        .checks
-        .iter()
-        .flat_map(|checks| checks.failures())
-        .map(|failure| Failure {
-            message: failure
-                .message
-                .clone()
-                .or_else(|| failure.code.clone())
-                .unwrap_or_else(|| "invalid".to_owned()),
-            blocks: failure.severity == Severity::Error,
-        })
-        .collect()
+impl Builder<'_> {
+    fn failures(&self, target: &Target, resolved: &ResolvedComponent) -> Vec<Failure> {
+        let Some(checks) = &resolved.checks else {
+            return Vec::new();
+        };
+        let failures = checks.failures();
+        if failures.is_empty() {
+            return Vec::new();
+        }
+        let rules = self
+            .processor
+            .surface(self.surface)
+            .and_then(|surface| surface.component(&target.component))
+            .map(|component| component.checks())
+            .unwrap_or_default();
+        // A failure doesn't name its rule, but failures come in rule order, so
+        // the rules that don't pass line up with them. Should the two ever
+        // disagree, no message counts as a required field's.
+        let mut required: Vec<_> = rules
+            .iter()
+            .filter(|rule| !self.passes(&rule.condition, target))
+            .map(|rule| required_binding(&rule.condition, target))
+            .collect();
+        if required.len() != failures.len() {
+            required = vec![None; failures.len()];
+        }
+        failures
+            .iter()
+            .zip(required)
+            .map(|(failure, required)| Failure {
+                required,
+                message: failure
+                    .message
+                    .clone()
+                    .or_else(|| failure.code.clone())
+                    .unwrap_or_else(|| "invalid".to_owned()),
+                blocks: failure.severity == Severity::Error,
+            })
+            .collect()
+    }
+
+    /// Whether a check on `condition` passes, read as the processor reads it.
+    fn passes(&self, condition: &Expr, target: &Target) -> bool {
+        self.processor
+            .evaluate(self.surface, condition, &target.scope)
+            .and_then(Result::ok)
+            .and_then(|value| Resolved::Value(value).boolean())
+            .unwrap_or(false)
+    }
+}
+
+fn required_binding(condition: &Expr, target: &Target) -> Option<Pointer> {
+    let Expr::Call(call) = condition else {
+        return None;
+    };
+    if call.name != "required" {
+        return None;
+    }
+    let Expr::Path(path) = call.args.get("value")? else {
+        return None;
+    };
+    Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
 }
 
 fn blocked(failures: &[Failure]) -> bool {

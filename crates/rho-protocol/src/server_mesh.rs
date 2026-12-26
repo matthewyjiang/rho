@@ -287,6 +287,19 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_DEVICE_REVOKE)
     }
+
+    /// Answers `rho/mesh/shared/exchange`: takes the shared settings the
+    /// linked machine that opened the caller's connection
+    /// ([`Caller::bridge_peer`]) offers, as this machine's rules allow, and
+    /// answers those it lacks. Refuses any other connection.
+    fn shared_exchange(
+        &self,
+        caller: Caller,
+        offered: SharedExchange,
+    ) -> impl Future<Output = Result<SharedExchange, RpcError>> + Send {
+        let _ = (caller, offered);
+        unsupported(MESH_SHARED_EXCHANGE)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -313,6 +326,7 @@ pub(crate) enum MeshCall {
     RemoveEverywhere(MeshRemoveEverywhereParams),
     UnlinkPeer(MeshUnlinkPeerParams),
     DeviceRevoke(MeshDeviceRevokeParams),
+    SharedExchange(SharedExchange),
 }
 
 impl MeshCall {
@@ -349,6 +363,9 @@ impl MeshCall {
             }
             MESH_UNLINK_PEER => decode_params::<MeshUnlinkPeer>(params).map(Self::UnlinkPeer),
             MESH_DEVICE_REVOKE => decode_params::<MeshDeviceRevoke>(params).map(Self::DeviceRevoke),
+            MESH_SHARED_EXCHANGE => {
+                decode_params::<MeshSharedExchange>(params).map(Self::SharedExchange)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -413,6 +430,9 @@ impl MeshCall {
             }
             Self::DeviceRevoke(params) => {
                 call.answer::<MeshDeviceRevoke>(mesh.device_revoke(caller, params).await)
+            }
+            Self::SharedExchange(offered) => {
+                call.answer::<MeshSharedExchange>(mesh.shared_exchange(caller, offered).await)
             }
         }
     }

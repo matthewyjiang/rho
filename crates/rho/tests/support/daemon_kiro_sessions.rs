@@ -35,14 +35,12 @@ impl FakeKiro {
     /// Plays `script`, and notes each `acp` process's arguments and the
     /// variables rho sets for it, a line each. It answers no other command.
     fn new(sandbox: &Sandbox, script: &Value) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let bin = sandbox.workspace.parent().unwrap().join("fake-kiro-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let program = bin.join("kiro-cli");
-        std::fs::write(
+        rho_tui_pty::write_program(
             &program,
-            format!(
+            &format!(
                 "#!/bin/sh\n\
                  cd_bin='{bin}'\n\
                  case \"$*\" in 'acp --agent-engine v3 --auth-method cli'*) ;; *) exit 99 ;; esac\n\
@@ -54,9 +52,7 @@ impl FakeKiro {
                 bin = bin.display(),
                 rho = env!("CARGO_BIN_EXE_rho"),
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
         let environment = sandbox
             .client_environment()

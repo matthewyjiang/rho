@@ -4,9 +4,12 @@ use std::{path::PathBuf, sync::Arc};
 
 #[path = "sdk_registry_bundle.rs"]
 mod bundle;
+#[path = "sdk_registry_caller.rs"]
+mod caller;
 #[path = "sdk_registry_inventory.rs"]
 mod inventory;
 pub(crate) use bundle::{StaticToolBundle, ToolBundle};
+pub(crate) use caller::{IdleDelivery, ToolCaller};
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -50,64 +53,6 @@ impl DelegationConfig {
     }
 }
 
-/// Whose loop calls a tool set's tools, which decides the tools that only
-/// rho's own loop can use.
-///
-/// The two gate `watch_pull_request`, whose news only a turn the daemon
-/// starts delivers, differently: a Rho loop gets it with the pull request
-/// inbox, which its host gives only a session the daemon wakes, so the
-/// inbox's presence is the gate; an external agent gets the inbox, for the
-/// link tools, either way, so its [`IdleDelivery`] is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ToolCaller {
-    /// Rho's own loop: it gets the orchestration tools (`codemode`,
-    /// `tool_search`), recall of the tool results its compaction elided,
-    /// and `watch_pull_request`, whose news starts the session's turns,
-    /// with the pull request inbox.
-    #[default]
-    RhoLoop,
-    /// An agent on another runtime that rho serves the tools to over MCP:
-    /// it orchestrates and compacts on its own, so it gets neither the
-    /// orchestration tools nor recall. It gets `watch_pull_request` only
-    /// where the daemon wakes it ([`IdleDelivery::WakeTurn`]). The results
-    /// of the background work its tools start reach it as
-    /// [`IdleDelivery::clause`] says.
-    ExternalAgent(IdleDelivery),
-}
-
-/// How the results of the background work a tool starts reach
-/// [`ToolCaller::ExternalAgent`] once its turn ended (see the daemon's
-/// `acp_background`): decided as its session opens, from whether its client
-/// takes the turns the daemon starts (`idle_wake: turn`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IdleDelivery {
-    /// The daemon starts a turn that delivers them, as it does for a Rho
-    /// session.
-    WakeTurn,
-    /// They wait for the session's next prompt: nothing wakes it.
-    NextPrompt,
-}
-
-impl IdleDelivery {
-    /// The clause each description and instruction that tells the agent
-    /// how results reach it carries, so they all say it alike.
-    pub(crate) fn clause(self) -> &'static str {
-        match self {
-            Self::WakeTurn => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. Once you are idle, rho wakes you with a new turn that carries them, so you may end your turn to wait for a result.",
-            Self::NextPrompt => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.",
-        }
-    }
-
-    /// What `process` says of a service's exit: a service's exit wakes no
-    /// session, whatever wakes it for a task's.
-    pub(crate) fn service_clause(self) -> &'static str {
-        match self {
-            Self::WakeTurn => "nothing waits on it, and its exit result never wakes you: it comes with a later turn",
-            Self::NextPrompt => "nothing waits on it, and its exit result is delivered the same way",
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct ToolSetOptions {
     capabilities: AgentCapabilities,
@@ -118,7 +63,9 @@ pub struct ToolSetOptions {
     process_keep_warm: super::process::KeepWarmOffer,
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
+    pub(crate) session_secret_asks: super::request_secret::SessionSecretAsks,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    triggers: Option<crate::app::triggers::TriggerInbox>,
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
     result_limit: Option<usize>,
@@ -141,7 +88,9 @@ impl ToolSetOptions {
             process_keep_warm: super::process::KeepWarmOffer::Hidden,
             environment: Default::default(),
             surfaces: None,
+            session_secret_asks: Default::default(),
             pull_requests: None,
+            triggers: None,
             browser: None,
             caller: ToolCaller::RhoLoop,
             result_limit: None,
@@ -178,6 +127,13 @@ impl ToolSetOptions {
         pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     ) -> Self {
         self.pull_requests = pull_requests;
+        self
+    }
+
+    /// Supplies the session's side of the daemon's triggers, whose runs its
+    /// turns take even without the `trigger` tool: a person's may come too.
+    pub(crate) fn triggers(mut self, triggers: Option<crate::app::triggers::TriggerInbox>) -> Self {
+        self.triggers = triggers;
         self
     }
 
@@ -324,6 +280,8 @@ pub struct AppToolSet {
     /// The session's side of the daemon's pull request service, when the
     /// pull request tools are installed.
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the triggers, when the daemon wakes it.
+    triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The credentials of the session the tools belong to.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     /// What the tools see of the session's secrets, which the runtime and
@@ -368,6 +326,7 @@ impl AppToolSet {
             todo: super::todo::TodoState::default(),
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             credentials,
             secrets: Default::default(),
         }
@@ -383,7 +342,9 @@ impl AppToolSet {
             process_keep_warm,
             environment,
             surfaces,
+            session_secret_asks,
             pull_requests,
+            triggers,
             browser,
             caller,
             result_limit,
@@ -400,25 +361,26 @@ impl AppToolSet {
         // delegated agents share through `environment`.
         let process_environment = environment.process();
 
-        tool_set.add_bundle(super::coding::sdk_bundle(
-            &capabilities,
-            config.max_output_bytes,
-            process_environment.clone(),
-            tool_set.checkpoint_tracker.clone(),
-            config.resolved_edit_tool(),
-            config.rtk,
-            tool_set.seen_files.clone(),
-        ));
-        if capabilities.contains(&ToolCapability::Process) {
-            let bundle = super::process::sdk_bundle(
+        let processes = capabilities.contains(&ToolCapability::Process).then(|| {
+            super::process::sdk_bundle(
                 config.max_output_bytes,
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
                 caller,
                 Arc::new(tool_set.secrets.filter()),
-            );
-            tool_set.processes = Some(bundle.manager_handle());
+            )
+        });
+        tool_set.processes = processes.as_ref().map(|bundle| bundle.manager_handle());
+        tool_set.add_bundle(super::coding::sdk_bundle(
+            config,
+            &capabilities,
+            process_environment.clone(),
+            tool_set.checkpoint_tracker.clone(),
+            tool_set.seen_files.clone(),
+            tool_set.processes.clone(),
+        ));
+        if let Some(bundle) = processes {
             tool_set.add_bundle(bundle);
         }
         if capabilities.contains(&ToolCapability::Skill) {
@@ -464,6 +426,7 @@ impl AppToolSet {
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
             tool_set.add_bundle(super::ui::UiBundle::new(
                 surfaces.clone(),
+                session_secret_asks,
                 caller,
                 result_limit,
             ));
@@ -473,16 +436,18 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            // A watch's news needs a turn the daemon starts to deliver it.
-            match caller {
-                ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
-                    tool_set.add_bundle(super::pull_request::watch_bundle(&inbox));
-                }
-                ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => {}
+            for bundle in super::pull_request::bundles(&inbox, caller) {
+                tool_set.add_bundle(bundle);
             }
-            tool_set.add_bundle(super::pull_request::link_bundle(&inbox));
             tool_set.pull_requests = Some(inbox);
         }
+        if let Some(inbox) = &triggers {
+            let bundle = super::trigger::bundle(inbox, &capabilities, &environment, config);
+            if let Some(bundle) = bundle {
+                tool_set.add_bundle(bundle);
+            }
+        }
+        tool_set.triggers = triggers;
         if let Some(browser) = browser {
             // A person drives the session's tabs from a client whether or
             // not its agent has the browser tools.
@@ -693,6 +658,28 @@ impl AppToolSet {
         self.bundles.push(Box::new(bundle));
     }
 
+    /// Adds the tools of a session that answers in `channel`, to a set with
+    /// no others: what they reach is `channel`'s to say.
+    pub(crate) fn add_channel_tools(
+        &mut self,
+        channel: &crate::app::bot::ChannelSession,
+        max_output_bytes: usize,
+    ) {
+        let recall = crate::session::recall::RecallStore::default();
+        self.recall = Some(recall.clone());
+        self.add_bundle(super::channel_reads::bundle(
+            channel,
+            max_output_bytes,
+            self.seen_files.clone(),
+        ));
+        self.add_bundle(super::sessions::own_bundle(
+            self.session_search.clone(),
+            recall,
+            max_output_bytes,
+        ));
+        self.add_bundle(super::message_channel::bundle(channel.clone()));
+    }
+
     pub(crate) fn bind_session_search(&self, id: &str) {
         self.session_search.bind(id);
     }
@@ -713,12 +700,26 @@ impl AppToolSet {
     /// results compaction elides, when recall is available, and what the
     /// agent saw of each file.
     pub(crate) fn bind_storage(&self, storage: Option<&crate::session::Session>) {
-        if let Some(recall) = &self.recall {
-            recall.bind(storage.and_then(crate::session::Session::recall_dir));
+        self.storage_binding()(storage);
+    }
+
+    pub(crate) fn storage_binding(
+        &self,
+    ) -> impl Fn(Option<&crate::session::Session>) + Send + Sync + 'static {
+        let (recall, seen) = (self.recall.clone(), self.seen_files.clone());
+        move |storage| {
+            if let Some(recall) = &recall {
+                recall.bind(storage.and_then(crate::session::Session::recall_dir));
+            }
+            if let Some(session) = storage {
+                crate::session::seen_files::keep(&seen, session);
+            }
         }
-        if let Some(session) = storage {
-            crate::session::seen_files::keep(&self.seen_files, session);
-        }
+    }
+
+    /// What the agent saw of files.
+    pub(crate) fn seen_files(&self) -> &rho_tools::SeenFiles {
+        &self.seen_files
     }
 
     /// Gives a fork what `parent`'s agent saw of files.
@@ -741,6 +742,11 @@ impl AppToolSet {
     /// offers the pull request tools.
     pub(crate) fn pull_requests(&self) -> Option<&crate::app::pull_requests::PullRequestInbox> {
         self.pull_requests.as_ref()
+    }
+
+    /// The session's side of the triggers, when the daemon wakes it.
+    pub(crate) fn triggers(&self) -> Option<&crate::app::triggers::TriggerInbox> {
+        self.triggers.as_ref()
     }
 
     /// The built-in tools the session reaches only through `codemode`, for

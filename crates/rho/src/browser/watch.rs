@@ -33,6 +33,15 @@ const FRAME_QUALITY: u8 = 60;
 /// How many frames a watch sends ahead of its client's acks.
 const IN_FLIGHT: u64 = BrowserWatchParams::FRAMES_IN_FLIGHT as u64;
 
+/// Once this many frames came with no room for them since the client's last
+/// ack, the browser's acks wait for the next one. This stops the browser from
+/// encoding for a client that no longer acks, such as a hidden panel: after a
+/// second, on a page that draws 60 frames a second.
+///
+/// It is a tripwire, not a pace. Over 5 Mbit/s the client acked every 5 or 6
+/// frames, and holding the browser after 4 made what it saw 30 ms older.
+const DRAWN_AHEAD: u64 = 60;
+
 /// The page's cursor under a person's pointer, and the tab it is over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pointer {
@@ -217,17 +226,21 @@ enum Step<F, A> {
 
 /// Paces a watch: frames go to the client while fewer than [`IN_FLIGHT`]
 /// wait for its ack. A frame past that waits in their place, replacing an
-/// older one that waited, so the client's next ack brings the newest frame
-/// rather than a stale one. The browser's acks wait as long, so it draws
-/// no frames nobody will see. Each of them is a credit for one more frame
-/// (see [`FrameAck`]), so every frame's ack is sent in the end, a replaced
-/// frame's too.
+/// older one that waited, so the client's next ack brings a new frame at once.
+///
+/// Each of the browser's acks is a credit for one more frame (see
+/// [`FrameAck`]). They go back at once, so that a new frame waits when the
+/// client acks. Only once [`DRAWN_AHEAD`] frames came that the client had no
+/// room for do they wait for its next ack. Every frame's ack is sent in the
+/// end, a replaced frame's too.
 #[derive(Debug)]
 struct Pacer<F, A> {
     /// The last frame sent, and the last the client acked.
     sent: u64,
     acked: u64,
     waiting: Option<F>,
+    /// The frames that came with no room for them since the client's last ack.
+    ahead: u64,
     /// The acks of the browser's frames, until it may send more.
     owed: Vec<A>,
 }
@@ -238,6 +251,7 @@ impl<F, A> Default for Pacer<F, A> {
             sent: 0,
             acked: 0,
             waiting: None,
+            ahead: 0,
             owed: Vec::new(),
         }
     }
@@ -252,6 +266,7 @@ impl<F, A> Pacer<F, A> {
             steps.push(self.send(frame));
         } else {
             self.waiting = Some(frame);
+            self.ahead += 1;
         }
         self.release(&mut steps);
         steps
@@ -259,13 +274,17 @@ impl<F, A> Pacer<F, A> {
 
     /// The client acked frame `seq` and those before it.
     fn acked(&mut self, seq: u64) -> Vec<Step<F, A>> {
-        // A client cannot ack a frame it was not sent.
-        self.acked = self.acked.max(seq.min(self.sent));
+        // A client cannot ack a frame it was not sent. Only an ack past the
+        // last makes room, and any such makes room for the waiting frame.
+        let seq = seq.min(self.sent);
+        if seq <= self.acked {
+            return Vec::new();
+        }
+        self.acked = seq;
+        self.ahead = 0;
         let mut steps = Vec::new();
-        if self.in_flight() < IN_FLIGHT {
-            if let Some(frame) = self.waiting.take() {
-                steps.push(self.send(frame));
-            }
+        if let Some(frame) = self.waiting.take() {
+            steps.push(self.send(frame));
         }
         self.release(&mut steps);
         steps
@@ -283,9 +302,9 @@ impl<F, A> Pacer<F, A> {
         }
     }
 
-    /// Acks the browser's frames once the client has room for the next.
+    /// Acks the browser's frames while it may draw more.
     fn release(&mut self, steps: &mut Vec<Step<F, A>>) {
-        if self.in_flight() < IN_FLIGHT && self.waiting.is_none() {
+        if self.ahead < DRAWN_AHEAD {
             steps.extend(self.owed.drain(..).map(Step::AckBrowser));
         }
     }

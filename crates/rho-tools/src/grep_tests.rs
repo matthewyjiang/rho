@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::{grep_search, truncate_chars, GrepRequest, MAX_FILE_BYTES};
+use super::{grep_search, truncate_chars, GrepRequest, IgnoreRules, MAX_FILE_BYTES};
 use crate::tool::{compact_display_path, resolve_path, ToolError};
 
 /// Runs grep the way the SDK adapter does: parse, resolve the root against the
@@ -11,7 +11,8 @@ fn call_grep(dir: &TempDir, args: serde_json::Value) -> Result<String, ToolError
     let request = GrepRequest::from_arguments(args)?;
     let root = resolve_path(dir.path(), &request.path);
     let display = compact_display_path(dir.path(), &request.path);
-    grep_search(&root, &display, &request, &|| false).map(|output| output.text().to_owned())
+    grep_search(&root, &display, &request, IgnoreRules::Any, &|| false)
+        .map(|output| output.text().to_owned())
 }
 
 fn write(dir: &TempDir, relative: &str, content: &str) {
@@ -78,12 +79,13 @@ a.txt
     );
 }
 
-// Covers: binary and oversized files must not be scanned as text
+// Covers: skipped files are omitted in walks but diagnosed when named
 // Owner: pure unit (grep safety)
 #[test]
-fn skips_binary_and_oversized_files() {
+fn reports_skipped_files_only_when_named() {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("bin.dat"), b"a\0b\nx\n").unwrap();
+    std::fs::write(dir.path().join("bad.txt"), b"needle\n\xff").unwrap();
     let oversized = dir.path().join("huge.txt");
     {
         let file = std::fs::File::create(&oversized).unwrap();
@@ -95,6 +97,12 @@ fn skips_binary_and_oversized_files() {
     assert!(content.contains("ok.txt"), "{content}");
     assert!(!content.contains("bin.dat"), "{content}");
     assert!(!content.contains("huge.txt"), "{content}");
+    assert!(!content.contains("bad.txt"), "{content}");
+
+    for path in ["bin.dat", "bad.txt", "huge.txt"] {
+        let err = call_grep(&dir, json!({"pattern": "needle|x", "path": path})).unwrap_err();
+        assert!(matches!(err, ToolError::Message(_)), "{path}: {err:?}");
+    }
 }
 
 // Covers: files_with_matches must still honor MAX_FILE_BYTES when the first line hits
@@ -146,7 +154,7 @@ fn cancellation_stops_the_walk_and_is_reported() {
     let dir = TempDir::new().unwrap();
     write(&dir, "a.txt", "needle\n");
     let request = GrepRequest::from_arguments(json!({"pattern": "needle"})).unwrap();
-    let out = grep_search(dir.path(), ".", &request, &|| true)
+    let out = grep_search(dir.path(), ".", &request, IgnoreRules::Any, &|| true)
         .unwrap()
         .text()
         .to_owned();
@@ -178,6 +186,11 @@ src/lib.rs
             "matching glob",
             json!({"pattern": "needle", "path": "src/lib.rs", "glob": "*.rs"}),
             matched,
+        ),
+        (
+            "no match in text",
+            json!({"pattern": "absent", "path": "src/lib.rs"}),
+            "no matches for 'absent' under src/lib.rs".to_string(),
         ),
         (
             "non-matching glob",

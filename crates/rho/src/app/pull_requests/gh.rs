@@ -23,7 +23,8 @@ use rho_protocol::{
 use tokio::process::Command;
 
 use super::{
-    adapter::run::AdapterFailed,
+    adapter::run::{AdapterFailed, FailedAs},
+    forge::Forge,
     gh_query,
     model::{Batch, FetchPlan},
 };
@@ -32,34 +33,6 @@ use crate::{
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output, supervised_status},
 };
-
-/// Reads pull requests from a forge host.
-///
-/// The PR service's poller is the only caller, and it reads one host at a
-/// time through each, though several hosts at once. Which one reads a host is
-/// [`super::registry::ForgeRegistry`]'s to say: `GhCli`, or
-/// [`super::adapter::ExternalForge`] for a host with an adapter; tests
-/// script answers. An implementor answers
-/// what it could read, with parts it couldn't (a missing repository, a PR
-/// number with no PR) inside the [`Batch`], and returns [`ReadError`] only
-/// when nothing in the query was answered.
-pub(crate) trait Forge: Send + Sync {
-    /// Asks `host`, such as `github.com`, what `plan` asks.
-    fn read<'a>(
-        &'a self,
-        host: &'a str,
-        plan: &'a FetchPlan,
-    ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>>;
-
-    /// Whether it holds a sign-in for `host`, without asking the host:
-    /// what lets it serve a host with no entry of its own (see
-    /// [`super::registry::ForgeRegistry::serving`]). An error when it
-    /// couldn't tell.
-    fn signed_in<'a>(
-        &'a self,
-        host: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>>;
-}
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
 /// OS, GitHub or an adapter.
@@ -82,6 +55,30 @@ pub(crate) enum ReadError {
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),
+}
+
+impl ReadError {
+    /// Why asking again gets no answer either, until someone installs or
+    /// signs in what is missing; `None` when the next try may get one.
+    pub(crate) fn definite(&self) -> Option<&str> {
+        match self {
+            Self::NotInstalled(why) | Self::SignedOut(why) | Self::NoForge(why) => Some(why),
+            Self::Adapter(AdapterFailed {
+                kind:
+                    FailedAs::NoProgram
+                    | FailedAs::NoVariable
+                    | FailedAs::SignedOut
+                    | FailedAs::NotFound,
+                message,
+            }) => Some(message),
+            Self::Failed(_)
+            | Self::Adapter(AdapterFailed {
+                kind:
+                    FailedAs::NotStarted | FailedAs::TimedOut | FailedAs::BadAnswer | FailedAs::Failed,
+                ..
+            }) => None,
+        }
+    }
 }
 
 /// How a `gh` run failed to give an answer that reads, for [`classify`].
@@ -137,6 +134,14 @@ pub(crate) fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
         },
         said => said.to_owned(),
     }
+}
+
+/// Whether `why`, what [`gh_failure`] gave for a `gh api`, is the forge's
+/// refusal rather than the network's or `gh`'s own failure. `gh` ends the
+/// forge's message with `(HTTP 422)`, and says `HTTP 502` alone when the
+/// answer isn't the forge's JSON, as from a proxy.
+pub(crate) fn is_http_refusal(why: &str) -> bool {
+    why.starts_with("HTTP ") || why.contains("(HTTP ")
 }
 
 /// How long `gh` may take to answer before a read fails: a tripwire, not a
@@ -224,7 +229,7 @@ pub(crate) enum Sought<'a> {
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
 /// the account `gh` is signed in to for each host.
 pub(crate) struct GhCli {
-    program: ForgeProgram,
+    pub(crate) program: ForgeProgram,
     /// The user's home, which a [`ForgeProgram::InHome`] is in.
     home: Option<PathBuf>,
     /// The `PATH` to look for `gh` on.
@@ -409,6 +414,10 @@ async fn read_through(gh: PathBuf, host: &str, plan: &FetchPlan) -> Result<Batch
 }
 
 impl Forge for GhCli {
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
+    }
+
     fn read<'a>(
         &'a self,
         host: &'a str,

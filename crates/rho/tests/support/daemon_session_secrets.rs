@@ -34,6 +34,14 @@ fn check_unset() -> Value {
     json!({"id": "after", "name": "bash", "arguments": {"command": "echo \"after=${K-unset}\""}})
 }
 
+/// A script that ignores its command's failure, whose output has the value
+/// given, which the command makes from `reversed`.
+fn fail_silently(reversed: &str) -> Value {
+    let command = format!("echo \"failed=$(printf %s {reversed} | rev)\"; exit 3");
+    let script = format!("call_tool(\"bash\", {})", json!({"command": command}));
+    json!({"id": "silent", "name": "codemode", "arguments": {"script": script}})
+}
+
 /// The lines starting with one of `prefixes` of what call `id` returned to
 /// the agent in `session`, as its file saved it.
 fn result_lines(
@@ -87,10 +95,10 @@ async fn waiting_ask(
 // `request_secret` opens one clients see as the variable and reason; the
 // value a person gives reaches the commands the turn runs as that variable,
 // while the agent sees `[secret K]` wherever a command echoes it, a
-// background process's notification included; the next
-// turn's commands no longer get it; and the value lands nowhere the daemon
-// writes: not the session's file, nor the log. A session whose client does
-// not mask them has no such tool, so its agent never asks.
+// background process's notification and the error a silent script reports
+// included; the next turn's commands no longer get it; and the value lands
+// nowhere the daemon writes: not the session's file, nor the log. A session
+// whose client does not mask them has no such tool, so its agent never asks.
 // Owner: daemon session secrets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_given_secret_reaches_commands_for_the_turn_and_nothing_else() {
@@ -134,15 +142,21 @@ async fn a_given_secret_reaches_commands_for_the_turn_and_nothing_else() {
         .await;
     settled_job(&sandbox, &client, &session).await;
     let after = result_lines(&sandbox, &session, "after", &["after="]);
+    let reversed: String = VALUE.chars().rev().collect();
+    sandbox
+        .prompt_tool_call(&client, &session, &fail_silently(&reversed))
+        .await;
+    settled_job(&sandbox, &client, &session).await;
+    let silent = result_lines(&sandbox, &session, "silent", &["failed="]);
     let saved = serde_json::to_string(&sandbox.session_records(&session)).unwrap();
 
-    let reversed: String = VALUE.chars().rev().collect();
     assert_eq!(
         (
             unmasked_job.state,
             request.ask,
             during,
             after,
+            silent,
             saved.contains("background=[secret K]"),
             files_holding(sandbox.workspace.parent().unwrap(), VALUE),
         ),
@@ -157,6 +171,7 @@ async fn a_given_secret_reaches_commands_for_the_turn_and_nothing_else() {
                 format!("reversed={reversed}")
             ],
             vec!["after=unset".to_owned()],
+            vec!["failed=[secret K]".to_owned()],
             true,
             Vec::<String>::new(),
         ),

@@ -21,7 +21,11 @@ The processor runs no function for the agent: it answers a well-formed `callRend
 
 ## Express
 
-`Express::new(catalogs)` reads each catalog's signatures and compiles its validation schema once. Build one per set of catalogs and keep it.
+`Express::new(catalogs)` reads each catalog's signatures and compiles its validation schema, unless a clone of the catalog has it already. Build one per set of catalogs and keep it.
+
+Rho's `ui` tool uses `Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])`. Names must be unique across the catalogs. The surface names the basic catalog; only a component or call from another catalog needs its own catalog ID, which Express supplies. A renderer should register both catalogs, the basic one with `Functions::basic()` and Rho's with `Functions::new()`.
+
+`Catalog::rho()` adds `Collapsible(title, content, icon=?, actions=?, open=?, waits=?)`. Its title toggles the content in place. Actions stay visible either way, and `open` sets only the initial state (closed by default). Pass `waits=true` by name for an item the user needs to answer or act on. It defaults to false and does not affect rendering.
 
 - `compile(block, surface_id)` parses a block with a hand-written parser for upstream's `Express.g4`, and returns `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface` and `callRendererFunction` messages as JSON. Every component it emits is checked against its catalog with `CatalogValidator`. A failure is an `ExpressError`: its kind (parse, validation or catalog), a message written for the model, and the line and column of the construct at fault.
 - `decompile(messages)` writes messages back as one block that compiles to them. Prompt examples and catalog instructions are authored as messages and shown this way.

@@ -7,9 +7,10 @@ use super::{
     write_linked_run_for_tests, ChildSessionNotDeleted, RunNotFinished,
 };
 use crate::{
+    drafts::{DraftMessage, DraftOwner, DraftStore, Fingerprint, InputPlace, SurfaceInput},
+    paths::drafts_database_path,
     session::{
-        DeleteOptions, Session, SessionInUse, SessionListing, SessionOrigin, SessionProvenance,
-        SessionTarget,
+        DeleteOptions, Session, SessionInUse, SessionOrigin, SessionProvenance, SessionTarget,
     },
     subagent::RunState,
 };
@@ -142,7 +143,7 @@ fn delete_takes_child_sessions_recursively() {
         let deleted = outcome
             .deleted
             .iter()
-            .map(|item| (item.id.as_str(), item.deleted_child_session_count))
+            .map(|item| (item.id.as_str(), item.deleted_child_sessions.len()))
             .collect::<Vec<_>>();
         let failed = outcome
             .failures
@@ -191,15 +192,11 @@ fn deleting_a_starter_leaves_the_sessions_it_started() {
     )
     .unwrap();
 
-    let listed = Session::list_in_root(
-        sessions.path(),
-        workspace.path(),
-        SessionListing::PersonFacing,
-    )
-    .unwrap()
-    .into_iter()
-    .map(|summary| summary.id)
-    .collect::<Vec<_>>();
+    let listed = Session::list_in_root(sessions.path(), workspace.path())
+        .unwrap()
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect::<Vec<_>>();
     assert_eq!(listed, vec!["worker".to_owned()]);
 }
 
@@ -231,15 +228,13 @@ fn refused_child_session_keeps_its_parent() {
             .to_path_buf()
     });
     let refused = SessionTarget::new("child-b", workspace.path());
+    write_linked_run_for_tests(subagents.path(), "ab12cd", "child-b", RunState::Running);
 
     let error = delete_target_in_roots(
         sessions.path(),
         subagents.path(),
         &parent,
-        &DeleteOptions {
-            force: false,
-            protected_session: Some(refused.clone()),
-        },
+        &DeleteOptions::default(),
     )
     .unwrap_err();
 
@@ -276,7 +271,7 @@ fn refused_child_session_keeps_its_parent() {
 // holds or a child's unfinished run, but deletes nothing, not even the
 // children before the refused one that the delete itself would take; it
 // skips the leases of the sessions that host holds and names, the session's
-// own or a child's, and only those (#1670).
+// own or a child's, and those of the runs it stops, and only those (#1670).
 // Owner: session deletion
 #[test]
 fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
@@ -288,15 +283,21 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
         ChildInUse(String),
         ChildRunNotFinished(String),
     }
+    /// How a child's session is held: as by its run, or by a person.
+    enum Held {
+        Shared(&'static str),
+        Alone(&'static str),
+    }
     // (label, child session held open, child whose run is unfinished,
-    // sessions the host names as its own, expected)
-    let cases: [(_, _, _, &[&str], _); 5] = [
-        ("clear", None, None, &["parent"], Ok(())),
+    // sessions the host names as its own, whether it stops their work, expected)
+    let cases: [(_, _, _, &[&str], bool, _); 7] = [
+        ("clear", None, None, &["parent"], false, Ok(())),
         (
             "child held",
-            Some("child-b"),
+            Some(Held::Shared("child-b")),
             None,
             &["parent"],
+            false,
             Err(Refusal::ChildInUse("child-b".into())),
         ),
         (
@@ -304,13 +305,15 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             None,
             Some("child-b"),
             &["parent"],
+            false,
             Err(Refusal::ChildRunNotFinished("child-b".into())),
         ),
         (
             "child the host holds",
-            Some("child-b"),
+            Some(Held::Shared("child-b")),
             None,
             &["parent", "child-b"],
+            false,
             Ok(()),
         ),
         (
@@ -318,10 +321,27 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             None,
             None,
             &[],
+            false,
             Err(Refusal::InUse),
         ),
+        (
+            "a run the host stops",
+            Some(Held::Shared("child-b")),
+            Some("parent"),
+            &["parent"],
+            true,
+            Ok(()),
+        ),
+        (
+            "a subagent's session a person reopened",
+            Some(Held::Alone("child-b")),
+            None,
+            &["parent"],
+            true,
+            Err(Refusal::ChildInUse("child-b".into())),
+        ),
     ];
-    for (label, held_child, running_child, named, expected) in cases {
+    for (label, held_child, running_child, named, stops_work, expected) in cases {
         let sessions = tempfile::tempdir().unwrap();
         let subagents = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
@@ -344,8 +364,19 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
         // The host's own hold on the session it deletes.
         let _host =
             Session::open_by_id_in_root(sessions.path(), workspace.path(), "parent").unwrap();
-        let _held = held_child
-            .map(|id| Session::open_by_id_in_root(sessions.path(), workspace.path(), id).unwrap());
+        let open = |id| {
+            Session::open_by_id_in_root(sessions.path(), workspace.path(), id)
+                .unwrap()
+                .0
+        };
+        let _held = held_child.map(|held| match held {
+            Held::Shared(id) => open(id),
+            Held::Alone(id) => {
+                let session = open(id);
+                session.hold_alone().unwrap();
+                session
+            }
+        });
         if let Some(id) = running_child {
             write_linked_run_for_tests(subagents.path(), "ee33ff", id, RunState::Running);
         }
@@ -354,7 +385,7 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             sessions.path(),
             subagents.path(),
             &parent,
-            &DeleteOptions::default(),
+            &DeleteOptions { force: stops_work },
             &named.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>(),
         )
         .map_err(|error| {
@@ -406,50 +437,6 @@ fn exact_target_delete_preserves_same_id_in_other_workspace() {
     .unwrap();
 
     assert_eq!(outcome.cwd, workspace_b.path());
-    assert!(kept.path().exists());
-    assert!(!deleted_path.exists());
-}
-
-// Covers: workspace batch deletion owns current-session protection and deletes
-// every other persisted session.
-// Owner: session deletion
-#[test]
-fn workspace_delete_keeps_exact_protected_session() {
-    let sessions = tempfile::tempdir().unwrap();
-    let subagents = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let kept_id = "00000000-0000-0000-0000-000000000124";
-    let deleted_id = "00000000-0000-0000-0000-000000000125";
-    let kept = create_session(sessions.path(), workspace.path(), kept_id);
-    let deleted = create_session(sessions.path(), workspace.path(), deleted_id);
-    let deleted_path = deleted.path().to_path_buf();
-    drop(deleted);
-    let protected = SessionTarget::new(kept_id, workspace.path());
-
-    let outcome = delete_targets_in_roots(
-        sessions.path(),
-        subagents.path(),
-        &[
-            protected.clone(),
-            SessionTarget::new(deleted_id, workspace.path()),
-        ],
-        &DeleteOptions {
-            force: false,
-            protected_session: Some(protected.clone()),
-        },
-    )
-    .unwrap();
-
-    assert_eq!(outcome.kept_protected, vec![protected]);
-    assert_eq!(
-        outcome
-            .deleted
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>(),
-        vec![deleted_id]
-    );
-    assert!(outcome.failures.is_empty());
     assert!(kept.path().exists());
     assert!(!deleted_path.exists());
 }
@@ -515,11 +502,13 @@ fn target_batch_does_not_delete_session_created_after_preview() {
 }
 
 // Covers: a batch keeps going past a session it cannot delete, and drops the
-// index rows of the ones it did delete even though that happens at batch end.
+// index rows, drafts and surface input of the ones it did delete even though
+// that happens at batch end.
 // Owner: session deletion
 #[test]
-fn batch_delete_skips_blocked_session_and_drops_deleted_index_rows() {
-    let sessions = tempfile::tempdir().unwrap();
+fn batch_delete_skips_blocked_session_and_drops_what_the_deleted_leave() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
     let subagents = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let ids = [
@@ -528,15 +517,35 @@ fn batch_delete_skips_blocked_session_and_drops_deleted_index_rows() {
         "00000000-0000-0000-0000-000000000133",
     ];
     for id in &ids {
-        drop(create_session(sessions.path(), workspace.path(), id));
+        drop(create_session(&sessions, workspace.path(), id));
+    }
+    let drafts = DraftStore::open(drafts_database_path(home.path())).unwrap();
+    let unsent = DraftMessage {
+        text: "unsent".into(),
+        ..DraftMessage::default()
+    };
+    for id in &ids {
+        let owner = DraftOwner::session(id);
+        drafts.save(&owner, &unsent, "a", &[]).unwrap();
+        let place = InputPlace {
+            surface: "board".into(),
+            path: "/a/store".parse().unwrap(),
+        };
+        let entered = SurfaceInput {
+            value: "file".into(),
+            replaced: Fingerprint::of(&serde_json::Value::Null),
+        };
+        drafts
+            .save_inputs(&owner, &[(place, Some(entered))].into())
+            .unwrap();
     }
     // An open session holds its active lease, which blocks its delete.
-    let blocked = Session::open_by_id_in_root(sessions.path(), workspace.path(), ids[1])
+    let blocked = Session::open_by_id_in_root(&sessions, workspace.path(), ids[1])
         .unwrap()
         .0;
 
     let outcome = delete_targets_in_roots(
-        sessions.path(),
+        &sessions,
         subagents.path(),
         &ids.map(|id| SessionTarget::new(id, workspace.path())),
         &DeleteOptions::default(),
@@ -556,7 +565,7 @@ fn batch_delete_skips_blocked_session_and_drops_deleted_index_rows() {
     assert_eq!((deleted, failed), (vec![ids[0], ids[2]], vec![ids[1]]));
     drop(blocked);
     // Read the index directly: listing would reconcile leftover rows away.
-    let index = rusqlite::Connection::open(sessions.path().join("index.sqlite3")).unwrap();
+    let index = rusqlite::Connection::open(sessions.join("index.sqlite3")).unwrap();
     let indexed = index
         .prepare("select id from sessions order by id")
         .unwrap()
@@ -565,4 +574,10 @@ fn batch_delete_skips_blocked_session_and_drops_deleted_index_rows() {
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(indexed, vec![ids[1].to_string()]);
+    let kept = ids.map(|id| {
+        let owner = DraftOwner::session(id);
+        let draft = drafts.take(&owner, |above, _| above).unwrap();
+        (draft.is_some(), drafts.inputs(&owner).unwrap().len())
+    });
+    assert_eq!(kept, [(false, 0), (true, 1), (false, 0)]);
 }

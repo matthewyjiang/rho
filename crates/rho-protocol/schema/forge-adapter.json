@@ -125,6 +125,13 @@
             },
             "method": {
               "$ref": "#/$defs/MergeMethod"
+            },
+            "repos": {
+              "description": "For a pull request whose summary lists `repos`, each of them with\nthe head the person saw there. Pass each to the forge as\n`head_oid`.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -154,6 +161,13 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "repos": {
+              "description": "For a pinned action, as for a merge.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -204,8 +218,22 @@
       "description": "What `branch` reads.",
       "properties": {
         "branch": {
-          "description": "The branch, such as `fix/login`.",
-          "type": "string"
+          "description": "The branch, such as `fix/login`. Absent only for an adapter whose\n`describe` gives `lookup` `commit`, when the head is detached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the checkout's head is at, whole. Sent only to an adapter\nwhose `describe` gives `lookup` `commit`."
         },
         "host": {
           "description": "The forge's host.",
@@ -218,8 +246,7 @@
       },
       "required": [
         "host",
-        "repo",
-        "branch"
+        "repo"
       ],
       "type": "object"
     },
@@ -484,6 +511,18 @@
             "null"
           ]
         },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "branch",
+          "description": "What `branch` finds a pull request by. Absent: `branch`."
+        },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
           "type": "string"
@@ -741,6 +780,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -823,6 +873,42 @@
       ],
       "type": "object"
     },
+    "Diff": {
+      "description": "What `diff` answers. Each file the pull request changes is in `patch`, or\nin `left_out`, or only counted in `files`.",
+      "properties": {
+        "files": {
+          "description": "How many files the pull request changes, those in `patch` and in\n`left_out` included.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head_oid": {
+          "$ref": "#/$defs/CommitId",
+          "description": "The pull request's head commit the changes were read at."
+        },
+        "left_out": {
+          "default": [],
+          "description": "The files that are not in `patch`.",
+          "items": {
+            "$ref": "#/$defs/LeftOutFile"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "patch": {
+          "description": "The changes since the pull request left its base, in git's patch\nformat: a `diff --git a/... b/...` line starts each file. Whole files\nonly, and empty when there are none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "head_oid",
+        "files",
+        "patch"
+      ],
+      "type": "object"
+    },
     "Failure": {
       "description": "What an adapter prints when it exits nonzero.",
       "properties": {
@@ -873,10 +959,71 @@
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,80}$",
       "type": "string"
     },
+    "LeftOutFile": {
+      "description": "A file the pull request changes that is not in the patch.",
+      "properties": {
+        "additions": {
+          "description": "How many lines are added in it.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "description": "How many lines are deleted in it.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Its path in the repository, the new one if it was renamed.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/LeftOutWhy"
+        }
+      },
+      "required": [
+        "path",
+        "additions",
+        "deletions",
+        "why"
+      ],
+      "type": "object"
+    },
+    "LeftOutWhy": {
+      "description": "Why a file is not in the patch.",
+      "oneOf": [
+        {
+          "const": "no_text",
+          "description": "The forge gives no text for it, as for one that is too large, or its\ntext is not UTF-8, which JSON can't hold.",
+          "type": "string"
+        },
+        {
+          "const": "limit",
+          "description": "It doesn't fit in what an adapter may answer.",
+          "type": "string"
+        }
+      ]
+    },
     "LinkHost": {
       "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
       "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
       "type": "string"
+    },
+    "Lookup": {
+      "description": "What an adapter's `branch` finds a pull request by.",
+      "oneOf": [
+        {
+          "const": "branch",
+          "description": "The branch's name. rho asks `branch` only for a branch other than\n`origin`'s default.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "The branch's name or the commit, `head_oid`, for a forge whose\nreviews come from commits rather than branches. rho sends `head_oid`\neach time, and also asks for a detached head, without `branch`, and\nfor the default branch, when the head has a commit `origin`'s\ndefault branch doesn't.",
+          "type": "string"
+        }
+      ]
     },
     "MergeMethod": {
       "description": "A way to merge a pull request.",
@@ -928,6 +1075,11 @@
             "detail",
             "status"
           ],
+          "type": "string"
+        },
+        {
+          "const": "diff",
+          "description": "Reads what a pull request changes.",
           "type": "string"
         },
         {
@@ -1011,7 +1163,7 @@
       "type": "object"
     },
     "PullRequestRequest": {
-      "description": "What `summary` and `detail` read.",
+      "description": "What `summary`, `detail` and `diff` read.",
       "properties": {
         "host": {
           "description": "The forge's host.",
@@ -1072,6 +1224,29 @@
       "required": [
         "owner",
         "name"
+      ],
+      "type": "object"
+    },
+    "RepoHead": {
+      "description": "One of the repositories a pull request changes, and its head there.",
+      "properties": {
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the pull request's branch is at in `repo`."
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "repo"
       ],
       "type": "object"
     },
@@ -1278,6 +1453,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -1368,6 +1554,17 @@
           "description": "The file it is on, from the repository's root.",
           "type": "string"
         },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which version of the file `line` counts in. Absent when the forge\ndoesn't say."
+        },
         "state": {
           "$ref": "#/$defs/ThreadState"
         }
@@ -1379,6 +1576,21 @@
         "comments"
       ],
       "type": "object"
+    },
+    "ThreadSide": {
+      "description": "A version of a file that a pull request changes.",
+      "oneOf": [
+        {
+          "const": "old",
+          "description": "The one before the pull request, which has the lines it removes.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The one the pull request makes.",
+          "type": "string"
+        }
+      ]
     },
     "ThreadState": {
       "description": "Where a thread is.",
@@ -1449,6 +1661,12 @@
     },
     "detail_output": {
       "$ref": "#/$defs/Detail"
+    },
+    "diff_input": {
+      "$ref": "#/$defs/PullRequestRequest"
+    },
+    "diff_output": {
+      "$ref": "#/$defs/Diff"
     },
     "failure": {
       "$ref": "#/$defs/Failure"

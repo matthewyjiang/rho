@@ -1,8 +1,14 @@
 use anyhow::Context as _;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -20,8 +26,9 @@ pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
 mod background_view;
-mod cache_stats;
+mod bot_talk;
 mod cache_warm;
+mod card_selection;
 mod click_sequence;
 mod client_settings;
 mod clipboard;
@@ -30,7 +37,6 @@ mod command_actions;
 mod command_block;
 mod command_palette;
 mod command_refresh;
-mod compaction_display;
 mod composer;
 mod composer_attachments;
 mod composer_buffer;
@@ -48,7 +54,9 @@ mod daemon_answers;
 mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
+mod daemon_content;
 mod daemon_events;
+mod daemon_failure;
 mod daemon_gate;
 mod daemon_inputs;
 mod daemon_job;
@@ -73,9 +81,9 @@ mod diff_pane;
 mod diff_viewer;
 mod divider;
 mod doctor_overlay;
+mod drafts;
 mod drag_selection;
 mod elapsed;
-pub(crate) mod event_adapter;
 mod external_editor;
 mod external_login;
 mod fast_command;
@@ -83,6 +91,7 @@ mod feed_image;
 mod file_palette;
 mod file_picker;
 mod first_run;
+mod folded_search;
 mod frame_context;
 mod frame_scheduler;
 mod handled_panic;
@@ -90,6 +99,8 @@ mod handoff_display;
 mod handoff_need;
 mod line_editor;
 mod line_editor_view;
+mod listed_pull_requests;
+mod live_history;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -109,8 +120,10 @@ pub(crate) use first_run::SetupEntry;
 pub(crate) use synced_backend::TerminalScreen;
 pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
+mod bedrock_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -124,23 +137,20 @@ mod exit_receipt;
 mod help_picker;
 mod herdr_resume;
 mod history_cache;
+mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
+mod hooks_trust;
 mod info_command;
 mod info_overlay;
 mod inline_choice;
-mod inline_prompt_input;
-mod kiro_login;
-mod proxy_monitor;
-mod request_band;
-mod request_focus;
-pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
+mod key_hints;
 mod keybindings;
 mod keyboard_modes;
+mod kiro_login;
 mod limits_command;
 mod local_commands;
 mod local_diff;
@@ -150,6 +160,10 @@ mod login_pending;
 mod login_presentation;
 mod login_secret_input;
 mod login_target;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod markdown;
 mod markdown_image;
 mod masked_input;
@@ -161,10 +175,10 @@ mod mcp_source;
 mod media_attach;
 mod message_history;
 mod message_render;
+mod missing_hooks;
 mod model_actions;
 mod model_cycle;
 mod model_names;
-mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
 mod model_switch;
@@ -173,13 +187,13 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod older_rows;
 mod overlay_panel;
 mod palette;
 mod palette_pointer;
 mod panel_pointer;
 mod panel_text;
 mod paste_burst;
-mod paste_mode;
 mod path_links;
 mod pending_input;
 mod permission_mode;
@@ -195,6 +209,9 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod proxy_monitor;
+mod pull_request_set;
+mod pull_request_view;
 mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
@@ -202,6 +219,8 @@ mod reasoning_metadata;
 mod remember_command;
 mod render;
 mod rendered_entry;
+mod request_band;
+mod request_focus;
 mod run_lifecycle;
 mod screen_layout;
 mod screen_model;
@@ -212,18 +231,21 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
-mod session_picker;
+mod session_engine;
+mod session_requests;
 mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
+mod sessions_view;
 mod setup_screen;
 mod shell_palette;
 mod side_chat;
 mod spend_overlay;
 mod spend_view;
 mod stacked_rail;
+mod sync_config;
+mod sync_machines;
+mod sync_setup;
+mod sync_state;
 mod syntax;
 mod syntax_warmup;
 mod todo_overlay;
@@ -246,14 +268,15 @@ mod smoke_injection;
 mod status_overlay;
 mod statusline;
 pub(in crate::tui) use statusline::reasoning_is_configurable;
+mod running_calls;
 mod stream;
 mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
+mod suggestion;
 mod surface;
 mod synced_backend;
-mod terminal_events;
 mod terminal_icons;
 mod terminal_probe;
 mod terminal_session;
@@ -272,6 +295,7 @@ mod tool_diff;
 mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
+mod triggers_view;
 mod turn_prompt;
 mod usage_cost;
 mod view;
@@ -282,6 +306,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -293,7 +318,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };
@@ -331,8 +356,6 @@ use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
-#[cfg(test)]
-use rho_providers::model::ModelUsage;
 use {
     crate::app::config_repository::ConfigRepository,
     crate::commands::{self, CommandId, CommandInvocation},
@@ -377,12 +400,12 @@ pub struct RuntimeModelView {
     pub(crate) added_dirs: crate::added_dirs::AddedDirs,
     pub show_reasoning_output: bool,
     pub zen_mode: bool,
+    /// The talk with the bot that this session is.
+    pub(crate) bot: Option<crate::app::bot::SavedTalk>,
+    /// Show the bot's work in such a talk, not only its messages.
+    pub bot_details: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub cache_miss_notices: bool,
-    /// Resolved cache lifetime for the active provider, shared by scheduling and notices.
-    pub prompt_cache_ttl: Duration,
     /// Show the keyboard hint block in the session header.
     pub show_header_hints: bool,
     /// Notify through the terminal when a turn finishes or needs the user
@@ -420,18 +443,9 @@ pub(crate) enum ReasoningChrome {
 }
 
 impl RuntimeModelView {
-    fn model_call_profile(&self) -> rho_sdk::ModelCallProfile {
-        rho_sdk::ModelCallProfile {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
-            reasoning: self.reasoning,
-            service_tier: self.service_tier,
-        }
-    }
-
     /// Exclusive reasoning display policy for the current session settings.
     pub(crate) fn reasoning_chrome(&self) -> ReasoningChrome {
-        if self.zen_mode {
+        if !self.shows_work_chrome() {
             ReasoningChrome::Hidden
         } else if self.show_reasoning_output {
             ReasoningChrome::FullText
@@ -449,9 +463,10 @@ impl RuntimeModelView {
     ///
     /// Zen mode suppresses that work chrome while keeping the live activity rail
     /// and live subagent or process rows so the session still shows progress. Reasoning text vs
-    /// `Thinking...` vs neither is [`Self::reasoning_chrome`].
+    /// `Thinking...` vs neither is [`Self::reasoning_chrome`]. A bot's talk
+    /// without its details suppresses it too.
     pub(crate) fn shows_work_chrome(&self) -> bool {
-        !self.zen_mode
+        !self.is_zen() && !self.shows_only_messages()
     }
 
     pub(crate) fn history_render_settings(
@@ -462,7 +477,8 @@ impl RuntimeModelView {
         history_cache::HistoryRenderSettings {
             width,
             max_tool_output_lines: self.max_tool_output_lines,
-            zen_mode: self.zen_mode,
+            zen_mode: self.is_zen(),
+            only_messages: self.shows_only_messages(),
             show_reasoning_output: self.show_reasoning_output,
             theme_generation: theme::Theme::generation(),
             max_image_height,
@@ -484,7 +500,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -519,7 +535,6 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_report, ExitReport};
@@ -625,6 +640,11 @@ struct App {
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,
+    drafts: drafts::Drafts,
+    /// The asides of the sessions this TUI left, by session id.
+    left_side_chats: HashMap<String, side_chat::SideChat>,
+    /// What the daemon suggests as the next message; see `suggestion`.
+    suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
@@ -638,13 +658,17 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The child a `/jobs` that just closed asked to attach.
-    jobs_view_attach: Option<agent_rail::ChildTarget>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
+    /// What runs the session's turns, and what it cannot do; see
+    /// `session_engine`.
+    session_engine: Arc<crate::commands::SessionEngine>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.
@@ -658,14 +682,26 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
+    /// The hooks the session runs without, as last read.
+    missing_hooks: Vec<crate::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
     pull_requests: pull_requests::PullRequests,
+    pull_request_acts: pull_request_view::Acts,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
     daemon_settings: Option<daemon_settings::DaemonSettings>,
+    /// Which machines the open `/config` changes, when this one syncs; `None`
+    /// for a page a command opened alone.
+    config_scope: Option<sync_config::ConfigScope>,
+    sync_read: sync_state::SyncRead,
+    /// The approvals last said to wait here.
+    told_approvals: Vec<crate::app::machines_sync::Setting>,
+    sync_set_up: sync_setup::SetUp,
     /// Latest native checklist, mirrored for commands while a turn is running.
     todo_list: Option<crate::tools::todo::TodoList>,
     clipboard: Box<dyn Clipboard + Send>,
@@ -691,7 +727,8 @@ struct App {
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
     command_refresh: command_refresh::CommandRefresh,
-    /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
+    /// In-memory `/side` aside. Survives overlay close, and waits with its
+    /// session while another is followed.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,

@@ -25,7 +25,7 @@ use crate::{
         },
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge},
     },
-    session::{Session as StoredSession, SessionListing, SessionMark, SessionSummary},
+    session::{Session as StoredSession, SessionMark, SessionSummary},
 };
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.
@@ -171,6 +171,10 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
         text: "the report".into(),
         stop: wire::AnswerStop::EndTurn,
     };
+    let filtered = wire::TurnOutcome::Answered {
+        text: "the rep".into(),
+        stop: wire::AnswerStop::Refusal,
+    };
     let cancelled = wire::TurnOutcome::Cancelled;
     let (done_report, other) = (Some(ReportKind::Done), Some(Said::Other));
     let said = [
@@ -196,6 +200,7 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
             true,
             other,
         ),
+        (TurnEnd::Completed, Some(&filtered), None, true, other),
         (TurnEnd::Cancelled, Some(&cancelled), None, true, other),
         (
             TurnEnd::Cancelled,
@@ -228,6 +233,12 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
 
 /// What the agent answers the turn that tells it of the merge.
 const NOTED: &str = "noted";
+
+/// The agent answers a turn with `text`.
+fn answer(text: &str) -> ScriptedTurn {
+    let text = ContentBlock::Text(text.into());
+    ScriptedTurn::completed(ModelResponse::Assistant(vec![text]))
+}
 
 /// What a session's clients heard of its mark and its turns, in order.
 #[derive(Debug, PartialEq)]
@@ -273,12 +284,7 @@ impl Fixture {
     /// As [`Self::watching`], loaded as `load` says, with no watch: its
     /// agent answers one turn more with [`NOTED`].
     async fn prompted(told: Told, load: Load) -> Self {
-        let answers = [NOTED].map(|text| {
-            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-                text.into(),
-            )]))
-        });
-        Self::answering(told, load, answers).await
+        Self::answering(told, load, [answer(NOTED)]).await
     }
 
     /// As [`Self::prompted`], its agent answering the requests after its
@@ -338,7 +344,34 @@ impl Fixture {
     /// The session is prompted with `grant`, as session control names one
     /// and a person's client does not, and the turn runs to its end.
     async fn prompt_with(&self, grant: Option<wire::SessionGrant>) {
-        let prompted = self.sessions.prompt(SessionPromptParams {
+        self.prompt_begins(grant).await;
+        // The turn holds the runtime until its end is recorded.
+        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
+        drop(ended.await.expect("the turn ends"));
+        self.settled().await;
+    }
+
+    /// The last turn's end is settled, whether that marked the session or
+    /// a later turn ended it.
+    async fn settled(&self) {
+        let settling = self.session.turn().settling.clone();
+        if let Some(settling) = settling {
+            let settled = timeout(TEST_BUDGET, settling.ended.cancelled());
+            settled.await.expect("the turn's end is settled");
+        }
+    }
+
+    /// The session is prompted with `grant`, and the turn begins.
+    async fn prompt_begins(&self, grant: Option<wire::SessionGrant>) {
+        let prompted = self.sessions.prompt(self.prompt_params(grant));
+        timeout(TEST_BUDGET, prompted)
+            .await
+            .expect("the turn saves its prompt")
+            .unwrap();
+    }
+
+    fn prompt_params(&self, grant: Option<wire::SessionGrant>) -> SessionPromptParams {
+        SessionPromptParams {
             author: PromptAuthor::Person,
             session: session_to_wire(self.session.id.clone()),
             content: vec![WireBlock::Text {
@@ -348,14 +381,7 @@ impl Fixture {
             environment: std::iter::empty::<(String, String)>().collect(),
             idempotency_key: None,
             grant,
-        });
-        timeout(TEST_BUDGET, prompted)
-            .await
-            .expect("the turn saves its prompt")
-            .unwrap();
-        // The turn holds the runtime until its end is recorded.
-        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
-        drop(ended.await.expect("the turn ends"));
+        }
     }
 
     /// The poll reads the watched pull request merged.
@@ -416,8 +442,7 @@ impl Fixture {
     /// The session as a list reports it.
     fn listed(&self) -> SessionSummary {
         let root = self.root.path();
-        let sessions =
-            StoredSession::list_in_root_for_test(root, root, SessionListing::Everything).unwrap();
+        let sessions = StoredSession::list_in_root_for_test(root, root).unwrap();
         let [session] = <[_; 1]>::try_from(sessions).expect("one session is saved");
         session
     }
@@ -604,7 +629,9 @@ async fn a_prompt_that_tells_of_an_earlier_merge_marks_nothing() {
 // without the lookup hides the fifth, and one that keeps what the lookup
 // read unread leaves it active once its pull request merged; one that reads
 // the links through the session's tools leaves the fourth active; one that
-// looks the branch up on every lead turn reads the forge for the last.
+// looks the branch up on every lead turn reads the forge for the last; one
+// that takes a git that fails for no repository marks the sixth done, whose
+// new pull request nothing linked.
 // Owner: daemon session marks.
 #[tokio::test]
 async fn a_session_control_prompt_keeps_a_finished_session_finished() {
@@ -625,6 +652,8 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
         Merged,
         /// Its branch has a new pull request, open.
         Retasked,
+        /// As `Retasked`, but git fails there.
+        Unreadable,
     }
     const LINKED_AT: u64 = 1_700_000_000_000;
     const NEW_PULL_REQUEST: &str = "acme/widgets#13";
@@ -666,6 +695,12 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
             Worktree::Retasked,
         ),
         (
+            "session control, git fails",
+            Some(lead.clone()),
+            finished,
+            Worktree::Unreadable,
+        ),
+        (
             "session control, active worker",
             Some(lead),
             active,
@@ -676,7 +711,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
     for (name, grant, offset, worktree) in cases {
         let load = match worktree {
             Worktree::None => Load::Waking,
-            Worktree::Merged | Worktree::Retasked => Load::InOwnWorktree,
+            Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => Load::InOwnWorktree,
         };
         let mut fixture = Fixture::prompted(Told::AtTheNextPrompt, load).await;
         // Its pull request merged, as the poll read it.
@@ -691,7 +726,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
         service.tick(LINKED_AT + 60_000).await;
         match worktree {
             Worktree::None => {}
-            Worktree::Merged | Worktree::Retasked => {
+            Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => {
                 let root = fixture.root.path();
                 git(root, &["init", "--quiet", "--initial-branch=feature"]);
                 git(
@@ -701,9 +736,13 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 fixture.forge.set_branch(TEST_PULL_REQUEST, "feature");
             }
         }
-        if let Worktree::Retasked = worktree {
+        if let Worktree::Retasked | Worktree::Unreadable = worktree {
             fixture.forge.set_open(NEW_PULL_REQUEST, &["ci"], &[]);
             fixture.forge.set_branch(NEW_PULL_REQUEST, "feature");
+        }
+        if let Worktree::Unreadable = worktree {
+            let config = fixture.root.path().join(".git/config");
+            std::fs::write(config, "[not a config\n").unwrap();
         }
         let done_at = fixture.listed().updated_at.saturating_add_signed(offset);
         let done = Some(SessionMark::Done { at: done_at });
@@ -757,7 +796,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 let marked = |at: u64| at != done_at && at >= listed.updated_at;
                 Some(matches!(listed.mark, Some(SessionMark::Done { at }) if marked(at)))
             }
-            Worktree::None | Worktree::Merged | Worktree::Retasked => None,
+            Worktree::None | Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => None,
         };
         seen.push((name, mark, looked_up, linked, settled_later));
     }
@@ -792,6 +831,13 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 true,
                 vec![12, 13],
                 Some(true)
+            ),
+            (
+                "session control, git fails",
+                Some(Mark::Left),
+                false,
+                vec![12],
+                None
             ),
             (
                 "session control, active worker",
@@ -875,3 +921,6 @@ async fn the_merge_of_its_own_branch_pull_request_marks_a_session_done() {
 
 #[path = "marks_reports_tests.rs"]
 mod reports;
+
+#[path = "marks_settling_tests.rs"]
+mod settling;

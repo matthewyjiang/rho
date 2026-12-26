@@ -384,13 +384,14 @@ fn history_lines_honor_max_tool_output_lines() {
 }
 
 fn activity_line(app: &AttachmentApp, activity: &str) -> String {
-    let rate = app.model_performance.summary().rounded_generation_rate();
+    let rate = app.generation_rate.tokens_per_second();
     activity_metrics_line(
         activity, /*context*/ None, /*run_usage*/ None, /*status*/ None, rate,
     )
 }
 
-// Covers: attach header shows the statusline tok/s average from journaled calls.
+// Covers: attach header shows the token-weighted tok/s average of journaled
+// calls, which a call too small to measure leaves as it was.
 // Owner: attach viewer
 #[test]
 fn eligible_model_calls_show_generation_rate() {
@@ -403,6 +404,13 @@ fn eligible_model_calls_show_generation_rate() {
         activity_line(&app, "assistant text"),
         "assistant text · 50 tok/s"
     );
+
+    for (generation_output_tokens, generation_time_ms) in [(31, 2_000), (100, 499)] {
+        app.apply_event(AttachmentEvent::ModelCallCompleted {
+            generation_output_tokens,
+            generation_time_ms,
+        });
+    }
 
     app.apply_event(AttachmentEvent::ModelCallCompleted {
         generation_output_tokens: 300,
@@ -1005,7 +1013,10 @@ fn refresh_follows_the_run_status_to_completion() {
     // The running elapsed time counts from the wall clock; skip that row.
     assert_eq!(
         [&running[0], &running[2]],
-        ["rho  attach abc123 · explorer · running", "assistant text"]
+        [
+            "rho  attach abc123 · explorer · running",
+            crate::title::WRITING
+        ]
     );
     assert!(
         !app.refresh().unwrap(),

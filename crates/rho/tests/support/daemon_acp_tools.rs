@@ -248,7 +248,11 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         .find(|tool| tool["name"] == "ui")
         .expect("the session serves `ui`");
     let offers_parts = ui["inputSchema"]["properties"]["part"].is_object();
-    let notation = (format!("{first}{second}"), first_failed, second_failed);
+    let notation = (
+        served_notation(&format!("{first}{second}")),
+        first_failed,
+        second_failed,
+    );
 
     assert_eq!(
         (
@@ -266,7 +270,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
             [false; 7],
             Some(ToolCallId::new("call_rho_ask")),
             (json!([{"id": "color", "answer": "Blue"}]), false),
-            (true, (express_notation(), false, false)),
+            (true, (true, false, false)),
             JobState::Completed,
         ),
         "log:\n{}",
@@ -376,10 +380,17 @@ pub(super) async fn new_drawn_claude_session(
         .session
 }
 
+/// Neither external runtime offers the masked secret prompt. Its guidance
+/// must leave the full catalog notation intact.
+fn served_notation(text: &str) -> bool {
+    text.strip_suffix(&express_notation())
+        .is_some_and(|guidance| !guidance.trim().is_empty() && !guidance.contains("request_secret"))
+}
+
 /// The Express notation for the surfaces a `ui` call can show.
 fn express_notation() -> String {
-    Express::new(vec![Catalog::basic().clone()])
-        .expect("the basic catalog compiles")
+    Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
+        .expect("the catalogs compile")
         .prompt(&PromptOptions {
             framing: Framing::Bare,
             allowed: Some(vec![
@@ -446,9 +457,12 @@ fn pressed(shown: &ToolContent) -> Value {
 // draws what the call drew before it reads that message. The call's end
 // shows its result, as a Rho session's does. The session's journal keeps
 // those cards, which a reopen after a daemon restart replays as they went
-// out live. A served `ui` call that waits shows its surface to a client
-// that draws surfaces, and that client's action on it is what the agent
-// hears back. The agent's instructions leave out the Express notation:
+// out live, and its surfaces take actions again. A question marked on one
+// counts on the session's job from the turn's end until the user acts on
+// it, and again right after the reopen, which lost the action. A served
+// `ui` call that waits shows its surface to a client that draws surfaces,
+// and that client's action on it is what the agent hears back. The agent's
+// instructions leave out the Express notation:
 // `tools/list` offers `notation`, and a call with it returns the notation
 // whole and shows no surface.
 // Owner: daemon sessions on an external runtime (served calls' cards).
@@ -486,7 +500,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
         .expect("the waiting call takes the action");
     live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
         .await;
-    let state = settled_job(&sandbox, &client, &session).await.state;
+    let ended = settled_job(&sandbox, &client, &session).await;
     // No call waits on the surface now: the action waits for the session's
     // next turn, which delivers it.
     let queued = client
@@ -497,6 +511,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
             data_model: None,
         })
         .await;
+    let acted_on = settled_job(&sandbox, &client, &session).await.waiting;
     let events = live.leave().await;
     let shown_live = updates_of("toolu_rho_ui", &events);
     let fast = updates_of("toolu_rho_rho", &events);
@@ -516,15 +531,26 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     drop(client);
     daemon.kill().unwrap();
     daemon.wait().unwrap();
-    let _client = sandbox.start_daemon("tool-call").await;
-    let (mut reopened, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let client = sandbox.start_daemon("tool-call").await;
+    let (mut reopened, attached) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, drawing()).await;
     for _ in 0..attached.replay_events {
         reopened.read_until(|_| true).await;
     }
+    let waits_again = settled_job(&sandbox, &client, &session).await.waiting;
+    // The replay shows the surface, so an action on it is taken.
+    let after_reopen = client
+        .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            session: session.clone(),
+            surface: "merge".to_owned(),
+            action: action.clone(),
+            data_model: None,
+        })
+        .await;
     let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
     let replies = journaled(&journal, "mcp/message", Part::Reply);
     let (heard, failed) = call_result(&replies[2]);
-    let notation = express_notation();
+    let (notation, notation_failed) = call_result(&replies[4]);
     let ui = replies[1]["result"]["tools"]
         .as_array()
         .into_iter()
@@ -536,20 +562,23 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
         .as_str()
         .expect("the session starts with rho's instructions");
 
+    // Counted with the time it had before: nothing is new after a reopen.
+    assert_eq!(ended.waiting.map(|waiting| waiting.count), Some(1));
+    assert_eq!([acted_on, waits_again], [None, ended.waiting]);
     assert_eq!(
         (
-            instructions.contains(&notation),
+            instructions.contains(&express_notation()),
             ui["inputSchema"]["properties"]["notation"]["type"].clone(),
-            call_result(&replies[4]),
+            (served_notation(&notation), notation_failed),
             updates_of("toolu_rho_notation", &events)
                 .iter()
                 .any(|update| surface_of(update).is_some()),
         ),
-        (false, json!("boolean"), (notation, false), false),
+        (false, json!("boolean"), (true, false), false),
     );
     assert_eq!(
         (
-            state,
+            ended.state,
             (serde_json::from_str::<Value>(&heard).ok(), failed),
             // The agent's card is titled with the agent's name for the call.
             shown_live
@@ -565,6 +594,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
                 .next_back(),
             replayed,
             queued.is_ok(),
+            after_reopen.map(|_| ()).map_err(|error| error.to_string()),
             (
                 fast.iter()
                     .any(|update| update.title.as_deref() == Some("mcp__rho__rho")),
@@ -586,6 +616,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
             Some(ToolStatus::Completed),
             shown_live.clone(),
             true,
+            Ok(()),
             (
                 false,
                 Some((Some(ToolStatus::InProgress), true)),

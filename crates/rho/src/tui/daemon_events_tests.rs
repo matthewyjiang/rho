@@ -2,18 +2,21 @@ use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    display::{Presentation, ToolCard, ToolCardStatus, ToolFamily, ToolHeader},
+    display::{Presentation, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader},
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, Choice, CompactionId, CompactionStatus,
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
-    JobState, MessageId, Operation, PathScope, Question, QuestionAsk, Replay, Resolution,
+    JobState, MessageId, Operation, PastEnd, PathScope, Question, QuestionAsk, Replay, Resolution,
     RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
-    ToolCallUpdate, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    ToolCallUpdate, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
 use super::{DaemonEvents, DaemonView, Rest, TurnState};
 use crate::tui::{
-    activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, turn_end::TurnEnd, StreamKind,
+    activity::ProviderRetryHint,
+    daemon_inputs::AnswerRefusal,
+    turn_end::{PastTurn, TurnEnd},
+    StreamKind,
 };
 
 // Covers: context tokens and cumulative spend have different meanings; a
@@ -336,7 +339,13 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         reason,
         retry_after_ms,
     };
-    let hint = |reason| DaemonView::Retrying(Some(ProviderRetryHint { reason }));
+    let hint = |kind, wait| {
+        let reason = ProviderStreamResetReason::RetryableFailure {
+            kind,
+            retry_after: None,
+        };
+        DaemonView::Retrying(Some(ProviderRetryHint { reason, wait }))
+    };
     let mut events = DaemonEvents::default();
     events.replay(Replay::Reset);
     events.attached(
@@ -362,14 +371,8 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         (
             Vec::new(),
             vec![
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::RateLimit,
-                    retry_after: Some(Duration::from_secs(5)),
-                }),
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::Other,
-                    retry_after: None,
-                }),
+                hint(ProviderErrorKind::RateLimit, Some(Duration::from_secs(5))),
+                hint(ProviderErrorKind::Other, None),
                 DaemonView::Retrying(None),
             ]
         )
@@ -399,7 +402,11 @@ fn thought(message: &str, text: &str) -> Step {
 }
 
 fn tool(status: ToolStatus, display: Option<Presentation>) -> Step {
-    Step::Event(SessionEvent::tool_call(ToolCallUpdate {
+    Step::Event(SessionEvent::tool_call(tool_update(status, display)))
+}
+
+fn tool_update(status: ToolStatus, display: Option<Presentation>) -> ToolCallUpdate {
+    ToolCallUpdate {
         id: WireCallId::new("call-1"),
         title: None,
         kind: None,
@@ -408,7 +415,7 @@ fn tool(status: ToolStatus, display: Option<Presentation>) -> Step {
         content: None,
         locations: None,
         display,
-    }))
+    }
 }
 
 fn answered(text: &str) -> Step {
@@ -492,6 +499,9 @@ fn call() -> ToolCallId {
 // Owner: tui daemon event mapping
 #[test]
 fn session_events_map_to_transcript_views() {
+    // Its "no timeout" is there for the clock, which stops with the call.
+    let clocked =
+        read_card(ToolCardStatus::Running).with_facts(vec![ToolFact::Timeout { seconds: None }]);
     let cases = [
         (
             "tail replay finishes the open reply without duplicating its row or answer",
@@ -517,7 +527,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 tool(
                     ToolStatus::Pending,
-                    Some(Presentation::Card(read_card(ToolCardStatus::Running))),
+                    Some(Presentation::Card(clocked.clone())),
                 ),
                 Step::Tail,
                 Step::Attached(Vec::new(), JobState::Running),
@@ -527,7 +537,8 @@ fn session_events_map_to_transcript_views() {
             vec![
                 DaemonView::ToolRunning {
                     call: call(),
-                    card: read_card(ToolCardStatus::Running),
+                    kind: ToolKind::Other,
+                    card: clocked.clone(),
                 },
                 DaemonView::InputsReset,
                 DaemonView::Turn(TurnState::Running),
@@ -564,6 +575,7 @@ fn session_events_map_to_transcript_views() {
                 text(StreamKind::Assistant, "read it.", false),
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::ToolFinished {
@@ -585,6 +597,7 @@ fn session_events_map_to_transcript_views() {
             vec![
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::ToolFinished {
@@ -683,6 +696,7 @@ fn session_events_map_to_transcript_views() {
                 text(StreamKind::Assistant, "old", true),
                 DaemonView::ToolRunning {
                     call: call(),
+                    kind: ToolKind::Other,
                     card: read_card(ToolCardStatus::Running),
                 },
                 DaemonView::Clear,
@@ -882,13 +896,9 @@ fn a_turn_that_ended_early_says_so_once() {
         };
         let name = format!("{outcome:?}");
         let live = map(vec![ended(outcome.clone()), state(job)]);
-        assert_eq!(
-            live,
-            vec![rested(rest(), early.or(Some(TurnEnd::Worked)))],
-            "live {name}"
-        );
+        assert_eq!(live, vec![rested(rest(), early)], "live {name}");
 
-        let past = early.map(DaemonView::PastTurnEnd);
+        let past = early.map(|end| DaemonView::PastTurnEnd(PastTurn { end, took: None }));
         let reopened = map(vec![
             Step::Reset,
             Step::Attached(Vec::new(), job),
@@ -898,7 +908,7 @@ fn a_turn_that_ended_early_says_so_once() {
         ]);
         let mut expected = vec![DaemonView::Clear];
         expected.extend(past.clone());
-        expected.push(rested(rest(), early.is_none().then_some(TurnEnd::Worked)));
+        expected.push(rested(rest(), /*end*/ None));
         assert_eq!(reopened, expected, "reopened {name}");
 
         let followed = map(vec![
@@ -932,10 +942,149 @@ fn a_turn_that_ended_early_says_so_once() {
         interrupted,
         vec![
             DaemonView::Clear,
-            DaemonView::PastTurnEnd(TurnEnd::Stopped),
+            past(TurnEnd::Stopped, /*seconds*/ None),
             rested(Rest::Interrupted, /*end*/ None),
         ]
     );
+}
+
+/// The row of a past turn that ended as `end` after `seconds`.
+fn past(end: TurnEnd, seconds: Option<u64>) -> DaemonView {
+    DaemonView::PastTurnEnd(PastTurn {
+        end,
+        took: seconds.map(Duration::from_secs),
+    })
+}
+
+// Covers: a call keeps the kind its first update said, for the line that says
+// what runs, while later updates replace its card without one.
+// Owner: tui daemon event mapping
+#[test]
+fn an_open_call_keeps_its_kind() {
+    let shown = Presentation::Card(read_card(ToolCardStatus::Running));
+    let mut opened = ToolCallUpdate {
+        kind: Some(ToolKind::Read),
+        ..tool_update(ToolStatus::Pending, Some(shown))
+    };
+    let running = DaemonView::ToolRunning {
+        call: call(),
+        kind: ToolKind::Read,
+        card: read_card(ToolCardStatus::Running),
+    };
+    let first = opened.clone();
+    opened.kind = None;
+    opened.status = None;
+    let update = |update| Step::Event(SessionEvent::tool_call(update));
+    let views = map(vec![update(first), update(opened)]);
+    assert_eq!(views, vec![running.clone(), running]);
+}
+
+// Covers: a replay that tells how its saved turns ended shows each end
+// once, a failed one under its own reason, from those alone: the job's last
+// end, which older clients read, may be of a turn that saved nothing, as a
+// failed `/compact`, or come after rows added between turns. A turn the
+// replay holds live, as another runtime's, still ends as its own end says.
+// Owner: daemon event mapping
+#[test]
+fn a_replay_closes_each_saved_turn_once() {
+    let closed = |end, error: Option<&str>| {
+        Step::Event(SessionEvent::PastTurnEnd {
+            end,
+            duration_ms: Some(4000),
+            error: error.map(|message| TurnError {
+                kind: TurnErrorKind::Provider,
+                message: message.into(),
+            }),
+        })
+    };
+    let user_row = |text: &str| DaemonView::User(text.into());
+    let failure = |text: &str| DaemonView::Error(text.into());
+    let rested = |rest| rested(rest, /*end*/ None);
+    let failed = |error: &str| Rest::Failed {
+        error: error.into(),
+    };
+    let cases = [
+        (
+            "each turn, the last told again",
+            JobState::Failed,
+            vec![
+                user("one"),
+                closed(PastEnd::Answered, None),
+                user("two"),
+                closed(PastEnd::Failed, Some("overloaded")),
+                user("three"),
+                closed(PastEnd::TimedOut, None),
+                user("four"),
+                closed(PastEnd::Failed, Some("provider down")),
+                ended(provider_failed("provider down")),
+            ],
+            vec![
+                user_row("one"),
+                user_row("two"),
+                failure("overloaded"),
+                past(TurnEnd::Failed, Some(4)),
+                user_row("three"),
+                past(TurnEnd::TimeLimit, Some(4)),
+                user_row("four"),
+                failure("provider down"),
+                past(TurnEnd::Failed, Some(4)),
+            ],
+            rested(failed("provider down")),
+        ),
+        (
+            "a failed `/compact` after a failed turn",
+            JobState::Failed,
+            vec![
+                user("one"),
+                closed(PastEnd::Failed, Some("provider down")),
+                ended(provider_failed("nothing to compact")),
+            ],
+            vec![
+                user_row("one"),
+                failure("provider down"),
+                past(TurnEnd::Failed, Some(4)),
+            ],
+            rested(failed("nothing to compact")),
+        ),
+        (
+            "a shell command after a turn the daemon's stop cut off",
+            JobState::Interrupted,
+            vec![user("one"), closed(PastEnd::Stopped, None), user("! ls")],
+            vec![
+                user_row("one"),
+                past(TurnEnd::Stopped, Some(4)),
+                user_row("! ls"),
+            ],
+            rested(Rest::Interrupted),
+        ),
+        (
+            "a later turn the replay holds live",
+            JobState::Cancelled,
+            vec![
+                user("one"),
+                closed(PastEnd::Stopped, None),
+                state(JobState::Running),
+                user("two"),
+                ended(TurnOutcome::Cancelled),
+            ],
+            vec![
+                user_row("one"),
+                past(TurnEnd::Stopped, Some(4)),
+                user_row("two"),
+                past(TurnEnd::Stopped, /*seconds*/ None),
+            ],
+            rested(Rest::Interrupted),
+        ),
+    ];
+    for (name, job, replayed, rows, rest) in cases {
+        let mut steps = vec![Step::Reset, Step::Attached(Vec::new(), job)];
+        steps.extend(replayed);
+        steps.push(Step::ReplayEnded);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(rows);
+        expected.push(rest);
+        assert_eq!(map(steps), expected, "{name}");
+    }
 }
 
 /// A write approval, request `id`.

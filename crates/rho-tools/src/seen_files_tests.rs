@@ -4,10 +4,10 @@ use pretty_assertions::assert_eq;
 use rho_sdk::{ScopedWorkspacePolicy, ToolHost, ToolHostCall, Workspace};
 use serde_json::{json, Value};
 
-use super::SeenFiles;
+use super::{read_log, FileVersion, SeenFiles};
 use crate::{
-    coding_tools, host_files::test_support::MemoryHost, lock_for_rewrite, CodingToolOptions,
-    EditFormat, HostTextFiles,
+    coding_tools, document::MAX_DOCUMENT_INPUT_BYTES, host_files::test_support::MemoryHost,
+    lock_for_rewrite, CodingToolOptions, EditFormat, HostTextFiles,
 };
 
 /// Runs in the workspace, by an agent or a person.
@@ -234,7 +234,8 @@ async fn write_knows_a_file_by_every_name() {
 }
 
 // Covers: text a person typed in an editor and has not saved, which only
-// the host's buffer shows.
+// the host's buffer shows; and a `write` refused for good because the file is
+// too large on disk to read again.
 // Owner: coding tools, through host_files
 #[tokio::test]
 async fn write_keeps_unsaved_text_the_host_holds() {
@@ -257,7 +258,15 @@ async fn write_keeps_unsaved_text_the_host_holds() {
         .insert(notes.clone(), "typing\n".into());
     let refused = agent.write("notes.md").await.is_err();
     let kept = held();
-    agent.call("read_file", read).await.unwrap();
+    agent.call("read_file", read.clone()).await.unwrap();
+    // No read shows a file this large on disk, but the buffer is unchanged.
+    std::fs::File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_len(MAX_DOCUMENT_INPUT_BYTES as u64 + 1)
+        .unwrap();
+    agent.call("read_file", read).await.unwrap_err();
     agent.write("notes.md").await.unwrap();
 
     assert_eq!(
@@ -304,5 +313,27 @@ async fn a_kept_memory_outlives_the_process() {
     assert_eq!(
         (refused, std::fs::read_to_string(&notes).unwrap()),
         (true, "mine\n".to_string())
+    );
+}
+
+// Covers: a log that can't be written as it is attached, as on a full disk,
+// must still get what the agent sees once it can be.
+// Owner: SeenFiles
+#[test]
+fn a_log_that_fails_at_first_keeps_later_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("session");
+    let log = folder.join("seen.jsonl");
+    let file = dir.path().join("notes.md");
+    let seen = SeenFiles::default();
+    seen.saw(&file, FileVersion::of(b"one"));
+
+    seen.keep_in(log.clone(), |_, _| {}).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    seen.saw(&file, FileVersion::of(b"two"));
+
+    assert_eq!(
+        read_log(&log).unwrap(),
+        [(file, FileVersion::of(b"two"))].into()
     );
 }

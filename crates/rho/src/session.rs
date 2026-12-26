@@ -1,9 +1,10 @@
-#[cfg(test)]
-use std::{fs, io::Write};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+#[cfg(test)]
+use std::{fs, io::Write};
 
 #[cfg(test)]
 use uuid::Uuid;
@@ -17,20 +18,26 @@ use rho_sdk::{CompactionState, Revision, SessionId};
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
+pub(crate) mod clearing;
 mod delete;
 mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
+mod folder_check;
 mod id_match;
 mod index;
+mod instructions;
 mod layout;
 mod lease;
 mod loaded_history;
 mod mark;
 mod persistence;
+mod person_facing;
 pub(crate) mod recall;
 pub(crate) mod search;
+mod search_dates;
 mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;
@@ -38,6 +45,7 @@ pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
 pub(crate) mod seen_files;
+pub(crate) mod settled_turn;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
@@ -64,7 +72,7 @@ use append_cursor::AppendCursor;
 #[cfg(test)]
 use layout::encode_cwd;
 pub(crate) use layout::session_root_in;
-use persistence::{parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
+use persistence::{discord_text, parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
 #[cfg(test)]
 use persistence::{
     read_entries, session_dir_in_root, summarize_session_file, SessionEntry, MAX_SESSION_VERSION,
@@ -72,16 +80,14 @@ use persistence::{
 
 pub(crate) use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
-pub(crate) use delete::{
-    is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
-};
+pub(crate) use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
-pub(crate) use persistence::NoSessionFound;
+pub(crate) use persistence::{discord_line, discord_writer, NoSessionFound};
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
 pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
@@ -95,6 +101,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
+    prepared_instructions: instructions::Prepared,
     lease: SessionLease,
 }
 
@@ -169,10 +176,9 @@ impl SessionSummary {
             .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
     }
 
-    /// Whether person-facing listings show this session: its origin is
-    /// person-facing, or the file predates origins.
-    pub(crate) fn is_person_facing(&self) -> bool {
-        self.origin.is_none_or(SessionOrigin::is_person_facing)
+    /// The channel it answers in as the bot of `rho_home`, or did, by id.
+    pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
+        crate::paths::bot_channel(&self.cwd, rho_home)
     }
 }
 
@@ -231,27 +237,6 @@ pub(crate) enum SessionPersistence {
     /// subagents such a run starts, since their parent is nowhere on disk;
     /// its Claude subagents discard their Claude sessions.
     Ephemeral,
-}
-
-/// Which saved sessions a listing returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionListing {
-    /// The sessions a person picks from: pickers, `rho sessions`,
-    /// `--continue` and ACP lists. Only person-facing origins (see
-    /// [`SessionOrigin::is_person_facing`]) and files older than origins.
-    PersonFacing,
-    /// Every saved session: exact-id lookups and bulk deletes that must not
-    /// strand a hidden session's files.
-    Everything,
-}
-
-impl SessionListing {
-    fn retain(self, sessions: &mut Vec<SessionSummary>) {
-        match self {
-            Self::PersonFacing => sessions.retain(SessionSummary::is_person_facing),
-            Self::Everything => {}
-        }
-    }
 }
 
 /// Exact identity for a session within its owning workspace. A child
@@ -363,6 +348,22 @@ impl Session {
         ids: &[String],
     ) -> Vec<anyhow::Result<Option<PathBuf>>> {
         SessionStore::workspaces_of(&layout::session_root_in(rho_home), ids)
+    }
+
+    /// The ids of the sessions `rho_home` has files of, for telling which are
+    /// gone: it fails rather than leave out one it could not look for.
+    pub(crate) fn ids_on_disk(rho_home: &Path) -> anyhow::Result<HashSet<String>> {
+        layout::ids_on_disk(&layout::session_root_in(rho_home))
+    }
+
+    /// The id and workspace of each session of `rho_home` that was written to
+    /// at `since` or later, in Unix seconds, by any rho: it fails rather than
+    /// leave out one it could not tell that of.
+    pub(crate) fn changed_since(
+        rho_home: &Path,
+        since: u64,
+    ) -> anyhow::Result<Vec<(String, PathBuf)>> {
+        layout::changed_since(&layout::session_root_in(rho_home), since)
     }
 
     /// Opens the session saved under exactly `id` in `cwd`'s workspace, with
@@ -538,7 +539,10 @@ impl Session {
                 .into_iter()
                 .map(|message| ExportedMessage {
                     timestamp: parse_timestamp(&message.timestamp),
-                    message: message.message,
+                    message: match discord_text(message.message_origin.as_ref()) {
+                        Some(said) => Message::user_text(said),
+                        None => message.message,
+                    },
                 })
                 .collect(),
         })
@@ -560,15 +564,15 @@ impl Session {
         agent_identity::read_subagent_parent(&self.path)
     }
 
-    /// Lists `listing`'s sessions in workspace `cwd`, newest first.
-    pub(crate) fn list(cwd: &Path, listing: SessionListing) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_in_root(&session_root()?, cwd, listing)
+    /// Lists the sessions a person picks from in workspace `cwd`, newest
+    /// first (see `person_facing.rs`).
+    pub(crate) fn list(cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
+        Self::list_in_root(&session_root()?, cwd)
     }
 
-    /// Lists `listing`'s sessions across every workspace under the session
-    /// root, newest first.
-    pub(crate) fn list_all(listing: SessionListing) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_all_in_root(&session_root()?, listing)
+    /// As [`Self::list`], across every workspace under the session root.
+    pub(crate) fn list_all() -> anyhow::Result<Vec<SessionSummary>> {
+        Self::list_all_in_root(&session_root()?)
     }
 
     /// Lists sessions whose recorded workspace path is no longer a directory.
@@ -577,10 +581,6 @@ impl Session {
     /// inaccessible workspace as deleted.
     pub(crate) fn list_missing_workspaces() -> anyhow::Result<Vec<SessionSummary>> {
         delete::list_missing_workspaces_in_root(&session_root()?)
-    }
-
-    pub(crate) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
-        delete::workspace_directory_is_missing(cwd)
     }
 
     pub(crate) fn cleanup_missing_targets(
@@ -651,7 +651,7 @@ impl Session {
     pub(crate) fn delete_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
-    ) -> anyhow::Result<WorkspaceDeleteOutcome> {
+    ) -> anyhow::Result<BatchDeleteOutcome> {
         delete::delete_targets_in_roots(
             &session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),
@@ -716,13 +716,9 @@ impl Session {
         SessionStore::new(session_root, &resolved.cwd).title(&resolved.id)
     }
 
-    fn list_in_root(
-        session_root: &Path,
-        cwd: &Path,
-        listing: SessionListing,
-    ) -> anyhow::Result<Vec<SessionSummary>> {
+    fn list_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = SessionStore::new(session_root, cwd).list()?;
-        listing.retain(&mut sessions);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 
@@ -730,9 +726,8 @@ impl Session {
     pub(crate) fn list_in_root_for_test(
         session_root: &Path,
         cwd: &Path,
-        listing: SessionListing,
     ) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_in_root(session_root, cwd, listing)
+        Self::list_in_root(session_root, cwd)
     }
 
     #[cfg(test)]
@@ -755,12 +750,9 @@ impl Session {
         Self::set_generated_title_in_root(session_root, cwd, id_prefix, title)
     }
 
-    pub(crate) fn list_all_in_root(
-        session_root: &Path,
-        listing: SessionListing,
-    ) -> anyhow::Result<Vec<SessionSummary>> {
+    pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = index::list_all_sessions(session_root)?;
-        listing.retain(&mut sessions);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 
@@ -937,6 +929,7 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            prepared_instructions: Default::default(),
             lease,
         }
     }

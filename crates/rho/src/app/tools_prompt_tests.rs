@@ -52,6 +52,7 @@ fn bound_agent(config: &Config) -> crate::app::agent_binding::BoundAgent {
             },
             starter_hears: crate::agent::StarterHears::TurnEnds,
             session_model: crate::agent::SessionModel::StartedSessions,
+            compact_when_quiet: false,
         }),
         AgentInvocation {
             role: AgentRole::InteractiveRoot,
@@ -84,6 +85,7 @@ async fn assemble_awaiting_catalog(
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
@@ -164,6 +166,7 @@ async fn the_advisor_receives_the_executor_system_prompt() {
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
@@ -291,6 +294,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
             questionnaire_enabled: false,
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             browser: None,
             mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
@@ -359,6 +363,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
@@ -540,6 +545,7 @@ fn untemplated_prompts_apply_the_host_prompt_as_templates_do() {
         (None, Some(&append), None, Some("host")),
         (None, Some(&override_), None, Some("host")),
         (Some(""), None, None, Some("You are a coding agent.")),
+        (Some(""), Some(&append), None, Some("host")),
     ];
     for (replacing, host, suffix, expected) in cases {
         let prompt = super::untemplated_prompt(replacing, host, suffix);

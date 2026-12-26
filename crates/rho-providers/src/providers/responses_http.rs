@@ -6,9 +6,10 @@
 
 use std::future::Future;
 
-use serde_json::Value;
-
-use crate::{model::ModelError, provider_backend::cancel::cancel_aware};
+use crate::{
+    model::ModelError, protocol::openai_responses::ResponsesBody,
+    provider_backend::cancel::cancel_aware,
+};
 
 /// Applied headers for one Responses HTTP request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,7 +224,7 @@ impl<'a> ResponsesHttpTransport<'a> {
         &self,
         auth: &ResponsesHttpAuth,
         endpoint: ResponsesEndpoint,
-        body: &Value,
+        body: &ResponsesBody,
         cancellation: Option<&rho_sdk::CancellationToken>,
     ) -> ResponsesHttpResult {
         match self.send(endpoint, body, auth, cancellation).await {
@@ -242,7 +243,7 @@ impl<'a> ResponsesHttpTransport<'a> {
         refresh: F,
         before_retry: N,
         endpoint: ResponsesEndpoint,
-        body: &Value,
+        body: &ResponsesBody,
         cancellation: Option<&rho_sdk::CancellationToken>,
     ) -> ResponsesHttpResult
     where
@@ -271,18 +272,15 @@ impl<'a> ResponsesHttpTransport<'a> {
     fn build_request(
         &self,
         endpoint: ResponsesEndpoint,
-        body: &Value,
+        body: &ResponsesBody,
         auth: &ResponsesHttpAuth,
-    ) -> reqwest::RequestBuilder {
+    ) -> Result<reqwest::RequestBuilder, ModelError> {
         let url = format!(
             "{}/{}",
             self.api_base.trim_end_matches('/'),
             endpoint.path()
         );
-        let mut request = self
-            .client
-            .post(url)
-            .json(body)
+        let mut request = super::request_body::json(self.client.post(url), body)?
             .header("User-Agent", &auth.user_agent);
         if let Some(bearer) = &auth.bearer {
             request = request.bearer_auth(bearer);
@@ -290,17 +288,17 @@ impl<'a> ResponsesHttpTransport<'a> {
         for (name, value) in &auth.extra_headers {
             request = request.header(name, value);
         }
-        request.headers(self.headers.clone())
+        Ok(request.headers(self.headers.clone()))
     }
 
     async fn send(
         &self,
         endpoint: ResponsesEndpoint,
-        body: &Value,
+        body: &ResponsesBody,
         auth: &ResponsesHttpAuth,
         cancellation: Option<&rho_sdk::CancellationToken>,
     ) -> Result<reqwest::Response, ModelError> {
-        let request = self.build_request(endpoint, body, auth);
+        let request = self.build_request(endpoint, body, auth)?;
         cancel_aware(
             cancellation,
             super::request_body::send(request, self.compression),

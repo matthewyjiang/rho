@@ -272,3 +272,22 @@ fn rejects_empty_account_names() {
     assert!(store.set_secret("", "x").is_err());
     assert!(store.get_secret("").is_err());
 }
+
+// Covers: the error of a damaged file says where it breaks and quotes no
+// saved value, as serde's own would, since it goes to logs.
+// Owner: file_document.
+#[test]
+fn a_damaged_file_is_said_without_quoting_it() {
+    let root = TempDir::new().unwrap();
+    let store = FileCredentialStore::with_rho_home(root.path()).unwrap();
+    store.set_secret("acct", "x").unwrap();
+    fs::write(
+        store.directory().join(SECRETS_FILE_NAME),
+        "{\"version\": 1,\n\"secrets\": \"sEcret\"}",
+    )
+    .unwrap();
+
+    let error = store.get_secret("acct").unwrap_err();
+    assert!(!format!("{error} {error:?}").contains("sEcret"), "{error}");
+    assert!(error.to_string().contains("line 2"), "{error}");
+}

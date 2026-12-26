@@ -23,6 +23,9 @@ pub(crate) const DEFAULT_AGENT_ID: &str = "default";
 /// be woken for.
 pub(crate) const LEAD_AGENT_ID: &str = "lead";
 
+/// The agent that answers in the channels of the machine's bot.
+pub(crate) const BOT_AGENT_ID: &str = "bot";
+
 /// The runtime whose session agent ([`AgentRuntime::session_agent`]) `id`
 /// is, if it is one.
 pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
@@ -69,6 +72,7 @@ const BUILTINS: &[(&str, &str)] = &[
         DEFAULT_AGENT_ID,
         include_str!("../builtin_agents/default.md"),
     ),
+    (BOT_AGENT_ID, include_str!("../builtin_agents/bot.md")),
     ("explorer", include_str!("../builtin_agents/explorer.md")),
     (LEAD_AGENT_ID, include_str!("../builtin_agents/lead.md")),
     (

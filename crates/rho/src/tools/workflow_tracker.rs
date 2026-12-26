@@ -11,6 +11,7 @@ use std::{
     time::Instant,
 };
 
+use crate::presentation::label::short_id;
 use crate::{
     app::workflow_runtime::RuntimeEvent,
     workflow::{
@@ -545,8 +546,7 @@ pub(crate) fn starting_notice(
     workflow_name: &str,
     run_id: &str,
 ) -> String {
-    let short = |id: &str| id.chars().take(8).collect::<String>();
-    let run = short(run_id);
+    let run = short_id(run_id);
     let started = match start {
         BackgroundStart::Source { default_inputs } => {
             let inputs = if *default_inputs {
@@ -558,7 +558,7 @@ pub(crate) fn starting_notice(
         }
         BackgroundStart::Plan { plan_id } => format!(
             "Starting plan {} in the background (run {run}).",
-            short(plan_id)
+            short_id(plan_id)
         ),
         BackgroundStart::Resume => format!("Resuming run {run} in the background."),
     };

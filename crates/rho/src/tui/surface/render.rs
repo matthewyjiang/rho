@@ -1,52 +1,78 @@
 //! Draws a surface as transcript lines: a function of its tree, where the
 //! keyboard is, and the width.
 
+use std::cell::Cell;
+
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
-use unicode_width::UnicodeWidthChar;
+mod buttons;
+mod collapsible;
+mod controls;
+mod field;
+mod icons;
+mod ink;
+mod layout;
+mod media;
+mod search;
+mod tabs;
+
+pub(super) use icons::icon_glyph;
+use ink::{accent, danger, secondary, warning};
+use layout::{block_width, frame_inner, Titled, MARGIN, MIN_FRAMED};
 
 use super::{
-    tree::{ButtonVariant, ChoiceOption, Control, Failure, FieldKind, MediaKind, Node, TextRole},
+    tree::{Align, Button, ButtonVariant, Control, FieldKind, Node, TextRole},
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
-    markdown::{render_markdown, CodeFenceState},
+    feed_image::RenderedImagePlacement,
+    markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
 };
 
-/// Columns between the children of a row.
-const ROW_GAP: usize = 2;
+/// Cells before every leaf, which hold the keyboard's marker.
+const GUTTER: usize = 2;
 
-/// The narrowest column a row gives a child before it stacks its children
-/// instead.
-const MIN_COLUMN: usize = 12;
+/// The keys on a control whose answer was sent.
+const SENT_KEYS: &str = "Answer sent  Tab move  Esc leave";
 
 /// The widest a surface draws, so a form stays readable on a wide terminal.
 pub(super) const MAX_WIDTH: usize = 80;
 
-/// The widest a field's value area draws.
-const MAX_FIELD: usize = 48;
+/// A block carries the rows to keep visible with its keyboard stop, and the
+/// cells of its lines that its pictures are drawn over.
+#[derive(Clone, Default)]
+pub(in crate::tui) struct Block {
+    pub(in crate::tui) lines: Vec<Line<'static>>,
+    pub(super) focus: Option<std::ops::Range<usize>>,
+    pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
+}
 
-/// The narrowest width that still has room for a frame around content.
-const MIN_FRAMED: usize = 6;
-
-/// Cells in a slider's track.
-const SLIDER_TRACK: usize = 20;
-
-/// The lines of `view`, each at most `width` columns wide: the surface in a
-/// frame, then the keys that apply to it.
-pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Line<'static>> {
+/// Lays out `view`, at most `width` columns wide: the surface in a frame, then
+/// the keys that apply to it. `max_image_height` is the most rows a picture in
+/// a reply may take. One on a surface takes two thirds of them, which leaves
+/// room for the question above it and the buttons below.
+pub(in crate::tui) fn surface_layout(
+    view: &SurfaceView,
+    width: usize,
+    max_image_height: u16,
+) -> Block {
+    let width = width.clamp(1, MAX_WIDTH);
+    let margin = if width < MIN_FRAMED { 0 } else { MARGIN };
     let painter = Painter {
+        inside_card: false,
+        row: None,
+        margin,
+        picture_rows: (usize::from(max_image_height) * 2 / 3).max(1),
         view,
         focused: match &view.keyboard {
             Keyboard::On { index, .. } => Some(*index),
             Keyboard::Away { .. } => None,
         },
     };
-    let width = width.clamp(1, MAX_WIDTH);
     // A card at the root is the surface's own frame, not a second one.
     let content = match &view.tree.root {
         Node::Card(content) => content,
@@ -57,75 +83,41 @@ pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Lin
     } else {
         Theme::dim()
     };
-    let mut lines = framed(painter.card(content, frame_inner(width)), width, border);
+    let mut block = painter
+        .card(content, frame_inner(width) - margin)
+        .framed(width, border, "│ ");
     if let Some(hint) = painter.hint() {
-        push_wrapped_text(&mut lines, hint, width, Theme::dim(), LineFill::Natural);
+        push_wrapped_text(
+            &mut block.lines,
+            hint,
+            width,
+            secondary(),
+            LineFill::Natural,
+        );
     }
-    lines
+    block.lines = block
+        .lines
         .into_iter()
         .map(|line| clip_line(line, width))
-        .collect()
+        .collect();
+    block
 }
 
-/// The glyph drawn for the basic catalog's icon `name`.
-pub(super) fn icon_glyph(name: &str) -> &'static str {
-    match name {
-        "accountCircle" | "person" => "☺",
-        "add" => "+",
-        "arrowBack" => "←",
-        "arrowForward" => "→",
-        "attachFile" => "⌁",
-        "calendarToday" | "event" => "▦",
-        "call" | "phone" => "☎",
-        "camera" | "photo" => "◙",
-        "check" => "✓",
-        "close" => "✕",
-        "delete" => "⌫",
-        "download" => "↓",
-        "upload" => "↑",
-        "edit" => "✎",
-        "error" => "✖",
-        "warning" => "⚠",
-        "info" => "ℹ",
-        "help" => "?",
-        "favorite" | "star" => "★",
-        "favoriteOff" | "starOff" => "☆",
-        "starHalf" => "⯪",
-        "folder" => "▤",
-        "home" => "⌂",
-        "locationOn" => "⌖",
-        "lock" => "▣",
-        "lockOpen" => "▢",
-        "mail" | "send" => "✉",
-        "menu" => "≡",
-        "moreVert" => "⋮",
-        "moreHoriz" => "⋯",
-        "notifications" => "♪",
-        "notificationsOff" => "♩",
-        "play" => "▶",
-        "pause" => "‖",
-        "stop" => "■",
-        "fastForward" | "skipNext" => "»",
-        "rewind" | "skipPrevious" => "«",
-        "payment" | "shoppingCart" => "¤",
-        "print" => "⎙",
-        "refresh" => "↻",
-        "search" => "⌕",
-        "settings" => "⚙",
-        "share" => "⇪",
-        "visibility" => "◉",
-        "visibilityOff" => "◎",
-        "volumeUp" => "◢",
-        "volumeDown" => "◣",
-        "volumeMute" | "volumeOff" => "◺",
-        _ => "◆",
-    }
-}
-
+#[derive(Clone, Copy)]
 struct Painter<'a> {
+    inside_card: bool,
+    /// Cells between the width a node is given and the surface's frame, or
+    /// none for a node that isn't at the frame. A list of Collapsibles uses
+    /// them, so that its actions end at the frame.
+    margin: usize,
+    /// The most rows a picture takes.
+    picture_rows: usize,
     view: &'a SurfaceView,
     /// The control the keyboard is on.
     focused: Option<usize>,
+    /// The stop of a long list's row that has the keyboard and no control: the
+    /// first line drawn of it takes the marker.
+    row: Option<&'a Cell<Option<usize>>>,
 }
 
 impl Painter<'_> {
@@ -133,48 +125,63 @@ impl Painter<'_> {
         focus.is_some() && focus == self.focused
     }
 
-    /// `style` as the control at `focus` draws its label: bold and
-    /// underlined under the keyboard, so focus reads without color and is
-    /// never taken for a filled button.
+    /// Whether the control's value was sent and takes no change yet.
+    fn is_locked(&self, focus: Option<usize>) -> bool {
+        focus
+            .and_then(|focus| self.view.tree.focusables.get(focus))
+            .is_some_and(|stop| stop.locked)
+    }
+
     fn label(&self, focus: Option<usize>, style: Style) -> Style {
         if self.is_focused(focus) {
-            style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            style.add_modifier(Modifier::UNDERLINED)
         } else {
             style
         }
     }
 
-    /// The label of a checkbox or a choice.
-    fn option_label(&self, focus: Option<usize>) -> Style {
-        if self.is_focused(focus) {
-            self.label(focus, Theme::accent())
+    fn gutter(&self) -> usize {
+        if self.inside_card {
+            1
         } else {
-            Theme::text()
+            GUTTER
+        }
+    }
+    fn inset(&self, outer: usize) -> usize {
+        outer.saturating_sub(self.gutter()).max(1)
+    }
+    fn marker(&self, focus: Option<usize>) -> Span<'static> {
+        if self.is_focused(focus) {
+            Span::styled(
+                if self.inside_card { "›" } else { "› " },
+                accent().add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw(if self.inside_card { " " } else { "  " })
         }
     }
 
-    /// The mark of a checkbox or a choice: its shape says whether it is
-    /// selected, and the accent says so again.
-    fn option_mark(
+    /// Puts the gutter before `lines` of the control `focus`, whose marker
+    /// stands on line `at`. A control whose value was sent is dimmed.
+    fn lead(
         &self,
+        mut lines: Vec<Line<'static>>,
         focus: Option<usize>,
-        mark: &'static str,
-        selected: bool,
-    ) -> Span<'static> {
-        let focused = self.is_focused(focus);
-        let style = if selected || focused {
-            Theme::accent()
-        } else {
-            Theme::dim()
+        at: usize,
+    ) -> Vec<Line<'static>> {
+        if self.is_locked(focus) {
+            for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
+                span.style = ink::sent(span.style);
+            }
+        }
+        let focus = match self.row {
+            Some(row) if !lines.is_empty() => row.take().or(focus),
+            _ => focus,
         };
-        Span::styled(
-            mark,
-            if focused {
-                style.add_modifier(Modifier::BOLD)
-            } else {
-                style
-            },
-        )
+        for (i, line) in lines.iter_mut().enumerate() {
+            line.spans.insert(0, self.marker(focus.filter(|_| i == at)));
+        }
+        lines
     }
 
     fn editing(&self, focus: Option<usize>) -> Option<&Editing> {
@@ -194,13 +201,20 @@ impl Painter<'_> {
             Keyboard::On {
                 editing: Some(_), ..
             } => Some("Enter/Esc done"),
+            Keyboard::On { index, .. } if self.is_locked(Some(*index)) => Some(SENT_KEYS),
             Keyboard::On { index, .. } => {
                 Some(match self.view.tree.focusables.get(*index)?.control {
                     Control::Field { .. } => "Tab move  Enter edit  Esc leave",
                     Control::Slider { .. } | Control::Tabs { .. } => {
                         "Tab move  Left/Right change  Esc leave"
                     }
-                    Control::Button { .. }
+                    Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
+                    Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
+                    Control::Button(Button::Sent | Button::Locked) => SENT_KEYS,
+                    Control::Search if self.searching(*index) => "Tab move  Esc clear",
+                    Control::Search => "Type to search  Tab move  Esc leave",
+                    Control::Row => "Tab move  Esc leave",
+                    Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }
                     | Control::Choice { .. } => "Tab move  Enter select  Esc leave",
@@ -209,48 +223,26 @@ impl Painter<'_> {
         }
     }
 
-    /// A card's content. A column that opens with a line of bold text has
-    /// that line as its title.
-    fn card(&self, content: &Node, width: usize) -> Vec<Line<'static>> {
-        match content {
-            Node::Column(children) => self.column(children, width, Titled::Yes),
-            content => self.block(content, width),
-        }
-    }
-
-    /// Children stacked, with a blank line between any two that do not
-    /// belong together.
-    fn column(&self, children: &[Node], width: usize, titled: Titled) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        let mut above: Option<&Node> = None;
-        for (index, child) in children.iter().enumerate() {
-            let block = match child {
-                Node::Text {
-                    text,
-                    role: TextRole::Body,
-                } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
-                    self.text(text, TextRole::Heading, width)
-                }
-                child => self.block(child, width),
-            };
-            if block.is_empty() {
-                continue;
-            }
-            if above.is_some_and(|above| !sits_tight(above, child)) {
-                lines.push(Line::default());
-            }
-            lines.extend(block);
-            above = Some(child);
-        }
-        lines
+    /// Whether something is typed in the search that `stop` is.
+    fn searching(&self, stop: usize) -> bool {
+        let mut lists = self.view.tree.lists.iter().zip(&self.view.searches);
+        lists.any(|(list, shown)| list.focus == stop && !shown.text.is_empty())
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
-        let mut lines = render_markdown(text, width, &mut CodeFenceState::default()).lines;
+        // A surface registers no code blocks, so a COPY button would do nothing.
+        let mut lines = Vec::new();
+        push_wrapped_markdown_without_copy_button(
+            &mut lines,
+            text,
+            width,
+            &mut CodeFenceState::default(),
+            StreamLineStart::Fresh,
+        );
         let style = match role {
-            TextRole::Heading => Theme::input_prompt(),
+            TextRole::Heading => Theme::text_strong(),
             TextRole::Body => return lines,
-            TextRole::Caption => Theme::dim(),
+            TextRole::Caption => secondary(),
         };
         for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
             span.style = span.style.patch(style);
@@ -258,149 +250,131 @@ impl Painter<'_> {
         lines
     }
 
-    fn block(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
-        match node {
+    fn block(&self, node: &Node, outer: usize) -> Block {
+        let mut block = self.unchecked(node, outer);
+        let checks = self.checks(node, self.inset(outer));
+        block.append_checks(self.lead(checks, /*focus*/ None, /*at*/ 0));
+        block
+    }
+
+    /// What the checks of `node` say. A button leaves out what a field says
+    /// already, and an empty required field is no error until the user has
+    /// been there.
+    fn checks(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
+        let untouched =
+            matches!(node, Node::Field { touched: false, value, .. } if value.is_empty());
+        let button = matches!(node, Node::Button { .. });
+        let mut lines = Vec::new();
+        for failure in node.failures() {
+            if button && self.view.tree.field_checks.contains(failure) {
+                continue;
+            }
+            if untouched && failure.required.is_some() {
+                lines.extend(wrapped(&failure.message, width, secondary()));
+                continue;
+            }
+            let style = if failure.blocks { danger() } else { warning() };
+            lines.extend(wrapped(&format!("! {}", failure.message), width, style));
+        }
+        lines
+    }
+
+    /// `node` without what its own checks say.
+    fn unchecked(&self, node: &Node, outer: usize) -> Block {
+        let width = self.inset(outer);
+        // The control's focus, and the line its marker stands on.
+        let mut stop = (None, 0);
+        let lines = match node {
             Node::Text { text, role } => self.text(text, *role, width),
-            Node::Icon(name) => vec![Line::from(Span::styled(icon_glyph(name), Theme::accent()))],
+            Node::Icon(name) => {
+                let style = if name == "error" {
+                    danger()
+                } else {
+                    Theme::text()
+                };
+                vec![Line::from(Span::styled(icon_glyph(name), style))]
+            }
             Node::Media {
                 kind,
                 description,
                 url,
-            } => {
-                let kind = match kind {
-                    MediaKind::Image => "image",
-                    MediaKind::Video => "video",
-                    MediaKind::Audio => "audio",
-                };
-                let text = if description.is_empty() {
-                    format!("▣ {kind}: {url}")
-                } else {
-                    format!("▣ {kind}: {description} ({url})")
-                };
-                wrapped(&text, width, Theme::dim())
+            } => return self.media(*kind, description, url, width),
+            // A vertical one stands between the cells of a row; `row` draws that.
+            Node::Divider | Node::VerticalRule => {
+                vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))]
             }
-            Node::Divider => vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))],
-            Node::Row(children) => self.row(children, width),
-            Node::Column(children) => self.column(children, width, Titled::No),
-            Node::Card(content) => {
-                framed(self.card(content, frame_inner(width)), width, Theme::dim())
+            Node::Row {
+                items,
+                justify,
+                align,
+            } => return self.row(items, outer, *justify, *align),
+            Node::Column { children, align } => {
+                return self.column(children, outer, *align, Titled::No)
             }
+            Node::LongList(index) => {
+                let (list, shown) = (&self.view.tree.lists[*index], &self.view.searches[*index]);
+                return self.long_list(list, shown, outer);
+            }
+            Node::Card(content) => return self.group(content, outer),
             Node::Tabs {
                 focus,
                 titles,
                 active,
                 body,
             } => {
-                let mut bar = Vec::new();
-                let mut rule = Vec::new();
-                let mut used = 0;
-                for (index, title) in titles.iter().enumerate() {
-                    if index > 0 {
-                        bar.push(Span::raw(" ".repeat(ROW_GAP)));
-                        rule.push(Span::styled("─".repeat(ROW_GAP), Theme::dim()));
-                        used += ROW_GAP;
-                    }
-                    let tab_width = display_width(title);
-                    used += tab_width;
-                    if index == *active {
-                        bar.push(Span::styled(
-                            title.clone(),
-                            self.label(Some(*focus), Theme::input_prompt()),
-                        ));
-                        rule.push(Span::styled("━".repeat(tab_width), Theme::accent()));
-                    } else {
-                        bar.push(Span::styled(title.clone(), Theme::dim()));
-                        rule.push(Span::styled("─".repeat(tab_width), Theme::dim()));
-                    }
+                let mut tabs =
+                    self.control(self.tabs(*focus, titles, *active, outer), Some(*focus));
+                if let Some(body) = body {
+                    tabs.append(self.block(body, outer));
                 }
-                // The rule marks the active tab only while the bar is one
-                // line; a bar that wraps leaves it to the tab's own style.
-                let mut lines = if used <= width {
-                    rule.push(Span::styled("─".repeat(width - used), Theme::dim()));
-                    vec![Line::from(bar), Line::from(rule)]
-                } else {
-                    flow(bar, width)
-                };
-                lines.extend(body.iter().flat_map(|body| self.block(body, width)));
-                lines
+                return tabs;
             }
             Node::Modal {
                 focus,
                 label,
                 content,
             } => {
-                let marker = if content.is_some() { "▾" } else { "▸" };
-                let style = self.label(Some(*focus), Theme::accent());
-                let mut lines = vec![Line::from(Span::styled(format!("{marker} {label}"), style))];
+                let mark = if content.is_some() { "▾" } else { "▸" };
+                let trigger = hanging(
+                    Span::styled(mark, secondary()),
+                    label,
+                    width,
+                    self.label(Some(*focus), Theme::text()),
+                );
+                let mut modal =
+                    self.control(self.lead(trigger, Some(*focus), /*at*/ 0), Some(*focus));
                 if let Some(content) = content {
-                    lines.extend(framed(
-                        self.card(content, frame_inner(width)),
-                        width,
-                        Theme::dim(),
-                    ));
+                    let inside = Painter { margin: 0, ..*self };
+                    modal.append(inside.card(content, width).indented(self.gutter()));
                 }
-                lines
+                return modal;
+            }
+            Node::Collapsible { .. } => {
+                return self.column(std::slice::from_ref(node), outer, Align::Start, Titled::No);
             }
             Node::Button {
                 focus,
                 label,
                 variant,
-                failures,
+                ..
             } => {
-                let enabled = matches!(
-                    self.view
-                        .tree
-                        .focusables
-                        .get(*focus)
-                        .map(|focusable| &focusable.control),
-                    Some(Control::Button { action: Some(_) })
-                );
-                let focus = Some(*focus);
-                let fill = match variant {
-                    ButtonVariant::Borderless => None,
-                    ButtonVariant::Default | ButtonVariant::Primary if !enabled => {
-                        Some(Theme::command_block().patch(Theme::activity_rail_dim()))
-                    }
-                    ButtonVariant::Default => Some(Theme::command_block()),
-                    ButtonVariant::Primary => Some(Theme::accent_fill()),
-                };
-                let spans = match fill {
-                    Some(fill) => {
-                        let lead = if self.is_focused(focus) { "▸ " } else { "  " };
-                        vec![
-                            Span::styled(lead, fill),
-                            Span::styled(label.clone(), self.label(focus, fill)),
-                            Span::styled("  ", fill),
-                        ]
-                    }
-                    None => {
-                        let style = if enabled {
-                            Theme::accent()
-                        } else {
-                            Theme::dim()
-                        };
-                        vec![Span::styled(label.clone(), self.label(focus, style))]
-                    }
-                };
-                let mut lines = vec![Line::from(spans)];
-                push_failures(&mut lines, failures, width);
-                lines
+                // Its fill shows the keyboard, so it has no marker.
+                let lines = self.button(*focus, label, *variant, /*least*/ 0, width);
+                return self.control(self.lead(lines, /*focus*/ None, /*at*/ 0), Some(*focus));
             }
             Node::CheckBox {
                 focus,
                 label,
                 checked,
-                failures,
+                ..
             } => {
-                let mark = if *checked { "■" } else { "□" };
-                let mut lines = hanging(
-                    self.option_mark(*focus, mark, *checked),
+                stop = (*focus, 0);
+                hanging(
+                    controls::option_mark(/*multiple*/ true, *checked),
                     label,
                     width,
-                    self.option_label(*focus),
-                );
-                push_failures(&mut lines, failures, width);
-                lines
+                    self.label(*focus, Theme::text()),
+                )
             }
             Node::Field {
                 focus,
@@ -408,47 +382,14 @@ impl Painter<'_> {
                 value,
                 placeholder,
                 kind,
-                failures,
+                ..
             } => {
                 let mut lines = Vec::new();
                 if !label.is_empty() {
-                    lines.extend(wrapped(label, width, self.label(*focus, Theme::dim())));
+                    lines = wrapped(label, width, self.label(*focus, Theme::text_strong()));
                 }
-                let editing = self.editing(*focus);
-                let fill = Theme::command_block();
-                let edge = if self.is_focused(*focus) {
-                    Span::styled("▌", fill.patch(Theme::accent()))
-                } else {
-                    Span::styled(" ", fill)
-                };
-                let (text, cursor) = match editing {
-                    Some(editing) => (editing.text.as_str(), Some(editing.cursor)),
-                    None => (value.as_str(), None),
-                };
-                // The value area: an edge, the text, and a column to spare.
-                let inner = width.min(MAX_FIELD).saturating_sub(2).max(1);
-                let rows = if text.is_empty() && cursor.is_none() {
-                    let style = fill
-                        .patch(Theme::activity_rail_dim())
-                        .add_modifier(Modifier::ITALIC);
-                    wrapped(placeholder, inner, style)
-                        .into_iter()
-                        .map(|line| line.spans)
-                        .collect()
-                } else {
-                    field_rows(text, cursor, *kind, inner, fill)
-                };
-                for row in rows {
-                    let pad = inner.saturating_sub(spans_display_width(&row)) + 1;
-                    let mut spans = vec![edge.clone()];
-                    spans.extend(row);
-                    spans.push(Span::styled(" ".repeat(pad), fill));
-                    lines.push(Line::from(spans));
-                }
-                if let Some(invalid) = editing.and_then(|editing| editing.invalid) {
-                    lines.extend(wrapped(&format!("! {invalid}"), width, Theme::error()));
-                }
-                push_failures(&mut lines, failures, width);
+                stop = (*focus, lines.len());
+                lines.extend(self.value(*focus, value, placeholder, *kind, width));
                 lines
             }
             Node::Choices {
@@ -456,32 +397,19 @@ impl Painter<'_> {
                 options,
                 multiple,
                 chips,
-                failures,
+                ..
             } => {
-                let mut lines = Vec::new();
+                let mut picker = Block::default();
                 if !label.is_empty() {
-                    lines.extend(wrapped(label, width, Theme::dim()));
+                    let label = wrapped(label, width, Theme::text_strong());
+                    picker.lines = self.lead(label, /*focus*/ None, /*at*/ 0);
                 }
-                if *chips {
-                    lines.extend(flow(self.chips(options), width));
+                picker.append(if *chips {
+                    self.chips(options, *multiple, outer)
                 } else {
-                    for option in options {
-                        let mark = match (multiple, option.selected) {
-                            (true, true) => "■",
-                            (true, false) => "□",
-                            (false, true) => "●",
-                            (false, false) => "○",
-                        };
-                        lines.extend(hanging(
-                            self.option_mark(option.focus, mark, option.selected),
-                            &option.label,
-                            width,
-                            self.option_label(option.focus),
-                        ));
-                    }
-                }
-                push_failures(&mut lines, failures, width);
-                lines
+                    self.options(options, *multiple, width)
+                });
+                return picker;
             }
             Node::Slider {
                 focus,
@@ -489,205 +417,19 @@ impl Painter<'_> {
                 value,
                 min,
                 max,
-                failures,
+                ..
             } => {
-                let mut lines = Vec::new();
-                if !label.is_empty() {
-                    lines.extend(wrapped(label, width, self.label(*focus, Theme::dim())));
-                }
-                let track = SLIDER_TRACK.min(width.saturating_sub(8)).max(1);
-                let span = max - min;
-                let filled = if span > 0.0 {
-                    (((value - min) / span) * (track - 1) as f64).round() as usize
-                } else {
-                    0
-                };
-                let number = if self.is_focused(*focus) {
-                    self.label(*focus, Theme::accent())
-                } else {
-                    Theme::text()
-                };
-                lines.push(Line::from(vec![
-                    Span::styled("━".repeat(filled), Theme::accent()),
-                    Span::styled("●", Theme::accent()),
-                    Span::styled("─".repeat(track - 1 - filled), Theme::dim()),
-                    Span::raw(" "),
-                    Span::styled(number_text(*value), number),
-                ]));
-                push_failures(&mut lines, failures, width);
-                lines
+                stop = (*focus, 0);
+                self.slider(*focus, label, *value, *min, *max, width)
             }
-            Node::Placeholder(kind) => wrapped(&format!("[{kind}]"), width, Theme::dim()),
-        }
-    }
-
-    /// Children side by side at their natural widths when they fit, in
-    /// equal columns when those are wide enough, and stacked otherwise.
-    fn row(&self, children: &[Node], width: usize) -> Vec<Line<'static>> {
-        let stacked: Vec<Vec<Line<'static>>> = children
-            .iter()
-            .map(|child| self.block(child, width))
-            .collect();
-        let gaps = ROW_GAP * children.len().saturating_sub(1);
-        let natural: Vec<usize> = stacked.iter().map(|lines| block_width(lines)).collect();
-        if natural.iter().sum::<usize>() + gaps <= width {
-            return side_by_side(natural.into_iter().zip(stacked).collect());
-        }
-        let column = width.saturating_sub(gaps) / children.len().max(1);
-        if column < MIN_COLUMN {
-            return stacked.into_iter().flatten().collect();
-        }
-        side_by_side(
-            children
-                .iter()
-                .map(|child| (column, self.block(child, column)))
-                .collect(),
-        )
-    }
-
-    fn chips(&self, options: &[ChoiceOption]) -> Vec<Span<'static>> {
-        let mut spans = Vec::new();
-        for (index, option) in options.iter().enumerate() {
-            if index > 0 {
-                spans.push(Span::raw(" "));
+            Node::Placeholder(kind) => {
+                wrapped(&format!("Cannot display {kind} here."), width, secondary())
             }
-            let (text, style) = if option.selected {
-                (format!("(✓ {})", option.label), Theme::accent_fill())
-            } else {
-                (format!("( {} )", option.label), Theme::text())
-            };
-            let style = if option.selected {
-                self.label(option.focus, style)
-            } else {
-                self.option_label(option.focus)
-            };
-            spans.push(Span::styled(text, style));
-        }
-        spans
+        };
+        let (focus, at) = stop;
+        self.control(self.lead(lines, focus, at), focus)
     }
 }
-
-/// Whether a column's first child is the title of the card it fills.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Titled {
-    Yes,
-    No,
-}
-
-/// Whether `text` is one line of markdown, all of it bold.
-fn is_bold_line(text: &str) -> bool {
-    let text = text.trim();
-    text.strip_prefix("**")
-        .and_then(|rest| rest.strip_suffix("**"))
-        .is_some_and(|inner| !inner.is_empty() && !inner.contains("**") && !inner.contains('\n'))
-}
-
-/// Whether `below` follows `above` in a column with no blank line between:
-/// a divider and its neighbors, lines of text, and a run of checkboxes.
-fn sits_tight(above: &Node, below: &Node) -> bool {
-    let prose = |node: &Node| {
-        matches!(
-            node,
-            Node::Text { .. } | Node::Icon(_) | Node::Media { .. } | Node::Placeholder(_)
-        )
-    };
-    let checkbox = |node: &Node| matches!(node, Node::CheckBox { .. });
-    matches!(above, Node::Divider)
-        || matches!(below, Node::Divider)
-        || (prose(above) && prose(below))
-        || (checkbox(above) && checkbox(below))
-}
-
-/// The width a frame `width` columns wide leaves its content.
-fn frame_inner(width: usize) -> usize {
-    if width < MIN_FRAMED {
-        width
-    } else {
-        width - 4
-    }
-}
-
-/// `content` in a rounded border `width` columns wide, or as it is where no
-/// border fits.
-fn framed(content: Vec<Line<'static>>, width: usize, border: Style) -> Vec<Line<'static>> {
-    if width < MIN_FRAMED {
-        return content;
-    }
-    let inner = frame_inner(width);
-    let rule = "─".repeat(inner + 2);
-    let mut lines = Vec::with_capacity(content.len() + 2);
-    lines.push(Line::from(Span::styled(format!("╭{rule}╮"), border)));
-    for line in content {
-        let pad = inner.saturating_sub(spans_display_width(&line.spans));
-        let mut spans = vec![Span::styled("│ ", border)];
-        spans.extend(line.spans);
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(" │", border));
-        lines.push(Line::from(spans));
-    }
-    lines.push(Line::from(Span::styled(format!("╰{rule}╯"), border)));
-    lines
-}
-
-fn block_width(lines: &[Line<'static>]) -> usize {
-    lines
-        .iter()
-        .map(|line| spans_display_width(&line.spans))
-        .max()
-        .unwrap_or(0)
-}
-
-/// Columns of lines, each padded to its width, joined row by row.
-fn side_by_side(columns: Vec<(usize, Vec<Line<'static>>)>) -> Vec<Line<'static>> {
-    let height = columns
-        .iter()
-        .map(|(_, lines)| lines.len())
-        .max()
-        .unwrap_or(0);
-    let last = columns.len().saturating_sub(1);
-    let mut columns: Vec<_> = columns
-        .into_iter()
-        .map(|(width, lines)| (width, lines.into_iter()))
-        .collect();
-    (0..height)
-        .map(|_| {
-            let mut spans = Vec::new();
-            for (index, (width, lines)) in columns.iter_mut().enumerate() {
-                let cell = lines.next().map(|line| line.spans).unwrap_or_default();
-                let used = spans_display_width(&cell);
-                spans.extend(cell);
-                if index < last {
-                    spans.push(Span::raw(" ".repeat(width.saturating_sub(used) + ROW_GAP)));
-                }
-            }
-            Line::from(spans)
-        })
-        .collect()
-}
-
-/// `spans` on as many lines as `width` needs, breaking between spans.
-fn flow(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut line: Vec<Span<'static>> = Vec::new();
-    let mut used = 0;
-    for span in spans {
-        let span_width = display_width(&span.content);
-        if used > 0 && used + span_width > width {
-            lines.push(Line::from(std::mem::take(&mut line)));
-            used = 0;
-            if span.content.trim().is_empty() {
-                continue;
-            }
-        }
-        used += span_width;
-        line.push(span);
-    }
-    if !line.is_empty() {
-        lines.push(Line::from(line));
-    }
-    lines
-}
-
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     push_wrapped_text(&mut lines, text, width, style, LineFill::Natural);
@@ -709,75 +451,6 @@ fn hanging(mark: Span<'static>, text: &str, width: usize, style: Style) -> Vec<L
             Line::from(spans)
         })
         .collect()
-}
-
-fn push_failures(lines: &mut Vec<Line<'static>>, failures: &[Failure], width: usize) {
-    for failure in failures {
-        let style = if failure.blocks {
-            Theme::error()
-        } else {
-            Theme::warning()
-        };
-        lines.extend(wrapped(&format!("! {}", failure.message), width, style));
-    }
-}
-
-/// A field's text on rows of at most `width` columns, breaking at its own
-/// line ends and where a row is full, with the cell at `cursor` reversed.
-fn field_rows(
-    text: &str,
-    cursor: Option<usize>,
-    kind: FieldKind,
-    width: usize,
-    style: Style,
-) -> Vec<Vec<Span<'static>>> {
-    let caret = style.add_modifier(Modifier::REVERSED);
-    let mut rows = vec![Vec::new()];
-    let mut run = String::new();
-    let mut used = 0;
-    let length = text.chars().count();
-    let flush = |rows: &mut Vec<Vec<Span<'static>>>, run: &mut String| {
-        if !run.is_empty() {
-            let row = rows.last_mut().expect("rows start with one row");
-            row.push(Span::styled(std::mem::take(run), style));
-        }
-    };
-    for (index, ch) in text.chars().chain(std::iter::once('\n')).enumerate() {
-        let at_cursor = cursor == Some(index);
-        let end = index == length;
-        if ch == '\n' {
-            flush(&mut rows, &mut run);
-            if at_cursor {
-                let row = rows.last_mut().expect("rows start with one row");
-                row.push(Span::styled(" ", caret));
-            }
-            if !end {
-                rows.push(Vec::new());
-                used = 0;
-            }
-            continue;
-        }
-        let shown = if kind == FieldKind::Obscured {
-            '•'
-        } else {
-            ch
-        };
-        let cell = shown.width().unwrap_or(0);
-        if used + cell > width && used > 0 {
-            flush(&mut rows, &mut run);
-            rows.push(Vec::new());
-            used = 0;
-        }
-        used += cell;
-        if at_cursor {
-            flush(&mut rows, &mut run);
-            let row = rows.last_mut().expect("rows start with one row");
-            row.push(Span::styled(shown.to_string(), caret));
-        } else {
-            run.push(shown);
-        }
-    }
-    rows
 }
 
 /// A number as a person writes it: no fraction for a whole number.

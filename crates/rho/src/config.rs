@@ -9,10 +9,15 @@ use std::{
 };
 
 use {
-    crate::compaction::CompactionConfig, crate::model_aliases::ModelAliases, crate::paths,
-    crate::permission::PermissionMode, crate::tools::mcp::config::McpConfig,
-    rho_providers::credentials::CredentialStoreBackend, rho_providers::model::catalog,
-    rho_providers::provider, rho_providers::reasoning::ReasoningLevel,
+    crate::compaction::{CompactionConfig, CompactionLevels},
+    crate::model_aliases::ModelAliases,
+    crate::paths,
+    crate::permission::PermissionMode,
+    crate::tools::mcp::config::McpConfig,
+    rho_providers::credentials::CredentialStoreBackend,
+    rho_providers::model::catalog,
+    rho_providers::provider,
+    rho_providers::reasoning::ReasoningLevel,
 };
 
 #[path = "provider_config.rs"]
@@ -21,7 +26,10 @@ pub(crate) use provider_config::ensure_serves_chat;
 
 #[path = "config_auth.rs"]
 mod auth;
-pub(crate) use auth::{provider_auth_with_credentials, settled_inferred_auth, AuthOrigin};
+pub(crate) use auth::{
+    auth_to_run, filled_in_auth, provider_auth_with_credentials, provider_auths_with_credentials,
+    provider_default_auth, unchosen_auth, AuthOrigin,
+};
 
 #[path = "config_conversation_model.rs"]
 mod conversation_model;
@@ -38,6 +46,7 @@ pub use icons::IconMode;
 
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
+pub(crate) use internal_agent::{searches_x, AuthSource};
 pub use internal_agent::{
     InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
 };
@@ -72,12 +81,13 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 #[path = "config_setting.rs"]
 mod setting;
 pub(crate) use setting::{
-    any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    any_value, load_settings, unknown_keys, AnySetting, Apply, Choice, ConfigError, IntegerSpec,
+    Setting, SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
 mod registry;
+pub(crate) use registry::DEFAULT_PUSH_GRACE_SECS;
 
 #[path = "config_wire.rs"]
 mod wire;
@@ -86,8 +96,12 @@ pub(crate) use wire::default_fits_kind;
 pub(crate) use wire::{
     agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
-    write_changes,
+    unset_value, write_changes,
 };
+
+#[path = "config_value_text.rs"]
+mod value_text;
+pub(crate) use value_text::setting_value_text;
 
 #[path = "config_migrate_2x.rs"]
 mod migrate_2x;
@@ -121,34 +135,6 @@ pub enum EffectiveModelSource {
     Override,
 }
 
-/// Non-fatal issue found while loading config.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ConfigWarning {
-    Normalized {
-        key: &'static str,
-        /// Whose value it was, never the value: a log gets this too.
-        from: String,
-        to: String,
-    },
-    /// A `[providers.custom.<name>]` table for the same host as a built-in
-    /// provider that later took its name. The built-in serves it now, so the
-    /// table is skipped.
-    ShadowedCustomProvider { name: String },
-}
-
-impl ConfigWarning {
-    pub(crate) fn message(&self) -> String {
-        match self {
-            Self::Normalized { key, from, to } => {
-                format!("config `{key}` value {from} is unsupported; using {to}")
-            }
-            Self::ShadowedCustomProvider { name } => format!(
-                "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
-            ),
-        }
-    }
-}
-
 #[path = "config_web_search.rs"]
 mod web_search;
 #[cfg(test)]
@@ -161,9 +147,11 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::{check_loads, resolve as resolve_document};
+pub(crate) use load::{check_loads, resolve as resolve_document, ConfigWarning};
 
-pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
+pub(crate) use provider_config::{
+    LoginRecord, ProviderConfigs, ProviderEndpointConfig, ProxySetup,
+};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
@@ -197,7 +185,8 @@ pub const DEFAULT_MAX_SESSION_DEPTH: u32 = 10;
 
 /// Default for `behavior.max_peer_conversation_hops`, the most prompts two
 /// sessions, neither of which started the other, may send each other from
-/// turns that heard from the other, since a person last prompted either.
+/// turns that heard from the other, since a person, or the session that
+/// started one of them, last wrote to it.
 ///
 /// Receipt (2026-12-07, the 38 session files of one heavy user that took a
 /// session notification): the most prompts one session sent another from
@@ -211,7 +200,7 @@ pub const DEFAULT_MAX_PEER_CONVERSATION_HOPS: u32 = 20;
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
 /// This type is not part of the SDK contract. Convert it through
-/// `app::sdk_config::SdkBootstrapOptions`, then acquire credentials separately
+/// `sdk_config::SdkBootstrapOptions`, then acquire credentials separately
 /// through the application credential adapter. Credentials are never stored
 /// in these fields.
 ///
@@ -225,6 +214,10 @@ pub struct Config {
     /// The model sessions run on unless their request or agent names one;
     /// `None` until someone chooses it.
     pub conversation_model: Option<ConversationModel>,
+    /// The auth the file names for its conversation model's provider, which
+    /// a session keeps once it runs on another model
+    /// ([`Self::named_auth`]).
+    pub(crate) file_auth: Option<auth::NamedAuth>,
     /// User-defined short names for concrete models; see `ModelAliases`.
     pub model_aliases: ModelAliases,
     pub max_output_bytes: usize,
@@ -235,8 +228,10 @@ pub struct Config {
     /// model selected and sends `grok-4.7-build-fast`.
     pub fast_mode: bool,
     pub auto_compact: bool,
-    pub compact_threshold_percent: u8,
-    pub compact_target_percent: u8,
+    /// The person's own numbers, if any: [`Self::compaction_levels`] is what
+    /// applies.
+    pub compact_threshold_percent: Option<u8>,
+    pub compact_target_percent: Option<u8>,
     /// Optional model selections for reserved internal agents, keyed by stable agent ID.
     pub internal_agents: BTreeMap<String, InternalAgentModelConfig>,
     /// Internal agent entries that fill in from the conversation model,
@@ -275,6 +270,9 @@ pub struct Config {
     /// Offer `keep_warm` on `process start`, letting the model keep the
     /// provider prompt cache warm while it waits on a long background command.
     pub keep_cache_warm: bool,
+    /// Ask a model for the person's likely next message after a reply to
+    /// them, for clients to show (off by default).
+    pub suggest_next_message: bool,
     /// Start a new session worktree from the `origin` remote's default
     /// branch, fetched first, instead of the checkout's `HEAD` (on by
     /// default). See [`crate::worktree::Start`].
@@ -286,6 +284,10 @@ pub struct Config {
     pub permission_mode: PermissionMode,
     /// Explicit credential backend. `None` means unset; runtime defaults to OS.
     pub credential_store: Option<CredentialStoreBackend>,
+    /// Whether sessions trust projects' hooks when their client does not
+    /// say. `None` until someone chose: no, but unlike `Some(false)` it
+    /// takes nothing from a session Rho opens again by itself.
+    pub trust_project_hooks: Option<bool>,
     pub rtk: bool,
     pub inline_shell: String,
     pub prompt_templates: crate::prompt_templates::PromptTemplates,
@@ -300,36 +302,6 @@ pub(crate) fn default_inline_shell() -> String {
     if cfg!(windows) { "powershell" } else { "bash" }.into()
 }
 
-/// The auth `provider` runs on when nothing chose one: its default, or
-/// keyless for a provider rho does not describe, such as a custom host,
-/// whose stored key loading promotes it to.
-pub(super) fn provider_default_auth(provider: &str) -> String {
-    provider::provider_descriptor(provider).map_or_else(
-        || provider::KEYLESS_AUTH.into(),
-        |descriptor| descriptor.default_auth().id.into(),
-    )
-}
-
-/// The auth an internal agent on `provider` runs on when its entry names
-/// none: the conversation model's when it is on the same provider, else
-/// the provider's default, else, for a provider rho does not describe, the
-/// conversation model's.
-pub(super) fn inferred_provider_auth(
-    provider: &str,
-    current: Option<&ConversationModel>,
-) -> String {
-    if let Some(current) = current.filter(|current| current.provider == provider) {
-        return current.auth.clone();
-    }
-    provider::provider_descriptor(provider)
-        .map(|descriptor| descriptor.default_auth().id.into())
-        .unwrap_or_else(|| {
-            current
-                .map(|current| current.auth.clone())
-                .unwrap_or_default()
-        })
-}
-
 impl Default for Config {
     fn default() -> Self {
         let compaction = CompactionConfig::default();
@@ -337,13 +309,14 @@ impl Default for Config {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
             conversation_model: None,
+            file_auth: None,
             model_aliases: ModelAliases::default(),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
             auto_compact: compaction.auto_compact,
-            compact_threshold_percent: compaction.threshold_percent,
-            compact_target_percent: compaction.target_percent,
+            compact_threshold_percent: None,
+            compact_target_percent: None,
             internal_agents: BTreeMap::new(),
             waiting_internal_agents: BTreeMap::new(),
             favorite_models: Vec::new(),
@@ -358,10 +331,12 @@ impl Default for Config {
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,
+            suggest_next_message: false,
             worktree_from_remote: true,
-            push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
+            push_grace_secs: DEFAULT_PUSH_GRACE_SECS,
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
+            trust_project_hooks: None,
             rtk: true,
             inline_shell: default_inline_shell(),
             prompt_templates: Default::default(),
@@ -747,6 +722,7 @@ impl Config {
                         if rho.provider != provider {
                             if let Some(descriptor) = provider::provider_descriptor(&provider) {
                                 rho.auth = descriptor.default_auth().id.into();
+                                rho.auth_source = AuthSource::Provider;
                             }
                             rho.provider = provider;
                         }
@@ -917,6 +893,10 @@ impl Config {
         take_permission_classifier_models(&mut self.internal_agents, from);
     }
 
+    pub(crate) fn compaction_levels(&self) -> CompactionLevels {
+        CompactionLevels::from_settings(self.compact_threshold_percent, self.compact_target_percent)
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
@@ -968,22 +948,15 @@ impl From<&Config> for CompactionConfig {
             .and_then(|selection| {
                 // The compaction agent cannot delegate, so config load keeps
                 // every selection on Rho's stack.
-                let rho = selection.rho()?;
-                Some(crate::agent::ResolvedRhoModel {
-                    providers: config.providers.clone(),
-                    provider: rho.provider.clone(),
-                    model: rho.model.clone(),
-                    auth: rho.auth.clone(),
-                    reasoning: crate::agent::effective_internal_agent_reasoning(
-                        crate::agent::COMPACTION_AGENT_ID,
-                        selection,
-                    ),
-                })
+                crate::agent::ResolvedRhoModel::for_agent(
+                    crate::agent::COMPACTION_AGENT_ID,
+                    &config.providers,
+                    selection,
+                )
             });
         Self {
             auto_compact: config.auto_compact,
-            threshold_percent: config.compact_threshold_percent,
-            target_percent: config.compact_target_percent,
+            levels: config.compaction_levels(),
             summarizer,
         }
     }

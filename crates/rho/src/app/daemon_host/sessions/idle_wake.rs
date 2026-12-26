@@ -35,7 +35,7 @@
 
 use std::sync::{Arc, Weak};
 
-use rho_protocol::{SessionSetup, TurnId};
+use rho_protocol::TurnId;
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
@@ -123,7 +123,8 @@ impl Sessions {
 
     /// Starts a turn that delivers `session`'s waiting results, unless a
     /// turn is under way, the session is leaving, a client held its results
-    /// for its next turn, or the daemon stops. Returns the turn it started,
+    /// for its next turn, the bot's chat misses a hook (see `bot_hooks`), or
+    /// the daemon stops. Returns the turn it started,
     /// if it started one.
     pub(super) fn deliver_idle_results(
         &self,
@@ -131,6 +132,9 @@ impl Sessions {
         background: &AwaitedWork,
     ) -> Option<TurnId> {
         if self.stopping.is_cancelled() {
+            return None;
+        }
+        if session.chat_misses().is_some() {
             return None;
         }
         let mut slot = session.enter()?;
@@ -150,18 +154,13 @@ impl Sessions {
                 session: Arc::clone(session),
                 turn,
                 stopping: self.stopping.clone(),
-                pull_requests: self.pull_requests.service().clone(),
+                pull_requests: self.pull_requests.at_turn_end(),
             }
             .spawn_daemon(restart_resume::resume_turn());
             return Some(id);
         }
         let grant = self.jobs.grant_of(&session.job)?;
-        let with = OpenWith {
-            // The environment and grant the last prompt brought.
-            environment: session.environment.current(),
-            setup: SessionSetup::default(),
-            grant,
-        };
+        let with = OpenWith::of_open(session, grant);
         // A busy session delivers at its turn's boundaries, and the watcher
         // looks again once that turn ended.
         let Ok(Entered::Started(turn)) = self.start_turn(
@@ -180,7 +179,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
-            pull_requests: self.pull_requests.service().clone(),
+            pull_requests: self.pull_requests.at_turn_end(),
         }
         .spawn_daemon(DaemonTurn::delivery());
         Some(id)
@@ -285,7 +284,8 @@ async fn watch_results(
                     // Nothing awaited runs and no turn is under way, so a
                     // new result can only come from work a later turn
                     // starts, and that turn's end wakes this loop, or from
-                    // a watched pull request, which needs no turn. What
+                    // a watched pull request or a trigger, which need no
+                    // turn. What
                     // `another` hears meanwhile, a service's exit or a
                     // child's notice, starts no turn.
                     tokio::select! {

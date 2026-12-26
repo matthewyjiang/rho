@@ -1,5 +1,8 @@
 use super::inline_shell_config::{resolve_shell, ShellArgv};
-use crate::process_tree::{ProcessTree, SupervisedTree};
+use crate::{
+    presentation::tool_output::{stream_lines, strip_escapes},
+    process_tree::{ProcessTree, SupervisedTree},
+};
 
 use std::{path::Path, process::Stdio};
 
@@ -411,12 +414,9 @@ impl<'a> ShellCardParts<'a> {
                 text: format!("exit {}", self.exit_code),
             });
         }
-        if !self.stdout.is_empty() {
-            card.body = ToolBody::Lines(vec![self.stdout.trim_end().to_string()]);
-        } else if !self.stderr.is_empty() && !self.ok {
-            card.push_fact(ToolFact::Error {
-                text: self.stderr.trim_end().to_string(),
-            });
+        let lines = stream_lines(&strip_escapes(self.stdout), &strip_escapes(self.stderr));
+        if !lines.is_empty() {
+            card.body = ToolBody::Lines(lines);
         }
         card
     }
@@ -484,11 +484,8 @@ impl super::App {
                 exit_code: "cancelled".into(),
                 ok: false,
             };
-            self.insert_entry(&super::Entry::Tool(super::ToolEntry::new(
+            self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
                 display_card(&output, task.mode.included_in_context()),
-                true,
-                None,
-                None,
             )));
         }
         self.set_status("inline shell cancelled");
@@ -612,11 +609,8 @@ impl super::App {
             })?;
         }
         self.finish_streams();
-        self.insert_entry(&super::Entry::Tool(super::ToolEntry::new(
+        self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
             display_card(&output, task.mode.included_in_context()),
-            true,
-            None,
-            None,
         )));
         self.refresh_git_after_command(Some(output.command.as_str()));
         self.set_status(if output.ok {

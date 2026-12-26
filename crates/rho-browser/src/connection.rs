@@ -1,6 +1,8 @@
 use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
-use crate::{CdpError, CloseReason};
+use crate::{CdpError, CloseReason, Crash};
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use shared::{Answer, Reply, Shared};
 use std::io::{Read, Write};
@@ -164,8 +166,10 @@ impl Connection {
 
     /// Sends a browser-level command outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.request(&Scope::Browser, method, params, Answer::ToCaller)
-            .await
+        let result = self
+            .request(&Scope::Browser, method, params, Answer::ToCaller)
+            .await?;
+        decode(method, &result)
     }
 
     /// Why the connection closed, such as the browser exiting, or `None`
@@ -212,11 +216,23 @@ impl Connection {
     }
 
     /// The `Target.attachedToTarget` event of each target the browser pauses
-    /// from now on, whichever session it comes on. It never lags, as an
-    /// [`EventStream`] does: a target whose event was lost would stay paused,
-    /// and hold up the page that opened it.
-    pub(crate) fn paused_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
-        self.inner.shared.paused_targets()
+    /// from now on, and of each frame, whichever session it comes on. It never
+    /// lags, as an [`EventStream`] does: a paused target whose event was lost
+    /// would stay so, and hold up the page that opened it.
+    pub(crate) fn attached_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
+        self.inner.shared.attached_targets()
+    }
+
+    /// Has the browser say from now on how the process of a page or frame died,
+    /// for [`PageSession::crash`]. On a session of its own, since the events of
+    /// the other targets that come with it are of no use here.
+    pub(crate) async fn tell_crashes(&self) -> Result<(), CdpError> {
+        let own = self.call(&cdp::target::AttachToBrowserTarget {}).await?;
+        let discover = cdp::target::SetDiscoverTargets { discover: true };
+        let scope = Scope::Session(own.session_id);
+        self.call_in(&scope, &discover, Answer::ToCaller)
+            .await
+            .map(drop)
     }
 
     /// A handle that can close this connection without keeping its pipe
@@ -236,10 +252,7 @@ impl Connection {
             detail: error.to_string(),
         })?;
         let result = self.request(scope, C::METHOD, params, answer).await?;
-        serde_json::from_value(result).map_err(|error| CdpError::Decode {
-            method: C::METHOD.to_owned(),
-            detail: error.to_string(),
-        })
+        decode(C::METHOD, &result)
     }
 
     async fn request(
@@ -248,7 +261,7 @@ impl Connection {
         method: &str,
         params: Value,
         answer: Answer,
-    ) -> Result<Value, CdpError> {
+    ) -> Result<Box<RawValue>, CdpError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Scope::Session(session) = scope {
@@ -260,7 +273,7 @@ impl Connection {
         };
         let mut frame = message.to_string().into_bytes();
         frame.push(0);
-        let reply = match self.inner.shared.register(id, scope, answer) {
+        let reply = match self.inner.shared.register(id, scope, method, answer) {
             Ok(receiver) => {
                 // Forgets the call if this future is dropped before the reply.
                 let _forget = Forget {
@@ -286,11 +299,23 @@ impl Connection {
             Ok(Reply::Detached) => Err(CdpError::Detached {
                 method: method.to_owned(),
             }),
+            Ok(Reply::Crashed) => Err(CdpError::Crashed {
+                method: method.to_owned(),
+            }),
             // Unreachable: every path that removes a waiting call replies
             // first, and this call's connection keeps the state alive.
             Err(_) => Err(closed(CloseReason::PipeClosed)),
         }
     }
+}
+
+/// Decodes the result of `method`. An answer that does not fit its type fails
+/// that call alone.
+fn decode<T: DeserializeOwned>(method: &str, result: &RawValue) -> Result<T, CdpError> {
+    json::decode(result.get().as_bytes()).map_err(|error| CdpError::Decode {
+        method: method.to_owned(),
+        detail: error.to_string(),
+    })
 }
 
 /// Removes a call from the waiting calls when dropped. After the reply has
@@ -338,6 +363,16 @@ impl PageSession {
         &self.session_id
     }
 
+    /// How the process of the page the target showed died, until the target
+    /// shows another, or the same one loaded again. A session needs `Page` on
+    /// to hear of that. Calls that need the process fail at once with
+    /// [`CdpError::Crashed`] until a load gives the target a new one. The status
+    /// and the code are known only while the browser is
+    /// [captured](crate::capture::Capture).
+    pub fn crash(&self) -> Option<Crash> {
+        self.connection.inner.shared.crash(&self.target_id)
+    }
+
     /// Sends a command to this target and decodes its result.
     pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
         self.connection
@@ -367,14 +402,16 @@ impl PageSession {
 
     /// Sends a command to this target outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.connection
+        let result = self
+            .connection
             .request(
                 &Scope::Session(self.session_id.clone()),
                 method,
                 params,
                 Answer::ToCaller,
             )
-            .await
+            .await?;
+        decode(method, &result)
     }
 
     /// This target's events from now on, with the same lag rule as

@@ -164,8 +164,7 @@ impl App {
             AttachInput::Leave => self.leave_attach_view(),
             AttachInput::Quit => {
                 self.leave_attach_view();
-                self.notify_status("left attach view; press ctrl-c again to quit");
-                self.ctrl_c_streak = 1;
+                self.left_view_by_ctrl_c("attach view");
             }
             AttachInput::Stay => {}
         }

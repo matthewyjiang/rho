@@ -51,7 +51,7 @@
 //! activity an attach's replay ends with, carry none.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -60,6 +60,7 @@ use std::{
 use rho_protocol::{
     self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
+use tokio::sync::Notify;
 
 use crate::{
     app::{
@@ -72,6 +73,7 @@ use crate::{
 use self::{
     replay::{Replayed, ReplayedFrom},
     subscribers::Subscriber,
+    usage::FeedUsage,
 };
 use super::capabilities::SessionEngine;
 
@@ -100,6 +102,8 @@ const TURN_START_EVICTED: &str =
 /// A loaded session's event stream.
 pub(super) struct Feed {
     state: Mutex<FeedState>,
+    /// Told as the session settles, or as the feed closes.
+    settled: Notify,
 }
 
 struct FeedState {
@@ -131,9 +135,12 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
-    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
-    /// push can tell its spell is still the one under way.
-    spells: u64,
+    /// The waiting spells `inputs` started, for each `Asks`
+    /// (`feed_spells.rs`).
+    spells: [spells::Spells; 2],
+    /// The requests that wait on the person and whose push went, whether or
+    /// not it arrived: none starts a spell again.
+    pushed: BTreeSet<wire::InputRequestId>,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -146,10 +153,9 @@ struct FeedState {
     /// The id of the agent the session runs as: the one it opened as,
     /// then the last agent event sent.
     agent: String,
-    /// What the sessions this one starts open with: what it opened with
-    /// (see [`Feed::seed_started_session_defaults`]), then the last
-    /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
+    /// Projected together for resets and live changes.
     started_session_defaults: wire::StartedSessionDefaults,
+    started_source: wire::StartedSessionsSource,
     persistent_reasoning: Option<bool>,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
@@ -165,19 +171,21 @@ struct FeedState {
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
-    /// The session's context use and spend, as the last usage event sent
-    /// them.
-    usage: Option<wire::JobUsage>,
+    /// The session's context use, spend and tokens, as the last usage events
+    /// sent or seeded said.
+    usage: FeedUsage,
     /// `usage` as of `turn_start`, which a reset replays with the
     /// transcript: no saved row holds usage, and the turn in progress
     /// replays its own.
-    saved_usage: Option<wire::JobUsage>,
+    saved_usage: FeedUsage,
     /// Whether the session is settled, as the last activity event sent it;
     /// `None` until the first.
     activity: Option<wire::SessionActivity>,
     /// The session's browser, as the last browser event sent it; `None`
     /// until the session's browser tools first ran.
     browser: Option<wire::SessionBrowser>,
+    /// The person's likely next message, being asked for or shown.
+    suggestion: suggestion::Suggested,
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
@@ -294,6 +302,7 @@ impl Feed {
         agent: String,
     ) -> Self {
         Self {
+            settled: Notify::new(),
             state: Mutex::new(FeedState {
                 guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
@@ -310,21 +319,24 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
-                spells: 0,
+                spells: Default::default(),
+                pushed: BTreeSet::new(),
                 title,
                 first_message: None,
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                started_source: wire::StartedSessionsSource::new(None, /*overridden*/ false),
                 persistent_reasoning: None,
                 engine: None,
                 runtime_options: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
-                usage: None,
-                saved_usage: None,
+                usage: Default::default(),
+                saved_usage: Default::default(),
                 activity: None,
                 browser: None,
+                suggestion: Default::default(),
                 subscribers: Vec::new(),
                 closed: None,
             }),
@@ -404,6 +416,19 @@ impl Feed {
         }
     }
 
+    /// Tells attached clients the session runs in `mode` now, its other
+    /// options as they are, unless it already does.
+    pub(super) fn update_permission_mode(&self, mode: wire::PermissionMode) {
+        let mut state = self.state();
+        if state.options.permission_mode.current != mode {
+            let mut options = state.options.clone();
+            options.permission_mode.current = mode;
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
     /// Tells attached clients the session runs as agent `id` now, unless
     /// they already know: an `/agent:` rebind changes it.
     pub(super) fn update_agent(&self, id: &str) {
@@ -415,10 +440,15 @@ impl Feed {
 
     /// Tells attached clients the sessions this one starts open with
     /// `defaults` now, unless they already do.
-    pub(super) fn update_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
+    pub(super) fn update_started_session_defaults(
+        &self,
+        defaults: wire::StartedSessionDefaults,
+        source: wire::StartedSessionsSource,
+    ) {
         let mut state = self.state();
-        if state.started_session_defaults != defaults {
+        if state.started_session_defaults != defaults || state.started_source != source {
             state.push(wire::SessionEvent::StartedSessionDefaults(defaults));
+            state.push(wire::SessionEvent::StartedSessionsSource(source));
         }
     }
 
@@ -431,11 +461,6 @@ impl Feed {
         if state.persistent_reasoning != enabled {
             state.push(wire::SessionEvent::PersistentReasoning { enabled });
         }
-    }
-
-    /// What the sessions this one starts open with.
-    pub(super) fn started_session_defaults(&self) -> wire::StartedSessionDefaults {
-        self.state().started_session_defaults.clone()
     }
 
     /// Tells attached clients the session's background work is now what
@@ -482,6 +507,9 @@ impl Feed {
         };
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
+        }
+        if activity == wire::SessionActivity::Settled {
+            self.settled.notify_waiters();
         }
         activity
     }
@@ -581,10 +609,11 @@ impl Feed {
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
         // The moved conversation's usage arrives as a live event.
-        state.saved_usage = None;
+        state.saved_usage = Default::default();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
+        state.suggestion_conversation_moved();
         for event in change() {
             state.push(event);
         }
@@ -650,21 +679,13 @@ impl Feed {
         }
     }
 
-    /// Starts the session's usage at `usage`, a usage event of the context
-    /// its saved conversation fills, which no saved row holds. Sent to no
-    /// live client, but a reset replays it until a saved turn's usage, with
-    /// the session's cost, replaces it.
-    pub(super) fn seed_usage(&self, usage: &wire::SessionEvent) {
+    pub(super) fn seed_choices(
+        &self,
+        (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
+    ) {
         let mut state = self.state();
-        state.usage = usage_of(usage);
-        state.saved_usage = state.usage;
-    }
-
-    /// Starts the session with `defaults`, what the sessions it starts
-    /// open with as it opened with them. Sent to no live client; a reset
-    /// replays it.
-    pub(super) fn seed_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
-        self.state().started_session_defaults = defaults;
+        state.started_session_defaults = defaults;
+        state.started_source = source;
     }
 
     /// Starts a session of another runtime than rho's with `options`, the
@@ -709,7 +730,7 @@ impl Feed {
             turn_elapsed_ms: state
                 .turn_since
                 .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
-            usage: state.usage,
+            usage: state.usage.context,
             inputs: state.inputs.values().cloned().collect(),
         }
     }
@@ -727,9 +748,11 @@ impl Feed {
     pub(super) fn close(&self, reason: DetachReason) {
         let mut state = self.state();
         let reason = *state.closed.get_or_insert(reason);
+        state.withdraw_suggestion();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
+        self.settled.notify_waiters();
     }
 
     fn state(&self) -> MutexGuard<'_, FeedState> {
@@ -783,6 +806,11 @@ impl FeedState {
     /// session an agent runtime runs defers none, as no read could find
     /// its items once it unloads.
     fn defers(&self) -> bool {
+        self.run_by_rho()
+    }
+
+    /// Whether Rho's own loop runs the session, not another agent runtime.
+    fn run_by_rho(&self) -> bool {
         self.engine
             .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }
@@ -812,6 +840,9 @@ impl FeedState {
             return;
         };
         pushed.at = Some(unix_ms());
+        if suggestion::outdated_by(&pushed.event) {
+            self.withdraw_suggestion();
+        }
         // A turn starting makes a settled session active, and clients hear
         // that first, so it carries the last save's entry.
         if self.activity == Some(wire::SessionActivity::Settled)
@@ -863,7 +894,9 @@ impl FeedState {
             wire::SessionEvent::UserMessage { content, .. } if self.first_message.is_none() => {
                 self.first_message = message_name(content);
             }
-            wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
+            wire::SessionEvent::Usage { .. } | wire::SessionEvent::TokenUsage(_) => {
+                self.usage.follow(event);
+            }
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
             wire::SessionEvent::PersistentReasoning { enabled } => {
@@ -871,6 +904,9 @@ impl FeedState {
             }
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
+            }
+            wire::SessionEvent::StartedSessionsSource(source) => {
+                self.started_source.clone_from(source)
             }
             wire::SessionEvent::RuntimeOptions { options } => {
                 self.runtime_options = Some(options.clone());
@@ -911,45 +947,26 @@ impl FeedState {
     }
 }
 
-/// What `event` says of the session's context use and spend, if it is a
-/// usage event.
-fn usage_of(event: &wire::SessionEvent) -> Option<wire::JobUsage> {
-    match event {
-        wire::SessionEvent::Usage {
-            used_tokens,
-            window_tokens,
-            cost_usd_micros,
-        } => Some(wire::JobUsage {
-            used_tokens: *used_tokens,
-            window_tokens: *window_tokens,
-            cost_usd_micros: *cost_usd_micros,
-        }),
-        _ => None,
-    }
-}
-
-/// The usage event that reports `usage`; [`usage_of`] reverses it.
-fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
-    wire::SessionEvent::Usage {
-        used_tokens: usage.used_tokens,
-        window_tokens: usage.window_tokens,
-        cost_usd_micros: usage.cost_usd_micros,
-    }
-}
-
 #[path = "feed_guest.rs"]
 mod guest;
 #[path = "feed_history.rs"]
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_settled.rs"]
+mod settled;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;
 #[path = "feed_subscribers.rs"]
 mod subscribers;
+#[path = "feed_suggestion.rs"]
+mod suggestion;
+pub(super) use suggestion::SuggestionAsk;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
+#[path = "feed_usage.rs"]
+mod usage;
 
 #[cfg(test)]
 #[path = "feed_tests.rs"]

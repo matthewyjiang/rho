@@ -79,6 +79,7 @@ define_tool_capabilities! {
     Shell => "shell" : "Run shell commands.",
     Skill => "skill" : "Load skill files.",
     Todo => "todo" : "Track a short task checklist shown to the user.",
+    Triggers => "trigger" : "Run a prompt on a schedule, or when a command prints something new.",
     Ui => "ui" : "Show the user an interactive surface, such as a form.",
     WebSearch => "web_search" : "Search the web.",
     Workflow => "workflow" : "Validate, plan, and run workflows.",
@@ -208,6 +209,16 @@ fn validate_agent_id(value: &str) -> Result<(), AgentIdError> {
 pub enum PromptPolicy {
     Extend(String),
     Replace(String),
+}
+
+impl PromptPolicy {
+    /// The same text without Rho's prompt, which brings the person's own
+    /// `AGENTS.md`: for a session that answers in a Discord channel.
+    pub(crate) fn alone(self) -> Self {
+        match self {
+            Self::Extend(text) | Self::Replace(text) => Self::Replace(text),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -689,6 +700,10 @@ pub struct AgentDefinition {
     pub runtime: AgentRuntimeSpec,
     pub starter_hears: StarterHears,
     pub session_model: SessionModel,
+    /// Whether a session of this agent is compacted when it is quiet, just
+    /// before its provider's prompt cache runs out: front matter
+    /// `compact_when_quiet`. Only a Rho agent sets it.
+    pub compact_when_quiet: bool,
 }
 
 impl AgentDefinition {
@@ -743,8 +758,12 @@ impl AgentDefinition {
     /// created before the runtime axis can resume without treating unchanged
     /// builtins as definition changes. Absent for Claude agents and any
     /// definition that cannot be expressed in the old encoding, such as one
-    /// that reports to its starter or opens on its starter's model.
+    /// that reports to its starter, opens on its starter's model, or is
+    /// compacted when quiet.
     pub fn legacy_v1_fingerprint(&self) -> Option<AgentFingerprint> {
+        if self.compact_when_quiet {
+            return None;
+        }
         match (&self.runtime, self.starter_hears, self.session_model) {
             (
                 AgentRuntimeSpec::Rho { tools, .. },
@@ -875,6 +894,9 @@ impl AgentDefinition {
             match self.session_model {
                 SessionModel::StartedSessions => {}
                 SessionModel::Starter => hash_field(&mut hash, b"session_model:starter"),
+            }
+            if self.compact_when_quiet {
+                hash_field(&mut hash, b"compact_when_quiet:true");
             }
             for (id, value) in self
                 .runtime

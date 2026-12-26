@@ -4,11 +4,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use rho_providers::{credentials::CredentialStoreBackend, reasoning::ReasoningLevel};
 
-use crate::{
-    app::automation_protocol::parse_duration,
-    permission::{PermissionMode, PermissionModeParseError},
-};
+use crate::permission::{PermissionMode, PermissionModeParseError};
 
+#[path = "cli_bot.rs"]
+mod bot;
 #[path = "cli_daemon.rs"]
 mod daemon;
 #[path = "cli_forge.rs"]
@@ -17,17 +16,26 @@ mod forge;
 mod machines;
 #[path = "cli_mcp.rs"]
 mod mcp;
+#[path = "cli_triggers.rs"]
+mod triggers;
 
+pub use bot::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use forge::ForgeCommand;
-pub use machines::{MachinesCommand, VouchSetting};
+pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
     McpWebhookCommand,
 };
+pub use triggers::TriggersCommand;
+
+/// Parses a human-readable CLI duration such as `30s` or `20m`.
+fn parse_duration(value: &str) -> Result<Duration, String> {
+    humantime::parse_duration(value).map_err(|error| format!("invalid duration '{value}': {error}"))
+}
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()
@@ -145,10 +153,10 @@ pub struct Cli {
     /// Keep this interactive session in memory without saving its transcript or prompt history.
     #[arg(long, conflicts_with_all = ["resume", "continue_latest"])]
     pub no_save: bool,
-    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a picker.
+    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a list.
     #[arg(short = 'R', long, value_name = "ID", num_args = 0..=1)]
     pub resume: Option<Option<String>>,
-    /// Resume the most recent session in the current workspace without a picker.
+    /// Resume the most recent session in the current workspace.
     ///
     /// Starts a new session when the workspace has no saved sessions yet.
     #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
@@ -405,6 +413,30 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[command(subcommand)]
         command: Option<MachinesCommand>,
         /// Print the list as one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a prompt to a session on a schedule, or when a command prints
+    /// something new.
+    ///
+    /// Without a subcommand, lists the triggers. They run while Rho runs.
+    #[command(alias = "trigger", args_conflicts_with_subcommands = true)]
+    Triggers {
+        #[command(subcommand)]
+        command: Option<TriggersCommand>,
+        /// Print the list as one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Talk to your bot, and set it up: people can also @ it in a Discord
+    /// channel.
+    ///
+    /// Without a subcommand, shows it.
+    #[command(args_conflicts_with_subcommands = true, hide = true)]
+    Bot {
+        #[command(subcommand)]
+        command: Option<BotCommand>,
+        /// Print the bot as one JSON document instead of text.
         #[arg(long)]
         json: bool,
     },
@@ -785,6 +817,24 @@ pub enum CredentialStoreCommand {
         #[arg(value_name = "BACKEND", value_parser = parse_credential_store_backend)]
         backend: CredentialStoreBackend,
     },
+}
+
+impl Cli {
+    /// Whether it opens the interactive terminal, as every launch without a
+    /// command does.
+    pub(crate) fn opens_terminal(&self) -> bool {
+        self.command.is_none() || self.opens_bot_chat()
+    }
+
+    pub(crate) fn opens_bot_chat(&self) -> bool {
+        matches!(
+            self.command,
+            Some(Command::Bot {
+                command: Some(BotCommand::Chat),
+                ..
+            })
+        )
+    }
 }
 
 #[cfg(test)]

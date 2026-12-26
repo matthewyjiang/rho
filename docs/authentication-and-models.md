@@ -24,6 +24,7 @@ Rho's implemented providers are:
 | `openai` | `api-key` | [OpenAI](/providers/openai) |
 | `openai-codex` | `codex` | [OpenAI (Codex OAuth)](/providers/openai-codex) |
 | `anthropic` | `anthropic-api-key` | [Anthropic](/providers/anthropic) |
+| `aws-bedrock` | `aws-login`, `aws-bedrock-api-key` | [AWS Bedrock](/providers/aws-bedrock) |
 | `google` | `google-api-key` | [Google Gemini](/providers/google-gemini) |
 | `github-copilot` | `github-copilot` | [GitHub Copilot](/providers/github-copilot) |
 | `xai` | `xai-api-key`, `xai-oauth` | [SpaceXSI](/providers/xai) |
@@ -43,7 +44,9 @@ Rho's implemented providers are:
 
 User-defined OpenAI-compatible hosts use `[providers.custom.<name>]` with `auth = "none"` or `{name}-api-key`. They speak Chat Completions by default, or Responses when `api = "responses"`. Create one from `/login` by choosing **Custom · Chat Completions** or **Custom · Responses**, or add the table in config. See [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
-When `[model]` names a provider with several auth modes but no `auth`, a session starts on the mode you are signed in to, preferring an API key when you have both. Until you change one of its settings, it also moves to another mode when a sign-in or sign-out leaves its own without credentials. With only `rho login xai-oauth`, for example, a SpaceXSI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
+When `[model]` names a provider with several auth modes but no `auth`, a new conversation starts on the mode you have credentials for. With both, it runs on the account you signed in to, which is often a subscription, rather than on the API key, which usually bills per request. The exception is a model that the provider's list in Rho leaves out, which the account may not serve: that one runs on the key. An [AWS login](/providers/aws-bedrock) is not such an account, since Rho can't tell whether anyone signed in: a Bedrock API key goes first. To always use the key, name it, such as `auth = "xai-api-key"`.
+
+A saved session, or a fork of one, keeps the account it ran on. Until you change one of its settings, a session also moves to another mode when a sign-in or sign-out leaves its own without credentials. A sign-in that expired still counts, so the next request fails and asks you to sign in again; Rho does not fall back to the key. With only `rho login xai-oauth`, for example, a SpaceXSI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
 
 Most providers expose a refreshable API model list after authentication. The [daemon](/daemon) fetches it as soon as you sign in and shares it with every client. Which of those models a client or a session offers depends on the credentials it uses. `/login ollama` stores the local API base and an optional key, then refreshes the model list. Until that login, Rho neither refreshes nor lists Ollama. Custom hosts can run without a key. OpenAI Codex OAuth and SpaceXSI OAuth use static allowlists maintained by Rho, so `/refresh-models` does not fetch them.
 

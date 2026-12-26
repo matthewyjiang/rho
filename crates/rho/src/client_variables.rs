@@ -80,7 +80,7 @@ pub(crate) fn is_credential(name: &str) -> bool {
 /// Whether a variable set as `set` is the one named `name`: on Windows,
 /// which ignores case in names, `Path` is `PATH`; elsewhere names must be
 /// equal. Only ASCII case is folded, enough for every name rho reads.
-fn same_name(set: &str, name: &str) -> bool {
+pub(crate) fn same_name(set: &str, name: &str) -> bool {
     if cfg!(windows) {
         set.eq_ignore_ascii_case(name)
     } else {

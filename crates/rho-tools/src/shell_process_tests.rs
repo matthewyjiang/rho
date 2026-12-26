@@ -37,8 +37,8 @@ fn shell_args_timeout_rejects_zero() {
 #[test]
 fn timeout_error_includes_partial_output() {
     let err = timeout_error(
-        b"started",
-        b"noise",
+        &LongText::whole("started"),
+        &LongText::whole("noise"),
         Duration::from_secs(3),
         /*max_output_bytes*/ 12_000,
     );
@@ -48,20 +48,62 @@ fn timeout_error_includes_partial_output() {
     assert!(message.contains("noise"));
 }
 
-#[cfg(unix)]
+// Covers: over the budget, a command keeps its exit code, the end of each
+// stream and a short stream whole; at the budget nothing changes.
+// Owner: pure unit (shell process)
 #[test]
-fn finished_result_respects_output_budget() {
-    use std::os::unix::process::ExitStatusExt;
+fn long_output_keeps_both_ends_and_the_footer() {
+    let render = |stdout: &str, stderr: &str, max| {
+        finished_content(
+            Some("3"),
+            &LongText::whole(stdout),
+            &LongText::whole(stderr),
+            Duration::from_secs(1),
+            max,
+        )
+    };
+    let long = format!("first\n{}last", "middle\n".repeat(400));
+    let whole = render(&long, "", usize::MAX);
+    assert_eq!(render(&long, "", whole.len()), whole);
 
-    let status = std::process::ExitStatus::from_raw(0);
-    let result = finished_result(
-        status,
-        &[b'y'; 200],
-        b"",
-        Duration::from_secs(0),
-        /*max_output_bytes*/ 40,
-    );
-    assert!(result.contains("[truncated]"));
+    for (stdout, stderr, max) in [
+        (long.as_str(), "", whole.len() - 1),
+        (&long, "short", 1000),
+        ("short", &long, 1000),
+        (&long, &long, 1000),
+    ] {
+        let text = render(stdout, stderr, max);
+        assert!(text.len() <= max, "{} > {max}", text.len());
+        let shown = parse_shell_content(&text);
+        assert_eq!((shown.exit_code, shown.duration_ms), (Some(3), Some(1000)));
+        for (stream, shown) in [(stdout, shown.stdout), (stderr, shown.stderr)] {
+            if stream == long {
+                assert!(shown.starts_with("first\n"), "{shown}");
+                assert!(shown.ends_with("\nlast"), "{shown}");
+            } else {
+                assert_eq!(shown, stream);
+            }
+        }
+    }
+}
+
+// Covers: a timeout whose output is over the budget keeps the timeout line and
+// the last output
+// Owner: pure unit (shell process)
+#[test]
+fn long_timeout_output_keeps_its_end() {
+    let long = LongText::whole(format!("{}last", "middle\n".repeat(400)));
+    let message = timeout_error(
+        &long,
+        &LongText::whole(""),
+        Duration::from_secs(3),
+        /*max_output_bytes*/ 1000,
+    )
+    .to_string();
+    assert!(message.len() <= 1000);
+    let shown = parse_shell_content(&message);
+    assert_eq!(shown.notice.as_deref(), Some("command timed out after 3s"));
+    assert!(shown.stdout.ends_with("\nlast"));
 }
 
 #[cfg(unix)]
@@ -73,15 +115,16 @@ fn finished_result_uses_signal_when_exit_code_is_absent() {
     let status = std::process::ExitStatus::from_raw(9);
     let result = finished_result(
         status,
-        b"out",
-        b"err",
+        &LongText::whole("out"),
+        &LongText::whole("err"),
         Duration::from_secs(0),
         /*max_output_bytes*/ 12_000,
     );
     assert!(result.contains("exit code: signal"));
 }
 
-// Covers: retained stream bytes must stop at the configured budget, and any
+// Covers: retained stream bytes must stop at the configured budget, except
+// that a late stream keeps its start, and any
 // dropped byte sets `truncated` (scripts read it as structured content). Each
 // stream's dropped end is kept, bounded, for the hook process result.
 // Owner: pure unit (shell process)
@@ -95,6 +138,7 @@ fn stream_session_caps_retained_stdout_and_stderr() {
         stderr: Vec::new(),
         stdout_tail: StreamTail::new(4),
         stderr_tail: StreamTail::new(4),
+        recent: None,
         retained_bytes: 0,
         max_output_bytes: 10,
         truncated: false,
@@ -111,25 +155,21 @@ fn stream_session_caps_retained_stdout_and_stderr() {
     assert!(streams.dirty);
     streams.dirty = false;
     streams.apply_chunk(Some((StreamKind::Stderr, b"more".to_vec())));
-    // Budget is already full, so no new bytes were retained and dirty stays false.
-    assert!(!streams.dirty);
+    // The budget is full, but stderr's start, a quarter of it, is still kept.
+    assert!(streams.dirty);
+    streams.dirty = false;
     streams.apply_chunk(Some((StreamKind::Stdout, b"extra".to_vec())));
     assert!(!streams.dirty);
 
     assert_eq!(streams.stdout, b"hello-worl");
-    assert!(streams.stderr.is_empty());
-    assert_eq!(streams.retained_bytes, 10);
-    assert_eq!(
-        streams.stdout.len() + streams.stderr.len(),
-        streams.max_output_bytes
-    );
+    assert_eq!(streams.stderr, b"mo");
     // stdout dropped "d" then "extra": only the last four bytes survive.
     assert_eq!(
         (
             (streams.stdout_tail.bytes(), streams.stdout_tail.lost()),
             (streams.stderr_tail.bytes(), streams.stderr_tail.lost()),
         ),
-        ((&b"xtra"[..], true), (&b"more"[..], false))
+        ((&b"xtra"[..], 2), (&b"re"[..], 0))
     );
 }
 
@@ -204,7 +244,7 @@ async fn stream_read_failure_is_reported_on_stderr() {
     );
 }
 
-// Covers: the presentation parser recovers notice, stdout, exit, and duration
+// Covers: the presentation parser recovers notice, both streams, exit, and duration
 // from every envelope shape, without splitting on sentinel text inside stdout
 // Owner: pure unit (shell process parser)
 #[test]
@@ -215,6 +255,7 @@ fn shell_content_parses_every_envelope_shape() {
             "stdout:\nout\n\nstderr:\nerr\n\ntime: 1.5s  exit code: signal",
             ShellContent {
                 stdout: "out".into(),
+                stderr: "err".into(),
                 exit_status: Some("signal".into()),
                 duration_ms: Some(1500),
                 ..ShellContent::default()
@@ -238,10 +279,60 @@ fn shell_content_parses_every_envelope_shape() {
             },
         ),
         (
+            "stderr alone",
+            "stderr:\nboom\n\n\ntime: 0.0s  exit code: 3",
+            ShellContent {
+                stderr: "boom".into(),
+                exit_code: Some(3),
+                duration_ms: Some(0),
+                ..ShellContent::default()
+            },
+        ),
+        (
             "exit-only failure",
             "exit code: 2",
             ShellContent {
                 exit_code: Some(2),
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "dropped data note",
+            "[structured data truncated: max_output_bytes 9, received 10 bytes]\nstdout:\nout\n\nstderr:\nerr\n\ntime: 0.0s  exit code: 3",
+            ShellContent {
+                stdout: "out".into(),
+                stderr: "err".into(),
+                exit_code: Some(3),
+                duration_ms: Some(0),
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "a command that goes on in the background",
+            "stdout:\nout\n\n\nstderr:\nerr\n\nStill running after 2 minutes, now process 7f3a. You'll be told when it ends; `process` can poll or stop it.",
+            ShellContent {
+                stdout: "out".into(),
+                stderr: "err".into(),
+                duration_ms: Some(120_000),
+                running: true,
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "one that goes on and printed nothing",
+            "Still running after 1 minute, now process 7f3a. You'll be told when it ends; `process` can poll or stop it.",
+            ShellContent {
+                duration_ms: Some(60_000),
+                running: true,
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "a finished command that prints the same words",
+            "stdout:\nStill running after 2 minutes, now process 7f3a.\n\ntime: 0.2s",
+            ShellContent {
+                stdout: "Still running after 2 minutes, now process 7f3a.".into(),
+                duration_ms: Some(200),
                 ..ShellContent::default()
             },
         ),
@@ -251,6 +342,7 @@ fn shell_content_parses_every_envelope_shape() {
             ShellContent {
                 notice: Some("command timed out after 5s".into()),
                 stdout: "a\n\nstderr:\nb".into(),
+                stderr: "warning".into(),
                 ..ShellContent::default()
             },
         ),
@@ -268,8 +360,8 @@ fn finished_success_keeps_time_and_stdout_label() {
 
     let result = finished_result(
         std::process::ExitStatus::from_raw(0),
-        b"hello",
-        b"",
+        &LongText::whole("hello"),
+        &LongText::whole(""),
         Duration::from_millis(200),
         /*max_output_bytes*/ 12_000,
     );

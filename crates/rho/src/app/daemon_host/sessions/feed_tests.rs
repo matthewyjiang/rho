@@ -4,13 +4,17 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
+use super::super::cost::Spend;
 use super::{Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
 use crate::{
     app::{
         session_events::{LiveEvents, SavedTurn},
         session_runtime::SessionTools,
     },
-    session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+    session::{
+        settled_turn::TurnEnd,
+        tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+    },
     tools::sdk_registry::AppToolSet,
 };
 
@@ -28,9 +32,21 @@ const SAVED_AT: u64 = 1_700_000_000_000;
 /// `texts` saved as one save's display rows, a user message each, saved in
 /// a node named after its text at [`SAVED_AT`].
 pub(super) fn saved(texts: &[&str]) -> SavedTurn {
-    let rows: Vec<_> = texts
+    capture(saved_texts(texts))
+}
+
+/// [`saved`], the rows of a turn that ended as `end`.
+pub(super) fn saved_ended(texts: &[&str], end: TurnEnd) -> SavedTurn {
+    let mut rows = saved_texts(texts);
+    rows.last_mut().unwrap().settled = Some(end.into());
+    capture(rows)
+}
+
+fn saved_texts(texts: &[&str]) -> Vec<ProjectedMessage> {
+    texts
         .iter()
         .map(|text| ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(DisplayRowOrigin {
@@ -41,9 +57,13 @@ pub(super) fn saved(texts: &[&str]) -> SavedTurn {
             saved_at: Some(SAVED_AT),
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
-        .collect();
+        .collect()
+}
+
+fn capture(rows: Vec<ProjectedMessage>) -> SavedTurn {
     let tool_set = AppToolSet::disabled();
     let tools = SessionTools::of_tool_set_for_tests(&tool_set);
     LiveEvents::new(Path::new("/work"), tools, /*configured_window*/ None)
@@ -673,6 +693,32 @@ fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
     );
 }
 
+// Covers: a turn's time goes on while it is queued and while it waits for
+// input, so a client that counts it itself stays right with no message.
+// Owner: daemon session feed.
+#[test]
+fn a_turns_time_goes_on_while_it_is_queued_or_waits() {
+    let feed = idle_feed();
+    let since = |state, turn: &str| {
+        feed.publish([wire::SessionEvent::State {
+            state,
+            turn: Some(wire::TurnId::new(turn)),
+        }]);
+        feed.state().turn_since
+    };
+    let started = since(wire::JobState::Queued, "t1");
+    assert!(started.is_some());
+    assert_eq!(
+        [
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::WaitingForInput, "t1"),
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::Completed, "t1"),
+        ],
+        [started, started, started, None]
+    );
+}
+
 // Covers: an attach reports the session's title, the saved one a reopened
 // session starts with until a title change replaces it, since no saved
 // transcript holds a title (#1670).
@@ -870,6 +916,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         )
     };
     let unsaved = |message| ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: None,
@@ -877,10 +924,12 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         saved_at: None,
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     };
     let rows = [
         ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(DisplayRowOrigin {
@@ -891,6 +940,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
             saved_at: None,
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         },
         unsaved(Message::Assistant(
@@ -941,7 +991,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
 }
 
 // Covers: the job list's usage starts as what a reopened session was
-// seeded with, and a turn's usage, which holds the session's cost, replaces
+// seeded with, its cost so far included, and a turn's usage, which holds the session's cost, replaces
 // it.
 // Owner: daemon session feed.
 #[test]
@@ -961,13 +1011,17 @@ fn the_listed_usage_is_the_seeded_one_until_a_turn_reports_it() {
     let feed = idle_feed();
     let new = feed.live().usage;
     feed.seed_usage(&usage(10, None));
+    feed.seed_spend(Spend {
+        cost_usd_micros: Some(3),
+        ..Spend::default()
+    });
     let reopened = feed.live().usage;
     feed.publish([usage(20, Some(5))]);
     let live = feed.live().usage;
 
     assert_eq!(
         (new, reopened, live, feed.buffered_for_tests().len()),
-        (None, listed(10, None), listed(20, Some(5)), 1)
+        (None, listed(10, Some(3)), listed(20, Some(5)), 1)
     );
 }
 
@@ -984,29 +1038,48 @@ fn a_reset_replays_the_usage_as_of_the_last_save() {
         window_tokens: Some(1_000),
         cost_usd_micros: Some(5),
     };
+    let used = |output_tokens| {
+        let mut tokens = wire::TokenUsage::default();
+        tokens.output_tokens = Some(output_tokens);
+        tokens
+    };
+    let tokens = |output_tokens| wire::SessionEvent::TokenUsage(used(output_tokens));
     let reopened = idle_feed();
     reopened.seed_usage(&usage(10));
+    reopened.seed_spend(Spend {
+        cost_usd_micros: Some(5),
+        tokens: used(1),
+    });
     reopened.end_turn(saved(&["saved prompt"]));
     let loaded = idle_feed();
-    loaded.publish([notice("prompt"), usage(10), notice("reply"), usage(20)]);
+    loaded.publish([
+        notice("prompt"),
+        usage(10),
+        tokens(1),
+        notice("reply"),
+        usage(20),
+        tokens(2),
+    ]);
     loaded.end_turn(saved(&["saved prompt", "saved reply"]));
-    loaded.publish([notice("next prompt"), usage(30)]);
+    loaded.publish([notice("next prompt"), usage(30), tokens(3)]);
 
     assert_eq!(
         (replay(&reopened, None), replay(&loaded, None)),
         (
             (
                 Replay::Reset,
-                vec![(0, shown("saved prompt")), (0, usage(10))]
+                vec![(0, shown("saved prompt")), (0, usage(10)), (0, tokens(1))]
             ),
             (
                 Replay::Reset,
                 vec![
                     (0, shown("saved prompt")),
                     (0, shown("saved reply")),
-                    (4, usage(20)),
-                    (5, notice("next prompt")),
-                    (6, usage(30)),
+                    (0, usage(20)),
+                    (6, tokens(2)),
+                    (7, notice("next prompt")),
+                    (8, usage(30)),
+                    (9, tokens(3)),
                 ]
             ),
         ),

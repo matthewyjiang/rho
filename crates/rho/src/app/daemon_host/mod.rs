@@ -18,7 +18,8 @@
 //! (`sessions/restart_resume.rs`). It updates rho on its machine for a
 //! person's frontend, then moves onto it (`machine_update.rs`), and installs
 //! a runtime's missing program there (`runtime_installs.rs`) and runs its
-//! agent's own sign-in for a client (`runtime_logins.rs`).
+//! agent's own sign-in for a client (`runtime_logins.rs`). Such an install
+//! outlives the connection that asked for it (`installs.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -39,11 +40,11 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{
+        daemon_listen::NetworkState,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
-        user_login::UserLogin,
     },
-    daemon::{Ending, Shutdown},
+    daemon::{user_login::UserLogin, Ending, Shutdown},
 };
 
 mod agents;
@@ -54,17 +55,20 @@ mod cliproxyapi;
 mod compression;
 mod configured;
 mod devices;
+mod ending;
 mod features;
 mod global_files;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
+mod installs;
 mod job_feed;
 mod job_records;
 mod jobs;
 mod limits;
 mod logins;
 mod machine;
+mod machine_bot;
 mod machine_forge;
 mod machine_fs;
 mod machine_git;
@@ -79,6 +83,7 @@ mod mcp_status;
 mod mesh;
 mod models;
 mod monitor;
+mod outside_wakes;
 mod plugins;
 mod providers;
 mod push;
@@ -89,6 +94,7 @@ mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+pub(super) mod shared_setup;
 mod skills;
 mod store;
 mod subagents;
@@ -115,6 +121,7 @@ const HISTORY_READS: usize = 2;
 
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
+    shared_setup: Arc<shared_setup::SharedStore>,
     socket: PathBuf,
     started_at: u64,
     started: Instant,
@@ -156,6 +163,8 @@ pub(super) struct DaemonHost {
     push: Arc<crate::app::push::Push>,
     /// Which daemon this is, as every hello and status names it.
     this_machine: ThisMachine,
+    /// Where it listens on the network itself, if it was set to.
+    network: Option<Arc<NetworkState>>,
 }
 
 impl DaemonHost {
@@ -182,9 +191,16 @@ impl DaemonHost {
         let login = Arc::new(UserLogin::of_this_account());
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
+        let shared_setup = Arc::new(shared_setup::SharedStore::new(
+            this_machine.state_dir(),
+            this_machine.identity().id,
+            Arc::clone(sessions.settings()),
+        ));
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
+        // Before a client can attach, which continues them.
+        sessions.triggers().find_cut_off();
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new(shutdown.clone()));
@@ -193,7 +209,8 @@ impl DaemonHost {
             jobs: Arc::clone(&jobs),
             logins: Arc::clone(&logins),
             sessions: Arc::clone(&sessions),
-            installs: Arc::new(RuntimeInstalls::new(rho_home, shutdown.clone())),
+            installs: Arc::new(RuntimeInstalls::new(rho_home, &shutdown)),
+            guest_installs: Arc::new(sessions.guest_installs(shutdown.token().clone())),
         };
         let daemon = Daemon {
             // What an update that moves once idle waits for.
@@ -217,9 +234,15 @@ impl DaemonHost {
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
                 .with_runtime_installs(Arc::clone(&work.installs))
+                .with_guest_installs(Arc::clone(&work.guest_installs))
                 .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
-                .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
+                .with_mesh(
+                    this_machine.clone(),
+                    Arc::clone(&sessions),
+                    Arc::clone(&shared_setup),
+                ),
+            shared_setup,
             work,
             sessions,
             logins,
@@ -235,7 +258,15 @@ impl DaemonHost {
             sync: sync::SecretSync::default(),
             push,
             this_machine,
+            network: None,
         }
+    }
+
+    /// The host, whose status says how listening on `network` goes.
+    pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
+        self.machine.mcp_status.network.clone_from(&network);
+        self.network = network;
+        self
     }
 
     /// The links to other machines this daemon keeps up: run `keep_up`
@@ -244,42 +275,6 @@ impl DaemonHost {
         self.machine
             .links()
             .expect("a daemon's machine keeps its links")
-    }
-
-    /// Starts the daemon's stop: refuses new sessions and prompts, detaches
-    /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections, each told how
-    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
-    /// `rho/daemon/stop` or a signal.
-    pub(super) fn begin_stop(&self) {
-        self.begin(Ending::Stop);
-    }
-
-    /// Starts the daemon's restart, as [`Self::begin_stop`] starts its stop
-    /// but telling clients `restarting`; the caller re-executes the daemon
-    /// once its turns are stopped. The session turns it interrupts that may
-    /// continue are marked for the re-executed daemon to continue (see
-    /// `sessions/restart_resume.rs`).
-    pub(super) fn begin_restart(&self) {
-        self.begin(Ending::Restart);
-    }
-
-    /// Starts the daemon's stop for a client that has another daemon take
-    /// its place, as [`Self::begin_stop`] does but telling clients so.
-    fn begin_replace(&self) {
-        self.begin(Ending::Replace);
-    }
-
-    fn begin(&self, ending: Ending) {
-        self.shutdown.request(ending, |ending| {
-            // Before any turn stops, so the registry records each turn the
-            // stop interrupts as this ending leaves it.
-            self.jobs.stopping_for(ending);
-            self.sessions.begin_stop(match ending {
-                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
-                Ending::Restart => DetachReason::Restarting,
-            });
-        });
     }
 
     /// Everything a restart would cut short, which an upgrade waits for.
@@ -303,9 +298,15 @@ impl DaemonHost {
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
-    /// when it saved nothing, until the daemon starts stopping (#1661).
+    /// when it saved nothing, forgets the sessions deleted without the
+    /// daemon, and clears what deleted ones left, until the daemon starts
+    /// stopping (#1661).
     pub(super) async fn unload_idle_sessions(&self, grace: Duration) {
-        self.sessions.unload_idle(grace).await;
+        tokio::join!(
+            self.sessions.unload_idle(grace),
+            self.sessions.forget_deleted_sessions(),
+            self.sessions.clear_deleted_sessions(),
+        );
     }
 
     /// Deletes the sync journal if it expired while the daemon was down.
@@ -313,11 +314,9 @@ impl DaemonHost {
         self.sync.sweep_journal().await;
     }
 
-    /// Polls the sessions' pull requests, tells their clients when they
-    /// change, and marks a session done when the last of those linked to it
-    /// merges, until the daemon starts stopping.
-    pub(super) async fn poll_pull_requests(&self) {
-        self.sessions.poll_pull_requests().await;
+    /// Removes what guest pack installs a killed daemon ran left.
+    pub(super) async fn sweep_guest_installs(&self) {
+        self.work.guest_installs.sweep().await;
     }
 
     /// Finishes or undoes the deletes of worktrees the last daemon left
@@ -333,16 +332,18 @@ impl DaemonHost {
     }
 
     /// Stops the turns under way, waits for them to save, and records them
-    /// interrupted; that wait's budget runs from `stop_requested`. Waits too
-    /// for the runtime install the stop cut short to kill its npm, and the
-    /// sign-ins of runtimes' agents to end theirs. Call once
-    /// the transport stopped serving, before releasing the daemon lock.
+    /// interrupted; that wait's budget runs from `stop_requested`, or from
+    /// this call for a restart. Waits too for the runtime install the stop
+    /// cut short to kill its npm, a guest pack's to end, and the sign-ins of
+    /// runtimes' agents to end theirs. Call once the transport stopped
+    /// serving, before releasing the daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        let (drained, (), ()) = tokio::join!(
-            self.sessions.stop(stop_requested),
+        let (drained, (), (), ()) = tokio::join!(
+            self.sessions.stop(self.shutdown.ending(), stop_requested),
             self.work.installs.stopped(),
+            self.work.guest_installs.stopped(),
             self.logins.agents_stopped()
         );
         drained
@@ -385,7 +386,9 @@ impl Service for DaemonHost {
     async fn answer_status(&self) -> DaemonStatusAnswer {
         // The asking connection is one of them.
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
-        DaemonStatusAnswer::new(self.status().await, Some(others))
+        let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
+        answer.network = self.network.as_ref().map(|network| network.report());
+        answer
     }
 
     fn identity(&self) -> Option<DaemonIdentity> {

@@ -56,6 +56,7 @@
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
+use rho_protocol::ToolContent;
 use rho_sdk::{
     hooks::HookDispatcher,
     tool::{Tool, ToolInvocationSource},
@@ -66,7 +67,7 @@ use tokio::sync::{mpsc, watch};
 use super::{
     acp_background::{self, TurnDelivery, TurnMailbox},
     budget::ModelSlot,
-    open::RunServices,
+    run_services::RunServices,
 };
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
@@ -78,9 +79,9 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
+        lost_work::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
-        sdk_config::WorkspaceOptions,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -91,10 +92,12 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    hooks::HookPipeline,
+    hooks::{BlockingHookMissing, HookPipeline},
     permission::PermissionMode,
     prompt::agent_session::{QuestionWait, ServedToolGuide},
-    session::{Session as StoredSession, SessionPersistence},
+    run_artifacts::AttachmentEvent,
+    sdk_config::WorkspaceOptions,
+    session::{tree::ShownSurface, Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
         report_to_starter::report_to_starter_bundle,
@@ -183,7 +186,7 @@ impl ToolsSetup<'_> {
         id: &SessionId,
         file: &StoredSession,
         agent: &ExternalAgent,
-    ) -> Option<ServedTools> {
+    ) -> Result<Option<ServedTools>, BlockingHookMissing> {
         let (reach, client, rho_tools) = match agent.agent().runtime() {
             BoundRuntime::ClaudeCli {
                 tools, rho_tools, ..
@@ -206,7 +209,7 @@ impl ToolsSetup<'_> {
             ),
             // Rho's loop serves its own tools, and Devin's agent works on
             // its own cloud VM, which has no way back to them.
-            BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
+            BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return Ok(None),
         };
         let identity = agent.agent().artifact_identity();
         let Self {
@@ -239,7 +242,7 @@ impl ToolsSetup<'_> {
         );
         diagnostics.update_agent(&identity.agent_id, &identity.agent_fingerprint);
         // The session's hooks gate and hear the calls, as a Rho session's.
-        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone());
+        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
         if let Some(hooks) = &hooks {
             diagnostics.attach_hooks(hooks);
         }
@@ -250,6 +253,11 @@ impl ToolsSetup<'_> {
             .surfaces(surfaces)
             .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .triggers(match idle {
+                IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
+                // Nothing would start a turn for a trigger's run.
+                IdleDelivery::NextPrompt => None,
+            })
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(
@@ -328,7 +336,7 @@ impl ToolsSetup<'_> {
             cwd: cwd.clone(),
             links: LinkSources::new(set.processes().cloned(), set.subagents().cloned()),
         };
-        Some(ServedTools {
+        Ok(Some(ServedTools {
             cards,
             set,
             served,
@@ -346,10 +354,11 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            lost_work: services.lost_inbox(id),
             report,
             client,
             claude_names: rho_tools.claude_names(),
-        })
+        }))
     }
 }
 
@@ -488,6 +497,8 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// The work an earlier daemon's end took from the session.
+    lost_work: LostInbox,
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
     report: Option<StarterReport>,
@@ -643,11 +654,12 @@ impl ServedTools {
         };
         let permission = &wired.permission;
         let mut builder = ToolHost::builder()
-            .workspace(workspace)
+            .workspace(permission.mode.tool_workspace(workspace))
             .workspace_policy(AppPolicy::for_mode(
                 permission.mode,
                 permission.writes.clone(),
                 search_path,
+                /*channel*/ None,
             ))
             .session_id(self.session.clone())
             // The agent's model made the call: a tool holds back what only
@@ -671,9 +683,36 @@ impl ServedTools {
         &self.set
     }
 
+    /// Has `ui` hold the surfaces a journal's `events` showed, so that it
+    /// takes actions on them and updates to them.
+    pub(super) fn restore_surfaces(&self, events: &[AttachmentEvent]) {
+        let Some(surfaces) = self.set.surfaces() else {
+            return;
+        };
+        for event in events {
+            let AttachmentEvent::ToolContent { key, content } = event else {
+                continue;
+            };
+            for content in content {
+                if let ToolContent::Surface { surface, messages } = content {
+                    surfaces.restore(&ShownSurface {
+                        call: key.clone(),
+                        surface: surface.clone(),
+                        messages: messages.clone(),
+                    });
+                }
+            }
+        }
+    }
+
     /// Whether the daemon wakes the idle session for the tools' results.
     pub(super) fn idle(&self) -> IdleDelivery {
         self.idle
+    }
+
+    /// The work an earlier daemon's end took from the session.
+    pub(super) fn lost_work(&self) -> &LostInbox {
+        &self.lost_work
     }
 
     /// Where the session hears of the turns its `sessions` calls start in

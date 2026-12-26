@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientInfo, ConnectionId};
 
 use super::*;
-use crate::app::user_login::starting_environment;
 use crate::claude_runtime::install::test_support::{Login as Install, RUNS};
+use crate::daemon::user_login::starting_environment;
 
 fn caller() -> Caller {
     Caller::new(
@@ -18,10 +18,6 @@ fn caller() -> Caller {
 /// A login shell at `dir/shell` that runs `body` as its login files, then
 /// the command it is given, and counts its runs in `dir/runs`; its user's
 /// home is `dir`.
-///
-/// A child process writes it: a write fd held by this test binary can be
-/// inherited across a concurrent test's fork, and exec of the fresh script
-/// would then fail with ETXTBSY.
 fn fake_login(dir: &Path, body: &str) -> Login {
     let shell = dir.join("shell");
     let runs = dir.join("runs");
@@ -29,13 +25,7 @@ fn fake_login(dir: &Path, body: &str) -> Login {
         "#!/bin/sh\necho run >> '{}'\n{body}\nshift\nexec /bin/sh \"$@\"\n",
         runs.display()
     );
-    let written = std::process::Command::new("/bin/sh")
-        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
-        .arg(script)
-        .arg(&shell)
-        .status()
-        .unwrap();
-    assert!(written.success(), "writing {}", shell.display());
+    crate::executable::write_program(&shell, &script);
     Login {
         home: dir.to_path_buf(),
         shell,

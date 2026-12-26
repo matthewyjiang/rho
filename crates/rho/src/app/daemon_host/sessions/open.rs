@@ -9,20 +9,12 @@
 //! agents and instructions are those of the session's workspace, as `rho`
 //! launched there would find them.
 //!
-//! A new session runs as the agent its client names, else the default
-//! agent, with the configured model, reasoning, fast mode, and permission
-//! mode; one opened under a `parent` then takes the permission mode and
-//! model a person chose for the sessions its choosing session starts (see
-//! `new.rs`). A reopened one runs as the agent it was saved as, which must still
-//! be defined as it was, and with the settings a client last chose for it
-//! (`rho/session/configure`), else the configured ones. Either way it takes
-//! the setup of the request that opens it, on top of the directories and
-//! parts left out its file keeps (see `setup.rs`). Its host answers
-//! approvals and questions (both reach the daemon as turn events), its
-//! children run in the daemon on the daemon-wide budget, each a child job
-//! of the session's (see `subagents.rs`), unless its setup has the client's
-//! host run them as its own threads, and an MCP server's browser login
-//! is refused rather than left waiting for a terminal nobody watches.
+//! New sessions take the agent their client names and, under a parent,
+//! the choice resolved by `new.rs`. Reopened sessions keep their saved
+//! agent and settings. Both take the client's setup (`setup.rs`).
+//! Approvals and questions reach the daemon as turn events. Children
+//! share the daemon budget unless the host runs them as its own threads.
+//! An MCP browser login is refused rather than wait for a terminal.
 //! A session whose model has no usable credentials opens only when its
 //! setup's `sign_in` is `later`, signed out as the TUI starts; otherwise
 //! the open fails with `SignInRequired`.
@@ -36,7 +28,8 @@
 //! and workflow runs use its client's environment, not the daemon's (#1659):
 //! the opening client's, then each prompting client's (see
 //! [`session_environment`]). Its project trust (`RHO_TRUST_PROJECT_*`) is
-//! the opening client's for as long as the daemon has it loaded (#1779).
+//! the opening client's for as long as the daemon has it loaded (#1779), its
+//! trust in the project's hooks the setting's where that client says nothing.
 
 use std::{
     path::{Path, PathBuf},
@@ -52,19 +45,18 @@ use super::{
     agent_fit,
     budget::ModelSlot,
     engine::Engine,
+    grant::OpenWith,
+    open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
-    pull_request_wake::PullRequestWake,
-    setup::{Base, Setup},
+    reopen::reading_trust,
+    run_services::RunServices,
+    setup::{for_chat, Base, Setup},
     Owner,
 };
 use crate::{
-    agent::{
-        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, SessionAge,
-        DEFAULT_AGENT_ID,
-    },
+    agent::{AgentRuntime, DEFAULT_AGENT_ID},
     app::{
-        agent_binding::{root_host_tools, AgentBinder, BoundAgent, ExternalAgent, LaunchTools},
-        agent_reopen::{self, Instructions},
+        agent_binding::{root_host_tools, LaunchTools},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
@@ -79,16 +71,16 @@ use crate::{
         subagent_pool::SubagentPool,
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
-    browser::Browsers,
     browser::SessionBrowser,
-    caller_context::CallerContext,
     config::Config,
+    hooks::Presence,
+    paths::BotPlace,
     permission::PermissionMode,
-    session::{SavedAgent, SavedRoot, Session as StoredSession},
+    session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{ProjectTrust, ProjectTrusts},
+    workspace::ProjectTrust,
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -135,17 +127,16 @@ pub(super) enum Opening {
     /// Nothing yet: a new session in `workspace`, running as agent `agent`,
     /// the default agent when `None`, on `runtime`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
-    /// conversation model when one names it. A session an agent of another
-    /// runtime runs opens in `permission_mode` in place of the mode its
-    /// agent was bound in when its client asked for one; rho's loop takes
-    /// it once the session opened (see `set_up_new_session`).
+    /// conversation model when one names it. An explicit mode takes
+    /// precedence over the starter's; rho's loop applies it after opening.
     New {
         workspace: Workspace,
         agent: Option<String>,
         runtime: AgentRuntime,
         started_by: Option<rho_sdk::SessionId>,
         model: Option<OpensOn>,
-        permission_mode: Option<PermissionMode>,
+        asked_mode: Option<PermissionMode>,
+        chosen_mode: Option<PermissionMode>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.
@@ -256,6 +247,9 @@ async fn open_on_own_model(
     if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
         return Ok(());
     }
+    // One config names for this provider is named for this session too.
+    let named = config.named_auth(&model.provider).map(str::to_owned);
+    let auth = auth.or(named.as_deref());
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
     match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {
@@ -277,22 +271,10 @@ async fn open_on_own_model(
     }
 }
 
-/// What a request brings for the session it names, which applies only when
-/// that request opens the session: a new session, or a saved one it
-/// reopens. A session the daemon has loaded keeps what it opened with, so a
-/// request for it leaves this unused.
-pub(super) struct OpenWith {
-    /// The environment the session's children start in.
-    pub(super) environment: Ambient,
-    /// The client's choices for the session.
-    pub(super) setup: SessionSetup,
-    /// What a turn the request starts may do through session control, which
-    /// `environment` carries too (see `grant.rs`).
-    pub(super) grant: CallerContext,
-}
-
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
+    pub(super) freshness: super::Freshness,
+    pub(super) local_starter: Option<super::choices::LocalStarter>,
     /// What runs its turns.
     pub(super) engine: Engine,
     /// The config the session was built with, which every prompt reads.
@@ -303,8 +285,8 @@ pub(super) struct OpenedSession {
     /// replaces with its client's.
     pub(super) environment: SessionEnvironment,
     /// The setup the opening request brought, but its system prompt, which
-    /// the session's file keeps: what the session reopens with when pull
-    /// request news wakes it unloaded (see `pull_request_wake.rs`).
+    /// the session's file keeps: what the session reopens with when the
+    /// daemon opens it with no client (see `unattended.rs`).
     pub(super) setup: SessionSetup,
     /// The session whose delete takes it: the one it forks, for a fork, new
     /// or reopened, or the one that started it, for a subagent's.
@@ -330,6 +312,8 @@ enum Purpose<'a> {
         /// Boxed: a setup is several times the size of the rest.
         setup: Box<SessionSetup>,
         services: RunServices<'a>,
+        /// Where it talks, if it is the bot's.
+        place: Option<BotPlace>,
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
         opener: Opener,
@@ -339,15 +323,6 @@ enum Purpose<'a> {
     },
     /// Only reading what it saved.
     Read,
-}
-
-/// The daemon's services that a session it runs serves its tools from.
-#[derive(Clone, Copy)]
-pub(super) struct RunServices<'a> {
-    pub(super) rho_home: &'a Path,
-    pub(super) pull_requests: &'a PullRequestWake,
-    /// `None` in a build without the browser.
-    pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 /// The environment a client's `environment` gives a session's children:
@@ -416,25 +391,44 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
+    let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
-    let setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let requested = match place {
+        Some(BotPlace::Chat) => for_chat(with.setup.clone()),
+        _ => with.setup.clone(),
+    };
+    let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
+    let mut environment = SessionEnvironment::new(with.environment.clone())
+        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
+        .watched(with.watch.clone());
+    if matches!(place, Some(BotPlace::Channel(_))) {
+        // Whoever opens it, the channel is answered next, and its people see
+        // no warning.
+        environment = environment.watched(with.watch.reopened(Presence::NobodyThere));
+        // Whatever its client brought: the channel alone gives it tools.
+        setup.confine();
+    }
+    if place.is_some() {
+        environment = environment.trusting_no_project();
+    }
     let opener = Opener::of(&with.grant);
-    let sign_in = match with.setup.sign_in {
+    let sign_in = match requested.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
     open_runtime(
         opening,
-        SessionEnvironment::new(with.environment.clone()),
+        environment,
         setup,
         Purpose::Run {
             sign_in,
-            setup: Box::new(with.setup.clone()),
+            setup: Box::new(requested),
             services,
+            place,
             opener,
             remote_starter,
         },
@@ -444,29 +438,6 @@ pub(super) async fn open_session(
     )
     .await
     .map_err(open_failed)
-}
-
-/// The project trust `stored` is read under, which no client is there to
-/// grant: none when the agents it was saved as are found without, so a
-/// project file never stands in for an agent saved without trust; else the
-/// project's agents and plugins, which a session saved as one of them
-/// needs. A read only parses them: it starts no hooks, tool sources, or
-/// turns.
-fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
-    let catalog = AgentCatalog::discover(stored.cwd(), ProjectTrusts::UNTRUSTED)?;
-    let found = |saved: &SavedAgent| catalog.find(&saved.id).is_ok();
-    let (root, delegated) = (stored.root_agent()?, stored.delegated_agent()?);
-    let root = root.as_ref().map(SavedRoot::agent);
-    let found_untrusted = root.into_iter().chain(delegated.iter()).all(found);
-    Ok(if found_untrusted {
-        ProjectTrusts::UNTRUSTED
-    } else {
-        ProjectTrusts {
-            agents: ProjectTrust::Trusted,
-            plugins: ProjectTrust::Trusted,
-            ..ProjectTrusts::UNTRUSTED
-        }
-    })
 }
 
 /// Opens `stored` only to read what it saved, its turns recorded on job
@@ -515,21 +486,30 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, services, opener, remote_starter) = match purpose {
+    let (session_use, requested, services, place, opener, remote_starter) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
             services,
+            place,
             opener,
             remote_starter,
         } => (
             SessionUse::Run(sign_in),
             *setup,
             Some(services),
+            place,
             Some(opener),
             remote_starter,
         ),
-        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None, None, None),
+        Purpose::Read => (
+            SessionUse::Read,
+            SessionSetup::default(),
+            None,
+            None,
+            None,
+            None,
+        ),
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
@@ -589,9 +569,10 @@ async fn open_runtime(
     // A session another session started as an agent that reports to its
     // starter reports to it, and runs on the daemon's turns, whatever its
     // client asked. Its file decides on every open, so a reopen keeps them,
-    // which a client's setup, never saved, could not: a prompt carries none.
+    // which a client's setup could not: a client's prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
+    let (freshness, local_starter) = opening.admission(starter.clone());
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));
@@ -608,10 +589,27 @@ async fn open_runtime(
     // the tools that need a wake, for Rho's loop and an agent of another
     // runtime alike.
     let background_wait = BackgroundWait::of(children, idle_turns);
+    // Bound before the tools are built, so the session's pull request inbox
+    // is keyed by the id it opens with, and its processes' temp dir named
+    // by it.
+    let id = match &opening {
+        Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
+        Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
+    };
+    let bots = services.map(|services| services.bot);
+    let bot = bots
+        .zip(place)
+        .map(|(bots, place)| bots.session_in(place, &id));
+    let is_new = matches!(opening, Opening::New { .. });
+    let is_channel = bot.as_ref().is_some_and(|bot| bot.channel().is_some());
     // An agent on another runtime runs the session's turns itself, with
     // none of what Rho's loop builds below.
     let agent = match agent.into_external() {
         Ok(external) => {
+            anyhow::ensure!(
+                bot.is_none(),
+                "A session of the machine's bot runs on Rho alone."
+            );
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
@@ -643,6 +641,8 @@ async fn open_runtime(
             };
             let turns = acp_turns::open(opening, external, (opener, started), tools)?;
             return Ok(OpenedSession {
+                freshness,
+                local_starter,
                 engine: Engine::Acp(Box::new(turns)),
                 config,
                 global,
@@ -662,11 +662,19 @@ async fn open_runtime(
         }
         Err(rho) => *rho,
     };
+    let agent = match &bot {
+        // One that goes on keeps its own, until a compaction can bring it
+        // the current one.
+        Some(bot) if bot.channel().is_some() || is_new => {
+            agent.with_prompt(bot.agent_prompt(agent.prompt().clone()))
+        }
+        _ => agent,
+    };
     // The agent's own config, which may pin a model and reasoning, replaces
     // the loaded one.
     let config = agent.rho_config().cloned().unwrap_or(config);
     let SettledConfig {
-        config,
+        mut config,
         diagnostics,
     } = settle_bound_config(
         config,
@@ -676,22 +684,20 @@ async fn open_runtime(
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )
     .await?;
+    if is_channel {
+        config.drop_xai_summarizer();
+    }
     // Warming is for a model that ends its turn and sits idle on a process,
     // which only a session whose turns do not wait for one does. Decided as
     // the session opens: the setting's later changes stop or resume the
     // warming, not the offer.
     let cache_warming = match idle_turns {
         IdleTurns::Host if config.keep_cache_warm => CacheWarming::Host(Default::default()),
-        IdleTurns::Host | IdleTurns::Never => CacheWarming::None,
-    };
-    // Bound before the tools are built, so the session's pull request inbox
-    // is keyed by the id it opens with, and its processes' temp dir named
-    // by it.
-    let id = match &opening {
-        Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
-        Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
+        IdleTurns::Host => CacheWarming::Followed(Default::default()),
+        IdleTurns::Never => CacheWarming::None,
     };
     if let Some(services) = services {
+        environment.name_session(id.as_str());
         let temp_dir = SessionTempDir::prepare(&session_temp_dir::temp_root(), &id)
             .inspect_err(|error| {
                 tracing::warn!(
@@ -711,18 +717,22 @@ async fn open_runtime(
     // session an agent of another runtime runs is gated by the same wait,
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
-    // control (see `peer_wake`).
-    let (pull_requests, peer_sessions) = match background_wait {
+    // control (see `peer_wake`), and takes triggers' runs.
+    // A session that answers in a channel has the channel's tools alone.
+    let (pull_requests, triggers, peer_sessions) = match background_wait {
+        _ if is_channel => (None, None, None),
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            services.map(|services| services.trigger_inbox(&id)),
             Some(PeerInbox::default()),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
+    let browsers = services.filter(|_| !is_channel);
     let browser =
-        crate::browser::Browsers::session(services.and_then(|services| services.browsers), &id);
+        crate::browser::Browsers::session(browsers.and_then(|services| services.browsers), &id);
     let model_slot = Arc::new(ModelSlot::default());
     let build = SessionBuild {
         launch: SessionLaunch {
@@ -738,6 +748,8 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
+            triggers,
+            lost_work: services.map(|services| services.lost_inbox(&id)),
             browser: browser.clone(),
             peer_sessions,
             starter_report,
@@ -758,6 +770,7 @@ async fn open_runtime(
             },
             cache_warming,
             model_requests: Some(Arc::clone(&model_slot) as Arc<dyn rho_sdk::ModelRequestGate>),
+            bot,
         },
         run: RunShape {
             role: SessionRole::Daemon,
@@ -772,17 +785,7 @@ async fn open_runtime(
         cwd,
         added_dirs,
     };
-    let owner = match &opening {
-        Opening::Fork(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(parent.id())?)),
-        Opening::Saved(stored) => match stored.forked_from()? {
-            Some(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(&parent.id)?)),
-            None => stored
-                .subagent_parent()?
-                .map(|parent| rho_sdk::SessionId::from_string(&parent.id).map(Owner::Delegated))
-                .transpose()?,
-        },
-        Opening::New { .. } => None,
-    };
+    let owner = Owner::of(&opening)?;
     // Opening a session builds a large future; keep it on the heap.
     let runtime = match opening {
         Opening::New {
@@ -827,6 +830,8 @@ async fn open_runtime(
         }
     };
     Ok(OpenedSession {
+        freshness,
+        local_starter,
         engine: Engine::Rho(Box::new(runtime)),
         config,
         global,
@@ -842,157 +847,6 @@ async fn open_runtime(
         browser,
         model_slot,
     })
-}
-
-/// The root agent `stored` runs under, bound with `available_tools`: the
-/// agent it was saved as, refused when that agent is gone, so a reopen never
-/// runs a session as another agent (#1661), on the runtime that runs its
-/// turns. It runs the agent's current
-/// tools and model with the instructions the session was created
-/// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
-/// the root it was rebound from; the runtime then binds the child again
-/// under that root's tools, with the child's own instructions. A runtime's
-/// session agent runs its current definition, as it does a session a
-/// handoff moved to its runtime.
-fn bind_saved_agent(
-    cwd: &Path,
-    config: &Config,
-    stored: &StoredSession,
-    available_tools: AgentCapabilities,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<BoundAgent> {
-    // A handoff moved its turns to another runtime, whose agent runs them.
-    if let Some((agent, runtime)) = stored
-        .handed_off_agent()?
-        .and_then(|runtime| Some((runtime.session_agent()?, runtime)))
-    {
-        let wanted = Wanted::Current(agent);
-        return bind_agent(cwd, config, wanted, runtime, available_tools, environment);
-    }
-    let runtime = AgentRuntime::try_from(stored.runtime()?)
-        .map_err(|_| anyhow::anyhow!("the session runs on a runtime this rho does not know"))?;
-    let Some(root) = stored.root_agent()? else {
-        // A delegated session written before launch identities were saved:
-        // nothing names its root, so it runs under the default agent, as it
-        // did then.
-        return bind_agent(
-            cwd,
-            config,
-            Wanted::Current(DEFAULT_AGENT_ID),
-            runtime,
-            available_tools,
-            environment,
-        );
-    };
-    let read = || stored.stored_system_prompt();
-    let (agent, instructions) = match &root {
-        SavedRoot::Own(agent) => (agent, Instructions::Rendered(&read)),
-        SavedRoot::LaunchedFrom(agent) => (agent, Instructions::NotRendered),
-    };
-    // A runtime's session agent is rho's own, under an id no file takes:
-    // its prompt and tools follow rho's releases, and the agent keeps its
-    // conversation itself, so its sessions reopen on the current one.
-    let wanted = match session_agent_runtime(&agent.id) {
-        Some(_) => Wanted::Current(&agent.id),
-        None => Wanted::Saved {
-            agent,
-            instructions,
-        },
-    };
-    bind_agent(cwd, config, wanted, runtime, available_tools, environment)
-}
-
-/// The session agent of `runtime`, an agent's runtime, bound for a session
-/// in `cwd` under `config`, as a session it runs reopens as it (see
-/// [`bind_saved_agent`]): what a switch to `runtime` checks the session
-/// against. Blocking.
-pub(super) fn bind_session_agent(
-    cwd: &Path,
-    config: &Config,
-    runtime: AgentRuntime,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<ExternalAgent> {
-    let id = runtime
-        .session_agent()
-        .ok_or_else(|| anyhow::anyhow!("rho's own loop runs no session agent"))?;
-    bind_external(cwd, config, id, runtime, environment)
-}
-
-/// The agent `id` of `cwd`'s catalog, bound for a new session `runtime`, an
-/// agent's runtime, runs in `cwd` under `config`. Blocking.
-pub(super) fn bind_external(
-    cwd: &Path,
-    config: &Config,
-    id: &str,
-    runtime: AgentRuntime,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<ExternalAgent> {
-    let tools = root_host_tools(config, LaunchTools::All);
-    bind_agent(
-        cwd,
-        config,
-        Wanted::Current(id),
-        runtime,
-        tools,
-        environment,
-    )?
-    .into_external()
-    .map_err(|_| anyhow::anyhow!("{} runs on rho's own loop", runtime.display_name()))
-}
-
-/// Which definition of an agent a daemon session's root binds.
-enum Wanted<'a> {
-    /// The current definition of the agent with this id, as a new session
-    /// binds.
-    Current(&'a str),
-    /// The agent a saved session reopens as, with whether its instructions
-    /// are the session's.
-    Saved {
-        agent: &'a SavedAgent,
-        instructions: Instructions<'a>,
-    },
-}
-
-/// The `wanted` agent of `cwd`'s catalog as `environment`'s project trust
-/// finds it, its model chosen among those `environment`'s credentials can
-/// use, bound as the root of a daemon session on `runtime` with
-/// `available_tools`.
-fn bind_agent(
-    cwd: &Path,
-    config: &Config,
-    wanted: Wanted<'_>,
-    runtime: AgentRuntime,
-    available_tools: AgentCapabilities,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<BoundAgent> {
-    let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
-    let (entry, definition, age) = match wanted {
-        Wanted::Current(id) => {
-            let entry = catalog.find(id)?;
-            (entry, entry.definition.clone(), SessionAge::New)
-        }
-        Wanted::Saved {
-            agent,
-            instructions,
-        } => {
-            let entry = catalog.find(&agent.id)?;
-            (
-                entry,
-                agent_reopen::reopened(agent, &entry.definition, instructions)?,
-                SessionAge::Saved,
-            )
-        }
-    };
-    let definition = Arc::new(definition);
-    let mut bound = AgentBinder::bind_session(
-        definition,
-        (runtime, age),
-        available_tools,
-        config,
-        environment.credentials().as_ref(),
-    )?;
-    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
-    Ok(bound)
 }
 
 #[cfg(test)]

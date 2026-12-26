@@ -1,4 +1,4 @@
-//! How many files a process that runs agents may have open.
+//! How many files a process that runs agents or serves clients may have open.
 
 use std::io;
 
@@ -23,12 +23,12 @@ pub(crate) fn raise_open_file_limit() {
         Ok(limit) if limit < OPEN_FILES => tracing::warn!(
             limit,
             wanted = OPEN_FILES,
-            "the hard limit on open files is low; many agents at once may run out"
+            "the hard limit on open files is low; many agents or connections at once may run out"
         ),
         Ok(_) => {}
         Err(error) => tracing::warn!(
             %error,
-            "could not raise the limit on open files; many agents at once may run out"
+            "could not raise the limit on open files; many agents or connections at once may run out"
         ),
     }
 }

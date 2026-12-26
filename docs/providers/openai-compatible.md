@@ -26,6 +26,8 @@ base_url = "https://gateway.example/team/v1"
 api = "chat-completions"
 ```
 
+Rho counts CLIProxyAPI's prompt cache as lasting one hour, as it does for Claude accounts. If yours is set up otherwise, or signs in to Claude with an API key, [declare the lifetime](#prompt-cache-lifetime).
+
 Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
 
 Never enter a management key at inference login or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
@@ -115,6 +117,18 @@ request_compression = "zstd"
 
 This is your claim about the host, and Rho does not check it: a host that cannot decode the body rejects every large turn. Rho also does not retry a rejected turn as plain JSON. Stock CLIProxyAPI decodes `zstd` (not `gzip`) on `/responses` and `/chat/completions`. Leave the setting unset for hosts on the same machine or LAN, where compressing costs more time than it saves. See [request compression](/providers/request-compression).
 
+### Prompt cache lifetime
+
+Set `prompt_cache_ttl` to how long the host keeps a prompt cached after its last use, for a custom host or CLIProxyAPI:
+
+```toml
+[providers.custom.litellm]
+base_url = "http://127.0.0.1:4000/v1"
+prompt_cache_ttl = "1h"
+```
+
+Rho uses it to keep the cache warm and to compact [quiet sessions](/configuration/compaction#quiet-sessions) in time. Without it, Rho assumes 5 minutes for a custom host and compacts no quiet session there. Hosts named `cliproxyapi` count as one hour.
+
 ## Authentication
 
 Custom hosts default to `auth = "none"` and send no `Authorization` header. If the host requires a key, store one with `/login <name>` or during onboarding. That selects `{name}-api-key` and sends `Authorization: Bearer <key>`. Restart keeps a keyed profile. Startup only promotes leftover `none` when a key is stored; it does not write `none` over a keyed profile. Secrets stay in the credential store, not in config.
@@ -136,6 +150,32 @@ auth = "vllm-api-key"
 ```
 
 Leave the `/login` key field blank to keep a stored or env-supplied key, or to run keyless when none is set. `/logout <name>` deletes a stored key. The CI/development override is `RHO_<NAME>_API_KEY`, with the provider name uppercased and hyphens turned into underscores (`RHO_VLLM_API_KEY`). The override applies to hosts defined in `config.toml`; Rho also strips those names from agent command environments so a tool cannot read them.
+
+### Credential command
+
+A host whose credential expires, such as a gateway that takes a short-lived token, can name a program that prints it, the way git's credential helpers and kubectl's exec plugins work:
+
+```toml
+[providers.custom.gateway]
+base_url = "https://gateway.example/v1"
+auth = { command = ["~/bin/gateway-token", "--audience", "inference"] }
+```
+
+The command prints one JSON object on standard output, a bearer token with an optional RFC 3339 expiry:
+
+```json
+{"token": "eyJhbGciOi...", "expires_at": "2026-12-23T18:00:00Z"}
+```
+
+The token is sent as `Authorization: Bearer <token>`.
+
+- **Where it can be set.** Only in `~/.rho/config.toml`. Providers can't be set from a project's `.rho/` folder, a repository's files or a plugin, so Rho only runs programs you named yourself.
+- **How it runs.** Rho runs it the way it runs a [forge adapter](/integrations/forge-adapters): the program and its arguments with no shell, with the base environment (`PATH`, `HOME`, locale) of your login shell and nothing else, from your home folder, with empty input. The program is an absolute path, a path from your home (`~/bin/token`), or a name on your login shell's `PATH`, so a daemon started with a shorter `PATH` finds the same program your terminal does. After 30 seconds, or 64 KiB of output, Rho stops it and everything it started. It can't prompt you, so sign in to whatever it reads from beforehand.
+- **When it runs.** Before the first request that needs a credential, and again 30 seconds before `expires_at`. Without `expires_at`, the token is kept until the host refuses it. A `401` runs the command once more and retries the request once. Requests that need a token while the command runs wait for that run and share its result: when it fails or hangs, they all fail together, and the next request runs it again. The token is kept only in the memory of the Rho process that sends requests (the daemon's, when one serves the session) and is shared by its sessions. Changing `command` or `base_url` drops it.
+- **Where it goes.** Only to `base_url`'s host, for turns and for `/models`. A redirect to another host is followed without the token, as with an API key.
+- **What sees it.** Rho never offers the command to the model as a tool, and never writes what it printed to transcripts, events, logs or session files or puts it in an agent command's environment. When the command fails, the turn's error says why: its program and how it ended, never what it printed on either stream.
+
+A host with `auth.command` has a single auth profile, `{name}-command`, chosen for you. `/login` and `/logout` have nothing to store for it. Restart Rho after you add, change or remove `auth`.
 
 ## Use it
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol::SessionWorktree;
 
-use super::{answered, canonical, succeeded, unowned, Linked, WorktreeError};
+use super::{answered, canonical, git, succeeded, unowned, Linked, Ran, WorktreeError};
 
 pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {
     match std::fs::symlink_metadata(path) {
@@ -24,6 +24,60 @@ fn invalid(path: &Path, detail: &str) -> WorktreeError {
         repository: path.to_owned(),
         detail: detail.to_owned(),
     }
+}
+
+/// The top of the checkout `path` is in, canonical.
+pub(super) async fn toplevel(path: &Path) -> Result<PathBuf, WorktreeError> {
+    // In English, which the refusal below reads.
+    let args = ["rev-parse", "--show-toplevel"];
+    match git(path, args, &[("LC_ALL", "C")]).await? {
+        Ran::Succeeded(stdout) => canonical(Path::new(&stdout)),
+        Ran::Failed { stderr, .. } if stderr.contains("not a git repository") => {
+            Err(WorktreeError::NotARepository(path.to_path_buf()))
+        }
+        Ran::Failed { stderr, .. } => Err(invalid(path, &stderr)),
+    }
+}
+
+/// Whether `path` is in a git repository, also when rho can't tell.
+pub(crate) async fn in_repository(path: &Path) -> bool {
+    !matches!(toplevel(path).await, Err(WorktreeError::NotARepository(_)))
+}
+
+/// Whether a folder in `folder`, or in one of those, is a repository's
+/// checkout: a folder of worktrees was added from such a folder.
+pub(crate) fn holds_repositories(folder: &Path) -> bool {
+    let folders = |at: &Path| {
+        let entries = std::fs::read_dir(at).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).filter(|at| at.is_dir())
+    };
+    // Not a submodule, whose `.git` is a file.
+    let checkout = |at: PathBuf| at.join(".git").is_dir();
+    folders(folder).any(|at| folders(&at).any(checkout) || checkout(at))
+}
+
+/// Where `path`, canonical, is in the checkout it is in: also where a
+/// session asked to work there does in a worktree of its own.
+pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, WorktreeError> {
+    let toplevel = toplevel(path).await?;
+    let place = path.strip_prefix(&toplevel);
+    place
+        .map(Path::to_owned)
+        .map_err(|_| invalid(path, "git gives a checkout that does not hold it"))
+}
+
+/// Whether `folder`, canonical, is all of one repository's main checkout, which
+/// needs nothing outside it: a worktree of it has what is in `folder` and no
+/// more. Git says so, as a `.git` there can be no repository, or lead to
+/// another one. A submodule and a linked worktree are none.
+pub(crate) async fn is_whole_project(folder: &Path) -> bool {
+    let Ok(found) = checkout(folder).await else {
+        return false;
+    };
+    found.root == folder
+        && [&found.admin, &found.common]
+            .into_iter()
+            .all(|git_dir| git_dir.starts_with(folder))
 }
 
 pub(super) struct Repository {
@@ -121,6 +175,12 @@ pub(crate) async fn for_restore(
 pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     canonical(Path::new(&succeeded(path, "rev-parse", args).await?))
+}
+
+/// The `.git` file that `admin`, git's record of a worktree, says is its.
+pub(super) fn dot_git_named_by(admin: &Path) -> Option<PathBuf> {
+    let named = crate::git::read_small(&admin.join("gitdir"))?;
+    Some(admin.join(named.trim_end_matches(['\r', '\n'])))
 }
 
 /// Whether the repository at `origin` lists a worktree at `path`, on disk

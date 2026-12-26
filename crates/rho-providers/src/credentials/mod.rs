@@ -188,6 +188,15 @@ pub trait CredentialStore: Send + Sync {
         std::env::var(name).ok()
     }
 
+    /// The whole environment of the party these credentials belong to, for
+    /// a program run on its behalf that resolves credentials itself, as the
+    /// AWS CLI does. `None`, the default, is this process's own, which the
+    /// program inherits as is; a store that serves another party returns
+    /// that party's, and decorators must forward it.
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     /// Reads the backing store without consulting or populating a read cache.
     ///
     /// Use for revocable authorization data that must observe other processes'
@@ -450,13 +459,31 @@ pub(crate) fn save_refreshed_tokens<T: RefreshableTokens>(
     store.set_secret(account, &secret)
 }
 
-pub fn load_codex_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<CodexTokens>> {
-    let Some(secret) = store.get_secret(CODEX_TOKENS_ACCOUNT)? else {
+/// Reads the sign-in stored under `account`, which people know as `name` and
+/// renew with `/login {login}`.
+///
+/// The error reaches screens and logs, so it names the place of the damage
+/// instead of the parser's message and holds nothing that was stored.
+fn load_sign_in<T: serde::de::DeserializeOwned>(
+    store: &dyn CredentialStore,
+    account: &str,
+    name: &str,
+    login: &str,
+) -> CredentialResult<Option<T>> {
+    let Some(secret) = store.get_secret(account)? else {
         return Ok(None);
     };
     serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored Codex token JSON: {err}"))
+        CredentialError::InvalidData(format!(
+            "the saved {name} sign-in is damaged at line {}, column {}; run /login {login} to sign in again",
+            err.line(),
+            err.column()
+        ))
     })
+}
+
+pub fn load_codex_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<CodexTokens>> {
+    load_sign_in(store, CODEX_TOKENS_ACCOUNT, "Codex", "openai-codex")
 }
 
 pub fn save_codex_tokens(
@@ -470,12 +497,12 @@ pub fn save_codex_tokens(
 }
 
 pub fn load_kimi_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<KimiTokens>> {
-    let Some(secret) = store.get_secret(crate::provider::KIMI_TOKENS_ACCOUNT)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored Kimi token JSON: {err}"))
-    })
+    load_sign_in(
+        store,
+        crate::provider::KIMI_TOKENS_ACCOUNT,
+        "Kimi",
+        "kimi-code",
+    )
 }
 
 /// Persist an OAuth rotation only if the sign-in it refreshed is still current.
@@ -501,12 +528,12 @@ pub fn save_kimi_tokens(store: &dyn CredentialStore, tokens: &KimiTokens) -> Cre
 }
 
 pub fn load_meta_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<MetaTokens>> {
-    let Some(secret) = store.get_secret(crate::provider::META_MUSE_TOKENS_ACCOUNT)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored Muse subscription JSON: {err}"))
-    })
+    load_sign_in(
+        store,
+        crate::provider::META_MUSE_TOKENS_ACCOUNT,
+        "Muse subscription",
+        "meta-muse",
+    )
 }
 
 pub fn save_meta_tokens(store: &dyn CredentialStore, tokens: &MetaTokens) -> CredentialResult<()> {
@@ -517,12 +544,7 @@ pub fn save_meta_tokens(store: &dyn CredentialStore, tokens: &MetaTokens) -> Cre
 }
 
 pub fn load_xai_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<XaiTokens>> {
-    let Some(secret) = store.get_secret(XAI_TOKENS_ACCOUNT)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored SpaceXSI token JSON: {err}"))
-    })
+    load_sign_in(store, XAI_TOKENS_ACCOUNT, "SpaceXSI", "xai-oauth")
 }
 
 /// Persist an OAuth rotation only if the sign-in it refreshed is still current.
@@ -545,12 +567,12 @@ pub fn save_xai_tokens(store: &dyn CredentialStore, tokens: &XaiTokens) -> Crede
 pub fn load_github_copilot_tokens(
     store: &dyn CredentialStore,
 ) -> CredentialResult<Option<GitHubCopilotTokens>> {
-    let Some(secret) = store.get_secret(GITHUB_COPILOT_TOKENS_ACCOUNT)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored GitHub Copilot token JSON: {err}"))
-    })
+    load_sign_in(
+        store,
+        GITHUB_COPILOT_TOKENS_ACCOUNT,
+        "GitHub Copilot",
+        "github-copilot",
+    )
 }
 
 pub fn save_github_copilot_tokens(
@@ -722,6 +744,12 @@ fn auth_mode_has_credentials(
                 || credential_value_is_usable(&tokens.identity_token)
         })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
+        // Nothing is stored: the AWS CLI holds the login, and whether
+        // Bedrock is set up is its config table's to say, as an Ollama
+        // endpoint's is.
+        ProviderAuthKind::AwsCli { .. } => Ok(true),
+        // The command is the credential, run when a request needs it.
+        ProviderAuthKind::Command { .. } => Ok(true),
     }
 }
 

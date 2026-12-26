@@ -538,7 +538,7 @@ async fn continuation_error_before_output_returns_immediate_full_sse_fallback() 
     .await;
     let transport = CodexWsTransport::new_with_url(url);
     let first_body = body(vec![json!({"role":"user","content":"one"})]);
-    let candidate = CodexContinuationCandidate::from_responses_body(&first_body).unwrap();
+    let candidate = CodexContinuationCandidate::from_responses_body(&first_body);
     let continuation_response = CodexContinuationResponse::from_response(
         &ModelResponse::Assistant(vec![ContentBlock::Text("ok1".into())]),
         Some("resp_1".into()),
@@ -625,6 +625,45 @@ async fn response_failed_after_delta_returns_immediately_without_replay() {
             if message.contains("server_error") && message.contains("generation failed")
     ));
     assert_eq!(frames.lock().unwrap().len(), 1);
+}
+
+// Covers: an answer the provider ended early is never sent again: not over SSE,
+// nor by the SDK, which retries a stream that broke after output
+// Owner: codex websocket transport
+#[tokio::test]
+async fn an_answer_ended_early_is_not_sent_again() {
+    for (reason, text) in [
+        ("content_filter", Some("partial")),
+        ("content_filter", None),
+        ("new_reason", Some("partial")),
+    ] {
+        let mut events = Vec::from_iter(
+            text.map(|text| json!({"type":"response.output_text.delta","delta":text})),
+        );
+        events.push(json!({"type":"response.incomplete","response":{
+            "id":"resp","status":"incomplete","incomplete_details":{"reason":reason}}}));
+        let (url, frames) = ws_server_stalls_after_event(events).await;
+        let transport = CodexWsTransport::new_with_url(url);
+        let mut ignore = |_| Ok(());
+        let mut on_event =
+            Some(&mut ignore as &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send));
+
+        let ended = immediate(transport.send_responses_turn(
+            body(vec![json!({"role":"user","content":"one"})]),
+            &tokens(),
+            &mut on_event,
+        ))
+        .await;
+
+        if (reason, text) == ("content_filter", Some("partial")) {
+            assert!(matches!(ended, Ok(CodexWsTurn::Completed(_))), "{ended:?}");
+        } else {
+            let error =
+                crate::providers::sdk_contract::provider_error_from_model_error(ended.unwrap_err());
+            assert!(!error.is_retryable(), "{reason} {text:?}: {error:?}");
+        }
+        assert_eq!(frames.lock().unwrap().len(), 1, "{reason} {text:?}");
+    }
 }
 
 #[tokio::test]
@@ -844,7 +883,7 @@ async fn websocket_routes_connections_by_model_and_service_tier() {
     assert_eq!(*hints.lock().unwrap(), ["model=gpt-5-codex"]);
 
     let mut priority = body(vec![json!({"role":"user","content":"priority"})]);
-    priority["service_tier"] = json!("priority");
+    priority.set("service_tier", "priority");
     immediate(transport.send_responses_turn_silent(priority, &tokens()))
         .await
         .unwrap();
@@ -866,7 +905,7 @@ async fn websocket_routes_connections_by_model_and_service_tier() {
     );
 
     let mut other_model = body(vec![json!({"role":"user","content":"other-model"})]);
-    other_model["model"] = json!("gpt-5.4");
+    other_model.set("model", "gpt-5.4");
     immediate(transport.send_responses_turn_silent(other_model, &tokens()))
         .await
         .unwrap();

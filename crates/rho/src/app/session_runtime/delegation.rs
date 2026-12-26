@@ -47,10 +47,11 @@ use tokio::sync::mpsc;
 use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
+        bot::BotSession,
         boundary_sources::BoundarySource,
         starter_report::StarterReport,
     },
-    display_transcript::DisplayTranscript,
+    display_transcript::{DisplayRow, DisplayTranscript},
     session::SessionPersistence,
 };
 
@@ -66,6 +67,9 @@ pub(super) struct Delegation {
     /// Where the prompt makes its reports, for a session that reports to
     /// its starter.
     report: Option<StarterReport>,
+    /// Knows what the prompt did and still owes, in a session of the machine's
+    /// bot.
+    bot: Option<BotSession>,
     /// Display rows for each delivery offered to the runtime, when a host asked.
     displays: Option<mpsc::UnboundedSender<(UserInput, DisplayTranscript)>>,
 }
@@ -127,6 +131,7 @@ impl Delegation {
             prompt_started: Instant::now(),
             background_wait: wait,
             report: None,
+            bot: None,
             displays: None,
         })
     }
@@ -135,6 +140,13 @@ impl Delegation {
     /// reports to its starter.
     pub(super) fn ends_on(mut self, report: Option<StarterReport>) -> Self {
         self.report = report;
+        self
+    }
+
+    /// Reminds the prompt, before it ends, of an answer it owes as `bot`, and
+    /// lets its model end without a word once it did something for that.
+    pub(super) fn answering(mut self, bot: Option<BotSession>) -> Self {
+        self.bot = bot;
         self
     }
 
@@ -183,6 +195,19 @@ impl Delegation {
         if held {
             let _ = request.respond(None).await;
             return;
+        }
+        if boundary == InputBoundary::BeforeCompletion {
+            let reminder = self.bot.as_ref().and_then(BotSession::reminder);
+            if let Some(reminder) = reminder {
+                let input = UserInput::text(reminder);
+                if let Some(sink) = &self.displays {
+                    let shown =
+                        DisplayRow::Notice("Reminded to answer with message_channel".to_owned());
+                    let _ = sink.send((input.clone(), DisplayTranscript(vec![shown])));
+                }
+                let _ = request.respond(Some(input)).await;
+                return;
+            }
         }
         let (receipt, reservation, notices) = loop {
             // Subscribe before collecting so a finish between the snapshot
@@ -235,6 +260,10 @@ impl Delegation {
                             request.finish_after_tool(call);
                             return;
                         }
+                        if self.bot.as_ref().is_some_and(BotSession::may_end) {
+                            request.respond_or_end();
+                            return;
+                        }
                     }
                     break (request.respond(input), batch, notices);
                 }
@@ -272,8 +301,10 @@ impl Delegation {
                 processes.has_pending_notification()
                     || (holds && processes.has_live_task_started_since(started))
             }
+            BoundarySource::LostWork(inbox) => inbox.has_any(),
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
+            BoundarySource::Triggers(inbox) => inbox.has_runs(),
             BoundarySource::Peers(inbox) => inbox.has_notices(),
             BoundarySource::Answers(inbox) => inbox.has_answers(),
         })
@@ -301,6 +332,9 @@ impl OfferedDisplays {
     }
 }
 
+#[cfg(test)]
+#[path = "delegation_bot_tests.rs"]
+mod bot_tests;
 #[cfg(test)]
 #[path = "delegation_tests.rs"]
 mod tests;

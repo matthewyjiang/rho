@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
-use super::{list_in_root, listable, owned_in_root, page, Cursor, DEFAULT_PAGE_SIZE};
+use super::{
+    list_in_root, owned_in_root, page, retain_listable, CatalogError, Cursor, DEFAULT_PAGE_SIZE,
+};
 use crate::session::{
     layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -73,7 +75,9 @@ fn following_cursors_lists_each_resumable_session_once() {
         let after = cursor
             .as_deref()
             .map(|cursor| Cursor::parse(cursor).unwrap());
-        let next = page(store.clone(), listable, after.as_ref(), DEFAULT_PAGE_SIZE);
+        let mut listed_now = store.clone();
+        retain_listable(&mut listed_now);
+        let next = page(listed_now, after.as_ref(), DEFAULT_PAGE_SIZE);
         pages += 1;
         listed.extend(
             next.sessions
@@ -173,6 +177,43 @@ fn a_workspace_lists_by_its_canonical_path() {
             session_dir_in_root(root.path(), &missing).exists()
         ),
         (vec![(saved_id, cwd)], Vec::new(), None, false)
+    );
+}
+
+// Covers: a session whose folder can't be looked at, as on a disk whose
+// server is gone, is not known to be deleted, so it stays listed with its
+// added directories, also in the list of that folder alone; a link to it,
+// which can't be resolved to where they are saved, is an error rather than an
+// empty list.
+// Owner: session catalog against the session store
+#[cfg(unix)]
+#[test]
+fn a_session_whose_folder_cannot_be_looked_at_stays_listed() {
+    let root = tempfile::tempdir().unwrap();
+    let disks = tempfile::tempdir().unwrap();
+    // A link to itself fails every look, but not as something missing does.
+    let failing = disks.path().join("failing");
+    std::os::unix::fs::symlink(&failing, &failing).unwrap();
+    let cwd = failing.join("project");
+    let id = saved_session(root.path(), &cwd);
+    let mut with_added = summary("added", &cwd, 1, 1);
+    with_added.added_dirs = vec![failing.join("added"), disks.path().join("gone")];
+
+    let ids = |cwd| {
+        let listed = list_in_root(root.path(), cwd, None, DEFAULT_PAGE_SIZE).unwrap();
+        listed.sessions.into_iter().map(|row| row.id).collect()
+    };
+    let (all, alone): (Vec<_>, Vec<_>) = (ids(None), ids(Some(cwd.as_path())));
+    let link = disks.path().join("link");
+    std::os::unix::fs::symlink(&cwd, &link).unwrap();
+    let through_link = list_in_root(root.path(), Some(&link), None, DEFAULT_PAGE_SIZE);
+    assert!(matches!(through_link, Err(CatalogError::Store(_))));
+    let mut with_added = vec![with_added];
+    retain_listable(&mut with_added);
+
+    assert_eq!(
+        (all, alone, &with_added[0].added_dirs),
+        (vec![id.clone()], vec![id], &vec![failing.join("added")])
     );
 }
 

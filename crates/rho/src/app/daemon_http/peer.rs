@@ -34,14 +34,21 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    bridge::{relay_frames, websocket_config, ClientSocket, Flow, Opener, Relayed},
+    bridge::{relay_frames, websocket_config, ClientSocket, Flow, Relayed},
     device_pair::host_name,
     redeem::json_answer,
-    server::{refusal, Body},
+    server::refusal,
 };
-use crate::app::mesh::{
-    dial_budget::{DialBudget, DialStop, Stalled},
-    identity,
+use crate::{
+    app::{
+        http_connection::Body,
+        mesh::{
+            dial_budget::{DialBudget, DialStop, Stalled},
+            identity,
+        },
+        server_log::ServerLog,
+    },
+    daemon::Opener,
 };
 
 /// The bridge's own WebSocket, where a linked machine is this daemon's
@@ -69,7 +76,11 @@ pub(crate) struct MachineAnswer {
 /// only on loopback or a private network. It proves nothing: it keeps a
 /// link's token from an address another machine took since, not from one
 /// that lies.
-pub(super) async fn serve_machine(state_dir: PathBuf, method: &Method) -> Response<Body> {
+pub(super) async fn serve_machine(
+    log: ServerLog,
+    state_dir: PathBuf,
+    method: &Method,
+) -> Response<Body> {
     if method != Method::GET {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
         response
@@ -88,14 +99,18 @@ pub(super) async fn serve_machine(state_dir: PathBuf, method: &Method) -> Respon
             "the daemon has not made its identity on this rho home yet",
         ),
         Ok(Err(error)) => {
-            eprintln!("rho daemon serve: could not read the daemon's identity: {error:#}");
+            log.warn(format_args!(
+                "could not read the daemon's identity: {error:#}"
+            ));
             refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the daemon's identity",
             )
         }
         Err(error) => {
-            eprintln!("rho daemon serve: reading the daemon's identity failed: {error}");
+            log.warn(format_args!(
+                "reading the daemon's identity failed: {error}"
+            ));
             refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the daemon's identity",
@@ -169,6 +184,7 @@ pub(crate) async fn carry_client<L>(
 {
     let opener = Opener::Machine(peer.clone());
     let relayed = Relayed {
+        log: ServerLog::Daemon,
         host_env: &Map::new(),
         opener: &opener,
         flow: Flow::Answers,
@@ -191,6 +207,7 @@ pub(crate) async fn serve_reverse<D>(
 {
     let opener = Opener::Machine(peer.clone());
     let relayed = Relayed {
+        log: ServerLog::Daemon,
         host_env,
         opener: &opener,
         flow: Flow::Asks,

@@ -13,6 +13,7 @@
 
 mod monitor;
 mod name;
+mod space;
 
 use crate::cdp::browser::DownloadWillBegin;
 use crate::cdp::FrameId;
@@ -24,6 +25,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 pub(crate) use monitor::{Incoming, Monitor};
+pub use space::{Free, MeasureFree, Resource, Space};
 
 /// The largest file a download may save. GitHub takes no release asset past
 /// 2 GiB, and the largest of the newest releases of its most starred
@@ -65,6 +67,8 @@ pub struct DownloadOptions {
     pub incoming: PrepareDir,
     /// Where finished downloads go.
     pub saved: PrepareDir,
+    /// What is to stay free there.
+    pub space: Space,
     /// The largest file; [`FILE_LIMIT`] unless a test lowers it.
     pub file_limit: u64,
     /// The most `saved` may hold; [`TOTAL_LIMIT`] unless a test lowers it.
@@ -75,10 +79,11 @@ pub struct DownloadOptions {
 }
 
 impl DownloadOptions {
-    pub fn new(incoming: PrepareDir, saved: PrepareDir) -> Self {
+    pub fn new(incoming: PrepareDir, saved: PrepareDir, space: Space) -> Self {
         Self {
             incoming,
             saved,
+            space,
             file_limit: FILE_LIMIT,
             total_limit: TOTAL_LIMIT,
             stall_limit: STALL_LIMIT,
@@ -161,6 +166,16 @@ pub enum Failure {
         "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and this file and those that began before it and still download, or are not deleted yet, have at least {bytes}"
     )]
     DirectoryFull { limit: u64, held: u64, bytes: u64 },
+    #[error(
+        "{of} must keep {reserve} bytes free (FREE_RESERVE) and has {free}; this file has {received} of at least {bytes} bytes"
+    )]
+    TooLittleFree {
+        of: Resource,
+        reserve: u64,
+        free: u64,
+        received: u64,
+        bytes: u64,
+    },
     #[error("no new bytes came for {limit:?} (STALL_LIMIT)")]
     Stalled { limit: Duration },
     #[error("its tab was closed before it finished")]

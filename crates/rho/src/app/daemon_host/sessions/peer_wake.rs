@@ -17,8 +17,10 @@
 //! caller, or the daemon starts tells nobody, and neither does one a caller
 //! without an inbox starts. Every turn start forgets what the last turn
 //! owed. A prompt whose turn ends before it began reports that end itself,
-//! and tells nobody. A turn that owes a notice keeps its starter loaded and
-//! active (see `unload` and `settle`), so the notice finds it.
+//! and tells nobody. A prompt that joined a running turn has that turn owe
+//! its sender the notice too (see [`Sessions::owe_for_joined`]). A turn that
+//! owes a notice keeps its starter loaded and active (see `unload` and
+//! `settle`), so the notice finds it.
 //!
 //! A session started as an agent that reports to its starter (see
 //! `app::starter_report`) is the exception: every turn of it owes its
@@ -105,11 +107,13 @@ pub(super) struct PeerWake {
     /// What the turn under way of a session that reports to its starter
     /// owes the session whose call started it, when that is not its
     /// starter: the notice of its end, as any session's turn owes the
-    /// session that prompted it.
+    /// session that prompted it. Or what a turn owes a second session,
+    /// whose message joined it (see [`Sessions::owe_for_joined`]).
     prompter: Mutex<Option<Owed>>,
-    /// The session whose prompt started the turn under way, when session
-    /// control's did: the turn heard from it (see [`Self::heard_from`]).
-    prompted_by: Mutex<Option<Addressed>>,
+    /// The sessions whose messages started or joined the turn under way
+    /// through session control: the turn heard from each (see
+    /// [`Self::heard_from`]).
+    prompted_by: Mutex<Vec<Addressed>>,
     /// The questions this session was given since its last turn ended, by
     /// sessions it started or passed up to it (see `held_questions`).
     held: Mutex<Vec<Holding>>,
@@ -140,7 +144,8 @@ pub(super) struct Ended {
     /// The reports the turn made, oldest first.
     pub(super) reports: Vec<Report>,
     /// How the turn ended, if it tells that: a turn of a session that
-    /// reports to its starter that answered tells its reports alone.
+    /// reports to its starter that answered tells its reports alone, unless
+    /// a content filter stopped it before it reported.
     pub(super) end: Option<PeerTurnEnd>,
     /// Where to tell them, when the session that started the turn is loaded
     /// to hear; else the turn's job keeps them for its next load. Also
@@ -231,7 +236,7 @@ impl PeerWake {
             inbox,
             owed: Mutex::new(None),
             prompter: Mutex::new(None),
-            prompted_by: Mutex::new(None),
+            prompted_by: Mutex::new(Vec::new()),
             held: Mutex::new(Vec::new()),
             report,
         }
@@ -297,15 +302,15 @@ impl PeerWake {
         self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the turn under way owes the session that prompted it, when the
-    /// session reports to another (see [`Self::prompter`]).
+    /// What the turn under way owes a second session (see
+    /// [`Self::prompter`]).
     fn prompter(&self) -> MutexGuard<'_, Option<Owed>> {
         // Only ever replaced or taken whole.
         self.prompter.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn prompted_by(&self) -> MutexGuard<'_, Option<Addressed>> {
-        // Only ever replaced whole.
+    fn prompted_by(&self) -> MutexGuard<'_, Vec<Addressed>> {
+        // Only ever cleared or pushed to.
         self.prompted_by
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -314,24 +319,27 @@ impl PeerWake {
     /// A turn of the session began: it has heard from nobody yet. Call
     /// under the turn lock, as the turn starts.
     pub(super) fn turn_began(&self) {
-        *self.prompted_by() = None;
+        self.prompted_by().clear();
         if let Some(inbox) = &self.inbox {
             inbox.turn_began();
         }
     }
 
-    /// The turn that just began was started by session `session`'s prompt.
-    /// Call under the turn lock, after [`Self::turn_began`].
-    pub(super) fn prompted_by_session(&self, session: Addressed) {
-        *self.prompted_by() = Some(session);
+    /// A message of session `session` started the turn under way or joined
+    /// it. Call under the turn lock, after [`Self::turn_began`].
+    pub(super) fn heard_message_from(&self, session: Addressed) {
+        let mut heard = self.prompted_by();
+        if !heard.contains(&session) {
+            heard.push(session);
+        }
     }
 
-    /// Whether the turn under way heard from `session`: its prompt started
-    /// the turn, or a boundary of the turn offered or delivered its notice.
-    /// A prompt the turn sends `session` then replies to it (see
+    /// Whether the turn under way heard from `session`: its message started
+    /// or joined the turn, or a boundary of the turn offered or delivered
+    /// its notice. A prompt the turn sends `session` then replies to it (see
     /// `peer_hops`).
     pub(super) fn heard_from(&self, session: &Addressed) -> bool {
-        self.prompted_by().as_ref() == Some(session)
+        self.prompted_by().contains(session)
             || self
                 .inbox
                 .as_ref()
@@ -365,7 +373,8 @@ impl PeerWake {
     /// made. If it answered it tells nothing else: a session that owes a
     /// report and made none owes it between turns then, its notice still
     /// owed. A turn that ended any other way tells its end after them, as
-    /// one that failed once it had reported and a steer made it go on. Call
+    /// one that failed once it had reported and a steer made it go on; so
+    /// does an answer without a report that a content filter stopped. Call
     /// under the turn lock.
     pub(super) fn ended(
         &self,
@@ -390,17 +399,23 @@ impl PeerWake {
             | PeerTurnEnd::TimedOut { .. }
             | PeerTurnEnd::Interrupted => None,
         };
+        let before_ask = report.before_ask();
         let reports = report.take(answer);
-        let word = match (reports.is_empty(), answer, word) {
-            (false, _, _) => WordChange::Reported,
-            (true, Some((answer, _)), Some(_)) => WordChange::Answered {
+        // Whether it reported since its starter last asked it for more.
+        let reported = reports.len() > before_ask;
+        // An answer a content filter stopped says so itself, as a failure
+        // does, rather than counting as work without a report.
+        let answer = answer.filter(|(_, stop)| *stop != wire::AnswerStop::Refusal || reported);
+        let word = match (reported, answer, word) {
+            (true, _, _) => WordChange::Reported,
+            (false, Some((answer, _)), Some(_)) => WordChange::Answered {
                 answer: answer.to_owned(),
             },
             // Its end stands for the report the session could not make.
-            (true, None, Some(_)) => WordChange::Told,
+            (false, None, Some(_)) => WordChange::Told,
             // Having reported, the session owes its starter nothing more
             // until it prompts again.
-            (true, _, None) => WordChange::Keep,
+            (false, _, None) => WordChange::Keep,
         };
         let owed = match word {
             WordChange::Answered { .. } => None,
@@ -537,6 +552,63 @@ impl Sessions {
         *session.peer_wake.prompter() = prompter;
     }
 
+    /// Makes `session`'s running turn `turn`, which a message of `sender`
+    /// naming `key` just joined, tell `sender` of its end, once, if `sender`
+    /// registered the message and is loaded to hear. A turn tells two
+    /// sessions at most: it leaves the registration of a third in place,
+    /// which so knows that it hears nothing. When `session` reports to
+    /// `sender`, `sender` just asked more of it: it owes a report. Call
+    /// under `session`'s turn lock.
+    pub(super) fn owe_for_joined(
+        &self,
+        session: &LoadedSession,
+        turn: &wire::TurnId,
+        sender: &Addressed,
+        key: &IdempotencyKey,
+    ) {
+        let loaded = sender
+            .local()
+            .filter(|sender| **sender != session.id)
+            .and_then(|sender| self.loaded().get(sender).cloned());
+        let address = session.address();
+        let Some((loaded, inbox)) = loaded.as_ref().and_then(|loaded| {
+            let inbox = loaded.peer_wake.inbox()?;
+            inbox.registered(&address, key).then_some((loaded, inbox))
+        }) else {
+            return;
+        };
+        let peer_wake = &session.peer_wake;
+        let reports = peer_wake.reports_to().is_some();
+        let Some(owed_as) = self.jobs.owe_joined(&session.job, turn, sender, reports) else {
+            return;
+        };
+        self.asked_more(session, sender);
+        let mut owed = match owed_as {
+            OwedAs::Starter => peer_wake.owed(),
+            OwedAs::Prompter => peer_wake.prompter(),
+        };
+        // One it owes already stands: the claim's own is dropped.
+        let claimed = inbox.claim(&address, key);
+        if let (None, Some(notice)) = (owed.as_ref(), claimed) {
+            *owed = Some(Owed {
+                notice,
+                starter: sender.clone(),
+                session: Arc::downgrade(loaded),
+            });
+        }
+    }
+
+    /// Notes that `sender`, whose message joined `session`'s running turn,
+    /// asked more of it when `session` reports to `sender`: it owes a report
+    /// made from here on. Call under `session`'s turn lock.
+    pub(super) fn asked_more(&self, session: &LoadedSession, sender: &Addressed) {
+        let report = session.peer_wake.report.as_ref();
+        if let Some(report) = report.filter(|report| report.starter() == sender) {
+            report.asked_more();
+            self.jobs.owe_word(&session.job, sender);
+        }
+    }
+
     /// Tells `starter`, a session just loaded, of each turn it started that
     /// ended and whose end it has yet to take: an earlier daemon's end
     /// interrupted it, which that daemon could not tell, as the notice
@@ -621,12 +693,15 @@ impl Sessions {
         }
         // The rest are not loaded, so none ends a turn meanwhile. A turn
         // that will continue tells of its own end instead, and a session
-        // pull request news reopens may still report.
+        // pull request news reopens may still report: one the idle unload
+        // took, which had nothing else to wait for. One a daemon's end took
+        // may have lost other work or an open question with it, so it
+        // stopped though news may open it too.
         let skip = |session: &SessionId| {
             others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
         };
-        let wakes =
-            |session: &SessionId| skip(session) || self.pull_requests.keeps_opening(session);
+        let news_reopens = self.news_reopens();
+        let wakes = |session: &SessionId| skip(session) || news_reopens(session);
         ends.extend(self.jobs.untold_ends(&starter_address, skip));
         stops.extend(self.jobs.stop_words(&starter_address, wakes));
         // Reports first: whatever else a session did came after its report.
@@ -657,6 +732,8 @@ impl Sessions {
             self.tell_untold(inbox, &starter_address, end);
         }
         // Last: a session told anything else here is told that instead.
+        let news_opens = self.opened_by_news();
+        let wakes = |session: &SessionId| wakes(session) || news_opens.contains(session);
         self.tell_restarted(&starter_address, inbox, wakes);
         // And what other machines told it of theirs (see `remote_notices`).
         self.tell_kept_for(starter, inbox);
@@ -685,27 +762,37 @@ impl Sessions {
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
-    /// interrupted, owe its end to `starter`, whose call started the
-    /// interrupted turn: on the turn's job, and in memory when `starter` is
-    /// loaded and hears of its starts. A starter not loaded then hears of
-    /// the end as it loads (see [`Self::tell_untold_ends`]). Call under
-    /// `session`'s turn lock, right after the turn started.
-    pub(super) fn carry_starter(
+    /// interrupted, owe its end to `to`, a session the interrupted turn owed
+    /// it as `owed_as` says: on the turn's job, and in memory when `to` is
+    /// loaded and hears of its starts. One not loaded then hears of the end
+    /// as it loads (see [`Self::tell_untold_ends`]). Call under `session`'s
+    /// turn lock, right after the turn started.
+    pub(super) fn carry_owed(
         &self,
         session: &LoadedSession,
         turn: &wire::TurnId,
-        starter: Addressed,
+        owed_as: OwedAs,
+        to: Addressed,
     ) {
-        let owed = self.loaded_at(&starter).and_then(|loaded| {
+        let owed = self.loaded_at(&to).and_then(|loaded| {
             Some(Owed {
                 notice: loaded.peer_wake.inbox()?.expect(session.address()),
-                starter: starter.clone(),
+                starter: to.clone(),
                 session: Arc::downgrade(&loaded),
             })
         });
-        self.jobs.owe_starter(&session.job, turn, &starter);
+        let mut carried = match owed_as {
+            OwedAs::Starter => {
+                self.jobs.owe_starter(&session.job, turn, &to);
+                session.peer_wake.owed()
+            }
+            OwedAs::Prompter => {
+                self.jobs.owe_prompter(&session.job, turn, &to);
+                session.peer_wake.prompter()
+            }
+        };
         if owed.is_some() {
-            *session.peer_wake.owed() = owed;
+            *carried = owed;
         }
     }
 }
@@ -734,16 +821,31 @@ impl LoadedSession {
         let Some(owed) = owed else {
             return;
         };
-        for untold in self.jobs.untold_reports(&self.job, owed.starter()) {
-            let receipt = self.receipt(Delivered::Report(untold.report.id.clone()));
-            owed.tell_report(untold, receipt);
-        }
+        self.tell_reports(&owed);
         if let Some(end) = end {
             let receipt = self.receipt(Delivered::End {
                 turn: turn.clone(),
                 starter: owed.starter().clone(),
             });
             owed.tell_ended(self.feed.name(), end, receipt);
+        }
+    }
+
+    /// Tells the starter, if it is loaded to hear, the reports of the turn
+    /// that just ended though the session still owes it one, as when it asked
+    /// for more after them: the notice stays owed for that one.
+    pub(super) fn tell_earlier_reports(&self) {
+        if let Some(owed) = &*self.peer_wake.owed() {
+            self.tell_reports(owed);
+        }
+    }
+
+    /// Tells `owed` every report of the session it has yet to take, in
+    /// order.
+    fn tell_reports(&self, owed: &Owed) {
+        for untold in self.jobs.untold_reports(&self.job, owed.starter()) {
+            let receipt = self.receipt(Delivered::Report(untold.report.id.clone()));
+            owed.tell_report(untold, receipt);
         }
     }
 
@@ -825,7 +927,8 @@ pub(super) fn ask_of(question: &wire::QuestionAsk) -> String {
 impl UntoldEnd {
     /// How the turn's end reads to its starter, with the report a rho
     /// before 3.32 kept on it, if any. A turn of a session that reports to
-    /// its starter that answered never goes untold (see [`Ended::end`]).
+    /// its starter that answered goes untold only if a content filter stopped
+    /// it (see [`Ended::end`]).
     pub(super) fn peer_end(&self) -> PeerTurnEnd {
         turn_end(&self.end, self.outcome.as_ref(), self.report)
     }

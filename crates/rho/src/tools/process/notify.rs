@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use super::types::State;
+use super::{handover::SILENCE_LIMIT, types::State};
 use crate::display_transcript::NotificationRow;
 use rho_protocol::display::{
     NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
@@ -18,6 +18,8 @@ const OUTPUT_EXCERPT_BYTES: usize = 4 * 1024;
 const NOTIFICATION_HEADER: &str = "[process notification]\n\nProcess status:\n";
 const NOTIFICATION_FOOTER: &str = "\n\nAny omitted details remain available through the process tool (`poll`). This is an automated notification, not a user message. Fold the results into your ongoing work; do not poll in a loop.\n";
 
+/// What the agent is told of a process: its end, or, when `state` is a live
+/// one, that it was silent for [`SILENCE_LIMIT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProcessNotification {
     pub(crate) process_id: String,
@@ -26,14 +28,39 @@ pub(crate) struct ProcessNotification {
     pub(crate) exit_code: Option<i32>,
     pub(crate) output: String,
     pub(crate) terminal_detail: Option<String>,
+    /// A line for the agent above the output, which cards don't show.
+    pub(crate) note: Option<String>,
     pub(crate) elapsed: Duration,
 }
 
 impl ProcessNotification {
+    /// That a process, which still runs, prints nothing.
+    pub(super) fn silent(
+        process_id: String,
+        command: String,
+        state: State,
+        elapsed: Duration,
+    ) -> Self {
+        Self {
+            process_id,
+            command,
+            state,
+            exit_code: None,
+            output: String::new(),
+            terminal_detail: None,
+            note: None,
+            elapsed,
+        }
+    }
+
+    pub(super) fn is_of_silence(&self) -> bool {
+        self.state.is_live()
+    }
+
     /// Transcript card for one finished process: outcome and command up front,
     /// run time beneath, any terminal detail as the body with the output after
     /// it, identity in the expandable details. Typed as one item, the
-    /// process's end, about the process.
+    /// process's end or silence, about the process.
     pub(crate) fn row(&self) -> NotificationRow {
         use NotificationOutcome as Outcome;
         let (label, tone, outcome) = match (self.state, self.exit_code) {
@@ -66,7 +93,7 @@ impl ProcessNotification {
                 Outcome::FailedToStart,
             ),
             (State::Starting | State::Running, _) => {
-                ("Running".into(), NotificationTone::Accent, Outcome::Running)
+                ("Silent".into(), NotificationTone::Warning, Outcome::Running)
             }
         };
         let title = format!("{label} · {}", self.command);
@@ -87,16 +114,29 @@ impl ProcessNotification {
             visibility: NotificationVisibility::Conversation,
             reference: Some(self.process_id.clone()),
             subtitle: Some(format!(
-                "ran {}",
+                "{} {}",
+                if self.is_of_silence() {
+                    "running"
+                } else {
+                    "ran"
+                },
                 crate::subagent::format_elapsed_secs(self.elapsed.as_secs())
             )),
-            body: self.terminal_detail.clone().unwrap_or_default(),
+            body: if self.is_of_silence() {
+                format!("printed nothing for {}", silence_in_words())
+            } else {
+                self.terminal_detail.clone().unwrap_or_default()
+            },
             output: (!self.output.trim().is_empty()).then(|| self.output.trim_end().to_owned()),
-            details: vec![
-                format!("process: {}", self.process_id),
-                format!("command: {}", self.command),
-                format!("exit code: {}", exit_label(self.exit_code)),
-            ],
+            details: [
+                Some(format!("process: {}", self.process_id)),
+                Some(format!("command: {}", self.command)),
+                (!self.is_of_silence())
+                    .then(|| format!("exit code: {}", exit_label(self.exit_code))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         }
     }
 }
@@ -113,24 +153,50 @@ pub(crate) fn notification_prompt(notifications: &[ProcessNotification]) -> Stri
     format!("{NOTIFICATION_HEADER}{body}{NOTIFICATION_FOOTER}")
 }
 
-/// The first `budget` bytes of `text`, cut at a character boundary.
-pub(crate) fn excerpt_output(mut text: String, budget: usize) -> String {
+/// The end of `text`, where a failed command says why, in at most `budget`
+/// bytes with a first line that says the start is left out.
+pub(crate) fn excerpt_output(text: String, budget: usize) -> String {
     if text.len() <= budget {
         return text;
     }
-    let mut end = budget;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    text
+    // The record may have dropped older output, so count only what it kept.
+    let note = format!(
+        "[start left out; `poll` from cursor 0, then each `next`, reads the {} bytes kept]\n",
+        text.len()
+    );
+    let end = rho_tools::end_within(&text, budget.saturating_sub(note.len()));
+    note + end
 }
 
 pub(crate) const fn output_excerpt_budget() -> usize {
     OUTPUT_EXCERPT_BYTES
 }
 
+fn silence_in_words() -> String {
+    format!("{} minutes", SILENCE_LIMIT.as_secs() / 60)
+}
+
+/// The first line of `command`, short enough to name it beside its id.
+fn command_name(command: &str) -> String {
+    const MOST_CHARS: usize = 120;
+    let line = command.trim().lines().next().unwrap_or_default();
+    let name: String = line.chars().take(MOST_CHARS).collect();
+    if name.len() < command.trim().len() {
+        name + "…"
+    } else {
+        name
+    }
+}
+
 fn format_notification_summary(notification: &ProcessNotification) -> String {
+    if notification.is_of_silence() {
+        return format!(
+            "Process {} (`{}`) still runs and printed nothing for {}. Check it, stop it, or leave it. You won't be told again before it ends.",
+            notification.process_id,
+            command_name(&notification.command),
+            silence_in_words(),
+        );
+    }
     let mut lines = vec![
         format!("process_id: {}", notification.process_id),
         format!("command: {}", notification.command),
@@ -140,6 +206,7 @@ fn format_notification_summary(notification: &ProcessNotification) -> String {
     if let Some(detail) = &notification.terminal_detail {
         lines.push(format!("detail: {detail}"));
     }
+    lines.extend(notification.note.clone());
     if !notification.output.is_empty() {
         lines.push(String::new());
         lines.push(notification.output.clone());

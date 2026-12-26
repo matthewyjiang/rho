@@ -31,7 +31,7 @@ async fn conflicting_acquires_wait_until_the_earlier_permit_drops() {
     ] {
         let arbiter = Arc::new(ExecutionArbiter::default());
         let first = arbiter.acquire(&first_policy).await;
-        let mut second = Box::pin(arbiter.acquire(&second_policy));
+        let mut second = std::pin::pin!(arbiter.acquire(&second_policy));
         let mut cx = Context::from_waker(Waker::noop());
         let admission = second.as_mut().poll(&mut cx);
         assert_eq!(admission.is_pending(), second_waits);
@@ -53,7 +53,7 @@ async fn cancelled_execution_waiter_releases_its_barrier() {
     let exclusive = ToolExecutionPolicy::Exclusive;
     let first = arbiter.acquire(&read).await;
     let mut barrier = Box::pin(arbiter.acquire(&exclusive));
-    let mut later_read = Box::pin(arbiter.acquire(&read));
+    let mut later_read = std::pin::pin!(arbiter.acquire(&read));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(barrier.as_mut().poll(&mut cx).is_pending());
     assert!(later_read.as_mut().poll(&mut cx).is_pending());
@@ -61,7 +61,7 @@ async fn cancelled_execution_waiter_releases_its_barrier() {
     let later = later_read.as_mut().poll(&mut cx);
     assert!(later.is_ready());
     drop((first, later));
-    let mut final_exclusive = Box::pin(arbiter.acquire(&exclusive));
+    let mut final_exclusive = std::pin::pin!(arbiter.acquire(&exclusive));
     assert!(final_exclusive.as_mut().poll(&mut cx).is_ready());
 }
 
@@ -79,8 +79,8 @@ async fn limit_bounds_executing_calls_in_admission_order() {
     let mut cx = Context::from_waker(Waker::noop());
     let first = arbiter.acquire(&read).await;
     let second = arbiter.acquire(&read).await;
-    let mut third = Box::pin(arbiter.acquire(&read));
-    let mut fourth = Box::pin(arbiter.acquire(&read));
+    let mut third = std::pin::pin!(arbiter.acquire(&read));
+    let mut fourth = std::pin::pin!(arbiter.acquire(&read));
     assert!(third.as_mut().poll(&mut cx).is_pending());
     assert!(fourth.as_mut().poll(&mut cx).is_pending());
 

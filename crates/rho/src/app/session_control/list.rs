@@ -17,10 +17,17 @@ use super::{
     router::{permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
-use crate::app::mesh::reach::MeshReach;
+use crate::app::{bot::is_saved_chat, mesh::reach::MeshReach};
 
-/// What `list` names every machine with.
-const EVERY_MACHINE: &str = "*";
+/// What `list` and a history search name every machine with.
+pub(crate) const EVERY_MACHINE: &str = "*";
+
+/// The linked machines a caller asks when it asks every one.
+pub(super) struct LinkedMachines {
+    pub(super) reached: Vec<Target>,
+    /// Those it may not reach now, by name, with why.
+    pub(super) refused: Vec<(String, ControlError)>,
+}
 
 impl SessionControl {
     /// The sessions the grant reaches on the machines `params` names,
@@ -36,31 +43,19 @@ impl SessionControl {
         let every = params.machine.as_deref() == Some(EVERY_MACHINE);
         let mut result = ListResult::default();
         let targets = if every {
-            let Some(reach) = MeshReach::get() else {
-                return Err(ControlError::Machine(MachineError::NoLinks {
-                    named: "a list of every machine".to_owned(),
-                    machine: EVERY_MACHINE.to_owned(),
-                }));
-            };
-            let mut targets = vec![Target::Local];
-            // A caller learns no name of a machine its grant does not
-            // reach.
-            let peers = reach
-                .links
-                .machines()
+            let named = "a list of every machine";
+            let linked = self.linked_machines(caller, named)?;
+            result.unreachable = linked
+                .refused
                 .into_iter()
-                .filter(|machine| caller.grant.names(machine));
-            for machine in peers {
-                let name = machine.name.clone();
-                match permit_peer(reach, caller, machine) {
-                    Ok(target) => targets.push(target),
-                    Err(error) => result.unreachable.push(ListFailure {
-                        machine: name,
-                        error: error.to_string(),
-                    }),
-                }
-            }
-            targets
+                .map(|(machine, error)| ListFailure {
+                    machine,
+                    error: error.to_string(),
+                })
+                .collect();
+            std::iter::once(Target::Local)
+                .chain(linked.reached)
+                .collect()
         } else {
             vec![self.machine(caller, params.machine.as_deref())?]
         };
@@ -93,6 +88,37 @@ impl SessionControl {
         Ok(result)
     }
 
+    /// Every linked machine, as `caller` reaches it. `named` says what asked
+    /// for them, for a rho that has no links.
+    pub(super) fn linked_machines(
+        &self,
+        caller: &Caller,
+        named: &str,
+    ) -> Result<LinkedMachines, ControlError> {
+        let Some(reach) = MeshReach::get() else {
+            return Err(ControlError::Machine(MachineError::NoLinks {
+                named: named.to_owned(),
+                machine: EVERY_MACHINE.to_owned(),
+            }));
+        };
+        let mut linked = LinkedMachines {
+            reached: Vec::new(),
+            refused: Vec::new(),
+        };
+        // A caller learns no name of a machine its grant does not reach.
+        for machine in reach.links.machines() {
+            if !caller.grant.names(&machine) {
+                continue;
+            }
+            let name = machine.name.clone();
+            match permit_peer(reach, caller, machine) {
+                Ok(target) => linked.reached.push(target),
+                Err(error) => linked.refused.push((name, error)),
+            }
+        }
+        Ok(linked)
+    }
+
     /// The first `limit` sessions of `target` that `params` keeps, and
     /// whether more matched.
     async fn list_on(
@@ -106,7 +132,7 @@ impl SessionControl {
         // Another machine records its own workspaces' canonical paths.
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
-            (Some(path), Target::Local) => Some(canonical(path)?),
+            (Some(path), Target::Local) => Some(canonical(caller, path)?),
             (Some(path), Target::Peer(_)) => Some(super::absolute(path)?.to_path_buf()),
         };
         let jobs = jobs_of(&reached).await?;
@@ -117,6 +143,12 @@ impl SessionControl {
         let mut jobs: Vec<JobSummary> = jobs
             .into_iter()
             .filter(|job| job.kind == JobKind::Session && job.session.is_some())
+            // The bot's chat is its person's alone.
+            .filter(|job| {
+                let session = job.session.as_ref();
+                let is_chat = |id: &SessionId| is_saved_chat(id.as_str(), &job.workspace);
+                *target != Target::Local || !session.is_some_and(is_chat)
+            })
             .filter(|job| {
                 workspaces_of(job)
                     .into_iter()
@@ -138,13 +170,7 @@ impl SessionControl {
             .iter()
             .filter(|job| job.live.is_none())
             .filter_map(|job| Some((job.session.as_ref()?, job.workspace.as_path())));
-        let mut saved = match catalog::titles(&reached, unloaded).await {
-            Ok(saved) => saved,
-            Err(error) => {
-                tracing::warn!(%error, "could not read the saved sessions' titles; listing without them");
-                HashMap::new()
-            }
-        };
+        let mut saved = catalog::titles(&reached, unloaded).await;
         let sessions = jobs
             .into_iter()
             .filter_map(|job| {

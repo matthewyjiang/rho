@@ -1,6 +1,6 @@
 //! The session catalog: the saved sessions a person can resume, as a
 //! frontend lists, renames, and deletes them, so ACP's `session/list` and
-//! `session/delete` (#1670) and the TUI's sessions hub (#1667) stop reading
+//! `session/delete` (#1670) and the TUI's list of sessions need not read
 //! session files themselves. Resuming one is [`super::SESSION_ATTACH`],
 //! which reopens a saved session the daemon has not loaded.
 
@@ -189,7 +189,8 @@ pub struct SessionSummary {
     /// The session's last user message, cut like `first_user_message`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_user_message: Option<String>,
-    /// Unix time, in seconds, of the session's last save.
+    /// Unix time, in seconds, of the session's last save. The compaction of
+    /// a quiet session does not count.
     pub updated_at: u64,
 }
 
@@ -388,6 +389,11 @@ pub struct DetailedSessionSummary {
     /// name [`super::DaemonFeature::SessionSeen`].
     #[serde(flatten)]
     pub seen: super::SessionSeen,
+    /// The Discord channel this session answers in as the machine's bot, by
+    /// id ([`super::BotChannel::id`]), also once another session has taken
+    /// its place; absent for any other session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
 impl DetailedSessionSummary {
@@ -408,6 +414,17 @@ impl DetailedSessionSummary {
             mark,
             engine: None,
             seen: super::SessionSeen::default(),
+            bot_channel: None,
+        }
+    }
+
+    /// It, answering in the Discord channel `channel`
+    /// ([`Self::bot_channel`]).
+    #[must_use]
+    pub fn with_bot_channel(self, channel: Option<String>) -> Self {
+        Self {
+            bot_channel: channel,
+            ..self
         }
     }
 
@@ -696,7 +713,8 @@ fn refuses(work: &DeleteWork) -> bool {
 /// Result of [`SESSION_DELETE`]: the session's files are gone, with those
 /// of the sessions it owns, its subagents' and forks',
 /// and the daemon has unloaded it, detaching its clients as
-/// [`super::DetachReason::Deleted`]. Its job stays in [`super::JOB_LIST`].
+/// [`super::DetachReason::Deleted`]. Their jobs leave [`super::JOB_LIST`],
+/// which a client that follows it hears as [`super::JobChangedParams::removed`].
 /// The sessions it started through session control
 /// ([`super::SessionNewParams::parent`]) stay, still naming it as
 /// [`DetailedSessionSummary::parent`].

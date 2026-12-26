@@ -2,13 +2,14 @@
 //! and run with `cargo test -p rho-browser --test live_browser -- --ignored`.
 
 use pretty_assertions::assert_eq;
+use rho_browser::capture::{Capture, OpenRequest, Resource};
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
 use rho_browser::screencast::{Fit, Screencast};
-use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
-use rho_browser::{guard, proxy, Browser, LaunchOptions};
+use rho_browser::tab::{Dialogs, Effect, LoadError, Step, StillLoading, Tab, Unfinished, Viewport};
+use rho_browser::{guard, proxy, Browser, CdpError, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -125,14 +126,11 @@ async fn a_tab_loads_pages_and_steps_through_history() {
     tab.go(Step::Forward, LIMIT).await.unwrap();
     tab.go(Step::Reload, LIMIT).await.unwrap();
     assert_eq!(url().await, second);
-    // A port just bound and released has nothing listening on it. Chrome
-    // refuses low ports such as 1 before connecting.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // Port 4, which is assigned to nothing. The system could hand a port
+    // just given up to another program before Chrome connects, and Chrome
+    // refuses some low ports, such as 1, without connecting.
     assert_eq!(
-        tab.load(&format!("http://{closed}/"), LIMIT).await,
+        tab.load("http://127.0.0.1:4/", LIMIT).await,
         Err(LoadError::Failed("net::ERR_CONNECTION_REFUSED".to_owned()))
     );
     // A server that takes the connection and never answers: the limit
@@ -266,6 +264,74 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
             (effect, within(tab.info()).await.unwrap().url),
             (Ok(expected), url),
             "y {y}"
+        );
+    }
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a page whose scripts or pictures never come holding up a wait to its
+// limit although its text, or its frame's, is there; or the wait not saying
+// what is missing.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            "/article" => format!(
+                "<p>{}</p><script defer src={HANG}></script>",
+                "word ".repeat(400)
+            ),
+            // Its only text is in a frame.
+            "/framed" => format!(
+                "<iframe src=/inside></iframe><img src={HANG}1><img src={HANG}2><img src={HANG}3>"
+            ),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let hanging = |resource, which: &str| OpenRequest {
+        resource,
+        url: format!("http://{server}{HANG}{which}"),
+    };
+    let cases = [
+        ("/article", vec![hanging(Resource::Script, "")]),
+        (
+            "/framed",
+            ["1", "2", "3"]
+                .map(|which| hanging(Resource::Image, which))
+                .to_vec(),
+        ),
+        ("/finishes", Vec::new()),
+    ];
+    for (path, requests) in cases {
+        let loaded = tab.load(&format!("http://{server}{path}"), LIMIT).await;
+        let expected =
+            (!requests.is_empty()).then_some(Unfinished::Loading(StillLoading { requests }));
+        assert_eq!(
+            (loaded, tab.take_unfinished()),
+            (Ok(()), expected),
+            "{path}"
         );
     }
     within(browser.close()).await.expect("the exit status");
@@ -415,29 +481,45 @@ async fn the_browser_checks_every_page_it_loads() {
     within(browser.close()).await.expect("the exit status");
 }
 
-/// Serves HTTP on this machine, answering each request for a path with
-/// `respond(path)`, a whole response.
-/// A path [`serve`] never answers, keeping the request open.
+/// How a path begins that [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 
+/// Serves HTTP on this machine, answering each request for a path with
+/// `respond(path)`, a whole response.
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
+    serve_later(move |path| async move {
+        if path.starts_with(HANG) {
+            return std::future::pending().await;
+        }
+        respond(&path)
+    })
+    .await
+}
+
+/// As [`serve`], with each response sent once its future gives it.
+async fn serve_later<F>(
+    respond: impl Fn(String) -> F + Send + Sync + 'static,
+) -> std::net::SocketAddr
+where
+    F: std::future::Future<Output = String> + Send + 'static,
+{
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let respond = std::sync::Arc::new(respond);
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
+            let respond = std::sync::Arc::clone(&respond);
             tokio::spawn(async move {
                 let mut request = vec![0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                if path == HANG {
-                    return std::future::pending().await;
-                }
-                let _ = stream.write_all(respond(&path).as_bytes()).await;
+                let response = respond(path).await;
+                let _ = stream.write_all(response.as_bytes()).await;
             });
         }
     });
@@ -553,6 +635,194 @@ async fn a_resized_tab_lays_out_and_draws_at_its_new_size() {
     );
 }
 
+// Covers: a page that keeps changing while its frames wait for their acks,
+// then comes to rest, shows where it did: the acks bring its last draw.
+// Otherwise a person who scrolls over a slow link is left looking at an old
+// scroll position, and clicks on what is no longer there.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_watcher_that_acks_late_still_gets_the_pages_last_draw() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let mut screencast = within(Screencast::start(
+        browser.connection(),
+        tab.page().target_id(),
+        fit,
+        60,
+    ))
+    .await
+    .unwrap();
+    // More draws than the browser sends unacked, a rest, and one last change,
+    // so that no earlier draw passes for it; answers with the time before it.
+    let changes = "(async () => {
+        const drawn = async (times) => {
+            for (let n = 0; n < times; n++) await new Promise(requestAnimationFrame);
+        };
+        const paint = (red) => { document.body.style.background = `rgb(${red}, 0, 0)`; };
+        for (let n = 0; n < 20; n++) { paint(n * 10); await drawn(2); }
+        await drawn(10);
+        const at = Date.now();
+        paint(255);
+        await drawn(4);
+        return at;
+    })()";
+    let last_change = within(tab.page().call(&Evaluate {
+        expression: changes.to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: true,
+        timeout: None,
+    }))
+    .await
+    .unwrap()
+    .result
+    .value
+    .and_then(|at| at.as_u64())
+    .expect("the page should say when it last changed");
+
+    let last_draw = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = screencast.next().await.expect("the tab should stay open");
+            if frame.at >= last_change {
+                break;
+            }
+            screencast.ack(frame.ack).await.unwrap();
+        }
+    })
+    .await;
+    screencast.stop().await;
+    within(browser.close()).await.unwrap();
+
+    assert!(last_draw.is_ok(), "the page's last draw never came");
+}
+
+// Covers: a screencast asked for while the browser swaps the tab's page waits
+// for the new page and shows it. Otherwise a person who has the Browser panel
+// open as the agent opens a page is told that it can't be shown.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_screencast_waits_for_the_page_being_swapped_in() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let (holds, mut held) = unbounded_channel();
+    let server = serve_later(move |path| {
+        let holds = holds.clone();
+        async move {
+            if path == "/hold" {
+                let (release, released) = tokio::sync::oneshot::channel::<()>();
+                let _ = holds.send(release);
+                let _ = released.await;
+            }
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 11\r\n\
+             connection: close\r\n\r\n<p>page</p>"
+                .to_owned()
+        }
+    })
+    .await;
+    let url = format!("http://{server}/");
+    within(tab.load(&url, Duration::from_secs(30)))
+        .await
+        .unwrap();
+    // The page's renderer also takes the next page of its site, but not while
+    // this request keeps its only thread waiting.
+    let busy = tab.page().clone();
+    tokio::spawn(async move {
+        busy.call(&Evaluate {
+            expression: "const held = new XMLHttpRequest();\
+                held.open('GET', '/hold', false); held.send()"
+                .to_owned(),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        })
+        .await
+    });
+    let release = within(held.recv()).await.unwrap();
+    // Answers once the server has, with the new page still to be swapped in.
+    within(tab.page().call(&page::Navigate { url }))
+        .await
+        .unwrap();
+    let on_swap = within(tab.page().call(&page::StartScreencast {
+        format: page::ImageFormat::Jpeg,
+        quality: 60,
+        max_width: 640,
+        max_height: 400,
+        send_last_frame: true,
+    }))
+    .await;
+
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let started = Screencast::start(browser.connection(), tab.page().target_id(), fit, 60);
+    let release = async {
+        // The browser answers in order, so by then it has answered the
+        // screencast's attach and its first start.
+        for _ in 0..5 {
+            tab.info().await.unwrap();
+        }
+        release.send(()).unwrap();
+    };
+    let (started, ()) = within(async { tokio::join!(started, release) }).await;
+    let shown = match started {
+        Ok(mut screencast) => Ok(within(screencast.next()).await.is_some()),
+        Err(error) => Err(error),
+    };
+    within(browser.close()).await.unwrap();
+
+    assert!(
+        matches!(&on_swap, Err(CdpError::Protocol { message, .. })
+            if message == "Not attached to an active page"),
+        "the browser was not swapping the page: {on_swap:?}"
+    );
+    assert_eq!(shown, Ok(true));
+}
+
+// Covers: the browser says when it drew a frame on the clock that keeps a
+// screencast's frames in order. If a new browser drops or renames it, late
+// frames are shown again and nothing else says so.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_frame_carries_its_monotonic_draw_time() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let mut events = tab.page().events();
+    within(tab.page().call(&page::StartScreencast {
+        format: page::ImageFormat::Jpeg,
+        quality: 60,
+        max_width: 640,
+        max_height: 400,
+        send_last_frame: true,
+    }))
+    .await
+    .unwrap();
+
+    let frame = within(async {
+        loop {
+            let event = events.recv().await.expect("the tab should stay open");
+            if let Some(frame) = event.parse::<page::ScreencastFrame>() {
+                return frame.unwrap();
+            }
+        }
+    })
+    .await;
+    within(browser.close()).await.unwrap();
+
+    assert!(frame.metadata.monotonic_timestamp.is_some());
+}
+
 async fn blank_tab(browser: &Browser) -> Tab {
     let connection = browser.connection();
     let context = within(connection.call(&target::CreateBrowserContext {}))
@@ -666,5 +936,192 @@ async fn the_proxy_does_the_only_lookup() {
             Ok(format!("rebind.test {}", server.port()))
         )
     );
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a page that sends the tab on by script or refresh holding a wait to
+// its limit, or the page before the last being returned as the last; a next
+// page that is refused, or never answers, passing for one that loaded; any
+// address on the way escaping the browser's check; and a wait that ends by
+// stopping a page that is ready, so that its refresh never comes.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
+    const LIMIT: Duration = Duration::from_secs(20);
+    const METADATA: &str = "http://169.254.169.254/latest/";
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    let (checked, mut addresses) = unbounded_channel();
+    let check: guard::NavigationCheck = std::sync::Arc::new(move |url: String| {
+        let _ = checked.send(url.clone());
+        Box::pin(async move {
+            match url.as_str() {
+                METADATA => Err("metadata".to_owned()),
+                _ => Ok(()),
+            }
+        })
+    });
+    within(guard::install(connection, check)).await.unwrap();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            // It never finishes loading, and is replaced after a request.
+            "/sign-in" => format!(
+                "Signing you in<img src={HANG}1><img src={HANG}2><img src={HANG}3>\
+                 <script>fetch('/ok').then(() => location.replace('/callback'))</script>"
+            ),
+            "/callback" => "<script>onload = () => location.href = '/there'</script>".to_owned(),
+            "/refresh" => "<meta http-equiv=refresh content='1;url=/there'>".to_owned(),
+            "/soon" => "<meta http-equiv=refresh content='5;url=/there'>".to_owned(),
+            "/status" => "<meta http-equiv=refresh content='1;url=?again'>All well".to_owned(),
+            "/to-metadata" => format!("<script>location.href = '{METADATA}'</script>"),
+            "/to-silence" => {
+                format!("Here<script>onload = () => location.href = '{HANG}'</script>")
+            }
+            "/waits" => format!("Moment<script>fetch('{HANG}')</script>"),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let at = |path: &str| format!("http://{server}{path}");
+    let refused = LoadError::NextFailed {
+        from: at("/to-metadata"),
+        to: METADATA.to_owned(),
+        reason: Some("net::ERR_BLOCKED_BY_CLIENT".to_owned()),
+    };
+    let data = StillLoading {
+        requests: vec![OpenRequest {
+            resource: Resource::Data,
+            url: at(HANG),
+        }],
+    };
+    let cases = [
+        ("/sign-in", LIMIT, Ok(()), None, vec!["/callback", "/there"]),
+        ("/refresh", LIMIT, Ok(()), None, vec!["/there"]),
+        ("/status", LIMIT, Ok(()), None, vec![]),
+        (
+            "/waits",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data)),
+            vec![],
+        ),
+        ("/to-metadata", LIMIT, Err(refused), None, vec![METADATA]),
+        (
+            "/to-silence",
+            Duration::from_secs(3),
+            Ok(()),
+            Some(Unfinished::WentOn { to: at(HANG) }),
+            vec![HANG],
+        ),
+    ];
+    for (path, limit, loaded, unfinished, then) in cases {
+        while addresses.try_recv().is_ok() {}
+        let ended = tab.load_and_follow(&at(path), limit).await;
+        let left = tab.take_unfinished();
+        let shown = within(tab.info()).await.unwrap().url;
+        let mut asked = Vec::new();
+        while let Ok(url) = addresses.try_recv() {
+            asked.push(url);
+        }
+        let mut way = vec![at(path)];
+        way.extend(then.iter().map(|to| match *to {
+            METADATA => METADATA.to_owned(),
+            path => at(path),
+        }));
+        // The tab stays on the page before one that never came.
+        let last = way.iter().rfind(|url| **url != at(HANG)).unwrap().clone();
+        assert_eq!(
+            (ended, left, shown, asked),
+            (loaded, unfinished, last, way),
+            "{path}"
+        );
+    }
+    // Stopped, so that the page it was on answers.
+    let page = within(tab.page_frame()).await.unwrap();
+    assert_eq!(
+        within(page.evaluate("document.body.innerText.trim()"))
+            .await
+            .unwrap(),
+        "Here"
+    );
+    // Not followed, and not stopped at the limit either.
+    let soon = Unfinished::GoesOn { to: at("/there") };
+    let limit = Duration::from_secs(2);
+    let first = tab.load(&at("/soon"), LIMIT).await;
+    assert_eq!((first, tab.take_unfinished()), (Ok(()), None));
+    let last = tab.load_and_follow(&at("/soon"), limit).await;
+    assert_eq!((last, tab.take_unfinished()), (Ok(()), Some(soon)));
+    while within(addresses.recv()).await.unwrap() != at("/there") {}
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a click on a link that opens a mail program, or answers with
+// nothing, held to the limit by a frame of the page that never loads.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_navigation_that_brings_nothing_ends_though_a_frame_still_loads() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        if path == "/nothing" {
+            return "HTTP/1.1 204 No Content\r\n\r\n".to_owned();
+        }
+        let body = format!("text<iframe src={HANG}></iframe>");
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    tab.load(&format!("http://{server}/"), Duration::from_secs(20))
+        .await
+        .unwrap();
+    for to in ["mailto:a@a.test", "/nothing"] {
+        let watch = tab.watch();
+        let go = Evaluate {
+            expression: format!("location.href = '{to}'"),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        };
+        within(tab.page().call(&go)).await.unwrap();
+        let settled = watch
+            .settle(std::future::pending(), Duration::from_secs(20))
+            .await;
+        assert_eq!(settled, Ok(Effect::Stopped), "{to}");
+    }
     within(browser.close()).await.expect("the exit status");
 }

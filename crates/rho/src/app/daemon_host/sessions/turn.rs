@@ -7,22 +7,16 @@
 //! while an approval, plan approval, or question is open, `running`
 //! otherwise. A request is never denied because no client is attached.
 
-use std::{
-    future::Future,
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::{future::Future, sync::Arc};
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
-use tokio::time::Instant;
+use tokio::task::JoinHandle;
 
 use super::{
-    super::{
-        jobs::{JobId, JobRegistry, TurnEnd},
-        wire::state_event,
-    },
+    super::{jobs::TurnEnd, wire::state_event},
     budget::{self, Lending},
+    cancel::{end_waiting, runtime_unless_cancelled},
     cost,
     engine::Engine,
     handoff::Gate,
@@ -30,20 +24,24 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    pull_request_wake::AtTurnEnd,
     start::StartedTurn,
+    suggestion::PersonTurn,
     LoadedSession,
 };
 use crate::{
     app::{
+        bot::Asker,
         prompt_content::Prompt,
-        pull_requests::{unix_ms, PullRequests},
+        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
-            model_scoped_config, CommandRejected, InsertedMessage, PromptScope, SessionRuntime,
-            StartedBy, TitleJob, Turn, TurnOutcome, TurnStart, UnsavedCompaction, WorkflowStart,
+            model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
+            PromptScope, SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
+            UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -67,62 +65,6 @@ pub(super) enum PromptStart {
     /// The turn ended before it began, as this says: cancelled, timed out,
     /// or failed.
     Ended(wire::TurnOutcome),
-}
-
-/// A turn's time limit (#1669), counted from when the daemon took its
-/// prompt, waiting for the session included: the limit is the caller's
-/// wall clock.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct TurnLimit {
-    timeout_ms: u64,
-    deadline: Instant,
-}
-
-impl TurnLimit {
-    pub(super) fn starting_now(timeout_ms: u64) -> Self {
-        Self {
-            timeout_ms,
-            deadline: Instant::now() + Duration::from_millis(timeout_ms),
-        }
-    }
-}
-
-/// Runs `turn` to its end, cancelling it once `limit` passes. The deadline
-/// goes first, so a limit already past cancels the turn before it saves its
-/// prompt. Returns, beside how it ended, the limit in milliseconds when it
-/// cancelled the turn: not when a client's cancel came first and the turn
-/// was still winding down at the deadline.
-async fn within_limit<T>(
-    session: &LoadedSession,
-    limit: Option<TurnLimit>,
-    cancel: &CancellationToken,
-    turn: impl Future<Output = T>,
-) -> (T, Option<u64>) {
-    tokio::pin!(turn);
-    tokio::select! {
-        biased;
-        timeout_ms = expired(limit) => {
-            let timed_out = (!cancel.is_cancelled()).then_some(timeout_ms);
-            session.cancel_turn();
-            (turn.await, timed_out)
-        }
-        ended = &mut turn => (ended, None),
-    }
-}
-
-/// Waits until `limit` passes, and returns it in milliseconds; forever
-/// without one.
-async fn expired(limit: Option<TurnLimit>) -> u64 {
-    match limit {
-        Some(TurnLimit {
-            timeout_ms,
-            deadline,
-        }) => {
-            tokio::time::sleep_until(deadline).await;
-            timeout_ms
-        }
-        None => std::future::pending().await,
-    }
 }
 
 /// The commands a daemon session runs, which its menu lists too: every
@@ -149,7 +91,7 @@ pub(super) enum Ran {
 
 use rho_sdk::provider::PersistentReasoningTurn;
 
-enum TurnInput {
+pub(super) enum TurnInput {
     Prompt {
         input: Prompt,
         author: wire::PromptAuthor,
@@ -157,6 +99,8 @@ enum TurnInput {
         admitted: PersistentReasoningTurn,
         /// Who wrote the prompt, when the person did not.
         written_by: Option<wire::MessageOrigin>,
+        /// Who asked, for a session that answers in a channel.
+        asker: Asker,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -203,7 +147,7 @@ pub(super) struct TurnTask {
     /// The daemon's pull request service, which the turn's end reads the
     /// session's links from (see [`marks::turn_ended`]), whether or not its
     /// tools hold an inbox.
-    pub(super) pull_requests: PullRequests,
+    pub(super) pull_requests: AtTurnEnd,
 }
 
 impl TurnTask {
@@ -216,7 +160,8 @@ impl TurnTask {
         author: wire::PromptAuthor,
         sender: marks::Sender,
         written_by: Option<wire::MessageOrigin>,
-    ) {
+        asker: Asker,
+    ) -> JoinHandle<TurnEnd> {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             admitted: PersistentReasoningTurn::start(),
@@ -224,8 +169,9 @@ impl TurnTask {
             author,
             sender,
             written_by,
+            asker,
             user_key,
-        }));
+        }))
     }
 
     /// Runs `turn`, which the daemon started on its own, in a daemon task.
@@ -233,7 +179,8 @@ impl TurnTask {
         tokio::spawn(self.run(TurnInput::Daemon(turn)));
     }
 
-    async fn run(self, input: TurnInput) {
+    /// Returns how it ended, once the job says so too.
+    async fn run(self, input: TurnInput) -> TurnEnd {
         let Self {
             session,
             turn:
@@ -251,15 +198,16 @@ impl TurnTask {
             pull_requests,
         } = self;
         let prompted_at = unix_ms();
-        // Locked for the whole turn and released only after the turn's end
-        // is recorded, so the daemon's stop, which waits for the lock, finds
-        // every turn it waited for recorded. Free once the session's last
-        // turn recorded its end and the settings changes counted before
-        // this turn started applied (see `configure`).
-        let mut runtime = runtime.acquire().await;
-        // Declared after the lock, so even a panic records the end (see
-        // `DaemonView`'s drop) before the lock is released.
-        let mut view = DaemonView::new(Arc::clone(&session), id, start, message);
+        let suggests = PersonTurn::started(&session, &id, &input);
+        let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
+            Ok(runtime) => runtime,
+            Err(place) => {
+                let view = DaemonView::new(session, id, start, message, stopping.clone());
+                return end_waiting(place, view, input, &pull_requests, &stopping).await;
+            }
+        };
+        // After the lock, so a panic too records the end before its release.
+        let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
         // What started the turn, which its end marks the session by (see
         // `marks::turn_ended`); none for one the stop ends before it runs.
         // Read before the prompt saves anything, which moves the session's
@@ -280,9 +228,8 @@ impl TurnTask {
             });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
-            // The daemon began stopping while the turn waited for the
-            // runtime, behind changes or the last turn: it ends interrupted
-            // without beginning its prompt, as the turns the stop stops do.
+            // The daemon began stopping while the turn waited: it ends
+            // interrupted without beginning its prompt, as the stop's do.
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
@@ -290,6 +237,9 @@ impl TurnTask {
                     else {
                         return Ok(Ran::Cancelled);
                     };
+                    if !session.may_begin_work() {
+                        return Ok(Ran::Cancelled);
+                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -344,6 +294,7 @@ impl TurnTask {
                 within_limit(&session, limit, &cancel, turn).await
             }
             Some(Engine::Rho(runtime)) => {
+                let accepted = AcceptedPrompt::of(&input);
                 let (fresh, wake_prompt) = match &input {
                     TurnInput::Prompt {
                         admitted, input, ..
@@ -368,6 +319,9 @@ impl TurnTask {
                         else {
                             return Ok(Ran::Cancelled);
                         };
+                        if !session.may_begin_work() {
+                            return Ok(Ran::Cancelled);
+                        }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.
@@ -375,8 +329,8 @@ impl TurnTask {
                             biased;
                             global = session.settings.agent_config() => global.ok(),
                             // While a save of the file is waited for. The turn
-                            // goes on to see the cancel, which keeps what its
-                            // prompt carried.
+                            // goes on to see the cancel or the stop, which
+                            // keeps what its prompt carried.
                             () = cancel.cancelled() => None,
                             () = stopping.cancelled() => None,
                         };
@@ -388,6 +342,7 @@ impl TurnTask {
                                     author,
                                     user_key,
                                     written_by,
+                                    asker,
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
@@ -397,9 +352,13 @@ impl TurnTask {
                                         input,
                                         author,
                                         written_by,
+                                        asker,
                                         user_key,
                                     };
-                                    run_turn(runtime, &mut view, prompt, &config, &cancel).await
+                                    run_turn(
+                                        runtime, &mut view, prompt, &config, &cancel, &stopping,
+                                    )
+                                    .await
                                 }
                                 TurnInput::Daemon(turn) => {
                                     run_daemon_turn(runtime, &mut view, turn, &config, &cancel)
@@ -415,6 +374,12 @@ impl TurnTask {
                 };
                 if blocked {
                     session.hold_wake();
+                }
+                // Ended by the stop alone.
+                let stopped = stopping.is_cancelled() && !cancel.is_cancelled();
+                let keeps = stopped && view.owes_prompt();
+                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, keeps, accepted) {
+                    accepted.keep(&mut view, runtime);
                 }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
@@ -463,16 +428,20 @@ impl TurnTask {
             }
             _ => None,
         };
-        view.end(outcome, end);
-        // Its forge lookup delays no client's news of the end; still under
-        // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(settle), Some(engine)) = (settle, &*runtime) {
-            let marked = marks::Marked::of(engine);
-            tokio::select! {
-                () = settle.settle(&session, marked, &pull_requests) => {}
-                () = stopping.cancelled() => {}
-            }
+        // Before the end is told: from then on a prompt may start a turn.
+        let settling = settle.map(|settle| settle.begin(&session));
+        let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
+        view.end(outcome, end.clone());
+        if let Some(suggestion) = suggestion {
+            suggestion.begin(&session);
         }
+        // Its forge lookup may wait for minutes, so it delays neither the
+        // news of the end nor whoever waits for the runtime.
+        drop(runtime);
+        if let Some(settling) = settling {
+            settling.run(&session, &pull_requests, &stopping).await;
+        }
+        end
     }
 }
 
@@ -511,7 +480,7 @@ pub(super) fn client_error(
     // The model the turn ran on, which a configure may have switched from
     // the config's.
     let model = model_scoped_config(&runtime.current_model(), &session.config());
-    outcome::turn_error(error, &model)
+    turn_error(error, &model)
 }
 
 /// Moves what the session saved since the last call, a turn's rows or
@@ -545,8 +514,12 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         if let Some(surfaces) = runtime.tools().surfaces() {
             surfaces.reset();
         }
+        let saved = saved_replay(&mut live, runtime, &session.job);
+        if let Some(surfaces) = runtime.tools().surfaces() {
+            surfaces.tell_waiting(crate::tools::ui::Found::Again);
+        }
         (
-            saved_replay(&mut live, runtime, &session.job),
+            saved,
             live.context_usage(
                 runtime.configured_context_window(),
                 runtime.context_estimate(),
@@ -590,40 +563,6 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
     session.feed.publish(usage.into_iter().chain(unread));
 }
 
-/// Runs `title`, the job naming `session`, beside its turn (see
-/// [`report_title`]).
-pub(super) fn spawn_title(session: &Arc<LoadedSession>, title: TitleJob) {
-    tokio::spawn(report_title(
-        Arc::downgrade(session),
-        Arc::clone(&session.jobs),
-        session.job.clone(),
-        title,
-    ));
-}
-
-/// Generates the title the session's first prompt asked for, which saves
-/// it, and tells the session's clients (#1670). It runs beside the turn
-/// and lands seconds into it; a session the daemon unloaded by then is
-/// titled all the same, with no clients to tell, and its job `job` in
-/// `jobs` records the title for the job list. Holds the session weakly, so
-/// a pending title never keeps an unloaded session's feed alive; a session
-/// reloaded once the title saved starts its feed with it, and reports it on
-/// attach.
-async fn report_title(
-    session: Weak<LoadedSession>,
-    jobs: Arc<JobRegistry>,
-    job: JobId,
-    title: TitleJob,
-) {
-    let Some(title) = title.generate().await else {
-        return;
-    };
-    match session.upgrade() {
-        Some(session) => session.retitle(title),
-        None => jobs.set_title(&job, &title),
-    }
-}
-
 /// Wake an out-of-provider wait too, draining the run through the normal
 /// cancellation path so paired tool results and the cutoff are saved.
 async fn within_reasoning_deadline(
@@ -637,19 +576,19 @@ async fn within_reasoning_deadline(
     tokio::pin!(turn);
     if deadline.deadline().remaining().is_zero() {
         session.hold_wake();
-        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     let ended = tokio::select! {
         biased;
         () = deadline.expired() => {
-            session.cancel_turn();
+            session.cancel_turn_for(&session.turn(), CancelCause::ReasoningDeadline);
             turn.await
         }
         ended = &mut turn => ended,
     };
     if deadline.deadline().remaining().is_zero() {
         session.hold_wake();
-        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     ended
 }
@@ -662,6 +601,8 @@ struct PromptTurn {
     author: wire::PromptAuthor,
     /// Who wrote it, when the person did not.
     written_by: Option<wire::MessageOrigin>,
+    /// Who asked, for a session that answers in a channel.
+    asker: Asker,
     /// The key its user message is saved under, if any.
     user_key: Option<MessageKey>,
 }
@@ -673,7 +614,9 @@ struct PromptTurn {
 /// message; a prompt that runs neither holds it for the next one. A
 /// command the daemon cannot run fails the turn as a configuration error
 /// before the prompt is saved, as does a prompt from the client, `author`,
-/// that does not start a workflow.
+/// that does not start a workflow. A turn that has yet to begin its prompt as
+/// the daemon begins `stopping` ends without saving it: the prompt was
+/// refused, or, once accepted, the caller saves it ([`AcceptedPrompt`]).
 async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
@@ -683,10 +626,12 @@ async fn run_turn(
         input: prompt,
         author,
         written_by,
+        asker,
         user_key,
     }: PromptTurn,
     config: &Config,
     cancel: &CancellationToken,
+    stopping: &CancellationToken,
 ) -> anyhow::Result<Ran> {
     let Prompt {
         person: input,
@@ -694,6 +639,10 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    let owner = matches!(asker, Asker::Owner)
+        && author == wire::PromptAuthor::Person
+        && written_by.is_none();
+    view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -707,11 +656,13 @@ async fn run_turn(
     if let Some(key) = user_key {
         scope.key_user_message(key);
     }
-    // A cancel sent before the prompt began only tripped `cancel`: the turn
-    // ends here, before it saves the prompt or calls the model, and dropping
-    // `scope` ends the prompt. A cancel from here on reaches the prompt
-    // through the session's handle.
-    if cancel.is_cancelled() {
+    // A cancel sent before the prompt began only tripped `cancel`, and the
+    // daemon's stop `stopping`: the turn ends here, before it saves the
+    // prompt or calls the model, and dropping `scope` ends the prompt. From
+    // here on a cancel reaches the prompt through the session's handle, as
+    // the stop does once it closes that.
+    let is_over = || cancel.is_cancelled() || stopping.is_cancelled();
+    if is_over() {
         return Ok(Ran::Cancelled);
     }
     let origin = match wake_prompt {
@@ -723,19 +674,28 @@ async fn run_turn(
         WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
     };
     let home = crate::paths::home_dir();
-    let command = {
+    let command = if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
+        // What people write there is no command.
+        Ok(PromptCommand::Turn {
+            input: input.clone(),
+            calls: Vec::new(),
+        })
+    } else {
         let commands = CommandScope::of(runtime, home.as_deref(), config);
         // Expansion can wait on an MCP server, so a cancel drops it.
         tokio::select! {
             biased;
             () = scope.cancellation().cancelled() => return Ok(Ran::Cancelled),
-            command = session_commands::resolve(input.clone(), &commands, DAEMON_COMMANDS) => command,
+            command = session_commands::resolve(input.clone(), &commands, view.session.commands()) => command,
         }
     };
     let command = command?;
     if author != wire::PromptAuthor::Person && !matches!(command, PromptCommand::StartWorkflow(_)) {
         anyhow::bail!(client_rejected());
     }
+    let private = owner
+        && matches!(origin, super::t3_wake::PromptOrigin::Other)
+        && matches!(command, PromptCommand::Turn { .. });
     let turn = match command {
         PromptCommand::Turn {
             input: model,
@@ -774,6 +734,11 @@ async fn run_turn(
             return start_workflow(runtime, view, &scope, input, author, start, config).await;
         }
     };
+    // A rebind hears no cancel, and nothing since the last look hears the stop
+    // before it closes the handle.
+    if is_over() {
+        return Ok(Ran::Cancelled);
+    }
     // After an agent's rebind, which may change the model; before the
     // context is sent, which a turn that does not start leaves held.
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
@@ -788,10 +753,20 @@ async fn run_turn(
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
+    let _context = match &view.session.bot {
+        Some(crate::app::bot::BotSession::Chat(chat)) if private => {
+            let chat = chat.clone();
+            Some(runtime.first_request(move || chat.take_exchanges()))
+        }
+        _ => None,
+    };
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
-        TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),
+        TurnOutcome::Completed(run) => {
+            view.session.channel_turn_stopped(run.stop_reason());
+            Ran::Completed(outcome::finished(&run))
+        }
         TurnOutcome::Cancelled => Ran::Cancelled,
     })
 }
@@ -805,6 +780,7 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
+    view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {
@@ -863,27 +839,25 @@ async fn compact(
     if let (Ok(Some(_)), Some(keep)) = (&compacted, &view.session.cache_warm) {
         keep.prefix_rewritten();
     }
-    if compacted.as_ref().is_ok_and(|outcome| {
-        outcome
+    if compacted.as_ref().is_ok_and(|saved| {
+        saved
             .as_ref()
-            .is_some_and(crate::compaction::outcome_reduced_context)
+            .is_some_and(|saved| crate::compaction::outcome_reduced_context(&saved.outcome))
     }) {
         let mut turn = view.session.turn();
         turn.compacted_prompt = Some(turn.prompts);
     }
     let end = match &compacted {
-        Ok(Some(outcome)) => CompactionEnd::Completed(outcome),
+        Ok(Some(saved)) => CompactionEnd::Completed(&saved.outcome),
         Ok(None) => CompactionEnd::Cancelled,
         Err(error) => CompactionEnd::Failed(client_error(&view.session, runtime, error).message),
     };
-    let summary = compacted
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map(crate::compaction::outcome_summary);
+    let saved = compacted.as_ref().ok().and_then(Option::as_ref);
+    let summary = saved.map(|saved| crate::compaction::outcome_summary(&saved.outcome));
     let ended = {
         let mut live = view.session.live();
         let mut ended = live.compaction_ended(end);
+        ended.extend(saved.and_then(SavedCompaction::notice));
         ended.extend(
             summary
                 .clone()
@@ -979,6 +953,15 @@ pub(super) const UNSAVED_COMPACTION: &str =
     "could not continue session: its compacted context was not saved; \
 detach every client and wait for the daemon to unload the idle session, so the next prompt or \
 attach reopens it from its file";
+
+#[path = "turn_accepted.rs"]
+mod accepted;
+use accepted::AcceptedPrompt;
+
+#[path = "turn_limit.rs"]
+mod limit;
+use limit::within_limit;
+pub(super) use limit::TurnLimit;
 
 #[path = "turn_view.rs"]
 mod view;

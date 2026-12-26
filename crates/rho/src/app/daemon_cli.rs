@@ -15,18 +15,19 @@ use {
         config_repository::ConfigRepository,
         daemon_host::{DaemonHost, JobRecords, Startup, UNLOAD_IDLE_AFTER},
         daemon_http,
+        daemon_listen::Network,
         daemon_start_report::StartReport,
     },
+    crate::credential_store::under_way,
     crate::daemon::{
-        self, ConnectAs, DaemonPaths, Ending, Executable, Served, Shutdown, StopRequests,
-        DAEMON_RESTART_TIMEOUT,
+        self, AfterStop, ConnectAs, DaemonPaths, Ending, Executable, Handed, Served, Shutdown,
+        StopRequests, DAEMON_RESTART_TIMEOUT,
     },
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, AwayReason, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer,
-        JobListParams, JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams,
-        StopParams, VersionMismatch,
+        methods, AwayReason, ClientError, DaemonStatus, DaemonStatusAnswer, JobListParams,
+        JobSummary, PendingUpgrade, RestartParams, StatusParams, VersionMismatch,
     },
     std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
@@ -47,7 +48,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => stop(&paths, AfterStop::Nothing).await,
+        DaemonCommand::Stop => daemon::stop(&paths, AfterStop::Nothing).await,
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
@@ -141,31 +142,37 @@ fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
 #[error("could not reach the rho daemon: {reason}; see https://matthewyjiang.github.io/rho/daemon")]
 pub(crate) struct Unreachable {
     reason: String,
-    /// What the daemon said when it refused the handshake over its
-    /// protocol version.
-    mismatch: Option<VersionMismatch>,
+    /// The handshake's failure, when a daemon was there but it failed.
+    handshake: Option<Box<ClientError>>,
 }
 
 impl Unreachable {
     fn new(reason: String) -> Self {
         Self {
             reason,
-            mismatch: None,
+            handshake: None,
         }
     }
 
-    fn of_connect(error: &daemon::ConnectError) -> Self {
+    fn of_connect(error: daemon::ConnectError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
     }
 
-    pub(super) fn of_spawn(error: &daemon::SpawnError) -> Self {
+    pub(super) fn of_spawn(error: daemon::SpawnError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
+    }
+
+    /// Whether a daemon runs that this build cannot talk to, so connecting
+    /// again would fail the same.
+    pub(crate) fn is_incompatible(&self) -> bool {
+        self.handshake()
+            .is_some_and(daemon::is_incompatible_handshake)
     }
 
     /// What failed, without how to look into it.
@@ -176,7 +183,16 @@ impl Unreachable {
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
-        self.mismatch
+        match self.handshake()? {
+            ClientError::VersionMismatch(mismatch) => Some(*mismatch),
+            _ => None,
+        }
+    }
+
+    /// How the handshake with the daemon failed, if that is why it was not
+    /// reached.
+    pub(crate) fn handshake(&self) -> Option<&ClientError> {
+        self.handshake.as_deref()
     }
 }
 
@@ -227,7 +243,7 @@ pub(super) async fn connect_with(
     if reach == Reach::Running {
         return daemon::connect(&paths, connect_as.hello())
             .await
-            .map_err(|error| Unreachable::of_connect(&error));
+            .map_err(Unreachable::of_connect);
     }
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
@@ -245,7 +261,7 @@ async fn connect_starting(
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
     daemon::connect_or_spawn(paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
-        .map_err(|error| Unreachable::of_spawn(&error))
+        .map_err(Unreachable::of_spawn)
 }
 
 /// Connects to this rho home's daemon once it answers again after a
@@ -262,7 +278,7 @@ pub(super) async fn connect_restarted(
     )
     .await
     {
-        Ok(connected) => connected.map_err(|error| Unreachable::of_connect(&error)),
+        Ok(connected) => connected.map_err(Unreachable::of_connect),
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
@@ -304,17 +320,6 @@ pub(super) fn runs_daemon(command: Option<&Command>) -> bool {
         })
     )
 }
-
-/// How long `rho daemon stop` waits for the daemon to exit after it
-/// acknowledges the request.
-//
-// Tripwire. Measured with the debug binary from `rho daemon stop` to process
-// exit with no sessions, 15 runs each: median 20 ms idle, max 44 ms with all
-// 24 cores saturated. A daemon with turns under way also waits up to
-// `DRAIN_TIMEOUT` (4 s, in `daemon_host::sessions`) for them to save, which
-// this covers: that wait runs from the stop request. An upgrade waits for
-// its turns to finish before it asks to restart, so it needs no budget.
-const DAEMON_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs the daemon until it stops, unloading each session once it sat idle
 /// for `unload_idle_after`. A daemon restarted in place takes over its
@@ -389,14 +394,26 @@ async fn run_foreground(
         default_hook(info);
     }));
 
-    let (lock, inherited, startup) = match handoff {
-        None => (daemon::acquire_lock(paths)?, None, Startup::Fresh),
-        Some(handoff) => {
-            let (lock, inherited) = daemon::take_handoff(paths, handoff)
-                .context("could not take over the restarted daemon's lock and socket")?;
-            (lock, inherited, Startup::RestartedInPlace)
-        }
+    let (handed, startup) = match handoff {
+        None => (
+            Handed {
+                lock: daemon::acquire_lock(paths)?,
+                socket: None,
+                network: Vec::new(),
+            },
+            Startup::Fresh,
+        ),
+        Some(handoff) => (
+            daemon::take_handoff(paths, handoff)
+                .context("could not take over the restarted daemon's lock and socket")?,
+            Startup::RestartedInPlace,
+        ),
     };
+    let Handed {
+        lock,
+        socket: inherited,
+        network: handed_network,
+    } = handed;
     // Listen before the socket exists so an early request to stop still
     // shuts down cleanly.
     let mut stops = StopRequests::listen(paths)?;
@@ -430,15 +447,19 @@ async fn run_foreground(
     }
 
     let shutdown = Shutdown::default();
-    let host = Arc::new(DaemonHost::new(
-        jobs,
-        &paths.home,
-        paths.socket.clone(),
-        bound.started_at(),
-        shutdown.clone(),
-        store_environment,
-        crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
-    ));
+    let network = Network::read(&paths.state_dir, handed_network);
+    let host = Arc::new(
+        DaemonHost::new(
+            jobs,
+            &paths.home,
+            paths.socket.clone(),
+            bound.started_at(),
+            shutdown.clone(),
+            store_environment,
+            crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
+        )
+        .with_network(network.as_ref().map(Network::state)),
+    );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
     // Not awaited: a credential store that waits, as a keychain asking to
@@ -458,9 +479,26 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.sweep_sync_journal().await }
     });
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.sweep_guest_installs().await }
+    });
     let pull_request_polls = {
         let host = Arc::clone(&host);
-        tokio::spawn(async move { host.poll_pull_requests().await })
+        // The same grace: both leave a client time to come back.
+        tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
+    };
+    let triggers = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
+    };
+    let lost_tasks = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
+    };
+    let bot = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.run_bot().await })
     };
     let worktree_prunes = {
         let host = Arc::clone(&host);
@@ -498,10 +536,14 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         move || host.begin_stop()
     });
+    let (pipes, pipe_listener) = daemon::pipes();
+    let listening = network.and_then(|network| {
+        let own_store = || crate::credential_store::current_selection(store_environment).backend;
+        network.listen(paths, pipes, own_store, &shutdown)
+    });
     // `stop_requested` is when the stop was asked for, whether by `rho
-    // daemon stop`, `rho daemon restart`, an upgrade, or a signal: the turns'
-    // drain budget runs from then, not from when the requests in flight
-    // finished.
+    // daemon stop` or a signal: the turns' drain budget runs from then, and
+    // only a restart's from when the requests in flight finished.
     let (served, stop_requested) = tokio::join!(
         async {
             let reverse = {
@@ -513,6 +555,7 @@ async fn run_foreground(
                 .serve(
                     Arc::clone(&host),
                     shutdown.clone(),
+                    pipe_listener,
                     reverse,
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
@@ -544,11 +587,26 @@ async fn run_foreground(
     // Still holding the lock, so no other daemon starts, and `rho daemon
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
-    let drained = host.stop_sessions(stop_requested).await;
+    let (drained, network) = tokio::join!(host.stop_sessions(stop_requested), async {
+        let sockets = match listening {
+            Some(listening) => listening.close().await,
+            None => Vec::new(),
+        };
+        // Asked only with something to hand on, as it runs the binary.
+        match &executable {
+            Some(executable) if !sockets.is_empty() && executable.takes_network_sockets().await => {
+                sockets
+            }
+            _ => Vec::new(),
+        }
+    });
     unloads.abort();
     links.stop();
     kept_up.abort();
     pull_request_polls.abort();
+    triggers.abort();
+    lost_tasks.abort();
+    bot.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
         upgrades.abort();
@@ -558,17 +616,72 @@ async fn run_foreground(
     // it what the daemon listens for stops on. A successor that started
     // before then could find that still taken.
     let _ = signal_task.await;
-    match (served, shutdown.ending(), executable) {
+    let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
+            crate::program_run::stop_all().await;
             let args = |handoff| rerun_args(unload_idle_after, handoff);
             restarting
-                .relaunch(&executable, args)
+                .relaunch(&executable, network, args)
                 .context("could not re-execute the rho daemon")
         }
         // A turn stuck past the drain budget holds processes only exiting
         // ends, as a stop does; the next client starts a new daemon.
-        (served, ..) => Ok(served.release()?),
-    }
+        (served, ..) => served.release().map_err(Into::into),
+    };
+    exit_past_unfinished_work(paths, i32::from(ended.is_err()));
+    ended
+}
+
+/// How long a stopped daemon's process may take to end once it let go of its
+/// lock.
+//
+// Tripwire: ending the runtime drops every task at once and then waits for
+// its blocking threads, which finish in milliseconds unless one hangs, as on
+// a slow disk or a keychain that asks the user.
+const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
+
+/// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
+/// ended by then, and says in the log what it gave up. Whoever watches this
+/// process, as a service manager does, would else think it never stopped. A
+/// signal ends it at once.
+///
+/// A credential write under way is still waited for, until it ends or
+/// another daemon runs: a sign-in saved through that one must not be
+/// replaced by this older write. Where another can start only once this
+/// process is gone, a write is given up with the rest.
+fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
+    let paths = paths.clone();
+    std::thread::spawn(move || {
+        // First, so that no signal ends the process halfway through a swap.
+        let _no_swap = crate::update::hold_swaps();
+        StopRequests::end_the_process();
+        // Also for a write while another daemon runs already: a client
+        // starts one within milliseconds, but a person signs in through it
+        // only seconds later.
+        std::thread::sleep(UNFINISHED_WORK_GRACE);
+        match (under_way::reads(), under_way::writing()) {
+            (0, true) => {}
+            (0, false) => tracing::warn!(
+                "gave up on a call other than a credential read that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+            (reads, _) => tracing::warn!(
+                reads,
+                "gave up on credential reads that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+        }
+        let written = under_way::finish_writes(
+            || {
+                tracing::warn!(
+                    "waiting to exit until a credential is saved, or another daemon runs"
+                )
+            },
+            || !daemon::STARTS_BESIDE_A_STOPPED_ONE || daemon::successor_runs(&paths),
+        );
+        if written == under_way::Writes::GivenUp {
+            tracing::warn!("gave up on saving a credential: another daemon runs, or can start only once this process ends");
+        }
+        std::process::exit(code);
+    });
 }
 
 /// The arguments that run `rho daemon run` again in this daemon's place, as
@@ -688,6 +801,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
             format!("\n  upgrade      pending to {version} ({waiting_for} in progress)")
         }
     };
+    let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
     let (store, chosen) = crate::credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),
@@ -708,69 +822,9 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         })
         .collect();
     format!(
-        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{network}{worktrees}\n",
         socket.display()
     )
-}
-
-/// What follows a command's stop of the daemon, which the daemon tells its
-/// clients (`rho/daemon/stopping`).
-#[derive(Clone, Copy, Debug)]
-pub(super) enum AfterStop {
-    /// Nothing starts it again by itself: `rho daemon stop`, an uninstall.
-    Nothing,
-    /// Another daemon takes its place: the command starts it, or the next
-    /// client that connects does.
-    Replacement,
-}
-
-/// `rho daemon stop`, and the stop of the commands that replace the daemon:
-/// asks the daemon to stop and waits until it exited.
-pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<()> {
-    let pid = match daemon::connect(paths, ConnectAs::Command.hello()).await {
-        Ok(connection) => {
-            ask_to_stop(&connection.client, after).await?;
-            connection.hello.daemon.pid
-        }
-        // An incompatible daemon cannot take requests. Asking it outside the
-        // protocol triggers the same graceful shutdown, so the
-        // version-mismatch advice to run `rho daemon restart`, which stops
-        // it this way, still works. A signal ends it as a stop, whatever
-        // `after` says.
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?,
-        Err(error) => return Err(error.into()),
-    };
-    match daemon::wait_until_released(paths, DAEMON_STOP_TIMEOUT).await? {
-        Some(_) => {
-            println!("rho daemon stopped (pid {pid})");
-            Ok(())
-        }
-        None => anyhow::bail!(
-            "rho daemon (pid {pid}) did not exit within DAEMON_STOP_TIMEOUT ({DAEMON_STOP_TIMEOUT:?}); see {}",
-            paths.log_file.display()
-        ),
-    }
-}
-
-/// Asks the daemon to stop, as one being replaced when `after` says so and
-/// the daemon serves `rho/daemon/replace`, which it names as
-/// `stopping_notice`; an earlier daemon is stopped.
-async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<(), ClientError> {
-    let replaces = client
-        .daemon_features()
-        .contains(&DaemonFeature::StoppingNotice);
-    match after {
-        AfterStop::Replacement if replaces => client
-            .request::<methods::Replace>(&ReplaceParams::default())
-            .await
-            .map(drop),
-        AfterStop::Replacement | AfterStop::Nothing => client
-            .request::<methods::Stop>(&StopParams {})
-            .await
-            .map(drop),
-    }
 }
 
 /// `rho daemon restart`: asks the daemon to re-execute in place, then waits
@@ -798,9 +852,7 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
             );
             return Ok(());
         }
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => {
+        Err(error) if error.is_incompatible() => {
             let started = replace(paths).await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());
@@ -893,7 +945,7 @@ async fn move_into_gui(paths: &DaemonPaths) -> anyhow::Result<()> {
 /// Stops the running daemon as one being replaced and starts this rho's
 /// in its place.
 async fn replace(paths: &DaemonPaths) -> anyhow::Result<daemon::Connection> {
-    stop(paths, AfterStop::Replacement).await?;
+    daemon::stop(paths, AfterStop::Replacement).await?;
     Ok(connect().await?)
 }
 

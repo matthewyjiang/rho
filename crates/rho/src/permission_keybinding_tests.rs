@@ -152,3 +152,89 @@ fn reserved_tab_events_normalize_shift() {
         }
     }
 }
+
+// Covers: a config that already uses Ctrl+T, for any binding, still loads and
+// keeps its key there, and the list then has none; setting both to one key is
+// an error, as is a key the composer needs.
+// Owner: keybinding configuration parsing
+#[test]
+fn sessions_key_yields_to_configs_that_use_it() {
+    let both = |cycle: Option<&str>, sessions: Option<&str>| {
+        Ok((cycle.map(str::to_owned), sessions.map(str::to_owned)))
+    };
+    let cases = [
+        ("", both(Some("alt+m"), Some("ctrl+t"))),
+        ("open_editor = \"ctrl+t\"", both(Some("alt+m"), None)),
+        ("undo = \"ctrl+t\"", both(Some("alt+m"), None)),
+        (
+            "cycle_permission_mode = \"ctrl+t\"",
+            both(Some("ctrl+t"), None),
+        ),
+        ("open_sessions = \"alt+m\"", both(None, Some("alt+m"))),
+        (
+            "open_editor = \"ctrl+t\"\nopen_sessions = \"alt+t\"",
+            both(Some("alt+m"), Some("alt+t")),
+        ),
+        (
+            "open_editor = \"ctrl+t\"\nopen_sessions = \"ctrl+t\"",
+            Err(()),
+        ),
+        (
+            "cycle_permission_mode = \"alt+t\"\nopen_sessions = \"alt+t\"",
+            Err(()),
+        ),
+        ("open_sessions = \"tab\"", Err(())),
+    ];
+    for (text, expected) in cases {
+        let parsed = toml::from_str::<Keybindings>(text)
+            .map(|keys| {
+                (
+                    keys.cycle_permission_mode.map(|key| key.to_string()),
+                    keys.open_sessions.map(|key| key.to_string()),
+                )
+            })
+            .map_err(|_| ());
+        assert_eq!(parsed, expected, "{text}");
+    }
+}
+
+// Covers: the keys that move through the transcript yield their defaults to
+// a config that already gives one to another binding, undo included.
+// Owner: keybinding configuration parsing
+#[test]
+fn transcript_keys_yield_a_default_another_binding_has() {
+    for (text, expected) in [
+        (
+            "",
+            [
+                Some("ctrl+home"),
+                Some("alt+pageup"),
+                Some("alt+pagedown"),
+                Some("alt+o"),
+            ],
+        ),
+        (
+            "toggle_tool_output = \"alt+o\"\nundo = \"alt+pageup\"",
+            [Some("ctrl+home"), None, Some("alt+pagedown"), None],
+        ),
+        (
+            "toggle_tool_output = \"alt+o\"\nselect_card = \"ctrl+o\"",
+            [
+                Some("ctrl+home"),
+                Some("alt+pageup"),
+                Some("alt+pagedown"),
+                Some("ctrl+o"),
+            ],
+        ),
+    ] {
+        let keys = toml::from_str::<Keybindings>(text).unwrap();
+        let bound = [
+            keys.jump_to_top,
+            keys.previous_message,
+            keys.next_message,
+            keys.select_card,
+        ]
+        .map(|key| key.map(|key| key.to_string()));
+        assert_eq!(bound, expected.map(|key| key.map(str::to_owned)), "{text}");
+    }
+}

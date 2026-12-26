@@ -889,6 +889,14 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
         .await
         .unwrap();
 
+    // The parent's child choice is durable before its first prompt.
+    let transcripts = || {
+        let mut paths = walkdir(&sandbox.isolated.rho_home().join("sessions"));
+        paths.retain(|path| path.file_name().is_some_and(|name| name == "session.jsonl"));
+        paths.sort();
+        paths
+    };
+    let before = transcripts();
     let opened = client
         .request::<SessionNewQueried>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
         .await
@@ -897,15 +905,9 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
             ClientError::Rpc { error, .. } => error.error_code(),
             error => panic!("the open failed outside the protocol: {error}"),
         });
-    // The parent saved nothing either: it was never prompted.
-    let saved: Vec<_> = walkdir(&sandbox.isolated.rho_home().join("sessions"))
-        .into_iter()
-        .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
-        .collect();
-
     assert_eq!(
-        (opened, saved),
-        (Err(Some(ErrorCode::SessionOpenFailed)), Vec::new()),
+        (opened, transcripts()),
+        (Err(Some(ErrorCode::SessionOpenFailed)), before),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -942,27 +944,24 @@ pub(super) async fn new_claude_session(
 }
 
 /// The environment of a client whose `claude-agent-acp` plays `script`, a
-/// file among the committed ones in `tests/fixtures/claude_acp`, signed
-/// in, appending what it heard and answered to [`fake_claude_journal`].
+/// file among the committed ones in `tests/fixtures/claude_acp`, or one by
+/// its absolute path, signed in, appending what it heard and answered to
+/// [`fake_claude_journal`].
 pub(super) fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_acp");
     let bin = sandbox.workspace.parent().unwrap().join("fake-claude-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let adapter = bin.join("claude-agent-acp");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &adapter,
-        format!(
+        &format!(
             "#!/bin/sh\nif [ \"${{1-}}\" = \"--cli\" ]; then printf '%s\\n' '{{\"loggedIn\":true}}'; exit 0; fi\nprintf '%s\\n' \"${{ANTHROPIC_MODEL-}}\" >> '{}'\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             bin.join(CLAUDE_MODELS).display(),
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_claude_journal(sandbox).display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     sandbox
         .client_environment()
@@ -1115,7 +1114,7 @@ async fn a_person_answers_what_an_agents_session_asks() {
                     operation: Operation::AgentTool {
                         title: "`touch go`".into(),
                     },
-                    reason: "the agent asks before this tool call".into(),
+                    reason: String::new(),
                 }),
                 Some(ToolCallId::new("toolu_bash_1")),
             ),
@@ -1909,14 +1908,11 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
 // Owner: the runtime list (daemon_host/runtimes.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_runtime_list_offers_to_install_claude_codes_missing_adapter() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap();
     let program = |path: &Path| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(path, "#!/bin/sh\nexit 0\n");
     };
     program(&root.join("node-bin/node"));
     let client_with = |bin: &str| -> ClientEnvironment {

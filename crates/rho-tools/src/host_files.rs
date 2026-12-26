@@ -100,10 +100,11 @@ impl TextRoute {
         }
     }
 
-    /// The host's text of a file missing on disk, or `None` when the host
-    /// holds none either. Hosts report a missing file in their own words, so
-    /// any failed read means none; text the host returns counts even past the
-    /// input limit, which then fails the call instead of hiding the file.
+    /// The host's text of a file that is missing or too large on disk, or
+    /// `None` when the host holds none. Hosts report a missing file in their
+    /// own words, so any failed read means none; text the host returns counts
+    /// even past the input limit, which then fails the call instead of hiding
+    /// the file.
     pub(crate) async fn read_if_held(
         &self,
         path: &Path,
@@ -147,7 +148,15 @@ impl TextRoute {
         text: &str,
     ) -> Result<String, CommitError> {
         match self {
-            Self::Disk => match atomic_create_file(path, display_path, text, None, None).await {
+            Self::Disk => match atomic_create_file(
+                path,
+                display_path,
+                text,
+                /*permissions*/ None,
+                /*fault*/ None,
+            )
+            .await
+            {
                 Ok(_) => Ok(text.to_string()),
                 Err(failure)
                     if failure.effects.target == AtomicCreateTargetEffect::Unchanged

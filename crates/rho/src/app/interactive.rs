@@ -4,7 +4,7 @@ use crate::{
     cli::Cli,
     config::Config,
     herdr::HerdrReporter,
-    session::{Session, SessionListing, SessionSummary, SessionTarget},
+    session::{Session, SessionSummary, SessionTarget},
     tui::{self, ApplicationServices, RuntimeModelView, SessionBootstrap, TuiBootstrap},
 };
 
@@ -38,25 +38,31 @@ mod daemon;
 /// Session an interactive launch starts in, chosen from `--resume` / `--continue`.
 enum StartupSession<'a> {
     Fresh,
-    Picker,
+    /// `--resume`: a new session under the list of sessions.
+    List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
+    /// `rho bot chat`: the private chat of the machine's bot.
+    BotChat,
     /// `--continue`: the newest session in the current workspace.
     Latest(SessionTarget),
 }
 
 impl<'a> StartupSession<'a> {
     fn from_cli(cli: &'a Cli, cwd: &std::path::Path) -> anyhow::Result<Self> {
+        if cli.opens_bot_chat() {
+            return Ok(Self::BotChat);
+        }
         if cli.continue_latest {
             // An empty workspace starts fresh so `rho -c` is always safe to run.
-            let latest = Session::list(cwd, SessionListing::PersonFacing)?
+            let latest = Session::list(cwd)?
                 .into_iter()
                 .find(SessionSummary::has_messages);
             return Ok(latest.map_or(Self::Fresh, |summary| Self::Latest(summary.target())));
         }
         Ok(match &cli.resume {
             Some(Some(id)) => Self::ById(id),
-            Some(None) => Self::Picker,
+            Some(None) => Self::List,
             None => Self::Fresh,
         })
     }
@@ -129,7 +135,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         .map_or_else(Default::default, |chosen| {
             (chosen.provider, chosen.model, chosen.auth)
         });
-    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&provider);
     let result = tui::run(TuiBootstrap {
         runtime: RuntimeModelView {
             cwd,
@@ -145,9 +150,9 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             added_dirs,
             show_reasoning_output: settings.show_reasoning_output,
             zen_mode: settings.zen_mode,
+            bot: None,
+            bot_details: false,
             advisor_mode: config.advisor_mode,
-            cache_miss_notices: settings.cache_miss_notices,
-            prompt_cache_ttl,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,
             auth,
@@ -164,7 +169,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         session: SessionBootstrap {
             no_save: cli.no_save,
             session_id: daemon.saved_id().map(str::to_owned),
-            open_resume_picker: matches!(startup_session, StartupSession::Picker),
+            open_sessions_at_start: matches!(startup_session, StartupSession::List),
             resume_launch,
             startup_prompt: cli.prompt.clone(),
             daemon,

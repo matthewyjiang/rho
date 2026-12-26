@@ -51,6 +51,10 @@ impl LineEditor {
         self
     }
 
+    pub(super) fn return_picker(&self) -> Option<&UiPicker> {
+        self.return_picker.as_deref()
+    }
+
     pub(super) fn take_return_picker(&mut self) -> Option<UiPicker> {
         self.return_picker.take().map(|picker| *picker)
     }

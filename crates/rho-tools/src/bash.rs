@@ -1,7 +1,9 @@
 use crate::cancellation::RunCancellation;
+use crate::long_command::HandOver;
 use crate::shell_process::{self, ProcessSupervisor, ShellArgs};
 use crate::tool::*;
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits};
+use std::time::Duration;
 use tokio::process::Command;
 
 /// The application bash tool. It runs commands unchanged; agent hosts use
@@ -16,13 +18,20 @@ impl Bash {
     }
 }
 
+/// The spec, for commands that end in their call or go to the host after
+/// `hand_over_after`.
+pub(crate) fn spec(hand_over_after: Option<Duration>) -> ToolSpec {
+    shell_process::shell_tool_spec(
+        "bash",
+        "Runs a bash command with `bash -lc`",
+        "`mktemp` or `mktemp -d`, never to a fixed path such as `/tmp/out.md`",
+        hand_over_after,
+    )
+}
+
 impl Tool for Bash {
     fn spec(&self) -> ToolSpec {
-        shell_process::shell_tool_spec(
-            "bash",
-            "Runs a bash command with `bash -lc`",
-            "`mktemp` or `mktemp -d`, never to a fixed path such as `/tmp/out.md`",
-        )
+        spec(/*hand_over_after*/ None)
     }
 
     fn call<'a>(
@@ -70,9 +79,11 @@ impl Tool for Bash {
                 ProcessEnvironment::InheritAll,
                 ProcessOutputLimits::new(ctx.max_output_bytes, timeout),
             );
-            Ok(execute_process(execution, cancellation, on_update)
-                .await?
-                .into_result(id))
+            Ok(
+                execute_process(execution, cancellation, on_update, /*hand_over*/ None)
+                    .await?
+                    .into_result(id),
+            )
         })
     }
 }
@@ -81,8 +92,10 @@ pub(super) async fn execute_process(
     execution: ProcessExecution,
     cancellation: RunCancellation,
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<shell_process::ShellOutcome>, ToolError> {
-    shell_process::run::<ProcessGroupGuard>(execution, "bash", cancellation, on_update).await
+    shell_process::run::<ProcessGroupGuard>(execution, "bash", cancellation, on_update, hand_over)
+        .await
 }
 
 struct ProcessGroupGuard {
@@ -100,6 +113,10 @@ impl ProcessSupervisor for ProcessGroupGuard {
 
     fn kill(&mut self) {
         kill_process_group(self.pid.take());
+    }
+
+    fn let_go(mut self) {
+        self.pid = None;
     }
 }
 
@@ -168,12 +185,18 @@ mod tests {
     // Covers: an agent command can take the TUI's terminal foreground and stop rho.
     // Owner: bash tool child isolation.
     #[tokio::test]
-    async fn command_runs_in_its_own_session() {
-        // The command's process group equals its session only when the tool
-        // started a new session, so it cannot reach the host's terminal.
+    async fn command_cannot_reach_the_host_terminal() {
+        // Whether or not the test runs under a terminal, the command has none
+        // to open, and runs in a process group of its own, which a kill of
+        // the group reaches without reaching the host.
+        // SAFETY: `getpgrp` takes nothing and cannot fail.
+        let host_group = unsafe { libc::getpgrp() };
+        let script = format!(
+            "python3 -c 'import os\ntry:\n open(\"/dev/tty\")\n print(\"has-tty\")\nexcept OSError:\n print(\"no-tty\")\nprint(\"host-group\" if os.getpgid(0) == {host_group} else \"own-group\")'"
+        );
         let result = Bash::new()
             .call(
-                json!({"command": "python3 -c 'import os; print(\"own-session\" if os.getsid(0) == os.getpgid(0) else \"host-session\")'"}),
+                json!({ "command": script }),
                 test_context(),
                 "call_1".into(),
             )
@@ -182,8 +205,8 @@ mod tests {
 
         assert!(!result.is_failure(), "command failed: {}", result.content);
         assert!(
-            result.content.contains("own-session"),
-            "command shares the host session: {}",
+            result.content.contains("no-tty") && result.content.contains("own-group"),
+            "command can reach the host terminal: {}",
             result.content
         );
     }

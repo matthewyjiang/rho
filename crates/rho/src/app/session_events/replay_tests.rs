@@ -29,8 +29,11 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{DisplayMarks, ProjectedMessage, SubagentLink, TurnEnd},
+    display_transcript::{DisplayRow, DisplayTranscript, INSTRUCTIONS_UPDATED},
+    session::{
+        settled_turn::{TurnEnd, TurnMark, TurnSave},
+        tree::{DisplayMarks, ProjectedMessage, SubagentLink},
+    },
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::{TodoItem, TodoList, TodoStatus},
@@ -43,6 +46,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .iter()
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
+            in_turn: true,
             message_origin: None,
             output: None,
             origin: Some(origin(row)),
@@ -50,6 +54,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
             saved_at: None,
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
         .collect()
@@ -263,7 +268,8 @@ fn a_transcript_marks_where_its_replay_passes_each_saved_row() {
 // Covers: a compaction replays where its row sits as the completed
 // compaction event a live one ends with, carrying its counts, under an id
 // from its row that stays the same on every load, rather than as agent text
-// a markdown client runs together into one line.
+// a markdown client runs together into one line; the line that it updated
+// the session's instructions replays as the notice it was live, not a card.
 // Owner: session event replay
 #[test]
 fn a_saved_compaction_replays_as_a_completed_compaction() {
@@ -278,6 +284,7 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
         replay_messages(&[
             Message::user_text("long talk"),
             DisplayTranscript(vec![DisplayRow::Compaction(counts)]).display_message(),
+            DisplayTranscript(vec![DisplayRow::InstructionsUpdated]).display_message(),
             Message::user_text("after"),
         ]),
         vec![
@@ -286,7 +293,10 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
                 id: CompactionId::new("saved-compaction-node-1"),
                 status: CompactionStatus::Completed { counts },
             },
-            user(saved_id(2, 0), "after"),
+            WireEvent::Notice {
+                text: INSTRUCTIONS_UPDATED.into(),
+            },
+            user(saved_id(3, 0), "after"),
         ]
     );
 }
@@ -753,6 +763,7 @@ fn a_saved_result_replays_how_its_call_ended() {
             &interrupted,
             ToolStatus::Cancelled,
         ),
+        (Some(TurnEnd::TimedOut), &interrupted, ToolStatus::Cancelled),
         (Some(TurnEnd::Failed), &interrupted, ToolStatus::Failed),
         (Some(TurnEnd::Unknown), &interrupted, ToolStatus::Failed),
         (None, &interrupted, ToolStatus::Failed),
@@ -805,6 +816,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .into_iter()
     .enumerate()
     .map(|(row, (saved_at, message))| ProjectedMessage {
+        in_turn: true,
         message_origin: None,
         output: None,
         origin: Some(origin(row)),
@@ -812,6 +824,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
         saved_at: Some(saved_at),
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     })
     .collect();
@@ -953,7 +966,7 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
         vec![
             ToolKind::Read,
             ToolKind::Search,
-            ToolKind::Read,
+            ToolKind::Other,
             ToolKind::Other
         ]
     );
@@ -1234,7 +1247,12 @@ fn an_agent_call_replays_the_subagent_saved_with_it() {
         ..DisplayMarks::default()
     };
     session
-        .save_settled_turn(&snapshot, &rows, marks, TurnEnd::Completed)
+        .save_turn(
+            &snapshot,
+            &rows,
+            marks,
+            TurnMark::settling(TurnSave::Start, TurnEnd::Completed.into()),
+        )
         .unwrap();
 
     let tool_set = AppToolSet::disabled();
@@ -1370,6 +1388,7 @@ fn replayed_user_rows_carry_who_wrote_them() {
     ];
     for (message, saved, expected) in cases {
         let rows = vec![ProjectedMessage {
+            in_turn: true,
             message_origin: saved,
             ..saved_rows(std::slice::from_ref(&message)).remove(0)
         }];

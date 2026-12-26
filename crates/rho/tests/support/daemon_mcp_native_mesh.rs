@@ -7,21 +7,24 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshGrantSet, MeshLink, MeshLinkCode, MeshList, MeshRename, SessionAnswer,
-        SessionListDetailed, SessionObserve,
+        SessionConfigure, SessionListDetailed, SessionObserve,
     },
     Client, DaemonIdentity, InputAnswer, InputRequestId, LinkGrant, MeshGrantSetParams,
     MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshRenameParams, PermissionMode,
-    SessionAddress, SessionAnswerParams, SessionId, SessionListParams, SessionObserveParams,
+    SessionAddress, SessionAnswerParams, SessionChange, SessionConfigureParams, SessionId,
+    SessionListParams, SessionObserveParams,
 };
 use serde_json::{json, Value};
 
 use super::{ask, job_of, native, started};
 use crate::{
-    devices::{serve_bridge, serve_bridge_at},
+    devices::{serve_bridge_at, serve_restartable_bridge},
+    gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
     mesh::online,
+    serve_http::HeldAddress,
 };
 
 /// Two linked machines, `a` and `b`, named so; `a`'s agent session, or an
@@ -40,7 +43,7 @@ struct Linked {
     b_id: DaemonIdentity,
     /// `b`'s bridge, which `a` dials, and where it listens.
     bridge: tokio::process::Child,
-    bridge_address: String,
+    bridge_address: HeldAddress,
 }
 
 /// Who calls session control on `a`.
@@ -107,12 +110,41 @@ impl Linked {
         let b = Sandbox::new();
         b.set_config("bypass", b_config);
         let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        Self::link(b, b_client, served, grant, caller).await
+    }
+
+    /// [`Self::start`] with the default grant, and `a` dialing `b`'s bridge
+    /// through a [`Gate`], which is open and `hides` a feature of `b`'s, if
+    /// one is named.
+    async fn start_gated(hides: Option<&'static str>) -> (Self, Gate) {
+        let b = Sandbox::new();
+        b.set_permission_mode("bypass");
+        let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        let gate = Gate::before_hiding(&b, &served.1, hides).await;
+        gate.open();
+        let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
+        (linked, gate)
+    }
+
+    /// Starts machine `a` and links it with `b` over the bridge `b` serves
+    /// and records.
+    async fn link(
+        b: Sandbox,
+        b_client: Client,
+        (bridge, bridge_address): (tokio::process::Child, HeldAddress),
+        grant: LinkGrant,
+        caller: Caller,
+    ) -> Self {
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
-        let (bridge, bridge_address) = serve_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = a.start_daemon("tool-call").await;
+        // Its log says which calls it took.
+        let mut a_daemon = a.rho("tool-call");
+        a_daemon.env("RHO_LOG", "info,rho_coding_agent=debug");
+        let (_, a_client) = a.spawn_daemon(a_daemon, &[]).await;
         let a_id = named(&a_client, "a").await;
         rho_providers::ensure_rustls_ring_provider();
         let code = b_client
@@ -227,6 +259,10 @@ impl Linked {
     }
 }
 
+#[path = "daemon_mcp_native_mesh_bot.rs"]
+mod bot;
+#[path = "daemon_mcp_native_mesh_history.rs"]
+mod history;
 #[path = "daemon_mcp_native_mesh_machine.rs"]
 mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
@@ -326,15 +362,9 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     let prompted = linked
         .ask(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}))
         .await;
-    // Steerable once its turn reads input, past its start.
-    let steered = linked
-        .a
-        .poll_until("the worker's turn to take a steer", async || {
-            linked
-                .ask(json!({"action": "steer", "session": worker, "prompt": "hurry"}))
-                .await
-                .ok()
-        })
+    // Its turn starts or runs by now, so this one joins it.
+    let joined = linked
+        .ask(json!({"action": "prompt", "session": worker, "prompt": "hurry"}))
         .await;
     let cancelled = linked
         .ask(json!({"action": "cancel", "session": worker}))
@@ -387,13 +417,13 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     assert_eq!(
         (
             prompted.map(|prompted| prompted["session"].clone()),
-            steered["session"].clone(),
+            joined.map(|joined| (joined["session"].clone(), joined["turn"].clone())),
             cancelled.map(|cancelled| cancelled["session"].clone()),
             ended["state"].clone(),
         ),
         (
             Ok(json!(worker)),
-            json!(worker),
+            Ok((json!(worker), json!("joined"))),
             Ok(json!(worker)),
             json!("cancelled"),
         )
@@ -410,7 +440,7 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
-    let linked = Linked::start(LinkGrant::default()).await;
+    let (linked, gate) = Linked::start_gated(/*hides*/ None).await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked
@@ -435,6 +465,9 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
         .await
         .unwrap();
 
+    // `b`'s bridge starts its daemon again for the next dial, so none may
+    // reach it.
+    gate.shut();
     let stopped = tokio::process::Command::from(linked.b.rho("tool-call"))
         .args(["daemon", "stop"])
         .status()
@@ -497,7 +530,8 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
 // grant allows, and so does a session it starts on its own machine, though
 // that machine's sessions open in Bypass, its start asking a person there
 // first as that mode does; it may not reach another machine, as the one
-// that started it.
+// that started it. A stricter mode chosen on the starter's machine for its
+// child sessions lowers that cap for the next one.
 // Owner: session-control origin stamp and mode cap, through two linked
 // daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -530,16 +564,35 @@ async fn a_session_a_linked_machine_started_stays_home_within_its_cap() {
         .await
         .unwrap();
     let refused = outcome(&linked.done(&worker).await);
+    linked
+        .a_client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: linked.agent.clone(),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(PermissionMode::Supervised),
+            },
+        })
+        .await
+        .unwrap();
+    let limited = started(
+        &linked
+            .ask(
+                json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"}),
+            )
+            .await,
+    );
 
     assert_eq!(
         (
             linked.mode_on_b(&on_b(&worker)).await,
             linked.mode_on_b(&child).await,
+            linked.mode_on_b(&on_b(&limited)).await,
             refused,
         ),
         (
             PermissionMode::AllowEdits,
             PermissionMode::AllowEdits,
+            PermissionMode::Supervised,
             json!("this session's work was started from a, so it uses sessions on this machine only, never on a"),
         ),
         "b's log:\n{}",

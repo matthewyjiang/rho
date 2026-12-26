@@ -3,8 +3,92 @@ use serde_json::json;
 
 use super::*;
 
+impl SurfaceHost {
+    pub(super) fn show_waiting(
+        &self,
+        call: &str,
+        request: &SurfaceRequest,
+    ) -> Result<(Arc<SurfaceContent>, Waiting), String> {
+        let (shown, waiting) =
+            self.show_live(call, request, /*wait*/ true, Default::default())?;
+        Ok((shown, waiting.unwrap()))
+    }
+}
+
+// Covers: live calls cannot introduce an obscured field, even on an update.
+// Owner: ui tool, before messages reach the session's surfaces.
+#[tokio::test]
+async fn live_calls_refuse_obscured_fields() {
+    use rho_sdk::tool::{tool_progress_channel, Tool, ToolContext, ToolInvocation};
+
+    use super::super::UiTool;
+    use crate::tools::request_secret::SessionSecretAsks::{Available, Unavailable};
+
+    for asks in [Available, Unavailable] {
+        let tool = UiTool {
+            asks,
+            surfaces: SurfaceHost::default(),
+            description: String::new(),
+            result_limit: None,
+        };
+        let (progress, _receiver) = tool_progress_channel(std::num::NonZeroUsize::MIN);
+        let call = |id: &str, arguments| {
+            let context = ToolContext::new(
+                /*workspace*/ None,
+                rho_sdk::CancellationToken::new(),
+                progress.clone(),
+            );
+            let id = rho_sdk::ToolCallId::from_string(id).unwrap();
+            tool.call(ToolInvocation::new(id, arguments), context)
+        };
+        let notation = call("notation", json!({"notation": true})).await.unwrap();
+        for (id, express) in [
+            (
+                "create",
+                r#"root = TextField("Key", $/key, variant="obscured")"#,
+            ),
+            (
+                "update",
+                r#"question = TextField("Key", $/key, "Key", "obscured")"#,
+            ),
+        ] {
+            if id == "update" {
+                tool.surfaces
+                    .show("original", &request(CONFIRM, "s"))
+                    .unwrap();
+            }
+            let error = call(id, json!({"express": express, "surface": "s"}))
+                .await
+                .unwrap_err();
+            assert!(notation.content().contains(error.message()), "{error:?}");
+            assert_eq!(
+                error.message().contains("request_secret"),
+                asks == Available
+            );
+            assert!(!tool.surfaces.state().shown.contains_key(id));
+        }
+    }
+}
+
 const CONFIRM: &str = r#"root = Column([question, Button(Text("Merge"), action=Event("merge", {branch: "fix"}))])
 question = Text("Merge?")"#;
+
+#[test]
+fn basic_surfaces_keep_their_wire_bytes() {
+    let basic = Express::new(vec![Catalog::basic().clone()]).unwrap();
+    let host = SurfaceHost::default();
+    for (call, source) in [
+        ("show", CONFIRM),
+        ("update", r#"question = Text(formatString("Ready?"))"#),
+    ] {
+        let expected = basic.compile(source, "review").unwrap();
+        let shown = host.show(call, &request(source, "review")).unwrap();
+        assert_eq!(
+            serde_json::to_string(&shown.messages).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+    }
+}
 
 fn request(express: &str, surface: &str) -> SurfaceRequest {
     SurfaceRequest {
@@ -25,6 +109,14 @@ fn pressed(surface: &str, component: &str, name: &str) -> Value {
             "context": {"branch": "fix"},
         },
     })
+}
+
+/// What pressing [`CONFIRM`]'s button answers.
+fn merge() -> SurfaceAnswer {
+    SurfaceAnswer {
+        question: None,
+        reply: "Merge".to_owned(),
+    }
 }
 
 /// The id of the component of `content` that is a `kind`.
@@ -96,6 +188,7 @@ fn an_action_whose_call_stopped_waiting_is_kept_for_a_turn() {
         vec![SurfaceAction {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
+            answers: vec![merge()],
         }]
     );
 }
@@ -166,6 +259,7 @@ async fn a_waiting_call_gets_the_next_action_on_a_surface_already_shown() {
             Some(SurfaceAction {
                 surface: "s".to_owned(),
                 action: pressed("s", &button, "merge")["action"].clone(),
+                answers: vec![merge()],
             }),
             Vec::new(),
         )
@@ -191,6 +285,7 @@ fn an_action_a_cancelled_call_already_had_is_kept_for_a_turn() {
         vec![SurfaceAction {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
+            answers: vec![merge()],
         }]
     );
 }
@@ -241,5 +336,71 @@ fn replay_reads_a_saved_call_as_the_live_call_did() {
             expected,
             "{arguments}"
         );
+    }
+}
+
+// Covers: an update that leaves an earlier component out of the tree must
+// remove it: named in the result, deaf to a late click, and gone for later
+// updates until one writes it again with its parts, since a client that came
+// later never got it. Clients get the call's own messages, or what the user typed
+// elsewhere on the surface is lost. A component of the call's own that the
+// root does not reach is an error, which changes nothing.
+// Owner: surface host
+#[test]
+fn an_update_removes_what_its_root_no_longer_reaches() {
+    const BOARD: &str = r#"root = Column([q1, merge])
+q1 = Card(Column([Text("Which store?"), file]))
+file = Button(Text("File"), action=Event("answer"))
+merge = Text("Merge?")"#;
+    const DROP: &str = r#"surface("s", update=true)
+root = Column([merge])"#;
+    const NAME: &str = r#"surface("s", update=true)
+root = Column([q1, merge])"#;
+    const WRITE_TOP: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)"#;
+    const WRITE: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)
+file = Button(Text("File"), action=Event("answer"))"#;
+    const STRAY: &str = r#"surface("s", update=true)
+root = Column([merge])
+stray = Text("never placed")"#;
+    const REWRITE: &str = r#"deleteSurface("s")
+root = Column([merge])
+merge = Text("Merge?")"#;
+    const DELETE: &str = r#"deleteSurface("s")"#;
+    let removed = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    // What the last update removed, `None` when it was refused, and whether
+    // the button in `q1` still sends its answer.
+    let cases = [
+        ("leaves q1 out", vec![DROP], removed(&["q1"]), false),
+        ("only names q1", vec![DROP, NAME], None, false),
+        ("lacks a part of q1", vec![DROP, WRITE_TOP], None, false),
+        (
+            "writes q1 again",
+            vec![DROP, NAME, WRITE],
+            removed(&[]),
+            true,
+        ),
+        ("defines a stray", vec![STRAY], None, true),
+        ("writes it whole", vec![REWRITE], removed(&["q1"]), false),
+        ("deletes it", vec![DELETE], removed(&[]), false),
+        ("creates it again", vec![DELETE, BOARD], removed(&[]), true),
+    ];
+    for (name, updates, expected, answers) in cases {
+        let host = SurfaceHost::default();
+        host.show("board", &request(BOARD, "s")).unwrap();
+        let mut last = None;
+        for (index, update) in updates.into_iter().enumerate() {
+            let outcome = host.show(&index.to_string(), &request(update, "s")).ok();
+            if let Some(content) = &outcome {
+                let own = EXPRESS.compile(update, "s").unwrap();
+                assert_eq!(content.messages, own, "{name}");
+            }
+            last = outcome.map(|content| content.removed.clone());
+        }
+        let clicked = host.act("s", &pressed("s", "file", "answer"), None);
+        assert_eq!((last, clicked.is_ok()), (expected, answers), "{name}");
     }
 }

@@ -5,9 +5,9 @@ use pretty_assertions::assert_eq;
 use super::{read_into, Read, Reads};
 use crate::app::pull_requests::{
     gh_query::SUMMARIES_PER_QUERY,
-    model::{BranchId, FetchPlan, PrId},
-    poller::Budgets,
-    reader::Readers,
+    model::{BranchId, FetchPlan, Head, PrId},
+    reader::Reader,
+    registry::ForgeRegistry,
     test_forge::ScriptedForge,
 };
 
@@ -23,7 +23,7 @@ async fn a_later_lookup_keeps_a_detail_an_earlier_query_read() {
     let pr = PrId::parse("acme/widgets#12", None).expect("an owner/name#N target");
     let branch = |n: usize| BranchId {
         repo: pr.repo.clone(),
-        branch: format!("b{n}"),
+        head: Head::Branch(format!("b{n}")),
     };
     // The first query takes SUMMARIES_PER_QUERY lookups and the detail; the
     // last lookup, which finds the PR, goes in the second.
@@ -33,8 +33,8 @@ async fn a_later_lookup_keeps_a_detail_an_earlier_query_read() {
         links: Vec::new(),
         details: vec![pr.clone()],
     };
-    let readers = Readers::new(Arc::new(forge.clone().into()), Arc::new(Budgets::default()));
-    let mut reader = readers.turn("github.com").await;
+    let forges: Arc<ForgeRegistry> = Arc::new(forge.clone().into());
+    let mut reader = Reader::new(&forges, &Arc::default(), "github.com");
     let mut reads = Reads::default();
 
     read_into(&mut reader, plan, 0, &mut reads).await;

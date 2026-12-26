@@ -41,6 +41,15 @@ impl PendingWorkUi {
         self.input_action = None;
     }
 
+    /// The prompts the daemon does not have, in the order they go.
+    pub(in crate::tui) fn unsent(&self) -> impl Iterator<Item = &QueuedPrompt> {
+        self.steering_prompts.iter().chain(&self.queued_prompts)
+    }
+
+    pub(in crate::tui) fn is_empty(&self) -> bool {
+        self.accepted_steering.is_empty() && self.unsent().next().is_none()
+    }
+
     pub(in crate::tui) fn steering_prompts(&self) -> &VecDeque<QueuedPrompt> {
         &self.steering_prompts
     }
@@ -79,16 +88,6 @@ impl PendingWorkUi {
         } else {
             None
         }
-    }
-
-    pub(in crate::tui) fn clear_follow_ups(&mut self) {
-        self.queued_prompts.clear();
-    }
-
-    pub(in crate::tui) fn clear_steering(&mut self) {
-        self.steering_prompts.clear();
-        self.accepted_steering.clear();
-        self.retracting_steering = None;
     }
 
     pub(in crate::tui) fn input_panel(&self) -> &PendingInputPanel {

@@ -13,14 +13,20 @@ use std::fs::{remove_dir as remove_empty, remove_file as remove_entry};
 
 const CHECKING: &str = ".rho-checking-";
 const DELETED: &str = ".rho-deleted-";
+/// What the id after [`DELETED`] starts with once git forgot the folder; no
+/// other id has an underscore. An older daemon reads it as deleted.
+const FORGOTTEN: &str = "forgotten_";
 
 /// A folder set aside, by its name in the worktree directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Aside {
     /// Being checked: it goes back to `name`.
     Checking { name: String },
-    /// Checked, and deleted from `name`: only its files are left to go.
+    /// Checked, and deleted from `name`: git is to forget it, and its files
+    /// are to go.
     Deleted { name: String },
+    /// Forgotten by git too: only files are left, perhaps not all of them.
+    Forgotten,
 }
 
 impl Aside {
@@ -32,7 +38,10 @@ impl Aside {
                 name: name.to_owned(),
             });
         }
-        let (_, name) = file_name.strip_prefix(DELETED)?.split_once('-')?;
+        let (id, name) = file_name.strip_prefix(DELETED)?.split_once('-')?;
+        if id.starts_with(FORGOTTEN) {
+            return Some(Self::Forgotten);
+        }
         Some(Self::Deleted {
             name: name.to_owned(),
         })
@@ -50,11 +59,25 @@ impl Aside {
         root.join(format!("{CHECKING}{name}"))
     }
 
+    /// Where the worktree of `path` waits, if a delete set it aside and could
+    /// not put it back.
+    pub(crate) fn waiting_for(path: &Path) -> Option<PathBuf> {
+        let checking = Self::checking(path.parent()?, path.file_name()?.to_str()?);
+        checking.exists().then_some(checking)
+    }
+
     /// Where in `root` the folder `name` waits for its files to go: a new
     /// place each time, since files of an earlier one may be left there.
     pub(crate) fn deleted(root: &Path, name: &str) -> PathBuf {
         let id = &uuid::Uuid::new_v4().simple().to_string()[..8];
         root.join(format!("{DELETED}{id}-{name}"))
+    }
+
+    /// Where the folder that waits at `deleted`, a [`Self::deleted`] place,
+    /// goes once git forgot it.
+    pub(crate) fn forgotten(deleted: &Path) -> Option<PathBuf> {
+        let id_and_name = deleted.file_name()?.to_str()?.strip_prefix(DELETED)?;
+        Some(deleted.with_file_name(format!("{DELETED}{FORGOTTEN}{id_and_name}")))
     }
 }
 
@@ -70,14 +93,49 @@ pub(crate) fn is_held_open(error: &io::Error) -> bool {
         )
 }
 
+/// Whether `path` is a folder itself, not a link to one.
+pub(super) fn is_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+/// Deletes the folder `dir` if nothing but folders is in it, and says whether
+/// it did. It looks first, so one that holds anything else stays as it is.
+pub(super) fn remove_empty_folders(dir: &Path) -> bool {
+    let mut folders = vec![dir.to_owned()];
+    let mut read = 0;
+    while let Some(folder) = folders.get(read) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return false;
+        };
+        for entry in entries {
+            match entry {
+                Ok(entry) if is_folder(&entry.path()) => folders.push(entry.path()),
+                Ok(_) | Err(_) => return false,
+            }
+        }
+        read += 1;
+    }
+    // Each comes after the one it is in.
+    folders
+        .iter()
+        .rev()
+        .all(|folder| std::fs::remove_dir(folder).is_ok())
+}
+
 /// Deletes the folder `dir` and everything in it, never following a
-/// symlink, and making read-only folders writable first, as Go's module
-/// cache is. It deletes all it can and returns the first failure. Once
-/// `stop` says so it returns [`io::ErrorKind::Interrupted`], leaving the
-/// rest. Blocking.
+/// symlink, nor `dir` itself when it is one, and making read-only folders
+/// writable first, as Go's module cache is. It deletes all it can and returns
+/// the first failure. Once `stop` says so it returns
+/// [`io::ErrorKind::Interrupted`], leaving the rest. Blocking.
 pub(crate) fn remove_tree(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
     if stop() {
         return Err(io::ErrorKind::Interrupted.into());
+    }
+    if !is_folder(dir) {
+        return Err(io::Error::other(format!(
+            "{} is no folder, or a link to one",
+            dir.display()
+        )));
     }
     make_writable(dir)?;
     let mut failed = None;

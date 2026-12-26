@@ -5,14 +5,17 @@
 //! through the daemon's one pull request service (see `pull_request_wake`).
 //!
 //! The session need not be loaded: its workspace is the loaded session's,
-//! else the saved one's. A `list` or `show` asks `git` what that workspace
-//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and the
-//! jobs whether it is the worktree the daemon added for the session, whose
-//! branch's pull request is then the session's own; it leases what it
-//! names, so the service reads it while clients look. Pull request text is
-//! resolved in that workspace by the one resolver the agent's tools use
-//! (`PullRequestInbox::resolve`). Each handler takes `now` from the daemon host,
-//! so tests run them at a fixed time.
+//! else the saved one's. A `list` or `show` looks at what that workspace has
+//! checked out (`FolderRepos::look`), asking git about
+//! `checkout::RESOLVES_AT_ONCE` of them at a time, and asks the jobs whether
+//! it is the worktree the daemon added for the session, whose branch's pull
+//! request is then the session's own; it leases what it names, so the
+//! service reads it while clients look. A workspace in no repository has the
+//! repositories it holds instead, searched anew each time within the
+//! search's limit. Pull request text is resolved in that workspace by the
+//! one resolver the agent's tools use (`PullRequestInbox::resolve`). Each
+//! handler takes `now` from the daemon host, so tests run them at a fixed
+//! time.
 //!
 //! A loaded session's clients follow its pull requests as
 //! [`wire::SessionEvent::PullRequests`]: one reporter tells every loaded
@@ -26,6 +29,7 @@ use std::{
     sync::Arc,
 };
 
+use futures_util::{future, stream, StreamExt as _};
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
@@ -35,9 +39,12 @@ use super::{
     ConfigStore, Sessions,
 };
 use crate::{
-    app::pull_requests::{
-        checkout::{self, Worktree},
-        ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
+    app::{
+        daemon_host::machine_git::FolderRepos,
+        pull_requests::{
+            checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
+            ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
+        },
     },
     config::ForgesConfig,
     session::Session as StoredSession,
@@ -74,6 +81,12 @@ pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
 }
 
 impl Sessions {
+    /// The searches of the folders the daemon's sessions are in for the
+    /// repositories they hold.
+    pub(in crate::app::daemon_host) fn folder_repos(&self) -> &Arc<FolderRepos> {
+        self.pull_requests.folder_repos()
+    }
+
     /// Which forge serves a host.
     pub(in crate::app::daemon_host) fn forges(&self) -> &Arc<ForgeRegistry> {
         self.pull_requests.service().forges()
@@ -121,12 +134,26 @@ impl Sessions {
             })
             .unzip();
         let service = self.pull_requests.service();
-        let checkouts = checkout::resolve_each(service.forges(), workspaces).await;
+        let forges = service.forges();
+        // All at once, so sessions in one folder share its search and ones
+        // on a dead disk wait its limit side by side; git then a few at a
+        // time.
+        let searches = workspaces
+            .iter()
+            .map(|(workspace, _)| self.folder_repos().look(forges, workspace));
+        let looked = future::join_all(searches).await;
+        let looks: Vec<Looked> = stream::iter(looked.into_iter().zip(workspaces))
+            .map(|(looked, (workspace, worktree))| async move {
+                looked.checkout(forges, &workspace, worktree).await
+            })
+            .buffered(RESOLVES_AT_ONCE)
+            .collect()
+            .await;
         let sessions = found
             .into_iter()
-            .zip(checkouts)
-            .map(|((named, id), checkout)| {
-                service.list(&id, checkout, now);
+            .zip(looks)
+            .map(|((named, id), look)| {
+                service.list(&id, look, now);
                 wire::ListedSessionPullRequests::new(named, self.tell_pull_requests(&id, now))
             })
             .collect();
@@ -161,6 +188,9 @@ impl Sessions {
                     .map_err(refusal)?
                     .pr,
             ),
+            wire::PullRequestTarget::Repo { folder } => {
+                ShowTarget::Repo(PathBuf::from(folder.as_str()))
+            }
             // Unreachable, as for `read` above.
             _ => return Err(not_known("target")),
         };
@@ -170,9 +200,14 @@ impl Sessions {
             .pop()
             .flatten();
         let worktree = worktree_of(&workspace, own.as_ref());
-        let checkout = checkout::resolve(service.forges(), &workspace, worktree).await;
+        let look = self
+            .folder_repos()
+            .look(service.forges(), &workspace)
+            .await
+            .checkout(service.forges(), &workspace, worktree)
+            .await;
         let detail = service
-            .show(&id, checkout, target, read, now)
+            .show(&id, look, target, read, now)
             .await
             .map_err(refusal)?;
         Ok(wire::SessionPullRequestShowResponse::new(

@@ -13,6 +13,36 @@ use super::{
 };
 use crate::agent::{AgentDefinition, PromptPolicy};
 
+// Covers: a settings baseline survives rebinding without an override, but
+// even an incomplete first turn after that baseline prevents replacement.
+// Owner: session agent identity.
+#[test]
+fn rebind_keeps_settings_and_refuses_an_interrupted_append() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let session =
+        Session::create_in_root_with_agent(root.path(), cwd.path(), "root", "old").unwrap();
+    let choice = super::SavedChoice::following("{}".into());
+    let snapshot = session
+        .snapshot_for_resume(ModelIdentity::new("test", "test", "base"), "cache".into())
+        .unwrap();
+    choice.save_metadata(&session, Some(&snapshot)).unwrap();
+    let child = SavedAgent::named("child", "new");
+    session
+        .rebind_fresh_delegated_agent(&child, /*initial_snapshot*/ None)
+        .unwrap();
+    let tree = SessionTree::load(&session.path).unwrap();
+    assert_eq!(super::SavedChoice::in_tree(&tree), choice);
+
+    let mut interrupted = fs::read(&session.path).unwrap();
+    interrupted.extend_from_slice(br#"{"type":"node","id":"#);
+    fs::write(&session.path, &interrupted).unwrap();
+    assert!(session
+        .rebind_fresh_delegated_agent(&SavedAgent::named("other", "next"), Some(&snapshot))
+        .is_err());
+    assert_eq!(fs::read(&session.path).unwrap(), interrupted);
+}
+
 // Covers: fresh delegated rebinding commits its identity, the root's it
 // replaces, and initial state together for every supported header, survives
 // resume and later appends, and cannot rewrite history.

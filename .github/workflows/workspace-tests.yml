@@ -1,7 +1,7 @@
 name: workspace tests
 
-# Linux and Windows each build one nextest archive and run it across
-# parallel shards. macOS runs unsharded in macos.yml.
+# Builds one nextest archive and runs it across parallel shards: once for
+# Linux, twice for Windows (see windows.yml). macOS runs unsharded in macos.yml.
 on:
   workflow_call:
     inputs:
@@ -12,12 +12,19 @@ on:
         # JSON list of shard numbers, e.g. '[1, 2, 3]'.
         type: string
         required: true
-      all-targets:
-        # Windows also builds and tests examples and benches.
-        type: boolean
-        default: false
-      docs-proof-plate:
-        # Needs a Unix PTY and the debug rho the test build leaves.
+      suite:
+        # Names this call's artifacts. Calls in one workflow run need
+        # different ones.
+        type: string
+        default: all
+      targets:
+        # Cargo's target flags, e.g. '--lib'. Empty builds the default test
+        # targets.
+        type: string
+        default: ''
+      docs-checks:
+        # Runs the documentation tests and the docs TUI proof plate on what the
+        # test build leaves. The proof plate needs a Unix PTY.
         type: boolean
         default: false
 
@@ -34,41 +41,55 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
+          # Not per suite: the two Windows builds compile the same dependencies,
+          # so the cache that is saved first serves both.
           shared-key: workspace-tests-${{ inputs.os }}
           # Pull requests restore main's cache. Saving one per pull request
           # pushed the repository past its 10 GB cache limit and evicted it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: Build the workspace tests
         run: >-
-          cargo nextest archive --workspace ${{ inputs.all-targets && '--all-targets' || '' }}
+          cargo nextest archive --workspace ${{ inputs.targets }}
           --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
       - name: Upload the test archive
+        id: archive
         uses: actions/upload-artifact@v7
         with:
-          name: nextest-archive-${{ inputs.os }}
+          name: nextest-archive-${{ inputs.os }}-${{ inputs.suite }}
           path: nextest-archive.tar.zst
           retention-days: 1
           # Already zstd-compressed.
           compression-level: 0
       - name: Check docs TUI proof plate
         # The archive build left debug/rho fresh; see --reuse-build in the script.
-        if: inputs.docs-proof-plate
+        if: inputs.docs-checks
         run: bash scripts/check_docs_ui_demo.sh --check --reuse-build
+      - name: Run documentation tests
+        # Here because the archive build has compiled all they link against. The
+        # shards wait for this job, so nothing that compiles more belongs here.
+        if: ${{ !cancelled() && inputs.docs-checks && steps.archive.outputs.artifact-id }}
+        run: cargo test --workspace --doc --all-features --locked
 
   test:
     name: tests ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: build
+    # A failed docs check must not hide the test results.
+    if: ${{ !cancelled() && needs.build.outputs.archive }}
     runs-on: ${{ inputs.os }}
     strategy:
       fail-fast: false
@@ -83,7 +104,7 @@ jobs:
           tool: cargo-nextest
       - uses: actions/download-artifact@v8
         with:
-          name: nextest-archive-${{ inputs.os }}
+          name: nextest-archive-${{ inputs.os }}-${{ inputs.suite }}
       - name: Warm up Windows PowerShell
         # Windows tests spawn powershell.exe (the process and shell tools). On
         # a fresh runner the first concurrent launches wait 2.5-4.7 s for
@@ -101,7 +122,7 @@ jobs:
         # Includes the native PTY suite (tui_pty_native): startup, multiline
         # Unicode paste, navigation and clean exit, through portable-pty's
         # ConPTY backend on Windows. Nextest runs every test in its own
-        # process; doctests run in ci.yml's SDK job. The archive extracts
+        # process; doctests run in the build job. The archive extracts
         # into this checkout, so target/ sits where the build put it and the
         # CARGO_BIN_EXE_rho path compiled into the tests resolves. Hash
         # partitions split Linux's suite into 81/84/83 s shards where slice
@@ -118,6 +139,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: native-pty-${{ inputs.os }}-${{ matrix.shard }}-artifacts
+          name: native-pty-${{ inputs.os }}-${{ inputs.suite }}-${{ matrix.shard }}-artifacts
           path: ${{ runner.temp }}/rho-pty-native-artifacts/
           if-no-files-found: ignore

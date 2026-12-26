@@ -48,10 +48,10 @@ fn rejects_invalid_replacement_arguments() {
     }
 }
 
-// Covers: a unique replacement rewrites the target and returns chainable output.
+// Covers: a unique replacement rewrites the target and returns the changed line.
 // Owner: str_replace application
 #[tokio::test]
-async fn replaces_unique_occurrence_with_numbered_snapshot() {
+async fn replaces_unique_occurrence_and_shows_its_line() {
     let (_dir, ctx) = test_context();
     let path = ctx.cwd.join("sample.txt");
     std::fs::write(&path, "alpha beta gamma").unwrap();
@@ -70,24 +70,22 @@ async fn replaces_unique_occurrence_with_numbered_snapshot() {
 
     assert_eq!(std::fs::read_to_string(path).unwrap(), "alpha delta gamma");
     assert_eq!(outcome.display_paths, vec!["sample.txt"]);
-    assert!(
-        outcome.content.contains("sample.txt"),
-        "{}",
-        outcome.content
+    assert_eq!(
+        outcome.content,
+        "edited sample.txt (1 line); replaced 1 occurrence(s): line 1\n1:alpha delta gamma"
     );
-    assert!(outcome.content.contains("1:alpha delta gamma"));
-    assert!(!outcome.content.contains("@@"));
     assert!(outcome.diff.contains("-alpha beta gamma"));
     assert!(outcome.diff.contains("+alpha delta gamma"));
 }
 
-// Covers: ambiguous default matching fails closed instead of guessing.
+// Covers: ambiguous default matching fails closed instead of guessing, and
+// names the lines it found.
 // Owner: str_replace application
 #[tokio::test]
 async fn rejects_ambiguous_match_without_mutation() {
     let (_dir, ctx) = test_context();
     let path = ctx.cwd.join("sample.txt");
-    std::fs::write(&path, "old old").unwrap();
+    std::fs::write(&path, "old old\n\nold\n").unwrap();
 
     let error = str_replace_content(
         &path,
@@ -103,9 +101,9 @@ async fn rejects_ambiguous_match_without_mutation() {
 
     assert_eq!(
         message(error),
-        "edit sample.txt failed: ambiguous match: found 2 occurrence(s), expected 1"
+        "edit sample.txt failed: ambiguous match: found 3 occurrence(s), expected 1: lines 1, 3"
     );
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "old old");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "old old\n\nold\n");
 }
 
 // Covers: newline-normalized matching preserves the target file's CRLF style.
@@ -152,9 +150,10 @@ async fn replaces_all_occurrences_through_str_replace_content() {
     .unwrap();
 
     assert_eq!(std::fs::read_to_string(path).unwrap(), "new middle new\n");
-    assert!(outcome
-        .content
-        .starts_with("edited sample.txt; replaced 2 occurrence(s)"));
+    assert_eq!(
+        outcome.content,
+        "edited sample.txt (1 line); replaced 2 occurrence(s): line 1\n1:new middle new"
+    );
 }
 
 #[cfg(unix)]

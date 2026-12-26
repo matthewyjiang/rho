@@ -15,12 +15,14 @@ use crate::{
     app::{
         boundary_results::BoundaryResults,
         boundary_sources::{any_arrived, Arrival, BoundarySource, Reserved},
+        lost_work::{LostInbox, ReadEnds},
         notification_delivery::DeliveryLock,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
+        triggers::TriggerInbox,
     },
     display_transcript::DisplayTranscript,
     tools::{
@@ -33,23 +35,39 @@ use crate::{
 pub(crate) struct BackgroundSources<'a> {
     pub(crate) subagents: Option<&'a SubagentManager>,
     pub(crate) processes: Option<&'a ProcessManager>,
+    /// What an earlier daemon's end took from the session, or an idle unload
+    /// left untold.
+    pub(crate) lost_work: Option<&'a LostInbox>,
     pub(crate) workflows: &'a WorkflowRunTracker,
     pub(crate) surfaces: Option<&'a SurfaceHost>,
     pub(crate) pull_requests: Option<&'a PullRequestInbox>,
+    pub(crate) triggers: Option<&'a TriggerInbox>,
     pub(crate) peer_sessions: Option<&'a PeerInbox>,
     pub(crate) answers: Option<&'a AnswerInbox>,
 }
 
 impl<'a> BackgroundSources<'a> {
+    /// Where the agent reads how its work ended.
+    pub(crate) fn read_ends(&self) -> ReadEnds {
+        ReadEnds {
+            processes: self.processes.cloned(),
+            subagents: self.subagents.cloned(),
+            lost: self.lost_work.cloned(),
+        }
+    }
+
     /// The work of the session's `tools`; a turn adds its host's notices of
-    /// the turns it started in other sessions.
+    /// the turns it started in other sessions, and the work an earlier
+    /// daemon lost.
     pub(crate) fn of(tools: &'a AppToolSet) -> Self {
         Self {
             subagents: tools.subagents(),
             processes: tools.processes(),
+            lost_work: None,
             workflows: tools.workflow_tracker(),
             surfaces: tools.surfaces(),
             pull_requests: tools.pull_requests(),
+            triggers: tools.triggers(),
             peer_sessions: None,
             answers: None,
         }
@@ -60,9 +78,9 @@ impl<'a> BackgroundSources<'a> {
     /// workflow run, a live background process, task or service, or a
     /// finished task's result. A finished service's result does not count:
     /// it waits only for a next prompt, so it must not keep an idle
-    /// session loaded or a daemon upgrade waiting. Neither does pull request
-    /// news: it is saved, so an unloaded session or a restarted daemon still
-    /// delivers it.
+    /// session loaded or a daemon upgrade waiting. Neither do pull
+    /// request news, triggers' runs and lost work: they are saved, so
+    /// an unloaded session or a restarted daemon still delivers them.
     pub(crate) fn has_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_active_or_pending_notification(session_id))
@@ -85,9 +103,9 @@ impl<'a> BackgroundSources<'a> {
     /// session an agent of another runtime runs whose client takes no turns
     /// the daemon starts: a result there waits for a turn nothing will
     /// start, so counting it would keep the session loaded, and a daemon
-    /// upgrade waiting, forever. Such a host loses a result an unload
-    /// drops, which [`Self::has_work`] keeps. A session the daemon wakes
-    /// takes [`Self::has_work`] instead.
+    /// upgrade waiting, forever. A task's or subagent's result waits out an
+    /// unload (see `app::lost_work`); a workflow run's, or an action, is lost
+    /// with it. A session the daemon wakes takes [`Self::has_work`] instead.
     pub(crate) fn has_live_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_running(session_id))
@@ -101,8 +119,7 @@ impl<'a> BackgroundSources<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CountedWork {
     /// What still runs, or holds a result or a child's notice no prompt
-    /// took: something may still deliver that result, so a teardown would
-    /// drop it.
+    /// took: something may still deliver that result before a teardown.
     Results,
     /// Only what still runs ([`BackgroundSources::has_live_work`]): nothing
     /// will deliver a result, as for a session no waker wakes, or one whose
@@ -163,6 +180,14 @@ impl Batch {
         reserved.iter().any(|reserved| !reserved.is_empty())
     }
 
+    /// Whether it holds a trigger's run, whose prompt is a task.
+    pub(crate) fn has_runs(&self) -> bool {
+        let Self(reserved) = self;
+        reserved
+            .iter()
+            .any(|reserved| matches!(reserved, Reserved::Triggers(..)) && !reserved.is_empty())
+    }
+
     /// It goes to a run that acts on it before its host commits it (see
     /// [`Reserved::offered`]): an SDK run, parked at its boundary until it
     /// accepts the input. Not for a host whose run may go on without having
@@ -210,9 +235,10 @@ pub(crate) struct BackgroundDelivery {
     /// The work a delivery takes, in the order the model reads it: the
     /// subagents' results, the workflows', the processes', what the user
     /// did on A2UI surfaces that no `ui` call waited for, news of watched
-    /// pull requests, and notices of turns the session started in other
+    /// pull requests, triggers' runs, and notices of turns the session started in other
     /// sessions.
     sources: Vec<BoundarySource>,
+    read_ends: ReadEnds,
 }
 
 impl BackgroundDelivery {
@@ -239,6 +265,7 @@ impl BackgroundDelivery {
             })
         });
         sources.workflows.bind_parent_session(session_id.clone());
+        let read_ends = sources.read_ends();
         let sources = [
             // Results come from the manager the notices are bound to, even a
             // binding held over from the last prompt.
@@ -251,11 +278,13 @@ impl BackgroundDelivery {
                 session: session_id.clone(),
             }),
             sources.processes.cloned().map(BoundarySource::Processes),
+            sources.lost_work.cloned().map(BoundarySource::LostWork),
             sources.surfaces.cloned().map(BoundarySource::Surfaces),
             sources
                 .pull_requests
                 .cloned()
                 .map(BoundarySource::PullRequests),
+            sources.triggers.cloned().map(BoundarySource::Triggers),
             sources.peer_sessions.cloned().map(BoundarySource::Peers),
             sources.answers.cloned().map(BoundarySource::Answers),
         ]
@@ -266,7 +295,13 @@ impl BackgroundDelivery {
             session_id,
             subagents,
             sources,
+            read_ends,
         }
+    }
+
+    /// The conversation was saved with all that was delivered so far.
+    pub(crate) fn conversation_saved(&self) {
+        self.read_ends.conversation_saved();
     }
 
     /// Ends the delivery but keeps its notice binding, with every notice not
@@ -290,8 +325,10 @@ impl BackgroundDelivery {
             BoundarySource::Subagents { .. } => None,
             BoundarySource::Workflows { .. }
             | BoundarySource::Processes(_)
+            | BoundarySource::LostWork(_)
             | BoundarySource::Surfaces(_)
             | BoundarySource::PullRequests(_)
+            | BoundarySource::Triggers(_)
             | BoundarySource::Peers(_)
             | BoundarySource::Answers(_) => Some(source.arrived()),
         }))

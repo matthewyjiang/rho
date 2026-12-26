@@ -2,8 +2,14 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
-const READY: SetupState = SetupState { signed_in: true };
-const SIGNED_OUT: SetupState = SetupState { signed_in: false };
+const READY: SetupState = SetupState {
+    signed_in: true,
+    takes_reasoning: true,
+};
+const SIGNED_OUT: SetupState = SetupState {
+    signed_in: false,
+    takes_reasoning: true,
+};
 
 /// The header announces itself only when the session cannot run a turn. A
 /// first launch says its welcome on the setup screen, so repeating it here
@@ -51,7 +57,7 @@ fn login_is_the_next_step_exactly_while_signed_out() {
 /// unblocks a signed-out session.
 #[test]
 fn hidden_header_hints_keep_the_signed_out_next_step() {
-    assert_eq!(READY.hints(HeaderHints::Hidden), &[] as &[Hint]);
+    assert_eq!(READY.hints(HeaderHints::Hidden), Vec::<Hint>::new());
     assert_eq!(
         SIGNED_OUT.hints(HeaderHints::Hidden),
         SIGNED_OUT.hints(HeaderHints::Shown)

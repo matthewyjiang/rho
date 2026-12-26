@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
-    gh_query,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
     service::{DefaultBranch, State, Trouble},
@@ -17,8 +16,9 @@ use super::{
 /// What one read learned of one pull request.
 pub(super) enum Read {
     /// Its summary only: it did not change, its detail could not follow,
-    /// or a branch lookup found it.
-    Summary(PrSummary),
+    /// or a branch lookup found it. Boxed, as a detail is: a summary is
+    /// several times the size of a refusal or a failure.
+    Summary(Box<PrSummary>),
     /// Boxed: a detail is several times the size of the other reads.
     Detail(Box<PrDetail>),
     /// The forge answered without it: no such PR, or one the account can't
@@ -56,13 +56,48 @@ impl Reads {
         self.branches.extend(later.branches);
         self.default_branches.extend(later.default_branches);
     }
+
+    /// Adds that `host` answered nothing of `plan`, for `error`, and logs it.
+    pub(super) fn fail(&mut self, host: &str, plan: &FetchPlan, error: &ReadError) {
+        match error {
+            // Its message may hold what the adapter said.
+            ReadError::Adapter(AdapterFailed { kind, .. }) => {
+                tracing::warn!(host, error = %kind, "could not read pull requests");
+            }
+            ReadError::NotInstalled(_)
+            | ReadError::SignedOut(_)
+            | ReadError::NoForge(_)
+            | ReadError::Failed(_) => {
+                tracing::warn!(host, %error, "could not read pull requests");
+            }
+        }
+        for branch in &plan.branches {
+            let failed = Err(Trouble::Failed(error.clone()));
+            self.branches.insert(branch.clone(), failed);
+        }
+        for pr in plan.links.iter().chain(&plan.details) {
+            self.prs.insert(pr.clone(), Read::Failed(error.clone()));
+        }
+    }
 }
 
+/// After this many reads in a row that say the forge is out of reach
+/// ([`Batch::out_of_reach`]), the rest fails unasked: each may take as long as
+/// a call may to say the same. One alone may have asked only what hangs.
+const SILENT_READS: usize = 2;
+
 /// Reads `plan` from `reader`'s host into `reads`, in as many queries as
-/// [`gh_query::split`] makes of it, while the host's budget allows.
+/// its forge splits it into, while the host's budget allows.
 pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, reads: &mut Reads) {
     let host = reader.host().to_owned();
-    let plans = gh_query::split(plan);
+    if plan.is_empty() || reader.paused(now).is_some() {
+        return;
+    }
+    let forge = match reader.forge().await {
+        Ok(forge) => forge,
+        Err(error) => return reads.fail(&host, &plan, &error),
+    };
+    let plans = forge.split(plan);
     if plans.len() > 1 {
         tracing::info!(
             host,
@@ -70,33 +105,27 @@ pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, re
             "reading this host's pull requests takes more than one query"
         );
     }
+    let mut silent = 0;
+    let mut out_of_reach = None;
     for plan in plans {
+        if let Some(error) = out_of_reach.as_ref().filter(|_| silent >= SILENT_READS) {
+            reads.fail(&host, &plan, error);
+            continue;
+        }
         if reader.paused(now).is_some() {
             return;
         }
-        match reader.read(&plan).await {
-            Ok(batch) => reads.extend(answer(&plan, batch)),
-            Err(error) => {
-                match &error {
-                    // Its message may hold what the adapter said.
-                    ReadError::Adapter(AdapterFailed { kind, .. }) => {
-                        tracing::warn!(host, error = %kind, "could not read pull requests");
-                    }
-                    ReadError::NotInstalled(_)
-                    | ReadError::SignedOut(_)
-                    | ReadError::NoForge(_)
-                    | ReadError::Failed(_) => {
-                        tracing::warn!(host, %error, "could not read pull requests");
-                    }
-                }
-                for branch in &plan.branches {
-                    let failed = Err(Trouble::Failed(error.clone()));
-                    reads.branches.insert(branch.clone(), failed);
-                }
-                for pr in plan.links.iter().chain(&plan.details) {
-                    reads.prs.insert(pr.clone(), Read::Failed(error.clone()));
-                }
+        match reader.read(&*forge, &plan).await {
+            Ok(mut batch) => {
+                out_of_reach = batch.out_of_reach.take();
+                silent = if out_of_reach.is_some() {
+                    silent + 1
+                } else {
+                    0
+                };
+                reads.extend(answer(&plan, batch));
             }
+            Err(error) => reads.fail(&host, &plan, &error),
         }
     }
 }
@@ -126,7 +155,7 @@ pub(super) fn keep(state: &mut State, reads: &Reads, now: u64) {
         let snapshot = state.snapshots.entry(pr.clone()).or_default();
         snapshot.asked_at = Some(now);
         match read {
-            Read::Summary(summary) => snapshot.saw_summary(summary.clone(), now),
+            Read::Summary(summary) => snapshot.saw_summary(PrSummary::clone(summary), now),
             Read::Detail(detail) => snapshot.saw_detail(PrDetail::clone(detail), now),
             Read::Refused(why) => snapshot.trouble = Some(Trouble::Refused(why.clone())),
             Read::Failed(error) => snapshot.trouble = Some(Trouble::Failed(error.clone())),
@@ -148,6 +177,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         missing,
         failed_branches,
         failed_prs,
+        out_of_reach: _,
     } = batch;
     let refused = |repo: &RepoId| {
         missing
@@ -167,13 +197,13 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
                 Some(why) => Trouble::Refused(why),
                 None => Trouble::Failed(ReadError::Failed(format!(
                     "GitHub's answer left out the branch {}",
-                    branch.branch
+                    branch.head
                 ))),
             });
         if let Ok(Found::Pr(summary)) = &answered {
             reads
                 .prs
-                .insert(summary.id.clone(), Read::Summary((**summary).clone()));
+                .insert(summary.id.clone(), Read::Summary(summary.clone()));
         }
         reads.branches.insert(branch.clone(), answered);
     }
@@ -183,7 +213,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
     let mut answered: HashMap<PrId, Read> = HashMap::new();
     for (pr, found) in links {
         let read = match found {
-            Found::Pr(summary) => Read::Summary(*summary),
+            Found::Pr(summary) => Read::Summary(summary),
             Found::None | Found::OnlyForks(_) => Read::Refused(no_such(&pr)),
         };
         answered.insert(pr, read);

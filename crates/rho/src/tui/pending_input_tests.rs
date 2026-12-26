@@ -169,6 +169,24 @@ fn backspace_removes_the_selected_follow_up() {
     );
 }
 
+// Covers: Del in the list of sessions, opened with Ctrl+T while the queue had
+// the keys, asks about a session and does not discard a queued message.
+// Owner: interactive TUI pending-input
+#[tokio::test]
+async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
+    let mut app = test_app();
+    app.pending.push_follow_up(prompt("queued"));
+    app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
+    assert!(app.handle_sessions_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL)));
+
+    assert!(!app.handle_pending_input_key(key(KeyCode::Delete, KeyModifiers::NONE)));
+
+    assert_eq!(
+        *app.pending.queued_prompts(),
+        VecDeque::from([prompt("queued")])
+    );
+}
+
 // Covers: a rejected retraction must wait for SteeringApplied before changing the transcript.
 // Owner: interactive TUI pending-input
 #[test]

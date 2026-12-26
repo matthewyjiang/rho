@@ -4,7 +4,7 @@ title: Permission modes
 
 Parent: [Configuration](/configuration).
 
-`permission_mode` decides whether Rho allows, classifies, denies, or asks before a security-sensitive tool capability. Set it with `/permissions`, `/config` → **Agent** → **Permission mode** (the default for new sessions), or `[behavior].permission_mode`.
+`permission_mode` decides whether Rho allows, classifies, denies, or asks before a security-sensitive tool capability. Set it with `/permissions` (this session only), `/config` → **Agent** → **Permission mode** (the default for new sessions), or `[behavior].permission_mode`.
 
 Allowed values are `bypass`, `auto`, `allow_edits`, `plan`, and `supervised`. A missing value defaults to `bypass`. An unrecognized value is a configuration error. `allow-edits` is an alias for `allow_edits`.
 
@@ -22,7 +22,11 @@ In Auto, Allow edits, and Supervised, gitignored and untracked paths still ask, 
 
 These reads are allowed in every checked mode, including Plan: workspace-scoped reads, `~/.rho/AGENTS.md`, skill trees (`~/.rho/skills`, `~/.agents/skills`), and agent definitions (`~/.rho/agents`, `~/.agents/agents`). Auto, Allow edits, and Supervised do not prompt for them. Network access, skills, and instruction discovery do not prompt either. To read another directory without switching mode, add it to the session with [`--add-dir` or `/add-dir`](/tools-workspace#additional-workspace-directories). Added directories count as workspace for reads in every checked mode, and Auto and Allow edits allow writes to git-tracked files there. Supervised still asks before writing to them, and Plan still denies those writes.
 
+On Windows, the file tools refuse a network path, such as `\\server\share\notes.txt`, in every checked mode, for reads and writes, unless the workspace or an added directory holds it. Add the folder to the session, or use Bypass. The same goes for the folder of a new session or a trigger. WSL paths (`\\wsl.localhost\...`) and mapped drives follow the rules for any other path.
+
 *Session control* is acting on another agent session: starting it, prompting it, steering its turn, or cancelling it. Its approval names the action, the session, the text it would send, and the session's workspace. Allowing it for the session covers only that same request again. Watching another session needs no approval in any mode.
+
+Permission modes hold Rho's own tools. The tools of MCP servers and OpenAPI sources run in every mode: see [What holds these tools](/integrations/mcp#what-holds-these-tools).
 
 The status line shows **Bypass** in warning style. The other modes appear dim.
 
@@ -30,7 +34,7 @@ The status line shows **Bypass** in warning style. The other modes appear dim.
 
 In the interactive TUI, Plan mode offers `exit_plan_mode` when questionnaire input is available. Rho shows its complete plan and asks how to continue under it. `PgUp`, `PgDn`, or the mouse wheel scroll a long plan while the choices stay in place. Choose **Approve → allow edits**, **Approve → supervised**, or **Approve → bypass**. **Approve → auto** is offered only when a permission classifier model is configured. Choose **Keep planning** to revise the plan without changing mode. A separate optional **Feedback** question accepts free text under **Other**; feedback never grants permission.
 
-Approval switches the permission mode **until Rho exits**, including across `/new` and `/resume`. It does not write `permission_mode` to your config, and the next launch starts in your saved mode; `/permissions` and the config picker still save their selections. The current model turn remains under Plan policy until it completes successfully. Then Rho applies the chosen mode, shows a notice, and automatically sends a follow-up asking the model to implement the approved plan. A failed, cancelled, or interrupted turn discards the pending approval instead of executing it.
+Approval switches the permission mode **until Rho exits**, including across `/new` and `/resume`. It does not write `permission_mode` to your config, and the next launch starts in your saved mode; `/permissions` changes only the session too, and `/config` → **Agent** → **Permission mode** is what saves one. The current model turn remains under Plan policy until it completes successfully. Then Rho applies the chosen mode, shows a notice, and automatically sends a follow-up asking the model to implement the approved plan. A failed, cancelled, or interrupted turn discards the pending approval instead of executing it.
 
 The submitted plan remains available in a collapsible tool card. Headless and ACP hosts do not advertise this handoff tool; use their existing permission controls instead.
 
@@ -107,7 +111,7 @@ The 95% default comes from an eval of 49 labeled cases and 40 calls replayed fro
 
 ## Change the mode
 
-`/permissions` shows the current mode. `/permissions bypass|auto|allow_edits|plan|supervised` changes it and saves the choice. `/permissions auto` asks for a classifier model if none is set. Cancelling keeps the previous mode. The command is unavailable during a model turn.
+`/permissions` shows the current mode. `/permissions bypass|auto|allow_edits|plan|supervised` changes it for this session only. The mode new sessions start in is a [setting](/configuration#changing-settings), which `/config` changes. `/permissions auto` asks for a classifier model if none is set. Cancelling keeps the previous mode. The command is unavailable during a model turn.
 
 `Alt+M` cycles **Plan → Supervised → Allow edits → Auto → Bypass → Plan** without writing config: the mode lasts until Rho exits, and the next launch starts in your saved mode. Auto is skipped when no classifier model is configured. While a turn is running, the change is queued until the turn ends, including cancellation; repeated presses advance from the queued mode. The status line continues to show the active mode until the queued change applies. Remap the shortcut with `[keybindings].cycle_permission_mode` in `~/.rho/tui.toml` (default `"alt+m"`). If another binding already uses Alt+M and `cycle_permission_mode` is not set, the shortcut stays unbound until you choose a key. `Shift+Tab` still cycles reasoning.
 

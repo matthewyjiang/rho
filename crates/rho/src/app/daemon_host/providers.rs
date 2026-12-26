@@ -137,6 +137,7 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
     let (label, leads) = match auth_kind {
         // Nothing to ask for, so a machine with only this finishes first.
         ProviderAuthKind::None => ("No sign-in", true),
+        ProviderAuthKind::Command { .. } => ("Credential command", true),
         ProviderAuthKind::ApiKey { .. } => ("API key", false),
         // How most people pay for OpenAI, so it comes before the API key.
         ProviderAuthKind::CodexOAuth { .. } => ("ChatGPT account", true),
@@ -144,6 +145,8 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
             ("Device login", false)
         }
         ProviderAuthKind::MetaOAuth { .. } => ("Subscription", false),
+        // Picks a profile of the AWS CLI, signing in to it when needed.
+        ProviderAuthKind::AwsCli { .. } => ("AWS login", true),
         ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::KimiOAuth { .. }
         | ProviderAuthKind::BearerCredential { .. } => ("Account", false),

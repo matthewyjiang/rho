@@ -231,7 +231,7 @@ fn default_export_dir() -> anyhow::Result<PathBuf> {
 }
 
 fn default_file_name(export: &SessionExport, format: ExportFormat) -> String {
-    let short_id: String = export.id.chars().take(8).collect();
+    let short_id = crate::presentation::label::short_id(&export.id);
     let stamp = format_file_stamp(export.updated_at);
     let slug = export
         .title

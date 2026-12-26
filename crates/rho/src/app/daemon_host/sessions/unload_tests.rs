@@ -7,7 +7,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::FsMakeFolderParams, FsService as _, SessionChange, SessionConfigureParams,
+    methods::FsMakeFolderParams, FsService as _, SessionChange, SessionConfigureParams, Trigger,
+    TriggerTarget, TriggerTime,
 };
 use tempfile::TempDir;
 
@@ -27,7 +28,9 @@ use crate::{
             wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
+        triggers::By,
     },
+    daemon::Ending,
     tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
 
@@ -103,30 +106,48 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
 }
 
 // Covers: the idle unload keeps the opening of a saved session, so pull
-// request news can reopen it, only when it watches a pull request and its
-// client asked for daemon turns: otherwise nothing could wake it, and the
-// client's credentials would sit in memory for nothing.
+// request news or a trigger can reopen it, only when it watches a pull
+// request or a trigger runs in it, and its client asked for daemon turns:
+// otherwise nothing could wake it, and the client's credentials would sit in
+// memory for nothing. Neither keeps it loaded or an upgrade waiting: a
+// trigger has no end, so one that did would do so for good.
 // Owner: daemon idle session unload.
 #[tokio::test]
-async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() {
-    // (how it is loaded, whether it watches a pull request, whether its
-    // opening is kept)
+async fn an_unloaded_session_keeps_its_opening_only_while_something_can_wake_it() {
+    #[derive(Clone, Copy)]
+    enum Wakes {
+        Watch,
+        Trigger,
+        Nothing,
+    }
+    // (how it is loaded, what may wake it, whether its opening is kept)
     let cases = [
-        (Load::Waking, true, true),
-        (Load::Waking, false, false),
-        (Load::Saved, true, false),
+        (Load::Waking, Wakes::Watch, true),
+        (Load::Waking, Wakes::Trigger, true),
+        (Load::Waking, Wakes::Nothing, false),
+        (Load::Saved, Wakes::Watch, false),
     ];
     let mut unloaded = Vec::new();
-    for (loaded_as, watches, _) in cases {
+    for (loaded_as, wakes, _) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(jobs, home.path(), forge.clone());
         let session = load(&sessions, &root, loaded_as).await;
-        if watches {
-            let inbox = sessions.pull_requests.inbox(&session.id, root.path());
-            watch_for_tests(&forge, &inbox).await;
+        match wakes {
+            Wakes::Watch => {
+                let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+                watch_for_tests(&forge, &inbox).await;
+            }
+            Wakes::Trigger => {
+                let session = session_to_wire(session.id.clone());
+                let mut trigger = Trigger::new("ci", "Look.", TriggerTarget::Session { session });
+                trigger.when = Some(TriggerTime::Every { seconds: 3600 });
+                sessions.triggers().save(trigger, By::Person).await.unwrap();
+            }
+            Wakes::Nothing => {}
         }
+        let blockers = sessions.upgrade_blockers();
 
         sessions.sweep(GRACE).await;
         tokio::time::pause();
@@ -134,12 +155,13 @@ async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() 
         tokio::time::resume();
         sessions.sweep(GRACE).await;
         unloaded.push((
+            blockers,
             sessions.loaded().is_empty(),
             sessions.pull_requests.keeps_opening(&session.id),
         ));
     }
 
-    assert_eq!(unloaded, cases.map(|(_, _, kept)| (true, kept)).to_vec());
+    assert_eq!(unloaded, cases.map(|(_, _, kept)| (0, true, kept)).to_vec());
 }
 
 // Covers: a finished result no turn took keeps a session the daemon wakes
@@ -179,7 +201,7 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
     // (keeps it loaded, keeps an upgrade waiting)
     let holds = |session: &LoadedSession| {
         (
-            session.runtime_keeps_loaded(),
+            session.runtime_keeps().is_some(),
             session.keeps_upgrade_waiting(),
         )
     };
@@ -213,7 +235,11 @@ impl Drops {
                 tokio::time::resume();
                 sessions.sweep(GRACE).await;
             }
-            Self::Stop => assert!(sessions.stop(tokio::time::Instant::now()).await),
+            Self::Stop => assert!(
+                sessions
+                    .stop(Ending::Stop, tokio::time::Instant::now())
+                    .await
+            ),
         }
     }
 }
@@ -260,8 +286,8 @@ fn waiting_in(folder: &Path) -> std::process::Child {
 }
 
 // Covers: a session dropped unsaved, by the idle sweep or the daemon's stop,
-// takes the empty folder the daemon made for it in `leads` or `scratch`, and
-// no other: not one that was there before, one put in its place, one that
+// takes its job and the empty folder the daemon made for it in `leads` or
+// `scratch`, and no other: not one that was there before, one put in its place, one that
 // holds something, one made elsewhere or anew for another client, or one
 // another job, a saved or opening session, a session that added it, a client
 // or a process still uses (#2512, #2533).
@@ -355,9 +381,13 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
             let there = folders.iter().filter(|folder| folder.is_dir());
             there.cloned().collect()
         };
+        // Forgotten here, as no session is saved in this home, where the
+        // check for deleted ones finds nothing to go by.
+        let mut jobs = sessions.jobs.list();
+        jobs.retain(|job| gone.contains(&job.workspace) || job.workspace == filled);
         assert_eq!(
-            (there(&gone), there(&kept)),
-            (Vec::new(), kept.clone()),
+            (there(&gone), there(&kept), jobs.len()),
+            (Vec::new(), kept.clone(), 0),
             "{drops:?}"
         );
     }

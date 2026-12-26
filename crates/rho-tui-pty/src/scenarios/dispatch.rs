@@ -16,6 +16,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if calibrated_context::owns(name) {
         return calibrated_context::run(runner, scenario);
     }
+    if name == super::child_sessions::SCENARIO.id {
+        return super::child_sessions::run(runner);
+    }
     if workflow::is_workflow_scenario(name) {
         return workflow::run(runner, name);
     }
@@ -73,8 +76,15 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::hooks_trust::SCENARIO.id {
+        return super::hooks_trust::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::pull_request_status::AT_LAUNCH.id {
         return super::pull_request_status::run_at_launch(runner);
+    }
+    if name == super::remember::REFUSED_SCENARIO.id {
+        return super::remember::run_refused(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_context::SCENARIO.id {
@@ -83,6 +93,14 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     #[cfg(unix)]
     if name == super::daemon_switch::SCENARIO.id {
         return super::daemon_switch::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::surface_unsent::SCENARIO.id {
+        return super::surface_unsent::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::daemon_leave::SCENARIO.id {
+        return super::daemon_leave::run(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_lazy_session::SCENARIO.id {
@@ -109,6 +127,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_restart::SCENARIO.id {
         return super::daemon_restart::run(runner);
     }
+    if name == super::daemon_stop::SCENARIO.id {
+        return super::daemon_stop::run(runner);
+    }
     #[cfg(unix)]
     if name == super::message_origins::SCENARIO.id {
         return super::message_origins::run(runner);
@@ -118,12 +139,12 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_build_skew::run(runner);
     }
     #[cfg(unix)]
-    if name == super::daemon_jobs_view::SCENARIO.id {
-        return super::daemon_jobs_view::run(runner);
+    if name == super::daemon_sessions_list::SCENARIO.id {
+        return super::daemon_sessions_list::run(runner);
     }
     #[cfg(unix)]
-    if name == super::daemon_jobs_problems::STOPPED_SCENARIO.id {
-        return super::daemon_jobs_problems::run_stopped(runner);
+    if name == super::daemon_sessions_problems::STOPPED_SCENARIO.id {
+        return super::daemon_sessions_problems::run_stopped(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_mcp::SCENARIO.id {

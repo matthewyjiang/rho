@@ -1,19 +1,28 @@
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{DiscordMessage, MessageOrigin};
 use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::loaded_history::active_display_from_tree;
+use super::super::search_evidence;
+use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
-    SessionTree, SessionTreeItemContent, ShownOutput, StoredStateTransition, TurnEnd,
+    SessionTree, SessionTreeItemContent, ShownOutput, StoredCompactionFacts, StoredStateTransition,
 };
 use super::super::Session;
+use super::NodeMarks;
 
-fn snapshot(session: &Session, revision: u64, history: Vec<Message>) -> SessionSnapshot {
+pub(in crate::session) fn snapshot(
+    session: &Session,
+    revision: u64,
+    history: Vec<Message>,
+) -> SessionSnapshot {
     compacted_snapshot(session, revision, history, CompactionState::default())
 }
 
@@ -33,7 +42,7 @@ fn compacted_snapshot(
     .with_prompt_cache_key(format!("rho:{}", session.id()))
 }
 
-fn create_session() -> (tempfile::TempDir, tempfile::TempDir, Session) {
+pub(in crate::session) fn create_session() -> (tempfile::TempDir, tempfile::TempDir, Session) {
     let root = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
@@ -103,7 +112,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let saved = |revision: u64, history: Vec<Message>, shown: usize| {
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[snapshot.history().len() - shown..];
-        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default())
+        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default(), UserRow::Context)
     };
     let user = Message::user_text;
     let reply = Message::assistant_text;
@@ -173,6 +182,62 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Covers: a turn from Discord listed, summed up or found by the JSON its model
+// reads rather than by what people wrote.
+// Owner: session tree projection.
+#[test]
+fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let said = |name: &str, text: &str| DiscordMessage::new(name, text, /*bot*/ false);
+    let mut john = said("john", "@rho why?\nnow");
+    let hash = "0123456789abcdef0123456789abcdef";
+    john.avatar_url = Some(format!("https://cdn.discordapp.com/avatars/1/{hash}.png"));
+    john.member_avatar_url = Some(format!(
+        "https://cdn.discordapp.com/guilds/50/users/1/avatars/{hash}.png"
+    ));
+    let origin = MessageOrigin::discord(
+        "1",
+        "john",
+        "agents",
+        vec![said("matt", "it\rbroke\r\nagain"), john],
+        /*older_left_out*/ false,
+    );
+    let marks = DisplayMarks {
+        origins: vec![(0, origin.clone())],
+        ..DisplayMarks::default()
+    };
+    let snapshot = snapshot(
+        &session,
+        1,
+        vec![Message::user_text(r#"{"text":"@rho why?\\nnow"}"#)],
+    );
+    let node =
+        session.save_snapshot_node(&snapshot, snapshot.history(), marks, UserRow::Context)?;
+
+    let tree = SessionTree::load(session.path())?;
+    let listed = tree.turn_items()?.into_iter().map(|row| match row.content {
+        SessionTreeItemContent::Turn { prompt, .. } => prompt.and_then(|prompt| prompt.text),
+        other => panic!("not a turn: {other:?}"),
+    });
+    let asked = Some("@rho why?\nnow".to_owned());
+    assert_eq!(
+        (listed.collect::<Vec<_>>(), tree.turn_prompt(&node)),
+        (vec![asked.clone()], asked.clone())
+    );
+    let summary = tree.summary_record(session.path(), Path::new("/"))?.summary;
+    assert_eq!(summary.last_user_message, asked);
+    let rows = active_display_from_tree(&tree)?;
+    assert_eq!(rows[0].message_origin.as_ref(), Some(&origin));
+    let locations = vec![None; rows.len()];
+    let found = search_evidence::extract(&rows, locations);
+    let found: Vec<_> = found.iter().map(|found| &*found.text).collect();
+    assert_eq!(
+        found,
+        ["matt: it\n  broke\n  again\n\njohn: @rho why?\n  now"]
+    );
+    Ok(())
+}
+
 // Covers: a turn that compacts part way saves its later steps on the
 // compaction's row, yet its prompt's row says how the turn ended, also once
 // a prompt branches from that row's node, which ends on a row of its own;
@@ -203,20 +268,20 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     )?;
     let compaction = leaf()?;
     let settled = [summary, vec![reply("done")]].concat();
-    session.save_settled_turn(
+    session.save_turn(
         &compacted_snapshot(&session, 4, settled, compacted),
         &[reply("done")],
         DisplayMarks::default(),
-        TurnEnd::Completed,
+        TurnMark::settling(TurnSave::Step, TurnEnd::Completed.into()),
     )?;
     let last = leaf()?;
     session.set_leaf(&prompt)?;
     let branched = [user("prompt"), user("branch"), reply("stopped")];
-    session.save_settled_turn(
+    session.save_turn(
         &snapshot(&session, 5, branched.to_vec()),
         &branched[1..],
         DisplayMarks::default(),
-        TurnEnd::Cancelled,
+        TurnMark::settling(TurnSave::Step, TurnEnd::Cancelled.into()),
     )?;
     let branch = leaf()?;
 
@@ -268,6 +333,57 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
             Some(&prompt)
         )
     );
+    Ok(())
+}
+
+// Covers: a quiet session's compaction moving its `updated_at`, by which the
+// lists sort it and `rho -c` picks it, or another compaction not moving it,
+// as the transcript reads back.
+// Owner: session tree projection
+#[test]
+fn a_quiet_compaction_is_no_activity() -> anyhow::Result<()> {
+    const HOUR: u64 = 3600;
+    for (quiet, moves_by) in [(true, 0), (false, HOUR)] {
+        let (_root, cwd, session) = create_session();
+        let prompt = [Message::user_text("prompt")];
+        let before = session
+            .save_snapshot_mirrored_record(&snapshot(&session, 1, prompt.to_vec()), &prompt)?;
+        let compacted = CompactionState::from_parts(1, 1, Some(Revision::from_u64(2)));
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
+                previous_messages: 1,
+                current_messages: 1,
+                previous_tokens: 0,
+                current_tokens: 0,
+                cost_usd_micros: None,
+                handoff: None,
+                instructions: None,
+                quiet,
+            }),
+            ..NodeMarks::default()
+        };
+        let summary = vec![Message::user_text("summary")];
+        session.save_node(
+            &compacted_snapshot(&session, 2, summary, compacted),
+            &[],
+            marks,
+        )?;
+        // The compaction's record, as if it ran an hour later.
+        let text = std::fs::read_to_string(session.path())?;
+        let (earlier, last) = text.trim_end().rsplit_once('\n').unwrap();
+        let mut last: serde_json::Value = serde_json::from_str(last)?;
+        last["timestamp"] = (before.summary.updated_at + HOUR).to_string().into();
+        std::fs::write(session.path(), format!("{earlier}\n{last}\n"))?;
+
+        let after =
+            SessionTree::load(session.path())?.summary_record(session.path(), cwd.path())?;
+
+        assert_eq!(
+            after.summary.updated_at - before.summary.updated_at,
+            moves_by,
+            "quiet: {quiet}"
+        );
+    }
     Ok(())
 }
 
@@ -362,7 +478,12 @@ fn keyed_display_rows_load_with_their_keys() {
         ..DisplayMarks::default()
     };
     session
-        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, marks)
+        .save_turn(
+            &snapshot(&session, 1, rows.to_vec()),
+            &rows,
+            marks,
+            TurnSave::Step.into(),
+        )
         .unwrap();
 
     let loaded = active_display_from_tree(&SessionTree::load(session.path()).unwrap()).unwrap();
@@ -387,6 +508,8 @@ fn saved_outputs_load_on_their_calls_results() {
             newer,
             diff: Some(diff.into()),
             script_calls: None,
+            todo: None,
+            surfaces: Vec::new(),
         })
     };
     let mut history = Vec::new();
@@ -416,10 +539,11 @@ fn saved_outputs_load_on_their_calls_results() {
             ..DisplayMarks::default()
         };
         session
-            .save_snapshot_keyed(
+            .save_turn(
                 &snapshot(&session, revision as u64 + 1, history.clone()),
                 &rows,
                 marks,
+                TurnSave::Step.into(),
             )
             .unwrap();
     }
@@ -454,11 +578,11 @@ fn a_turns_final_save_records_how_it_ended() {
         .save_snapshot(&snapshot(&session, 1, prompt.to_vec()), &prompt)
         .unwrap();
     session
-        .save_settled_turn(
+        .save_turn(
             &snapshot(&session, 2, history.clone()),
             &reply,
             DisplayMarks::default(),
-            TurnEnd::Cancelled,
+            TurnMark::settling(TurnSave::Step, TurnEnd::Cancelled.into()),
         )
         .unwrap();
     let ends = |session: &Session| {
@@ -495,6 +619,7 @@ fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
         &snapshot(&session, 1, vec![system()]),
         &[],
         DisplayMarks::default(),
+        UserRow::Context,
     )?;
     let keyed = |revision: u64, text: &str, key: &str| {
         let history = vec![system(), Message::user_text(text)];
@@ -507,6 +632,7 @@ fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
                 keys: vec![(0, MessageKey::new(key))],
                 ..DisplayMarks::default()
             },
+            UserRow::Context,
         )
     };
     keyed(2, "first", "prompt-a")?;

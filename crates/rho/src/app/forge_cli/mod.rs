@@ -9,11 +9,12 @@ use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
-        read_branch, read_description, read_detail, read_resolved, read_status, read_summary,
-        ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest,
-        OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest, Rollup, Summary,
+        read_branch, read_description, read_detail, read_diff, read_resolved, read_status,
+        read_summary, ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus,
+        CommitId, HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest,
+        Rollup, Summary,
     },
-    methods::PullRequestActionKind,
+    methods::{PullRequestActionKind, FORGE_DIFF_MAX_BYTES},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -30,16 +31,20 @@ use super::{
     },
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
-    user_login::UserLogin,
 };
 use crate::{
     cli::ForgeCommand,
     config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
+    daemon::user_login::UserLogin,
 };
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";
+
+/// A commit no repository has, git's null id, whose lookup must answer
+/// `null`.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let ForgeCommand::Check {
@@ -211,9 +216,19 @@ impl Check<'_> {
         } else {
             None
         };
+        if offers.diff {
+            self.diff(pr, summary.as_ref(), report).await;
+        }
         self.branch(pr, NO_BRANCH, &offers, report).await;
         if let Some(head) = head {
             self.branch(pr, &head, &offers, report).await;
+        }
+        if offers.by_commit {
+            let no_commit = CommitId::try_from(NO_COMMIT.to_owned()).ok();
+            let head = summary.and_then(|summary| summary.head_oid);
+            for commit in [no_commit, head].iter().flatten() {
+                self.detached(pr, commit, &offers, report).await;
+            }
         }
     }
 
@@ -412,6 +427,31 @@ impl Check<'_> {
         head
     }
 
+    async fn diff(&self, pr: &PrId, summary: Option<&Summary>, report: &mut Report) {
+        let (mut call, answer) = self.ask(Verb::Diff, &self.request(pr), read_diff).await;
+        if let Some(answer) = answer {
+            match answer::diff(answer, FORGE_DIFF_MAX_BYTES) {
+                Ok(changes) => {
+                    call.said = format!(
+                        "{} files changed, {} bytes of patch, {} files left out",
+                        changes.files,
+                        changes.cut.patch.len(),
+                        changes.cut.left_out.len()
+                    );
+                    let head = summary.and_then(|summary| summary.head_oid.as_ref());
+                    if head.is_some_and(|head| *head.as_str() != changes.head_oid) {
+                        call.findings.ignored.push(
+                            "`head_oid`: isn't the one `summary` gave; that is right only when someone pushed in between"
+                                .to_owned(),
+                        );
+                    }
+                }
+                Err(why) => call.findings.wrong.push(why),
+            }
+        }
+        report.calls.push(call);
+    }
+
     async fn branch(&self, pr: &PrId, branch: &str, offers: &Offers, report: &mut Report) {
         let request = BranchRequest::new(self.host, repo(pr), branch);
         let (mut call, answer) = self.ask(Verb::Branch, &request, read_branch).await;
@@ -439,6 +479,37 @@ impl Check<'_> {
         report.calls.push(call);
     }
 
+    /// Checks `branch` by commit alone, as for a detached head at `commit`:
+    /// no pull request for [`NO_COMMIT`], and `pr` for its head, `commit`.
+    async fn detached(&self, pr: &PrId, commit: &CommitId, offers: &Offers, report: &mut Report) {
+        let request = BranchRequest::detached(self.host, repo(pr), commit.clone());
+        let (mut call, answer) = self.ask(Verb::Branch, &request, read_branch).await;
+        let commit = commit.as_str();
+        let none_has = commit == NO_COMMIT;
+        call.name = format!("branch at commit {}", commit.get(..12).unwrap_or(commit));
+        match answer {
+            None => {}
+            Some(None) => {
+                call.said = "no pull request".to_owned();
+                if !none_has {
+                    call.findings.ignored.push(
+                        "it finds none for the head commit of the pull request you gave, so a detached head at it shows none"
+                            .to_owned(),
+                    );
+                }
+            }
+            Some(Some(answer)) => {
+                self.judge(&mut call, About::AnyOn(self.host), &answer, offers);
+                if none_has {
+                    call.findings.wrong.push(
+                        "no repository has this commit, so the answer must be `null`".to_owned(),
+                    );
+                }
+            }
+        }
+        report.calls.push(call);
+    }
+
     fn request(&self, pr: &PrId) -> PullRequestRequest {
         PullRequestRequest::new(self.host, repo(pr), pr.number)
     }
@@ -447,7 +518,14 @@ impl Check<'_> {
     fn judge(&self, call: &mut Call, about: About<'_>, answer: &Summary, offers: &Offers) {
         match answer::summary(about, answer.clone(), offers) {
             Ok(summary) => {
-                call.said = format!("{}, {}", summary.id, summary.state.word());
+                call.said = match answer.repos.len() {
+                    0 => format!("{}, {}", summary.id, summary.state.word()),
+                    repos => format!(
+                        "{}, {}, in {repos} repositories",
+                        summary.id,
+                        summary.state.word()
+                    ),
+                };
             }
             Err(why) => call.findings.wrong.push(why),
         }
@@ -506,11 +584,13 @@ fn wrong(why: String) -> Findings {
     }
 }
 
-/// Such as `Gitea: detail, status; can comment, merge`.
+/// Such as `Gitea, optional verbs: detail, status, actions: comment, merge`,
+/// and `, lookup: commit` for an adapter that goes by commit.
 fn described(offers: &Offers) -> String {
     let resolve = offers.links != Links::default();
     let verbs = [
         (offers.detail, "detail"),
+        (offers.diff, "diff"),
         (offers.status, "status"),
         (resolve, "resolve"),
     ];
@@ -534,8 +614,13 @@ fn described(offers: &Offers) -> String {
         true => "none".to_owned(),
         false => words.join(", "),
     };
+    let lookup = if offers.by_commit {
+        ", lookup: commit"
+    } else {
+        ""
+    };
     format!(
-        "{}, optional verbs: {}, actions: {}",
+        "{}, optional verbs: {}, actions: {}{lookup}",
         offers.name,
         or_none(verbs),
         or_none(actions)

@@ -23,7 +23,7 @@ pub(super) enum CommandPaletteKeyOutcome {
 
 impl App {
     /// What decides which commands and arguments are on offer. The session
-    /// advertises its own model capabilities.
+    /// advertises its own model capabilities, and what its runtime cannot do.
     pub(super) fn command_context(&self) -> commands::CommandContext {
         commands::CommandContext {
             persistent_reasoning_supported: self.persistent_reasoning.is_some(),
@@ -31,6 +31,7 @@ impl App {
                 .daemon_options
                 .as_ref()
                 .is_some_and(|options| options.fast_mode.is_some()),
+            engine: Arc::clone(&self.session_engine),
         }
     }
 

@@ -7,8 +7,9 @@ use crate::model::{
     handoff::prepare_assistant,
     inclusive_prompt::{model_usage_from_inclusive_prompt, InclusivePromptUsage},
     ContentBlock, Message, ModelError, ModelEvent, ModelIdentity, ModelResponse, ModelUsage,
-    ToolCall, ToolSpec, WireMessage,
+    ToolCall, ToolSpec,
 };
+use crate::protocol::shared_content::{SharedText, UserContent, UserPart, WireEntry};
 
 use super::types::*;
 
@@ -31,26 +32,26 @@ pub fn build_request<'a>(
     let messages = crate::protocol::late_tool_results::normalize_late_tool_results(messages);
     let system_text = messages
         .iter()
-        .filter_map(|message| match message.as_ref() {
-            Message::System(text) => Some(text.as_str()),
+        .filter_map(|entry| match entry {
+            WireEntry::System(text) => Some(*text),
             _ => None,
         })
         .collect::<Vec<_>>()
         .join("\n\n");
     let mut call_names = HashMap::new();
     let mut contents = Vec::new();
-    for message in messages.iter().map(std::borrow::Cow::as_ref) {
-        let content = match message.wire() {
-            WireMessage::System(_) | WireMessage::ReasoningShift(_) => continue,
-            WireMessage::User(blocks) => Content {
+    for entry in messages {
+        let content = match entry {
+            WireEntry::System(_) | WireEntry::ReasoningShift(_) => continue,
+            WireEntry::User(content) => Content {
                 role: Some(Role::User),
-                parts: blocks_to_parts(&blocks, &mut call_names),
+                parts: user_parts(&content, &mut call_names),
             },
-            WireMessage::Assistant(blocks) => Content {
+            WireEntry::Assistant(blocks) => Content {
                 role: Some(Role::Model),
                 parts: blocks_to_parts(blocks, &mut call_names),
             },
-            WireMessage::EnrichedAssistant(message) => {
+            WireEntry::EnrichedAssistant(message) => {
                 let prepared = prepare_assistant(message.clone(), target);
                 let mut parts = blocks_to_parts(&prepared.content, &mut call_names);
                 replay_provider_context(
@@ -64,7 +65,7 @@ pub fn build_request<'a>(
                     parts,
                 }
             }
-            WireMessage::AbortedAssistant(message) => {
+            WireEntry::AbortedAssistant(message) => {
                 let prepared = prepare_assistant(
                     crate::protocol::aborted_replay::aborted_replay_message(
                         message,
@@ -86,7 +87,7 @@ pub fn build_request<'a>(
                     parts,
                 }
             }
-            WireMessage::ToolResult(result) => {
+            WireEntry::ToolResult(result) => {
                 let info = call_names.get(&result.id);
                 let name = info
                     .map(|info| info.name.clone())
@@ -102,7 +103,7 @@ pub fn build_request<'a>(
                                 .is_none_or(|info| info.has_provider_id)
                                 .then(|| result.id.clone()),
                             name,
-                            response: json!({"output": result.content, "ok": !result.is_failure()}),
+                            response: FunctionOutput(result),
                         }),
                         thought: false,
                         thought_signature: None,
@@ -281,6 +282,19 @@ fn aborted_content_blocks(
     blocks
 }
 
+fn user_parts(content: &UserContent, call_names: &mut HashMap<String, CallInfo>) -> Vec<Part> {
+    content
+        .parts()
+        .map(|part| match part {
+            UserPart::Text(text) => Part::text(text),
+            UserPart::Image(image) => {
+                image_part(image.mime_type.clone(), SharedText::ImageData(image))
+            }
+            UserPart::ToolCall(call) => call_part(call, call_names),
+        })
+        .collect()
+}
+
 fn blocks_to_parts(
     blocks: &[ContentBlock],
     call_names: &mut HashMap<String, CallInfo>,
@@ -289,40 +303,45 @@ fn blocks_to_parts(
         .iter()
         .map(|block| match block {
             ContentBlock::Text(text) => Part::text(text),
-            ContentBlock::Image(image) => Part {
-                text: None,
-                inline_data: Some(InlineData {
-                    mime_type: image.mime_type.clone(),
-                    data: image.data.clone(),
-                }),
-                function_call: None,
-                function_response: None,
-                thought: false,
-                thought_signature: None,
-            },
-            ContentBlock::ToolCall(call) => {
-                call_names.insert(
-                    call.id.clone(),
-                    CallInfo {
-                        name: call.name.clone(),
-                        has_provider_id: true,
-                    },
-                );
-                Part {
-                    text: None,
-                    inline_data: None,
-                    function_call: Some(FunctionCall {
-                        id: Some(call.id.clone()),
-                        name: call.name.clone(),
-                        args: call.arguments.clone(),
-                    }),
-                    function_response: None,
-                    thought: false,
-                    thought_signature: None,
-                }
+            ContentBlock::Image(image) => {
+                image_part(image.mime_type.clone(), image.data.clone().into())
             }
+            ContentBlock::ToolCall(call) => call_part(call, call_names),
         })
         .collect()
+}
+
+fn image_part(mime_type: String, data: SharedText) -> Part {
+    Part {
+        text: None,
+        inline_data: Some(InlineData { mime_type, data }),
+        function_call: None,
+        function_response: None,
+        thought: false,
+        thought_signature: None,
+    }
+}
+
+fn call_part(call: &ToolCall, call_names: &mut HashMap<String, CallInfo>) -> Part {
+    call_names.insert(
+        call.id.clone(),
+        CallInfo {
+            name: call.name.clone(),
+            has_provider_id: true,
+        },
+    );
+    Part {
+        text: None,
+        inline_data: None,
+        function_call: Some(FunctionCall {
+            id: Some(call.id.clone()),
+            name: call.name.clone(),
+            args: call.arguments.clone(),
+        }),
+        function_response: None,
+        thought: false,
+        thought_signature: None,
+    }
 }
 
 #[derive(Default)]
@@ -354,13 +373,20 @@ impl ResponseCollector {
             .and_then(|feedback| feedback.block_reason)
         {
             emit_usage(&mut on_event, usage_delta.as_ref())?;
+            emit(
+                &mut on_event,
+                ModelEvent::Stopped(rho_sdk::model::ModelStopReason::Refusal),
+            )?;
             return Err(ModelError::InvalidResponse(format!(
                 "Gemini blocked the prompt: {reason}"
             )));
         }
         for candidate in response.candidates {
             if let Some(reason) = candidate.finish_reason {
-                if !reason.is_success() {
+                // Without a listener nobody would learn that a filter stopped
+                // the answer, so it fails.
+                let stop_reason = reason.model_stop_reason();
+                if !reason.is_success() && (stop_reason.is_none() || on_event.is_none()) {
                     emit_usage(&mut on_event, usage_delta.as_ref())?;
                     let message = format!(
                         "Gemini stopped with {reason:?}: {}",
@@ -375,7 +401,7 @@ impl ResponseCollector {
                         ModelError::InvalidResponse(message)
                     });
                 }
-                if let Some(stop_reason) = reason.model_stop_reason() {
+                if let Some(stop_reason) = stop_reason {
                     emit(&mut on_event, ModelEvent::Stopped(stop_reason))?;
                 }
             }

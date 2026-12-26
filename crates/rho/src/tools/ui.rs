@@ -13,24 +13,33 @@ use rho_sdk::{
         ToolMetadata, ToolOutput, ToolProgress, ToolSecurity,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::code_mode::ContextExposure;
+use super::request_secret::SessionSecretAsks;
 use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
+use crate::session::tree::ShownSurface;
 
+mod answer_card;
+mod answers;
+mod carry;
 mod host;
 mod notation;
 mod reach;
 mod whole;
 
-#[cfg(test)]
-pub(crate) use host::express_prompt;
 pub(crate) use notation::notation_note;
 #[cfg(test)]
-pub(crate) use notation::notation_part;
+pub(crate) use notation::{notation, notation_part};
 
-pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
+pub(crate) use answer_card::answered_row;
+pub(crate) use answers::SurfaceAnswer;
+pub(crate) use host::{
+    children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
+    SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
+};
+pub(crate) use reach::Components;
 pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";
@@ -42,7 +51,7 @@ const MAX_EXPRESS_BYTES: usize = 64 * 1024;
 const MAX_SURFACE_ID_BYTES: usize = 64;
 
 /// The media type of the [`ToolAsset`] that carries what a call showed: a
-/// [`rho_protocol::ToolContent::Surface`] as JSON.
+/// [`ReportedSurface`] as JSON.
 const SURFACE_MEDIA_TYPE: &str = "application/vnd.rho.a2ui-surface+json";
 
 /// How the error of a call that showed its surface and then stopped
@@ -66,13 +75,48 @@ fn stopped_waiting(surface: &str, why: &str) -> ToolError {
     )
 }
 
-/// The surface `metadata` carries, if a `ui` call reported one.
-pub(crate) fn shown_surface(metadata: &ToolMetadata) -> Option<rho_protocol::ToolContent> {
-    metadata
-        .assets()
-        .iter()
-        .find(|asset| asset.media_type() == SURFACE_MEDIA_TYPE)
-        .and_then(|asset| serde_json::from_slice(asset.bytes()).ok())
+/// A surface as the `ui` call that showed it reports it. A `codemode` script
+/// passes its calls' reports on as its own, so a report names its call.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ReportedSurface {
+    /// Whether the call still waits for the user to act on the surface.
+    pub(crate) waiting: bool,
+    pub(crate) shown: Arc<ShownSurface>,
+}
+
+impl ReportedSurface {
+    /// The surface `metadata` carries, if a `ui` call reported one.
+    pub(crate) fn of(metadata: &ToolMetadata) -> Option<Self> {
+        metadata
+            .assets()
+            .iter()
+            .find(|asset| asset.media_type() == SURFACE_MEDIA_TYPE)
+            .and_then(|asset| serde_json::from_slice(asset.bytes()).ok())
+    }
+
+    pub(crate) fn metadata(&self) -> Result<ToolMetadata, ToolError> {
+        let report = serde_json::to_vec(self)
+            .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+        Ok(ToolMetadata::new().asset(ToolAsset::new(SURFACE_MEDIA_TYPE, report)))
+    }
+}
+
+/// The surface call `call` itself showed, if `metadata` reports it.
+pub(crate) fn shown_surface(
+    metadata: &ToolMetadata,
+    call: &str,
+) -> Option<rho_protocol::ToolContent> {
+    ReportedSurface::of(metadata)
+        .filter(|report| report.shown.call == call)
+        .map(|report| surface_item(&report.shown))
+}
+
+/// `shown` as its call's content carries it.
+pub(crate) fn surface_item(shown: &ShownSurface) -> rho_protocol::ToolContent {
+    rho_protocol::ToolContent::Surface {
+        surface: shown.surface.clone(),
+        messages: shown.messages.clone(),
+    }
 }
 
 /// What a `ui` call asks for, as both the live call and a reload's replay
@@ -163,6 +207,7 @@ impl Arguments {
 
 struct UiTool {
     surfaces: SurfaceHost,
+    asks: SessionSecretAsks,
     description: String,
     /// The longest result, in bytes, the caller keeps whole, if it has one.
     result_limit: Option<usize>,
@@ -193,7 +238,7 @@ impl Tool for UiTool {
             "required": [],
             "additionalProperties": false,
         });
-        if notation::is_split(self.result_limit) {
+        if notation::is_split(self.result_limit, self.asks) {
             input_schema["properties"]["part"] = json!({
                 "type": "integer",
                 "minimum": 1,
@@ -218,33 +263,39 @@ impl Tool for UiTool {
             let Arguments { request, wait } =
                 match Call::parse(&invocation.into_arguments()).map_err(invalid)? {
                     Call::Notation { part } => {
-                        return notation::notation_part(self.result_limit, part)
-                            .map(ToolOutput::text)
-                            .map_err(invalid);
+                        return notation::notation_part(
+                            &notation::notation(self.asks),
+                            self.result_limit,
+                            part,
+                        )
+                        .map(ToolOutput::text)
+                        .map_err(invalid);
                     }
                     Call::Show(arguments) => arguments,
                 };
-            let (content, waiting) = if wait {
-                let (content, waiting) = self
-                    .surfaces
-                    .show_waiting(call_id.as_str(), &request)
-                    .map_err(invalid)?;
-                (content, Some(waiting))
-            } else {
-                let content = self
-                    .surfaces
-                    .show(call_id.as_str(), &request)
-                    .map_err(invalid)?;
-                (content, None)
+            let (content, waiting) = self
+                .surfaces
+                .show_live(call_id.as_str(), &request, wait, self.asks)
+                .map_err(invalid)?;
+            let count = self.surfaces.showed(&content.surface);
+            let shown = Arc::new(ShownSurface {
+                call: call_id.to_string(),
+                surface: content.surface.clone(),
+                messages: content.messages.clone(),
+            });
+            let report = |waiting| {
+                let shown = Arc::clone(&shown);
+                ReportedSurface { waiting, shown }.metadata()
             };
-            let shown = serde_json::to_vec(&content.wire())
-                .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            let metadata = ToolMetadata::new().asset(ToolAsset::new(SURFACE_MEDIA_TYPE, shown));
+            let metadata = report(/*waiting*/ false)?;
             let Some(mut waiting) = waiting else {
-                return Ok(
-                    ToolOutput::text(json!({ "surfaceId": content.surface }).to_string())
-                        .metadata(metadata),
-                );
+                // The count says what the agent marked, so one that forgot
+                // the mark of a question sees it.
+                let mut result = json!({ "surfaceId": content.surface, "waiting": count });
+                if !content.removed.is_empty() {
+                    result["removed"] = json!(content.removed);
+                }
+                return Ok(ToolOutput::text(result.to_string()).metadata(metadata));
             };
             // The user has to see the surface to act on it, so clients get
             // it now, while the call still runs.
@@ -252,7 +303,7 @@ impl Tool for UiTool {
                 .progress()
                 .send(
                     ToolProgress::new(format!("waiting on surface {}", content.surface))
-                        .with_metadata(metadata.clone()),
+                        .with_metadata(report(/*waiting*/ true)?),
                 )
                 .await;
             // The user saw the surface, so a wait that ends early says so
@@ -277,25 +328,31 @@ impl Tool for UiTool {
 /// action taken after the call returned reaches it, as `idle` says.
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
+    let when_to_wait = match idle {
+        IdleDelivery::WakeTurn => "",
+        IdleDelivery::NextPrompt => {
+            "Use `wait: true` when you can't go on without the user's answer. "
+        }
+    };
     let notation = notation_note(TOOL_NAME);
     format!(
         "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
-     surface; without it a new surface gets an id, which the result returns as `surfaceId`. With \
-     `wait: true` the result is the user's next action on the surface instead: its `name`, \
-     `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
-     tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
-     action taken after the call returned is delivered as a result naming the surface. \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. \
+     The result's `waiting` counts the surface's parts marked `waits` that wait for the user. An \
+     update removes the components that `root` no longer reaches, and the result's `removed` names \
+     them. With `wait: true` the result is the user's next action on the surface instead: its \
+     `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
+     action tells you what the user chose. {when_to_wait}An action taken after the call returned is \
+     delivered as a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
      {notation}"
     )
 }
 
-/// The `ui` tool over `surfaces`, declared directly: a reload shows its
-/// surfaces again from the saved calls, which a call inside a `codemode`
-/// script is not.
+/// The `ui` tool over a session's surfaces.
 pub(super) struct UiBundle {
     tools: Vec<Arc<dyn Tool>>,
 }
@@ -305,6 +362,7 @@ impl UiBundle {
     /// results of at most `result_limit` bytes whole, if it has a limit.
     pub(super) fn new(
         surfaces: SurfaceHost,
+        asks: SessionSecretAsks,
         caller: ToolCaller,
         result_limit: Option<usize>,
     ) -> Self {
@@ -315,6 +373,7 @@ impl UiBundle {
         Self {
             tools: vec![Arc::new(UiTool {
                 surfaces,
+                asks,
                 description,
                 result_limit,
             })],
@@ -327,13 +386,14 @@ fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
-         `surfaceId`. With `wait: true` it returns the user's next action instead: its \
-         `name`, `sourceComponentId` and `context`. Give each button an event action. An \
-         action taken later reaches you as a message naming the surface. Client function \
-         calls are not available.\n\n\
+         `surfaceId`, and as `waiting` how many of its parts marked `waits` wait for the \
+         user. An update removes the components that `root` no longer reaches, and \
+         the result's `removed` names them. With `wait: true` it returns the user's next \
+         action instead: its `name`, `sourceComponentId` and `context`. Give each button an \
+         event action. An action taken later reaches you as a message naming the surface. \
+         Client function calls are not available.\n\n\
          Call `ui` with `notation: true` once before your first surface: it returns the \
-         notation and shows nothing. Call `ui` directly, not from `codemode`: a reload shows \
-         again only the surfaces of direct calls.",
+         notation and shows nothing.",
     )
 }
 

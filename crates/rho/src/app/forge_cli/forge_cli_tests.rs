@@ -49,7 +49,8 @@ async fn a_right_adapter_passes_and_is_never_told_to_act() {
     let head = format!(r#","head_oid":"{HEAD}""#);
     let report = checked(&format!(
         r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","status"],"actions":["merge"]}}' ;;
+describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+diff) echo '{{"head_oid":"{HEAD}","files":1,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"accounts":[{{"login":"ana"}}]}}' ;;
 summary) echo '{summary}' ;;
 detail) echo '{detail}' ;;
@@ -75,6 +76,7 @@ esac"#,
             ("status", &right),
             ("summary", &right),
             ("detail", &right),
+            ("diff", &right),
             (no_branch.as_str(), &right),
             ("branch fix", &right),
         ]
@@ -84,8 +86,8 @@ esac"#,
 
 // Covers: what a daemon would refuse fails the check, in every call it
 // touches: `merge` without `detail`, an open pull request without a head
-// when the adapter merges or about another pull request, an error the
-// adapter gives, and a pull request on a branch that can't have one. A
+// when the adapter merges or about another pull request, a diff with more
+// files than it counts, an error the adapter gives, and a pull request on a branch that can't have one. A
 // daemon would offer no merge then, so the head may be missing.
 // Owner: rho forge check
 #[tokio::test]
@@ -114,7 +116,8 @@ esac"#,
 
     let report = checked(&format!(
         r#"case $verb in
-describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","status"],"actions":["merge"]}}' ;;
+describe) echo '{{"protocol":1,"name":"Gitea","verbs":["detail","diff","status"],"actions":["merge"]}}' ;;
+diff) echo '{{"head_oid":"{HEAD}","files":0,"patch":"diff --git a/x b/x\\n"}}' ;;
 status) echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 summary) echo '{no_head}' ;;
 detail) echo '{no_head}' | sed 's/"number":12/"number":13/' ;;
@@ -123,7 +126,7 @@ esac"#,
         no_head = summary("")
     ))
     .await;
-    assert_eq!(wrong(&report), of(&["status", "summary", "detail"]));
+    assert_eq!(wrong(&report), of(&["status", "summary", "detail", "diff"]));
     assert_eq!(report.calls[1].findings.wrong, ["Set TOKEN."]);
 }
 
@@ -182,5 +185,58 @@ esac"#,
             .map(|call| call.name.as_str())
             .collect();
         assert_eq!(failed, Vec::from_iter(wrong), "{reference} {resolved}");
+    }
+}
+
+// Covers: an adapter whose `lookup` is `commit` is asked `branch` with no
+// branch, about a commit no repository has, which must find none, and
+// about the head of the pull request given, which should find it; one that
+// finds a pull request for any commit fails the check.
+// Owner: rho forge check
+#[tokio::test]
+async fn a_lookup_by_commit_is_checked_when_described() {
+    let no_commit = format!("branch at commit {}", &NO_COMMIT[..12]);
+    let head = format!("branch at commit {}", &HEAD[..12]);
+    let found = summary(&format!(r#","head_oid":"{HEAD}""#));
+    for (detached, wrong) in [
+        (
+            format!(
+                r#"case $request in *'"head_oid":"{HEAD}"'*) echo '{found}' ;; *) echo null ;; esac"#
+            ),
+            Vec::new(),
+        ),
+        (format!("echo '{found}'"), vec![no_commit.as_str()]),
+    ] {
+        let report = checked(&format!(
+            r#"case $verb in
+describe) echo '{{"protocol":1,"name":"Review","lookup":"commit"}}' ;;
+summary) echo '{found}' ;;
+branch) case $request in *'"branch"'*) echo null ;; *) {detached} ;; esac ;;
+*) exit 9 ;;
+esac"#
+        ))
+        .await;
+
+        let ran: Vec<&str> = report.calls.iter().map(|call| call.name.as_str()).collect();
+        let no_branch = format!("branch {NO_BRANCH}");
+        assert_eq!(
+            ran,
+            ["describe", "summary", &no_branch, &no_commit, &head],
+            "{detached}"
+        );
+        assert!(
+            report.calls[0]
+                .said
+                .contains("actions: none, lookup: commit,"),
+            "{}",
+            report.calls[0].said
+        );
+        let failed: Vec<&str> = report
+            .calls
+            .iter()
+            .filter(|call| !call.findings.wrong.is_empty())
+            .map(|call| call.name.as_str())
+            .collect();
+        assert_eq!(failed, wrong, "{detached}");
     }
 }

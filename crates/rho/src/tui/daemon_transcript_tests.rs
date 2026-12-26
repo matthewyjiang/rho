@@ -5,6 +5,7 @@ use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
     daemon_events::{Rest, TurnState},
     rewind_actions::RewindConfirmation,
+    status_overlay::StatusOverlay,
     tests::test_app,
     turn_end::TurnEnd,
     ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
@@ -62,8 +63,9 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
     app.insert_entry(&Entry::Assistant("earlier reply".into()));
     app.insert_entry(&Entry::User("prompt".into()));
     app.show_daemon_turn(TurnState::Running).await;
-    // A turn that ends with no reply row of its own, as a tool-only one.
-    app.show_daemon_turn(resting(Rest::Ready)).await;
+    // A turn cut short with no reply row of its own.
+    let cut = TurnState::Resting(Rest::Ready, Some(TurnEnd::TokenLimit));
+    app.show_daemon_turn(cut).await;
 
     assert!(matches!(
         app.history.entries(),
@@ -74,6 +76,32 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
             Entry::Assistant(receipt),
         ] if earlier.receipt.is_none() && receipt.receipt.is_some()
     ));
+}
+
+// Covers: the reply of a turn that starts without a row of its own, as a
+// workflow started from its hub, does not run on in the answer before it,
+// also when that answer was there as the session opened.
+// Owner: daemon transcript (rows across turns)
+#[tokio::test]
+async fn a_new_turns_reply_starts_its_own_row() {
+    let mut app = test_app();
+    app.push_transcript_entry(Entry::Assistant("replayed reply".into()));
+    app.show_daemon_turn(resting(Rest::Ready)).await;
+    for reply in ["first", "second"] {
+        app.show_daemon_turn(TurnState::Running).await;
+        app.push_transcript_entry(Entry::Assistant(reply.into()));
+        app.push_transcript_entry(Entry::Assistant(" reply".into()));
+        app.show_daemon_turn(resting(Rest::Ready)).await;
+    }
+
+    let replies = app.history.entries().iter().map(|entry| match entry {
+        Entry::Assistant(reply) => reply.text.as_str(),
+        _ => "another row",
+    });
+    assert_eq!(
+        replies.collect::<Vec<_>>(),
+        ["replayed reply", "first reply", "second reply"]
+    );
 }
 
 // Covers: a daemon `/compact` turn whose compaction failed sends the
@@ -119,6 +147,7 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         width: 80,
         max_tool_output_lines: 10,
         zen_mode: false,
+        only_messages: false,
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
@@ -231,4 +260,23 @@ async fn a_turn_back_in_line_is_queued_until_it_runs_on() {
             Some(ActivityPhase::WaitingForProvider)
         ]
     );
+}
+
+// Covers: the word that the TUI reconnected gone before it was drawn, as the
+// restarted daemon starts a turn at once; and a toast left up that the turn
+// made wrong
+// Owner: daemon transcript (status toast as a turn starts). The PTY scenario
+// `keep_warm_daemon_gone` misses the first only when both come in one frame.
+#[tokio::test]
+async fn a_turn_that_starts_leaves_up_only_that_the_tui_reconnected() {
+    let mut app = test_app();
+    app.set_reconnected_status("reconnected");
+    app.show_daemon_turn(TurnState::Running).await;
+    let shown = app.status_overlay.as_ref().map(StatusOverlay::message);
+    assert_eq!((shown, app.status()), (Some("reconnected"), "running"));
+
+    app.show_daemon_turn(resting(Rest::Interrupted)).await;
+    assert!(app.status_overlay.is_some());
+    app.show_daemon_turn(TurnState::Running).await;
+    assert_eq!(app.status_overlay, None);
 }

@@ -455,7 +455,7 @@ fn a_claude_cli_advisor_round_trips_through_save() {
 #[test]
 fn compaction_internal_agent_selects_the_summarizer_model() {
     let _lock = rho_providers::provider::custom_provider_registry_test_lock();
-    use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig};
+    use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig, config::AuthOrigin};
     use rho_sdk::ReasoningLevel;
 
     for (case, entry, expected) in [
@@ -468,6 +468,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "anthropic".into(),
                 model: "claude-haiku-4-5".into(),
                 auth: "anthropic-api-key".into(),
+                auth_origin: AuthOrigin::Inferred,
                 reasoning: ReasoningLevel::Low,
             }),
         ),
@@ -479,6 +480,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "openai".into(),
                 model: "gpt-5.5-mini".into(),
                 auth: "api-key".into(),
+                auth_origin: AuthOrigin::Configured,
                 reasoning: ReasoningLevel::Medium,
             }),
         ),
@@ -490,6 +492,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "summhost".into(),
                 model: "local-model".into(),
                 auth: "none".into(),
+                auth_origin: AuthOrigin::Configured,
                 reasoning: ReasoningLevel::Low,
             }),
         ),
@@ -513,6 +516,29 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
 
         assert_eq!(CompactionConfig::from(&config).summarizer, expected, "{case}");
     }
+}
+
+// Covers: a summary of a Discord channel written by a model that searches X
+// Owner: config
+#[test]
+fn only_a_summarizer_of_xai_is_dropped() {
+    let summarizer = |provider: &str| {
+        let mut config = Config::default();
+        config.set_internal_agent_model(
+            "compaction",
+            provider.into(),
+            "model".into(),
+            "auth".into(),
+        );
+        config.drop_xai_summarizer();
+        crate::compaction::CompactionConfig::from(&config)
+            .summarizer
+            .map(|model| model.provider)
+    };
+    assert_eq!(
+        ["xai", "xai-oauth", "openai"].map(summarizer),
+        [None, None, Some("openai".into())]
+    );
 }
 
 // Covers: every setting the registry says applies at a loaded session's
@@ -610,9 +636,9 @@ fn next_turn_settings_take_only_what_changed_globally() {
             take(&parse("[compaction]\ncompact_threshold_percent = 80\n")),
         ],
         [
-            ((true, 60), changed(false, false)),
-            ((true, 60), changed(false, false)),
-            ((true, 80), changed(false, true)),
+            ((true, Some(60)), changed(false, false)),
+            ((true, Some(60)), changed(false, false)),
+            ((true, Some(80)), changed(false, true)),
         ]
     );
 }
@@ -636,7 +662,7 @@ fn an_edit_saved_during_rhos_own_is_kept() {
             "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 80\n",
         )
         .unwrap();
-        config.compact_threshold_percent = 90;
+        config.compact_threshold_percent = Some(90);
     })
     .unwrap();
 

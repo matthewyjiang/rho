@@ -1,7 +1,10 @@
-use std::sync::Arc;
+use std::{
+    sync::{mpsc, Arc},
+    thread,
+};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DetachReason, SessionSetup};
+use rho_protocol::{DetachReason, Trigger, TriggerTarget};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -12,14 +15,16 @@ use crate::{
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
-                open::OpenWith,
+                grant::OpenWith,
                 reopen::FirstTurn,
-                test_sessions::{load, Load},
+                test_sessions::{load, Load, TEST_BUDGET},
                 LoadedSession, Sessions,
             },
             wire::session_to_wire,
         },
+        mesh::addressed::Addressed,
         pull_requests::{PullRequestInbox, ScriptedForge},
+        triggers::By,
     },
     caller_context::CallerContext,
 };
@@ -123,6 +128,10 @@ enum Case {
     QuietWake,
     /// Its last watch ends, then a wake request comes with no news.
     UnwatchedWake,
+    /// As [`Self::UnwatchedWake`], with a trigger that runs in it by hand.
+    TriggerWake,
+    /// As [`Self::TriggerWake`], the trigger removed before the wake.
+    TriggerRemoved,
     /// News comes, and its wake reopens it, which the stopping daemon
     /// refuses.
     NewsWake,
@@ -135,7 +144,8 @@ enum Case {
 }
 
 // Covers: an opening the idle unload kept waits while a quiet watch may
-// still bring news, and goes once the last watch ended, once a reopen for
+// still bring news or a trigger runs in it, and goes once the last watch
+// ended and the last trigger is removed, once a reopen for
 // news used it, refused or not, when any request reopens the session, and
 // when it is deleted; news that came during the unload asks for a wake.
 // A kept opening holds the client's credentials, so one kept past its use
@@ -151,6 +161,8 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
     let cases = [
         (Case::QuietWake, observed(true, false, false)),
         (Case::UnwatchedWake, observed(false, false, false)),
+        (Case::TriggerWake, observed(true, false, false)),
+        (Case::TriggerRemoved, observed(false, false, false)),
         (Case::NewsWake, observed(false, false, true)),
         (Case::NewsDuringUnload, observed(true, true, true)),
         (Case::Reopened, observed(false, false, false)),
@@ -163,11 +175,20 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
             // The poller's.
             watching.observed();
         }
+        let triggers = watching.sessions.triggers().clone();
+        if let Case::TriggerWake | Case::TriggerRemoved = case {
+            let session = session_to_wire(watching.id().clone());
+            let trigger = Trigger::new("ci", "Look.", TriggerTarget::Session { session });
+            triggers.save(trigger, By::Person).await.unwrap();
+        }
         watching.unload();
         match case {
             Case::QuietWake => watching.wake().await,
             Case::NewsDuringUnload => {}
-            Case::UnwatchedWake => {
+            Case::UnwatchedWake | Case::TriggerWake | Case::TriggerRemoved => {
+                if let Case::TriggerRemoved = case {
+                    triggers.remove("ci").unwrap();
+                }
                 watching.inbox.unwatch(TEST_PULL_REQUEST).await.unwrap();
                 watching.wake().await;
             }
@@ -181,11 +202,10 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
             Case::Reopened => {
                 watching.stop();
                 let session = &watching.session;
-                let with = OpenWith {
-                    environment: session.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: watching.sessions.jobs.grant_of(&session.job).unwrap(),
-                };
+                let with = OpenWith::of_open(
+                    session,
+                    watching.sessions.jobs.grant_of(&session.job).unwrap(),
+                );
                 let id = session_to_wire(session.id.clone());
                 let refused = watching
                     .sessions
@@ -262,46 +282,42 @@ async fn one_batch_of_news_reopens_an_unloaded_session_once() {
     );
 }
 
-// Covers: the daemon forgets the pull requests of a session it has not
-// loaded and nothing is saved under, as after `rho sessions rm` deleted it
-// while unloaded, and keeps those of a saved session it unloaded and of a
-// loaded one that has saved nothing yet, which a client may just have
-// linked one to. Otherwise a deleted session's watches are read for good,
-// or a new session loses its pull requests.
+// Covers: asking under the job lock which sessions news reopens while the
+// kept openings are held by someone who waits for the job lock, as the
+// trigger loop does through a listing of the triggers. An answer that takes
+// the kept openings then never comes, and the whole daemon hangs.
 // Owner: daemon pull request wake of unloaded sessions.
 #[tokio::test]
-async fn a_session_deleted_behind_the_daemon_loses_its_pull_requests() {
-    let home = TempDir::new().unwrap();
-    // The home's `sessions` directory, where the daemon finds saved sessions.
-    let saved_root = tempfile::Builder::new()
-        .prefix("sessions")
-        .rand_bytes(0)
-        .tempdir_in(home.path())
-        .unwrap();
-    // Outside the home: the daemon finds nothing saved there, as after a
-    // delete.
-    let deleted_root = TempDir::new().unwrap();
-    let forge = ScriptedForge::new();
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        forge.clone(),
+async fn which_sessions_news_reopens_is_answered_under_the_job_lock() {
+    let watching = Watching::new().await;
+    watching.unload();
+    let (jobs_held, on_jobs_held) = mpsc::channel();
+    let (openings_held, on_openings_held) = mpsc::channel();
+    let (answered, on_answer) = mpsc::channel();
+
+    // Threads of their own and never joined: they hang if this fails.
+    let sessions = Arc::clone(&watching.sessions);
+    thread::spawn(move || {
+        let reopens = sessions.news_reopens();
+        let starter = Addressed::Here(SessionId::new());
+        sessions.jobs.stop_words(&starter, |session| {
+            jobs_held.send(()).unwrap();
+            on_openings_held.recv().unwrap();
+            let reopened = reopens(session);
+            answered.send((session.clone(), reopened)).unwrap();
+            reopened
+        });
+    });
+    let sessions = Arc::clone(&watching.sessions);
+    thread::spawn(move || {
+        on_jobs_held.recv().unwrap();
+        let _kept = sessions.pull_requests.kept();
+        openings_held.send(()).unwrap();
+        sessions.jobs.list();
+    });
+
+    assert_eq!(
+        on_answer.recv_timeout(TEST_BUDGET),
+        Ok((watching.id().clone(), true))
     );
-    let saved = load(&sessions, &saved_root, Load::Saved).await;
-    let deleted = load(&sessions, &deleted_root, Load::Saved).await;
-    let unsaved = load(&sessions, &saved_root, Load::Unsaved).await;
-    for session in [&saved, &deleted, &unsaved] {
-        let inbox = sessions.pull_requests.inbox(&session.id, saved_root.path());
-        watch_for_tests(&forge, &inbox).await;
-    }
-    // As the idle unload took them.
-    for session in [&saved, &deleted] {
-        sessions.loaded().remove(&session.id);
-    }
-
-    sessions.forget_deleted_pull_requests().await;
-
-    let service = sessions.pull_requests.service();
-    let watching = [&saved, &deleted, &unsaved].map(|session| service.watches(&session.id));
-    assert_eq!(watching, [true, false, true]);
 }

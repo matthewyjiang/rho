@@ -4,19 +4,23 @@
 //! in-process turn shows, which here follows the job's state. Input
 //! requests open and close their prompts through `daemon_answers`.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
-    compaction_display::compaction_call_id,
+    bot_talk::Speaker,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
-    event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     handoff_display,
     notifications::Notification,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
+    tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
-    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StatusSource, StreamKind, ToolEntry,
+};
+use crate::presentation::{
+    compaction::compaction_call_id,
+    view_model_event::{compact_finished_event, compact_started_event, ViewModelEvent},
 };
 use rho_protocol::display::Presentation;
 
@@ -38,13 +42,28 @@ impl App {
     ) -> anyhow::Result<()> {
         for view in views {
             match view {
-                DaemonView::Clear => self.clear_daemon_transcript(),
-                DaemonView::InputsReset => self.drop_daemon_inputs(),
+                DaemonView::Clear => {
+                    self.clear_daemon_transcript();
+                    self.reset_child_source();
+                }
+                DaemonView::InputsReset => {
+                    self.drop_daemon_inputs();
+                    // The replay says one that still stands again.
+                    self.suggestion = None;
+                }
                 DaemonView::User(text) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::Sent(card) => {
+                DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
+                DaemonView::Said(said) if said.by == Speaker::Reaction => {
+                    self.insert_reaction(said);
+                }
+                DaemonView::Said(said) => {
+                    self.finish_streams();
+                    self.insert_entry(&Entry::Said(said));
+                }
+                DaemonView::LineCard(card) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::Tool(
                         ToolEntry::new(
@@ -112,7 +131,10 @@ impl App {
                         (false, false) => self.push_transcript_entry(kind.entry(text)),
                     }
                 }
-                DaemonView::ToolRunning { call, card } => {
+                DaemonView::ToolRunning { call, kind, card } => {
+                    self.turn
+                        .tool_calls_mut()
+                        .set_kind(call.clone(), kind.into());
                     self.handle_agent_event(
                         ViewModelEvent::ToolStarted {
                             call_id: call,
@@ -141,6 +163,7 @@ impl App {
                     messages,
                     replayed,
                 } => self.show_surface(call, surface, &messages, replayed),
+                DaemonView::ReplayEnded => self.finish_surface_replay(),
                 DaemonView::CompactionStarted { command } => {
                     if command {
                         self.begin_daemon_compact_turn();
@@ -223,27 +246,43 @@ impl App {
                     self.usage.daemon_spend = Some(cost_usd_micros);
                     self.sync_daemon_main_cost();
                 }
+                DaemonView::Tokens(tokens) => self.usage.tokens = Some(tokens),
                 DaemonView::CacheWarm {
                     warming,
                     cost_usd_micros,
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
+                DaemonView::Suggestion(suggestion) => self.suggestion = suggestion,
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
+                DaemonView::Engine(engine) => {
+                    self.session_engine = Arc::new(engine);
+                    // A replay says the options, which open pages follow, first.
+                    self.refresh_open_config_page();
+                }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
+                DaemonView::ChildSessions(update) => self.show_child_sessions(update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::MissingHooks(missing) => self.show_missing_hooks(missing),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
                     if self.info.session.daemon.id() == Some(parent.as_str()) {
                         self.owe_daemon_jobs();
                     }
                 }
+                DaemonView::DeliveredSteersSaved => {
+                    let steers = self.pending.accepted_steering().iter();
+                    let delivered = steers.filter(|steer| steer.delivered);
+                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
+                    self.take_accepted_steering(&ids);
+                }
                 DaemonView::Jobs(jobs) => {
+                    self.show_sessions_view(&jobs);
+                    self.show_pull_request_list(&jobs);
                     if let Ok(jobs) = &jobs {
-                        self.show_jobs_view(jobs, terminal);
                         self.ask_for_returned_question(jobs).await;
                     }
                     self.show_daemon_jobs(jobs);
@@ -256,6 +295,9 @@ impl App {
                 DaemonView::Background(update) => self.show_background_update(update, terminal),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
+                    if self.info.session.daemon.is_draft() {
+                        self.read_missing_hooks();
+                    }
                 }
                 DaemonView::SettingsLoaded(Err(error)) => {
                     self.show_daemon_settings(SettingsUpdate::Unreadable(error));
@@ -264,6 +306,7 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
                 DaemonView::SettingRefused(error) => self.show_settings_error(error),
+                DaemonView::Sync(update) => self.show_sync_update(update),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
@@ -303,9 +346,9 @@ impl App {
                     self.turn.start_loading_at(since);
                 }
                 DaemonView::TurnSince(_) => {}
-                DaemonView::PastTurnEnd(end) => {
+                DaemonView::PastTurnEnd(past) => {
                     self.finish_streams();
-                    self.show_turn_end(end, /*took*/ None);
+                    self.show_turn_end(past.end, past.took);
                 }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
                     self.turn
@@ -326,6 +369,7 @@ impl App {
                 // No turn shows busy to say it retries.
                 DaemonView::Retrying(_) => {}
                 DaemonView::Status(text) => self.set_status(text),
+                DaemonView::Reconnected(text) => self.set_reconnected_status(text),
                 // Held until the message under way ends: a
                 // notice such as a new title does not break into a reply.
                 DaemonView::Notice(text) => self.insert_entry(&Entry::Notice(text)),
@@ -373,8 +417,13 @@ impl App {
     /// Shows the session's turn as the job's state says: the busy chrome,
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
-    async fn show_daemon_turn(&mut self, state: TurnState) {
+    pub(super) async fn show_daemon_turn(&mut self, state: TurnState) {
         self.turn.set_queued(state == TurnState::Queued);
+        // It follows from the last turn that finished, and an unfollowed
+        // session cannot withdraw it.
+        if !matches!(state, TurnState::Resting(Rest::Ready, _)) {
+            self.suggestion = None;
+        }
         match state {
             TurnState::Queued => {
                 self.begin_daemon_turn();
@@ -415,7 +464,7 @@ impl App {
         self.daemon_compact_turn = Some(DaemonCompactTurn::default());
         if matches!(self.history.last(), Some(Entry::User(_))) {
             let index = self.history.len() - 1;
-            self.history.remove_entries(|transcript| {
+            self.history.change_entries(|transcript| {
                 transcript.pop();
                 Some(index)
             });
@@ -435,13 +484,30 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
+        // Token counts are replayed only for a session that has some, which
+        // one handed off to another runtime does not.
+        self.usage.tokens = None;
+        // A session not opened yet, or an older daemon, does not say what
+        // runs the session.
+        self.session_engine = Arc::default();
+        self.show_bot_talk(None);
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
+        // Told again after the rows, if they are still missing.
+        self.missing_hooks.clear();
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
+        self.suggestion = None;
         self.drop_daemon_inputs();
         self.turn.set_current_turn_start(None);
+        self.turn.reopen_rows();
         self.daemon_compact_turn = None;
+        // An approval said to wait went with the rows, so it is told again
+        // after them.
+        if !std::mem::take(&mut self.told_approvals).is_empty() {
+            self.read_sync();
+        }
     }
 
     /// The busy chrome of a turn that started, unless it shows already. A
@@ -456,14 +522,20 @@ impl App {
         }
         // After the turn's user row, which the daemon sent first.
         self.turn.set_current_turn_start(Some(self.history.len()));
-        self.set_status("running");
+        // A daemon that restarted may start a turn at once. Any other toast goes,
+        // as the turn may end what it says, such as that a message is queued.
+        if self.status_source == StatusSource::Reconnected {
+            self.set_background_status("running");
+        } else {
+            self.set_status("running");
+        }
         self.begin_provider_turn_ui();
         self.turn.set_activity_phase(ActivityPhase::Starting);
         self.turn.start_loading();
     }
 
     /// Ends the busy chrome as the turn rested `rest`, with the receipt of
-    /// `end` unless the turn was a `/compact`, whose card says it. Cards
+    /// `end`, if it has one, unless the turn was a `/compact`, whose card says it. Cards
     /// still running stay in the transcript as interrupted, as a replay of a
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
@@ -482,21 +554,34 @@ impl App {
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
-        for entry in self.turn.interrupted_tool_entries() {
+        for (key, entry) in self.turn.interrupted_tool_entries() {
+            let kept = ToolCardTarget::Transcript(self.history.len());
+            self.card_moved(&key.into(), kept);
             self.insert_entry(&Entry::Tool(entry));
         }
         self.turn.clear_tool_calls();
         self.settle_surfaces();
+        // Also those of a session just opened at rest, which no turn showed.
+        self.turn.close_rows(self.history.len());
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if !matches!(rest, Rest::Unfollowed) {
+            self.read_missing_hooks();
+        }
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;
+            // Held for tool sources nothing loads now. Released, they would
+            // start the daemon the person stopped.
+            if !self.held_turns.is_empty() {
+                self.stop_pending_prompts();
+            }
         }
         if !self.turn.is_provider_turn() {
             return;
         }
+        self.release_surface_answers();
         self.daemon_rail.turn_ended();
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.

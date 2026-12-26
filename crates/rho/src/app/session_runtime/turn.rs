@@ -17,6 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    instructions::{InstructionSwitch, NextInstructions, Running},
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
@@ -26,7 +27,7 @@ use super::{
 };
 use crate::app::background_delivery::BackgroundSources;
 use crate::config::Config;
-use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
+use crate::session::{settled_turn::TurnEnd, workspace_checkpoint::CheckpointOutcome};
 use crate::tools::request_secret::SessionSecretAsks;
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
@@ -169,6 +170,7 @@ impl SessionRuntime {
             &self.built.session,
             BackgroundSources {
                 peer_sessions: self.build.host.peer_sessions.as_ref(),
+                lost_work: self.build.host.lost_work.as_ref(),
                 answers: self
                     .build
                     .host
@@ -182,7 +184,8 @@ impl SessionRuntime {
             self.storage.persistence(),
             &mut self.held_notices,
         )?
-        .ends_on(self.build.host.starter_report.clone());
+        .ends_on(self.build.host.starter_report.clone())
+        .answering(self.build.host.bot.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each
@@ -239,15 +242,20 @@ impl SessionRuntime {
             io.emit(SessionEvent::MessageInserted(inserted));
             // Named from the prompt as the user sent it, beside the run, so
             // a long first turn does not hold the title up.
-            if let Some(job) =
-                prompted.and_then(|prompt| self.request_title(process_config, &prompt))
+            if let Some(job) = prompted
+                // A session of the bot has its place's name.
+                .filter(|_| self.build.host.bot.is_none())
+                .and_then(|prompt| self.request_title(process_config, &prompt))
             {
                 io.emit(SessionEvent::TitleRequested(Box::new(job)));
             }
             for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
-            self.drive_run(prompt, &checkpoint, input, displays, io)
+            if let Some(card) = self.opening_card.take() {
+                io.emit(SessionEvent::Card(card));
+            }
+            self.drive_run(prompt, &checkpoint, input, displays, io, process_config)
                 .await
         }
         .await;
@@ -273,7 +281,9 @@ impl SessionRuntime {
         input: RunInput,
         displays: OfferedDisplays,
         io: &mut TurnIo,
+        process_config: &Config,
     ) -> anyhow::Result<TurnOutcome> {
+        let mut next_instructions = self.prepare_instructions().await;
         let started = match input {
             RunInput::Prompt { model, calls } if calls.is_empty() => {
                 self.built.session.start(model).await
@@ -286,8 +296,10 @@ impl SessionRuntime {
         let mut run = match started {
             Ok(run) => run,
             Err(error) => {
+                let error = anyhow::Error::from(error);
+                self.persist_failed_turn(prompt, checkpoint, &error, process_config);
                 self.dispatch_failed(&error.to_string());
-                return Err(error.into());
+                return Err(error);
             }
         };
         prompt.activate(ActiveWork::model_run(&run, checkpoint.clone()));
@@ -315,6 +327,16 @@ impl SessionRuntime {
                     watcher: CallWatcher::default(),
                     checkpoint,
                 }),
+                instructions: Some(InstructionSwitch {
+                    next: &mut next_instructions,
+                    running: Running {
+                        agent: &mut self.agent,
+                        template: &mut self.built.prompt_template,
+                        prompt: &mut self.built.prompt,
+                        diagnostics: &self.built.diagnostics,
+                        advisor: self.built.tools.advisor(),
+                    },
+                }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
                 diagnostics: &self.built.diagnostics,
@@ -330,8 +352,12 @@ impl SessionRuntime {
         if let Err(error) = pumped {
             run.cancel();
             let _ = run.outcome().await;
+            // It may have compacted without the pump there to hear of it.
+            if let NextInstructions::Move(_) = &next_instructions {
+                self.adopt_instructions(&mut next_instructions);
+            }
             io.emit(SessionEvent::RunClosed);
-            self.persist_failed_turn(checkpoint);
+            self.persist_failed_turn(prompt, checkpoint, &error, process_config);
             self.dispatch_failed(&error.to_string());
             return Err(error);
         }
@@ -347,7 +373,7 @@ impl SessionRuntime {
         io.emit(SessionEvent::RunFinished { context });
         match outcome {
             Ok(outcome) => {
-                if let Err(error) = self.settle_turn(checkpoint, &outcome) {
+                if let Err(error) = self.settle_turn(prompt, checkpoint, &outcome) {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
                 }
@@ -359,8 +385,9 @@ impl SessionRuntime {
                 Ok(TurnOutcome::Completed(outcome))
             }
             Err(rho_sdk::Error::Cancelled) => {
+                let settled = prompt.settle(TurnEnd::Cancelled);
                 if let Err(error) =
-                    self.persist_turn(checkpoint, TurnEnd::Cancelled, /*assistant_text*/ None)
+                    self.persist_turn(checkpoint, settled, /*assistant_text*/ None)
                 {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
@@ -368,9 +395,10 @@ impl SessionRuntime {
                 Ok(TurnOutcome::Cancelled)
             }
             Err(error) => {
-                self.persist_failed_turn(checkpoint);
+                let error = anyhow::Error::from(error);
+                self.persist_failed_turn(prompt, checkpoint, &error, process_config);
                 self.dispatch_failed(&error.to_string());
-                Err(error.into())
+                Err(error)
             }
         }
     }

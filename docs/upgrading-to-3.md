@@ -30,7 +30,7 @@ rho doctor           # check your setup, the daemon included
 
 - Quitting the TUI no longer stops the agent. Rho prints the session id when you quit. Run `rho --resume <id>` to see what happened while you were away.
 - Closing your editor, or one of its `rho acp` threads, leaves the session running. Reopen it from the editor or with `rho --resume`.
-- `/jobs` in the TUI lists everything Rho is running, across all your projects. You can answer questions, cancel work, and open sessions from there.
+- `Ctrl+T` in the TUI lists every session and what it is doing, across all your projects. You can answer approvals, stop turns, and open sessions from there.
 - Commands the agent runs use the environment of the terminal or editor you prompted from, so `PATH`, mise tools, and exported variables work as they do in your shell. See [Environment](/daemon#environment).
 - Edits to `config.toml` apply to the next session you open. Open sessions keep most of their settings until you reopen them.
 

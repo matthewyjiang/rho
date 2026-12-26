@@ -6,7 +6,10 @@
 
 use std::{fs, io, path::Path, str::FromStr};
 
-use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
+use crate::config_writer::{
+    edit_lock::{acquire_edit_lock, EditFileLock},
+    remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+};
 
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
@@ -53,8 +56,8 @@ impl AgentDefinition {
     ///
     /// Switching to Antigravity forces `prompt: extend`
     /// because ACP cannot replace the system prompt. Switching off Rho
-    /// resets `starter_hears` and `session_model`, which only a Rho agent
-    /// sets.
+    /// resets `starter_hears`, `session_model` and `compact_when_quiet`,
+    /// which only a Rho agent sets.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
             return false;
@@ -65,19 +68,17 @@ impl AgentDefinition {
         let reasoning = self.reasoning();
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
-        // Only a Rho agent reports to its starter or opens on its starter's
-        // model (see the parser).
         match next {
             AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 let _ = self.set_prompt_policy_kind("extend");
-                self.starter_hears = StarterHears::TurnEnds;
-                self.session_model = SessionModel::StartedSessions;
             }
-            AgentRuntime::ClaudeCli => {
-                self.starter_hears = StarterHears::TurnEnds;
-                self.session_model = SessionModel::StartedSessions;
-            }
-            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Rho => {}
+        }
+        // See the parser.
+        if next != AgentRuntime::Rho {
+            self.starter_hears = StarterHears::TurnEnds;
+            self.session_model = SessionModel::StartedSessions;
+            self.compact_when_quiet = false;
         }
         true
     }
@@ -758,11 +759,11 @@ pub(super) fn replace_agent_file(
     unchanged: impl FnOnce(&str) -> bool,
 ) -> Result<(), SaveDefinitionError> {
     let _lock = acquire_agent_file_lock(path)?;
-    let current = read_current_agent_file(path)?.unwrap_or_default();
-    if !unchanged(&current) {
+    let current = read_current_agent_file(path)?;
+    if !unchanged(current.as_deref().unwrap_or_default()) {
         return Err(SaveDefinitionError::Conflict);
     }
-    write_agent_file(path, contents.as_bytes())
+    write_agent_file(path, current.as_deref(), contents)
 }
 
 /// Removes the agent file at `path`, under its edit lock, when `unchanged`
@@ -772,11 +773,14 @@ pub(super) fn remove_agent_file(
     unchanged: impl FnOnce(&str) -> bool,
 ) -> Result<(), SaveDefinitionError> {
     let _lock = acquire_agent_file_lock(path)?;
-    let current = read_current_agent_file(path)?.unwrap_or_default();
-    if !unchanged(&current) {
+    let current = read_current_agent_file(path)?;
+    if !unchanged(current.as_deref().unwrap_or_default()) {
         return Err(SaveDefinitionError::Conflict);
     }
-    fs::remove_file(path).map_err(|error| SaveDefinitionError::Write(error.to_string()))
+    saved(remove_if_unchanged(
+        path,
+        current.as_deref().map(str::as_bytes),
+    ))
 }
 
 pub(super) fn canonical_definition_contents(
@@ -806,17 +810,36 @@ pub(super) fn read_current_agent_file(path: &Path) -> Result<Option<String>, Sav
     }
 }
 
-pub(super) fn write_agent_file(path: &Path, contents: &[u8]) -> Result<(), SaveDefinitionError> {
+/// Makes `contents` the text of the agent file at `path` if it still holds
+/// `current`, what was read under its lock, which an editor does not take.
+fn write_agent_file(
+    path: &Path,
+    current: Option<&str>,
+    contents: &str,
+) -> Result<(), SaveDefinitionError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
-            SaveDefinitionError::Write("destination is not a regular file".into()),
-        ),
-        Ok(_) => crate::config_writer::replace_regular_file_atomically(path, contents)
-            .map_err(|error| SaveDefinitionError::Write(error.to_string())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            crate::config_writer::write_bytes_atomically(path, contents)
-                .map_err(|error| SaveDefinitionError::Write(error.to_string()))
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(SaveDefinitionError::Write(
+                "destination is not a regular file".into(),
+            ))
         }
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(SaveDefinitionError::Write(error.to_string()))
+        }
+        Ok(_) | Err(_) => {}
+    }
+    saved(replace_regular_if_unchanged(
+        path,
+        current.map(str::as_bytes),
+        contents.as_bytes(),
+        ReplacedAccess::KeptOrPrivate,
+    ))
+}
+
+fn saved(replaced: Result<Replacement, ReplaceError>) -> Result<(), SaveDefinitionError> {
+    match replaced {
+        Ok(Replacement::Done) => Ok(()),
+        Ok(Replacement::Changed) => Err(SaveDefinitionError::Conflict),
         Err(error) => Err(SaveDefinitionError::Write(error.to_string())),
     }
 }

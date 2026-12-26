@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, JobState, ModelRef, SessionAttachParams,
-    SessionChange, SessionId, SessionNewParams,
+    methods::SessionAttachQueried, ClientEnvironment, JobState, ModelRef, SessionAttachAnswer,
+    SessionAttachParams, SessionChange, SessionId, SessionNewParams,
 };
 use tokio::sync::mpsc;
 
 use super::{
     begin_replay,
+    follow::Follow,
     initial_settings::{configure_all, Refused},
     tool_sources::{self, ToolSources},
     Attachment, DaemonSession, LOST,
@@ -45,7 +46,7 @@ impl Connection {
     pub(super) async fn open() -> anyhow::Result<Self> {
         let daemon = Arc::new(Daemon::for_frontend());
         let link = daemon
-            .link()
+            .reach()
             .await
             .context("could not reach the rho daemon")?;
         let settings_changes = route_settings(&daemon);
@@ -87,8 +88,12 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
             setup: launch.setup.clone(),
         };
-        let mut response = match daemon.request::<SessionAttach>(&params).await {
-            Ok(response) => response,
+        let SessionAttachAnswer {
+            mut response,
+            missing,
+            ..
+        } = match daemon.ask::<SessionAttachQueried>(&params.into()).await {
+            Ok(answer) => answer,
             Err(error) => {
                 daemon.unroute(&id);
                 return Err(anyhow::Error::new(error)
@@ -142,8 +147,8 @@ impl DaemonSession {
         }
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
-        let mut events = DaemonEvents::default();
-        let views = begin_replay(&mut events, &response, launch);
+        let mut events = DaemonEvents::of(&id, &response.workspace);
+        let views = begin_replay(&mut events, &response, missing, launch);
         let attachment = Attachment {
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),
@@ -160,8 +165,7 @@ impl DaemonSession {
             options: Some(response.options),
             origins: SettingOrigins::default(),
             events,
-            ended: false,
-            reattach: None,
+            follow: Follow::Live,
             tool_sources,
             tool_source_watch,
         };

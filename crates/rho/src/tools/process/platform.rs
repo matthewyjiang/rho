@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{io, process::ExitStatus, time::Duration};
 
 use tokio::process::{Child, Command};
 
@@ -21,19 +21,30 @@ impl ProcessTree {
             .map(Self)
             .ok_or_else(|| "spawned process has no pid".into())
     }
+    /// The tree of a shell command that a call hands over while it runs.
+    pub(crate) fn of_long_command(child: &Child) -> Self {
+        Self::attach(child).expect("a command that runs has a pid")
+    }
     fn signal(&self, signal: i32) {
         unsafe {
             libc::kill(-self.0, signal);
         }
     }
-    pub(crate) async fn terminate(&self, child: &mut Child, grace: Duration) {
+    /// Ends the tree, giving `child` `grace` to exit on its own first.
+    /// Returns how `child` ended.
+    pub(crate) async fn terminate(
+        &self,
+        child: &mut Child,
+        grace: Duration,
+    ) -> io::Result<ExitStatus> {
         self.signal(libc::SIGTERM);
-        if tokio::time::timeout(grace, child.wait()).await.is_err() {
-            self.signal(libc::SIGKILL);
-            let _ = child.wait().await;
-        } else {
-            // The group leader can exit while descendants still own output pipes.
-            self.signal(libc::SIGKILL);
+        let exited = tokio::time::timeout(grace, child.wait()).await;
+        // Also after an exit: the group leader can exit while descendants
+        // still own output pipes.
+        self.signal(libc::SIGKILL);
+        match exited {
+            Ok(status) => status,
+            Err(_) => child.wait().await,
         }
     }
     pub(crate) fn kill(&self) {
@@ -50,11 +61,22 @@ impl ProcessTree {
             .map(Self)
             .map_err(|error| error.to_string())
     }
+    /// The tree of a shell command that a call hands over while it runs.
+    pub(crate) fn of_long_command(
+        _child: &Child,
+        job: rho_tools::process_supervision::WindowsJob,
+    ) -> Self {
+        Self(job)
+    }
     // Windows terminates the job immediately; unlike Unix, there is no SIGTERM
     // grace period for these console-independent child processes.
-    pub(crate) async fn terminate(&self, child: &mut Child, _grace: Duration) {
+    pub(crate) async fn terminate(
+        &self,
+        child: &mut Child,
+        _grace: Duration,
+    ) -> io::Result<ExitStatus> {
         self.kill();
-        let _ = child.wait().await;
+        child.wait().await
     }
     pub(crate) fn kill(&self) {
         self.0.kill();

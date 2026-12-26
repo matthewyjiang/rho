@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::process::{record::RetainedChunk, Chunk};
 use pretty_assertions::assert_eq;
 
 // Covers: exact page boundaries across empty/mixed streams and cursor digit widths.
@@ -86,6 +87,33 @@ async fn terminal_poll_timeout_acknowledgement_survives_reservation_restore() {
     assert!(manager.take_notifications().is_empty());
 }
 
+// Covers: a poll counts output as read only from where polls left off, so what
+// a poll skipped is still unread for the stop that answers with it.
+// Owner: process manager poll bookkeeping.
+#[tokio::test]
+async fn a_poll_that_skips_output_leaves_it_unread() {
+    let (manager, record) = manager_with_record(State::Running);
+    {
+        let mut record = record.lock().unwrap();
+        for cursor in 0..3 {
+            record.chunks.push_back(RetainedChunk {
+                chunk: Chunk {
+                    cursor,
+                    stream: super::super::Stream::Stdout,
+                    text: "text".into(),
+                },
+                byte_cost: 4,
+            });
+        }
+        record.next = 3;
+    }
+    for (cursor, read_to) in [(1, 0), (50, 0), (0, 3), (3, 3)] {
+        let poll = manager.poll("fixture", Some(cursor), Duration::ZERO).await;
+        poll.unwrap();
+        assert_eq!(record.lock().unwrap().read_to, read_to, "{cursor}");
+    }
+}
+
 // Covers: failed spawn/ProcessTree attachment uses the same handoff gate as
 // supervisor exits, so an unseen startup failure remains queued after closing.
 // Owner: process terminal publication, independent of process exit polling.
@@ -126,7 +154,7 @@ fn failed_start_publication_waits_for_snapshot_handoff() {
 }
 
 // Covers: a finished, undelivered process stays on the rail with its exit code
-// and an elapsed time frozen at completion, not ticking or showing quiet time.
+// and an elapsed time frozen at its exit, not ticking or showing quiet time.
 // Owner: process manager. Fixture instants keep a real process's run time out.
 #[test]
 fn live_summaries_freeze_terminal_rows_at_completion() {
@@ -138,7 +166,9 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
         let mut record = record.lock().unwrap();
         record.started = started;
         record.last_output_at = Some(started + Duration::from_secs(1));
-        record.completed = Some(started + Duration::from_secs(2));
+        record.exited_at = Some(started + Duration::from_secs(2));
+        // Something held its output open for longer.
+        record.completed = Some(started + Duration::from_secs(4));
         record.exit_code = Some(0);
     }
     assert_eq!(
@@ -156,28 +186,12 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
 
 fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
     let manager = ProcessManager::new(ProcessLimits::default());
-    let record = Arc::new(Mutex::new(Record {
-        id: "fixture".into(),
-        command: "fixture".into(),
-        state,
-        started: Instant::now(),
-        completed: None,
-        last_output_at: None,
-        chunks: VecDeque::new(),
-        bytes: 0,
-        next: 0,
-        exit_code: None,
-        detail: None,
-        stop: None,
-        tree: None,
-        notify: Arc::new(Notify::new()),
-        observed: false,
-        explicitly_observed: false,
-        role: ProcessRole::Task {
-            keep_warm: KeepWarm::Off,
-        },
-        started_by: None,
-    }));
+    let role = ProcessRole::Task {
+        keep_warm: KeepWarm::Off,
+    };
+    let mut record = Record::new("fixture".into(), "fixture".into(), role);
+    record.state = state;
+    let record = Arc::new(Mutex::new(record));
     manager
         .inner
         .lock()

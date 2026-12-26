@@ -5,10 +5,12 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+use crate::component::escape;
 use crate::ident::is_identifier;
 use crate::schema;
 use crate::shape;
 use crate::slot::{self, Slot};
+use crate::validate::SharedValidator;
 
 /// The component type the protocol reserves for the surface container.
 const SURFACE: &str = "Surface";
@@ -39,6 +41,7 @@ pub struct Catalog {
     defs: Option<Map<String, Value>>,
     /// The document's other top-level keys, such as `$schema` and `title`.
     extra: Map<String, Value>,
+    pub(crate) validator: SharedValidator,
 }
 
 /// A component type of a [`Catalog`].
@@ -283,6 +286,18 @@ impl Catalog {
         &BASIC
     }
 
+    /// Rho's additions to the basic catalog. Register both catalogs to
+    /// display surfaces produced by Rho's `ui` tool.
+    #[must_use]
+    pub fn rho() -> &'static Self {
+        static RHO: LazyLock<Catalog> = LazyLock::new(|| {
+            let document =
+                serde_json::from_str(include_str!("rho.json")).expect("the Rho catalog is JSON");
+            Catalog::from_json(document).expect("the Rho catalog is valid")
+        });
+        &RHO
+    }
+
     /// Loads a v1.0 catalog document.
     ///
     /// Every component and function is checked, then those that the
@@ -346,6 +361,7 @@ impl Catalog {
             functions,
             defs,
             extra: document,
+            validator: SharedValidator::default(),
         })
     }
 
@@ -973,11 +989,6 @@ fn check_ref(reference: &str, document: &Value, at: &str) -> Result<(), CatalogE
             reference: reference.to_owned(),
         })
     }
-}
-
-/// Encodes one JSON Pointer token (RFC 6901).
-fn escape(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
 }
 
 #[cfg(test)]

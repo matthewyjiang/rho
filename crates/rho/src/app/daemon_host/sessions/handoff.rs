@@ -1,7 +1,8 @@
 //! A loaded Rho session's handoffs as its clients see them (see
 //! `session_runtime/handoff.rs`): a compaction whose start carries the
 //! trigger `handoff`, its `handoff` event, then its end, with the `handoff`
-//! again, now with its summary, before a completion.
+//! again, now with its summary, before a completion. A quiet session's (see
+//! `cache_warm/quiet.rs`) is an `automatic` compaction instead.
 //!
 //! A `model` change runs one before it switches (`configure_handoff.rs`),
 //! every turn checks before its first request that the session's model
@@ -16,8 +17,8 @@ use super::{turn::DaemonView, LoadedSession};
 use crate::app::{
     session_events::CompactionEnd,
     session_runtime::{
-        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SessionRuntime,
-        UnsavedCompaction,
+        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SavedCompaction,
+        SessionRuntime, UnsavedCompaction,
     },
 };
 use crate::{config::Config, display_transcript::side_label};
@@ -53,21 +54,32 @@ pub(super) async fn run(
     planned: PlannedHandoff,
     config: &Config,
 ) -> Result<wire::CompactionCounts, NotHandedOff> {
-    let handoff = planned.handoff().clone();
-    let started = session.live().handoff_started(handoff.clone());
+    let started = if planned.is_quiet_compaction() {
+        session
+            .live()
+            .compaction_started(wire::CompactionTrigger::Automatic)
+    } else {
+        session.live().handoff_started(planned.handoff().clone())
+    };
     session.feed.publish(started);
     let result = runtime.hand_off(prompt, planned, config).await;
     // A handoff that did not complete left the prefix as it was.
     if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
         keep.prefix_rewritten();
     }
+    let notice = result
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(SavedCompaction::notice);
     let (end, done) = match result {
         Ok(Some(ref saved)) => (
-            CompactionEnd::HandedOff {
-                outcome: &saved.outcome,
-                // `hand_off` always saves its handoff; the planned one, which
-                // lacks the summary, is only a fallback.
-                handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
+            match saved.handoff.clone() {
+                Some(handoff) => CompactionEnd::HandedOff {
+                    outcome: &saved.outcome,
+                    handoff,
+                },
+                None => CompactionEnd::Completed(&saved.outcome),
             },
             Ok(crate::compaction::outcome_counts(&saved.outcome)),
         ),
@@ -80,7 +92,8 @@ pub(super) async fn run(
             )
         }
     };
-    let ended = session.live().compaction_ended(end);
+    let mut ended = session.live().compaction_ended(end);
+    ended.extend(notice);
     let ended = super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
     if done.is_ok() {
@@ -120,7 +133,8 @@ pub(super) async fn run_change(
 pub(super) enum Gate {
     /// Its model reads all of the history.
     Open,
-    /// Its prompt was cancelled while the history was handed off.
+    /// Its prompt was cancelled while the history was handed off, or refused
+    /// before, as the daemon stops.
     Cancelled,
 }
 
@@ -147,7 +161,9 @@ pub(super) async fn before_turn(
         // `begin_prompt` refuses first; kept for a turn that skipped it.
         Err(UnsavedCompaction) => anyhow::bail!(super::turn::UNSAVED_COMPACTION),
     };
-    view.accepted();
+    if !view.accept() {
+        return Ok(Gate::Cancelled);
+    }
     let to = side_label(&planned.handoff().to);
     match run(&view.session, runtime, prompt, planned, config).await {
         Ok(_) => Ok(Gate::Open),

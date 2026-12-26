@@ -12,19 +12,24 @@
 mod actions;
 mod calls;
 mod captured;
+mod crashed;
 mod cursor;
+mod documents;
 mod downloads;
 mod inputs;
 mod keys;
+mod loading;
 mod opt_in;
 mod person;
 mod reads;
+mod recipient;
 mod redact;
 mod refs;
 mod schema;
 mod snapshot;
 mod tabs;
 mod text;
+mod typing;
 mod view;
 
 use super::sdk_registry::{StaticToolBundle, ToolBundle};

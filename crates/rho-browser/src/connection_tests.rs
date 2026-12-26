@@ -187,7 +187,7 @@ async fn answers_become_results_or_errors() {
             json!({ "result": { "product": 7 } }),
             Err(CdpError::Decode {
                 method: "Browser.getVersion".to_owned(),
-                detail: serde_json::from_value::<Version>(json!({ "product": 7 }))
+                detail: serde_json::from_str::<Version>(r#"{"product":7}"#)
                     .unwrap_err()
                     .to_string(),
             }),
@@ -204,6 +204,31 @@ async fn answers_become_results_or_errors() {
         assert_eq!(within(connection.call(&GetVersion {})).await, expected);
         script.finished().await;
     }
+}
+
+// Covers: half an emoji in an answer, such as in a link's name, failing the
+// call, so that the page could no longer be read.
+// Owner: connection
+#[tokio::test]
+async fn half_a_surrogate_pair_in_an_answer_still_decodes() {
+    let (connection, browser) = connect();
+    let script = play(browser, |browser| {
+        let request = browser.request().unwrap();
+        let answer = format!(
+            r#"{{"id":{},"result":{{"protocolVersion":"1.3","product":"\ud83d","userAgent":""}}}}"#,
+            request["id"]
+        );
+        browser.send_frame(answer.as_bytes());
+    });
+    assert_eq!(
+        within(connection.call(&GetVersion {})).await,
+        Ok(Version {
+            protocol_version: "1.3".to_owned(),
+            product: "\u{fffd}".to_owned(),
+            user_agent: String::new(),
+        })
+    );
+    script.finished().await;
 }
 
 // Covers: a session's events reach only its subscribers, and its stream ends
@@ -290,6 +315,83 @@ async fn a_detached_session_fails_its_calls() {
         detached("Page.later")
     );
     drop((connection, page));
+    script.finished().await;
+}
+
+// Covers: when a page's process dies, the calls Chrome leaves unanswered fail
+// at once, on every session of the page, while a reload still goes out, and
+// once a page shows again, all is as before. Otherwise each call hangs until its caller's limit,
+// or the page cannot be brought back.
+// Owner: connection
+#[tokio::test]
+async fn a_dead_page_fails_its_calls_until_it_loads_again() {
+    let shows = |frame: &str| json!({ "method": "Page.frameNavigated", "params": { "frame": { "id": frame } }, "sessionId": "S1" });
+    let (connection, browser) = connect();
+    let script = play(browser, move |browser| {
+        browser.attach("T1", "S1");
+        let waiting = browser.request().unwrap();
+        assert_eq!(waiting["method"], "Page.waiting");
+        browser
+            .send(json!({ "method": "Inspector.targetCrashed", "params": {}, "sessionId": "S1" }));
+        browser.send(json!({
+            "method": "Target.targetCrashed",
+            "params": { "targetId": "T1", "status": "killed", "errorCode": 9 },
+            "sessionId": "own",
+        }));
+        // The later calls to the dead page fail before they are written.
+        browser.attach("T1", "S2");
+        let reload = browser.request().unwrap();
+        assert_eq!(reload["method"], "Page.reload");
+        browser.send(json!({ "method": "Inspector.targetReloadedAfterCrash", "params": {}, "sessionId": "S1" }));
+        browser.send(json!({ "id": reload["id"], "result": {} }));
+        let asked = browser.request().unwrap();
+        browser.send(json!({ "id": asked["id"], "result": { "alive": true } }));
+        let asked = browser.request().unwrap();
+        browser.send(shows("inner"));
+        browser.send(json!({ "id": asked["id"], "result": {} }));
+        let asked = browser.request().unwrap();
+        browser.send(shows("T1"));
+        browser.send(json!({ "id": asked["id"], "result": {} }));
+        assert_eq!(browser.request(), None);
+    });
+    let target = TargetId::from("T1");
+    let page = within(connection.attach(&target)).await.unwrap();
+    let crashed = |method: &str| {
+        Err(CdpError::Crashed {
+            method: method.to_owned(),
+        })
+    };
+    assert_eq!(page.crash(), None);
+    assert_eq!(
+        within(page.call_raw("Page.waiting", json!({}))).await,
+        crashed("Page.waiting")
+    );
+    let other = within(connection.attach(&target)).await.unwrap();
+    assert_eq!(
+        within(other.call_raw("Page.later", json!({}))).await,
+        crashed("Page.later")
+    );
+    let killed = Crash {
+        status: Some("killed".to_owned()),
+        code: 9,
+    };
+    assert_eq!(page.crash(), Some(killed.clone()));
+
+    // It has a process again, but no page yet.
+    within(page.call(&cdp::page::Reload {})).await.unwrap();
+    assert_eq!(
+        within(other.call_raw("Page.later", json!({}))).await,
+        Ok(json!({ "alive": true }))
+    );
+    within(page.call_raw("Page.first", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(page.crash(), Some(killed));
+    within(page.call_raw("Page.second", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(page.crash(), None);
+    drop((connection, page, other));
     script.finished().await;
 }
 
@@ -427,7 +529,7 @@ fn a_watched_pipe_leaves_closing_to_the_watcher() {
             shared.pipe_ended(reason);
         }
 
-        let closed = match shared.register(1, &Scope::Browser, Answer::ToCaller) {
+        let closed = match shared.register(1, &Scope::Browser, "Browser.late", Answer::ToCaller) {
             Ok(_) => None,
             Err(Reply::Closed(reason)) => Some(reason),
             Err(_) => panic!("{case}: the browser scope is always live"),

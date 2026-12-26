@@ -9,13 +9,13 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
 
-use super::{persist, reports, JobRegistry};
+use super::{persist, reports, starter_job, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
@@ -141,20 +141,7 @@ impl JobRegistry {
     /// completed, as the latest job of its turns recorded them. One whose
     /// last turn ended otherwise was told so.
     pub(in crate::app::daemon_host) fn reporters(&self) -> Vec<Reporter> {
-        let jobs = self.lock();
-        let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
-        for record in jobs.values() {
-            let JobSubject::Session { session } = &record.subject else {
-                continue;
-            };
-            let later = latest
-                .get(session)
-                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
-            if later {
-                latest.insert(session, record);
-            }
-        }
-        latest
+        latest_session_jobs(&self.lock())
             .into_iter()
             .filter(|(_, record)| matches!(record.state, JobState::Ended(TurnEnd::Completed)))
             .filter_map(|(session, record)| {
@@ -204,6 +191,41 @@ impl JobRegistry {
                 persist(&self.store, record);
             }
         }
+    }
+
+    /// Records that job `id`'s turn `turn`, which a message of `sender`
+    /// joined, owes `sender` the notice of its end, and says as what: as its
+    /// starter when it owes none yet and its session does not `report` to
+    /// one, else as its prompter. The session that started this one joins as
+    /// prompter only: as the turn's starter it would hold the questions of a
+    /// turn it did not start (see [`Self::may_answer`]). `None` when it owes
+    /// two other sessions already, or another turn started.
+    pub(in crate::app::daemon_host) fn owe_joined(
+        &self,
+        id: &JobId,
+        turn: &rho_protocol::TurnId,
+        sender: &Addressed,
+        reports: bool,
+    ) -> Option<OwedAs> {
+        let mut jobs = self.lock();
+        let started_session = starter_job(&jobs, id)
+            .and_then(|starter| starter.subject.session())
+            .is_some_and(|starter| sender.local() == Some(starter));
+        let record = jobs.get_mut(id)?;
+        let current = record.turn.as_mut().filter(|now| now.id == *turn)?;
+        if let Some(owed_as) = owed_as(current, sender) {
+            return Some(owed_as);
+        }
+        let (owed, owed_as) = if current.starter.is_none() && !reports && !started_session {
+            (&mut current.starter, OwedAs::Starter)
+        } else if current.prompter.is_none() {
+            (&mut current.prompter, OwedAs::Prompter)
+        } else {
+            return None;
+        };
+        *owed = Some(sender.clone());
+        persist(&self.store, record);
+        Some(owed_as)
     }
 
     /// Job `id`'s turn `turn` ended before it began, and its prompt's
@@ -342,6 +364,21 @@ impl JobRegistry {
     /// The session job `id`'s last turn tells of its end, if one does.
     pub(in crate::app::daemon_host) fn starter_of(&self, id: &JobId) -> Option<Addressed> {
         self.lock().get(id)?.turn.as_ref()?.starter.clone()
+    }
+
+    /// The sessions job `id`'s last turn tells of its end, and as what.
+    pub(in crate::app::daemon_host) fn owed_of(&self, id: &JobId) -> Vec<(OwedAs, Addressed)> {
+        let jobs = self.lock();
+        let Some(turn) = jobs.get(id).and_then(|record| record.turn.as_ref()) else {
+            return Vec::new();
+        };
+        [
+            (OwedAs::Starter, &turn.starter),
+            (OwedAs::Prompter, &turn.prompter),
+        ]
+        .into_iter()
+        .filter_map(|(owed_as, to)| Some((owed_as, to.clone()?)))
+        .collect()
     }
 
     /// What job `id`'s last turn owes `starter`, whose call started it or
@@ -509,11 +546,13 @@ pub(in crate::app::daemon_host) enum Owing {
 /// How a turn owes a session the notice of its end (see [`Owing`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum OwedAs {
-    /// As the session whose call started it, or, for a session that reports
+    /// As the session whose call started it, or the first whose message
+    /// joined it when no session's call did; or, for a session that reports
     /// to its starter, as that starter, who reads what it reported.
     Starter,
-    /// As the session whose call started a turn of a session that reports
-    /// to another: it hears how the turn ended, never a report.
+    /// As another session, whose message started or joined it, the only one
+    /// owed when the session that started this one joined a turn no
+    /// session's call started: it hears how the turn ended, never a report.
     Prompter,
 }
 
@@ -526,6 +565,24 @@ fn owed_as(turn: &TurnRecord, session: &Addressed) -> Option<OwedAs> {
     } else {
         None
     }
+}
+
+/// The job of each session's turns in `jobs`, the last one of a session
+/// that has several.
+pub(super) fn latest_session_jobs(
+    jobs: &BTreeMap<JobId, JobRecord>,
+) -> HashMap<&rho_sdk::SessionId, &JobRecord> {
+    let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
+    for record in jobs.values() {
+        let JobSubject::Session { session } = &record.subject else {
+            continue;
+        };
+        let last = latest.entry(session).or_insert(record);
+        if last.order() < record.order() {
+            *last = record;
+        }
+    }
+    latest
 }
 
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take

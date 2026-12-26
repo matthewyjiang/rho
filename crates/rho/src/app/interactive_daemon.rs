@@ -61,7 +61,7 @@ pub(super) async fn open(
         prompt: _,
         // Where the TUI draws; the session never sees it.
         minimal: _,
-        // `None`: interactive launches have no subcommand.
+        // `None`, or `rho bot chat`, whose session `startup` names.
         command: _,
     } = cli;
     if config_path.is_some() {
@@ -159,15 +159,16 @@ pub(super) async fn open(
             .into_iter()
             .flatten(),
             std::sync::Arc::clone(&config_file),
-        ),
+        )
+        .naming_auth(auth_flags_named(config, &config_file, auth.is_some())),
         config_file,
         capabilities: bound.rho_capabilities().cloned().map(std::sync::Arc::new),
     };
 
-    // The picker opens over a new session, which opens only if prompted,
-    // and switches to its choice, which runs as it was saved: a flag for
+    // The list of sessions opens over a new session, which opens only if
+    // prompted, and switches to its choice, which runs as it was saved: a flag for
     // the session has nothing to apply to yet.
-    if matches!(startup, StartupSession::Picker) && !changes.is_empty() {
+    if matches!(startup, StartupSession::List) && !changes.is_empty() {
         anyhow::bail!(
             "--provider, --model, --auth, --reasoning, and --permission-mode need a session id with --resume"
         );
@@ -184,7 +185,7 @@ pub(super) async fn open(
         // The flags are this launch's config, which the draft is built
         // from; chosen, the first prompt opens the session with them over
         // the config the daemon reads then, and `/new` carries them on.
-        StartupSession::Fresh | StartupSession::Picker => {
+        StartupSession::Fresh | StartupSession::List => {
             let mut options = new_options(&launch).await;
             options.set_launch_flags(launch.flags.clone());
             return tui::DaemonSession::draft(launch, options).await;
@@ -194,6 +195,7 @@ pub(super) async fn open(
         StartupSession::ById(prefix) => {
             resumed(Session::resolve_target(cwd, prefix)?, agent, bound)?
         }
+        StartupSession::BotChat => super::super::bot_cli::open_chat().await?,
         StartupSession::Latest(target) => resumed(target.clone(), agent, bound)?,
     };
     tui::DaemonSession::open(launch, id, tui::InitialSettings::Required(changes)).await
@@ -233,3 +235,16 @@ fn resumed(
     }
     Ok(rho_protocol::SessionId::new(session.id))
 }
+
+/// The auth the launch's flags named, which `config` settled on: by `--auth`,
+/// or by a retired provider name such as `xai-oauth`, which chooses one that
+/// `file`, `config.toml`, does not.
+fn auth_flags_named(config: &Config, file: &Config, auth_flag: bool) -> Option<String> {
+    let chosen = config.conversation_model.as_ref()?;
+    let named = config.named_auth(&chosen.provider)?;
+    (auth_flag || file.named_auth(&chosen.provider) != Some(named)).then(|| named.to_owned())
+}
+
+#[cfg(test)]
+#[path = "interactive_daemon_tests.rs"]
+mod tests;

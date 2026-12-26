@@ -110,6 +110,10 @@ async fn ask(
             return Err(timed_out());
         }
     }?;
+    anyhow::ensure!(
+        outcome.stop_reason() != StopReason::Refusal,
+        crate::usage::CONTENT_FILTERED
+    );
     // Any other stop is judged by the answer it left.
     anyhow::ensure!(
         outcome.stop_reason() != StopReason::MaxSteps,
@@ -136,7 +140,8 @@ fn bind_title_agent(
     // The prompt names the read tools, and the step budget was measured
     // with them declared: `only` would hide them behind `codemode`.
     host.codemode = CodemodeConfig::default();
-    host.run_conversation_on(model.provider, model.model, model.auth);
+    let auth = model.auth_for(environment.credentials().as_ref());
+    host.run_conversation_on(model.provider, model.model, auth);
     let mut definition = internal_definition(SESSION_TITLE_AGENT_ID).clone();
     match &mut definition.runtime {
         // The config's reasoning for the title agent, else the definition's

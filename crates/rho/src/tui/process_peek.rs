@@ -106,6 +106,7 @@ impl ProcessPeekView {
                 chunks: Vec::new(),
                 exit_code: process.exit_code,
                 terminal_detail: None,
+                note: None,
             },
             elapsed_seconds: process.elapsed_seconds,
             quiet_seconds: process.quiet_seconds,
@@ -408,8 +409,7 @@ impl App {
             PeekInput::Leave => self.leave_peek_view(),
             PeekInput::Quit => {
                 self.leave_peek_view();
-                self.notify_status("left peek view; press ctrl-c again to quit");
-                self.ctrl_c_streak = 1;
+                self.left_view_by_ctrl_c("peek view");
             }
             PeekInput::Copy => {
                 let text = view.output_text();

@@ -7,9 +7,11 @@ use crate::Connection;
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, PipeWriter, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const FILE: u64 = 100;
 const TOTAL: u64 = 250;
+const RESERVE: u64 = 50;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -27,6 +29,25 @@ impl Fixture {
     }
 
     fn with_stall_limit(stall_limit: Duration) -> Self {
+        Self::with(stall_limit, Space::unlimited())
+    }
+
+    /// One whose downloads are to leave [`RESERVE`] of what the returned
+    /// number says is free.
+    fn with_free(bytes: u64) -> (Self, Arc<AtomicU64>) {
+        let free = Arc::new(AtomicU64::new(bytes));
+        let measured = Arc::clone(&free);
+        let measure = move |_: &std::path::Path| {
+            Ok(Free {
+                bytes: measured.load(Ordering::Relaxed),
+                of: Resource::FileSystem,
+            })
+        };
+        let space = Space::new(RESERVE, Arc::new(measure));
+        (Self::with(STALL_LIMIT, space), free)
+    }
+
+    fn with(stall_limit: Duration, space: Space) -> Self {
         let (browser_reads, to_browser) = std::io::pipe().unwrap();
         let (from_browser, browser_writes) = std::io::pipe().unwrap();
         let browser = Arc::new(Mutex::new(browser_writes));
@@ -62,7 +83,7 @@ impl Fixture {
             file_limit: FILE,
             total_limit: TOTAL,
             stall_limit,
-            ..DownloadOptions::new(dir("incoming"), dir("saved"))
+            ..DownloadOptions::new(dir("incoming"), dir("saved"), space)
         });
         let incoming = Incoming::prepare(&connection, &downloads).unwrap();
         let path = PathBuf::from(incoming.path().unwrap());
@@ -138,6 +159,21 @@ impl Fixture {
         ended.collect()
     }
 
+    /// Waits until download `name` stands at `outcome`, as last looked at.
+    async fn stands(&self, name: &str, outcome: Outcome) {
+        let mut seen = Vec::new();
+        let stands = tokio::time::timeout(Duration::from_secs(10), async {
+            while !seen
+                .iter()
+                .any(|one: &Report| one.name == name && one.outcome == outcome)
+            {
+                tokio::task::yield_now().await;
+                seen = self.downloads.take_reports().kept;
+            }
+        });
+        assert!(stands.await.is_ok(), "{name} should stand at {outcome:?}");
+    }
+
     fn saved(&self) -> Vec<String> {
         names(&self.root.path().join("saved"))
     }
@@ -168,6 +204,23 @@ fn progress(guid: &str, bytes: u64, state: &str) -> Value {
     json!({ "method": "Browser.downloadProgress", "params": {
         "guid": guid, "totalBytes": 0, "receivedBytes": bytes, "state": state,
     } })
+}
+
+/// Download `guid` has `bytes` of the `total` its site states.
+fn stated(guid: &str, bytes: u64, total: u64) -> Value {
+    json!({ "method": "Browser.downloadProgress", "params": {
+        "guid": guid, "totalBytes": total, "receivedBytes": bytes, "state": "inProgress",
+    } })
+}
+
+fn too_little(free: u64, received: u64, bytes: u64) -> Outcome {
+    Outcome::Failed(Failure::TooLittleFree {
+        of: Resource::FileSystem,
+        reserve: RESERVE,
+        free,
+        received,
+        bytes,
+    })
 }
 
 fn send(browser: &Mutex<PipeWriter>, message: &Value) {
@@ -424,13 +477,84 @@ async fn a_file_still_open_is_deleted_once_closed() {
     .expect("the file should go once closed");
 }
 
+// Covers: a download is cancelled if what it still has to get would not
+// leave the reserve free: at its start if its site states a size, as space
+// runs out under it if not, and as it completes, for one that did so before
+// it was looked at. One that just fits is saved.
+// Owner: browser downloads
+#[tokio::test]
+async fn a_download_leaves_the_reserve_free() {
+    let (fixture, _) = Fixture::with_free(RESERVE + 79);
+    fixture.begin("stated", "stated", 10);
+    send(&fixture.browser, &stated("stated", 10, 90));
+    fixture
+        .stands("stated", too_little(RESERVE + 79, 10, 90))
+        .await;
+
+    let (fixture, free) = Fixture::with_free(RESERVE);
+    fixture.begin("unstated", "unstated", 20);
+    let runs = Outcome::Running {
+        received: 20,
+        total: None,
+    };
+    fixture.stands("unstated", runs).await;
+    free.store(RESERVE - 1, Ordering::Relaxed);
+    fixture
+        .stands("unstated", too_little(RESERVE - 1, 20, 20))
+        .await;
+
+    let (fixture, _) = Fixture::with_free(RESERVE - 1);
+    fixture.begin("whole", "whole", 30);
+    fixture.complete("whole", 30);
+    let whole = fixture.reports(1).await;
+    let Outcome::Failed(refused) = too_little(RESERVE - 1, 30, 30) else {
+        unreachable!("it is a failure");
+    };
+    assert_eq!(whole, [("whole".to_owned(), Ended::Failed(refused))]);
+
+    let (fixture, _) = Fixture::with_free(RESERVE + 80);
+    fixture.begin("fits", "fits", 10);
+    send(&fixture.browser, &stated("fits", 10, 90));
+    fixture.complete("fits", 90);
+    let fits = fixture.reports(1).await;
+    assert_eq!(
+        fits,
+        [("fits".to_owned(), Ended::Saved("fits".to_owned(), 90))]
+    );
+}
+
+// Covers: a shortage ends one download, the last that began, and the next
+// one too only once so little is left that waiting could use up the disk.
+// Owner: browser downloads
+#[tokio::test]
+async fn a_shortage_ends_one_download_unless_little_is_left() {
+    let (fixture, free) = Fixture::with_free(RESERVE);
+    let runs = |received| Outcome::Running {
+        received,
+        total: None,
+    };
+    fixture.begin("early", "early", 10);
+    fixture.begin("late", "late", 20);
+    fixture.stands("early", runs(10)).await;
+    fixture.stands("late", runs(20)).await;
+    let short = RESERVE / 2;
+    free.store(short, Ordering::Relaxed);
+    fixture.stands("late", too_little(short, 20, 20)).await;
+    free.store(short - 1, Ordering::Relaxed);
+    fixture.stands("early", too_little(short - 1, 10, 10)).await;
+}
+
 // Covers: other users' downloads, however many the browser goes on to start,
 // hold up a user who started none for a moment only.
 // Owner: browser downloads
 #[tokio::test(start_paused = true)]
 async fn others_downloads_do_not_hold_a_user_up() {
     let nowhere: PrepareDir = Arc::new(|| Err(std::io::Error::other("unused")));
-    let downloads = Downloads::new(DownloadOptions::new(Arc::clone(&nowhere), nowhere));
+    let downloads = Downloads::new(DownloadOptions::new(
+        Arc::clone(&nowhere),
+        nowhere,
+        Space::unlimited(),
+    ));
     downloads.started();
     let others = async {
         loop {

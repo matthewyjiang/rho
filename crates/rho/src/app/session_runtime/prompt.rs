@@ -7,15 +7,32 @@
 //! failure for the next prompt to renew, and a turn that reached the model's
 //! answer asks to name the session (see `title.rs`).
 
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, PoisonError,
+    },
+    time::Instant,
+};
 
+use rho_protocol::{TurnError, TurnErrorKind};
 use rho_sdk::CancellationToken;
 
 use super::{
-    prompt_gate::{ActiveWork, PromptGeneration},
+    prompt_gate::{ActiveWork, CancelCause, PromptGeneration},
     SessionHandle, SessionRuntime,
 };
-use crate::{config::Config, session::tree::MessageKey};
+use crate::{
+    config::Config,
+    session::{
+        settled_turn::{SettledTurn, TurnEnd},
+        tree::MessageKey,
+    },
+};
+
+/// Why a turn that ran out of its persistent reasoning's time failed.
+pub(crate) const REASONING_DEADLINE_REACHED: &str =
+    "persistent reasoning deadline reached; send a new prompt to continue";
 
 /// One prompt the runtime started, held for the whole prompt. Dropping it
 /// ends the prompt, however the prompt returns, so a cancel aimed at it does
@@ -36,6 +53,11 @@ pub(crate) struct PromptScope {
     /// The key the prompt's user message is saved under, which its first
     /// save takes (see [`Self::key_user_message`]).
     user_key: Mutex<Option<MessageKey>>,
+    /// When the prompt began.
+    began: Instant,
+    /// Whether a turn of the prompt settled already, which the next one,
+    /// as an approved plan's implementation, goes on from.
+    settled: AtomicBool,
 }
 
 impl PromptScope {
@@ -56,6 +78,8 @@ impl PromptScope {
             reasoning: None,
             attached_tool_sources: false,
             user_key: Mutex::new(None),
+            began: Instant::now(),
+            settled: AtomicBool::new(false),
         }
     }
 
@@ -88,6 +112,29 @@ impl PromptScope {
     /// does first, such as expanding a command, can stop.
     pub(crate) fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
+    }
+
+    /// What the save that settles the prompt's turn now records, for a turn
+    /// that ended as `end`: a cancelled one as what cancelled it.
+    pub(super) fn settle(&self, end: TurnEnd) -> SettledTurn {
+        let cause = self.handle.gate().cancel_cause(self.generation);
+        let end = match (end, cause) {
+            (TurnEnd::Cancelled, Some(CancelCause::TimeLimit)) => TurnEnd::TimedOut,
+            (TurnEnd::Cancelled, Some(CancelCause::ReasoningDeadline)) => {
+                TurnEnd::ReasoningDeadline
+            }
+            (end, _) => end,
+        };
+        let failure = (end == TurnEnd::ReasoningDeadline).then(|| TurnError {
+            kind: TurnErrorKind::Other,
+            message: REASONING_DEADLINE_REACHED.to_owned(),
+        });
+        SettledTurn {
+            end,
+            took_ms: Some(u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            continues: self.settled.swap(true, Ordering::Relaxed),
+            failure,
+        }
     }
 
     /// Whether this prompt was cancelled, at any point so far, or the

@@ -16,20 +16,40 @@ use crate::{
     host_streams::HostStreams,
     jsonrpc::CompressionContext,
     methods::{
-        HelloQueried, HostInfoParams, SessionDetach, SessionDetachParams, SessionDetachResponse,
+        ClientInfo, HelloQueried, HostInfoParams, SessionDetach, SessionDetachParams,
+        SessionDetachResponse,
     },
     server::Service,
-    server_calls::{Schedule, ServiceCall},
+    server_backlog::Full,
+    server_calls::ServiceCall,
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
     server_device::DeviceService as _,
+    server_effect::Effect,
     server_host::{Caller, HostService},
+    server_in_flight::Calls,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
     server_session_order::SessionOrder,
     server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
-    Request, Response, RpcError,
+    Request, Response, RpcError, SessionId,
 };
+
+/// How a connection runs a call it read ([`ServiceCall::schedule`]).
+pub(crate) enum Schedule {
+    /// In the connection's ordered lane, once the lane's earlier calls
+    /// answered.
+    Lane,
+    /// In a task of its own, lined up on the session it takes in turn as
+    /// it is read.
+    InTurn(SessionId),
+    /// At once, in a task of its own.
+    OwnTask,
+    /// By the connection's reader itself, before it reads the next request:
+    /// a call that must keep its place among the calls read after it, and
+    /// never waits ([`crate::ShellService`]).
+    InPlace,
+}
 
 /// Why a connection stopped reading, when the framing did not break.
 pub(crate) enum Stopped {
@@ -48,7 +68,7 @@ pub(crate) async fn read_requests<R, Svc>(
     service: Arc<Svc>,
     outbox: &Outbox,
     shutdown: impl Future<Output = ()>,
-    calls: &mut JoinSet<()>,
+    Calls { tasks, in_flight }: &mut Calls,
     forwarders: &Arc<Forwarders>,
 ) -> Result<Stopped, FrameError>
 where
@@ -69,6 +89,7 @@ where
     // that happens, so none outlives it.
     let streams = LeaveOnDrop(HostStreams::default());
     let mut connection = Connection::new(this, streams.0.clone());
+    let mut pauses = Pauses::default();
     loop {
         // `read_line` is not cancel-safe, so only branches that end the
         // connection may race it.
@@ -88,17 +109,33 @@ where
             Ok(None) => return Ok(Stopped::Left),
             Err(error @ FrameError::LineTooLong { .. }) => {
                 // Best effort: tell the peer why the connection is closing.
-                let _ = outbox.send(Outgoing::Response(
+                let _ = outbox.respond(
                     Response {
                         id: None,
                         outcome: Err(RpcError::new(ErrorCode::InvalidRequest, error.to_string())),
                     },
                     CompressionContext::Shared,
-                ));
+                );
                 return Err(error);
             }
             Err(error @ (FrameError::Io(_) | FrameError::Stalled { .. })) => return Err(error),
         };
+        // Once it has the line, so that a client which leaves with no more
+        // than the limit hanging is still noticed. One that had sent another
+        // request is noticed once there is room, or a write fails.
+        if let Some(full) = outbox.backlog.full() {
+            pauses.log(full, this);
+            tokio::select! {
+                biased;
+                () = &mut shutdown => {
+                    return Ok(Stopped::Shutdown {
+                        accepted: accepted.is_some(),
+                    });
+                }
+                () = outbox.closed() => return Ok(Stopped::Left),
+                () = outbox.backlog.room() => {}
+            }
+        }
         let (response, context) = match Message::parse(&line) {
             Ok(Message::Request(Request { id, method, params })) => {
                 let context = response_context(&method, params.as_ref());
@@ -129,6 +166,7 @@ where
                             }
                         }
                         service.hello(&client);
+                        pauses.client = Some(client.clone());
                         if let Some(caller) = &bridged {
                             service.host().devices().bridged(caller);
                         }
@@ -156,33 +194,37 @@ where
                     }
                     Ok(Route::Call(call, caller)) => {
                         let schedule = call.schedule();
+                        let effect = call.effect();
+                        let unanswered = in_flight.track(method, effect);
+                        let answers = call.answers();
                         let answered = answer(
                             *call,
                             caller,
-                            Responder::new(id, outbox, context),
+                            Responder::new(id, outbox, context, unanswered).counted(answers),
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
+                        let answered = in_flight.run(effect, answered);
                         match schedule {
                             Schedule::Lane => {
-                                lane.push(Box::pin(answered), calls, accepted.clone());
+                                lane.push(Box::pin(answered), tasks, accepted.clone());
                             }
                             // Lined up here, in read order, rather than
                             // once its task runs.
                             Schedule::InTurn(session) => {
-                                calls.spawn(
+                                tasks.spawn(
                                     service
                                         .session_order()
                                         .line_up(&session, Box::pin(answered)),
                                 );
                             }
                             Schedule::OwnTask => {
-                                calls.spawn(answered);
+                                tasks.spawn(answered);
                             }
                             Schedule::InPlace => answered.await,
                         }
                         // A finished call stays in the set until joined.
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Export(call, caller)) => {
@@ -192,7 +234,7 @@ where
                             credit = credits.clone().acquire_owned() => credit.expect("never closed"),
                         };
                         if !matches!(id, crate::RequestId::Number(_)) {
-                            let _ = outbox.send(Outgoing::WhileConnected(
+                            let _ = outbox.respond_while_connected(
                                 Response {
                                     id: bounded_id(id),
                                     outcome: Err(RpcError::new(
@@ -202,21 +244,25 @@ where
                                 },
                                 context,
                                 vec![credit],
-                            ));
+                            );
                             continue;
                         }
-                        let responder = Responder::new(id, outbox, context).while_connected(credit);
+                        // Changes, so never abandoned: it ends by itself once
+                        // the reader's `exports` drop.
+                        let unanswered = in_flight.track(method, Effect::Changes);
+                        let responder =
+                            Responder::new(id, outbox, context, unanswered).while_connected(credit);
                         match call {
                             Ok(call) => exports.dispatch(
                                 call,
                                 caller,
                                 responder,
                                 Arc::clone(&service),
-                                calls,
+                                tasks,
                             ),
                             Err(error) => responder.send(Err(error)),
                         }
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Upload(call, params, caller))
@@ -238,26 +284,30 @@ where
                         )
                     }
                     Ok(Route::Upload(call, params, caller)) => {
-                        let responder = Responder::new(id, outbox, context);
+                        let unanswered = in_flight.track(method, Effect::Changes);
+                        let responder = Responder::new(id, outbox, context, unanswered);
                         uploads.dispatch(
                             call,
                             params,
                             caller,
                             responder,
                             Arc::clone(&service),
-                            calls,
+                            tasks,
                         );
-                        while calls.try_join_next().is_some() {}
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Stream(request)) => {
-                        let responder = Responder::new(id, outbox, context);
+                        let effect = request.effect();
+                        let unanswered = in_flight.track(method, effect);
+                        let responder = Responder::new(id, outbox, context, unanswered)
+                            .counted(request.answers());
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
+                        tasks.spawn(in_flight.run(effect, async move {
                             server_streams::serve(&*service, request, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
+                        }));
+                        while tasks.try_join_next().is_some() {}
                         continue;
                     }
                     Ok(Route::Detach(SessionDetachParams { session })) => {
@@ -285,7 +335,36 @@ where
         };
         // A send fails only once the writer is gone, which the next
         // iteration observes.
-        let _ = outbox.send(Outgoing::Response(response, context));
+        let _ = outbox.respond(response, context);
+    }
+}
+
+/// Logs that a connection reads no more requests for now, once for each
+/// limit it reaches, so a slow client does not fill the log.
+#[derive(Default)]
+struct Pauses {
+    /// Who is connected, once its hello was accepted.
+    client: Option<ClientInfo>,
+    unread: bool,
+    unanswered: bool,
+}
+
+impl Pauses {
+    fn log(&mut self, full: Full, connection: ConnectionId) {
+        let logged = match full {
+            Full::UnreadAnswers { .. } => &mut self.unread,
+            Full::UnansweredRequests { .. } => &mut self.unanswered,
+        };
+        if std::mem::replace(logged, true) {
+            return;
+        }
+        let client = self.client.as_ref();
+        tracing::warn!(
+            client = client.map(|client| client.name.as_str()),
+            version = client.map(|client| client.version.as_str()),
+            ?connection,
+            "reading no more requests from a client for now: {full}"
+        );
     }
 }
 
@@ -313,8 +392,8 @@ type Queued = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// The connection's ordered lane: one task, started with its first call,
 /// that runs each call it is handed once the one before it has answered.
-/// It holds no more than the connection's other calls do, one per request
-/// read, and ends once the reader stops, after the calls it holds.
+/// It holds one call per request read, and ends once the reader stops, after
+/// the calls it holds.
 #[derive(Default)]
 struct Lane {
     queue: Option<mpsc::UnboundedSender<Queued>>,

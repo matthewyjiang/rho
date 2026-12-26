@@ -17,8 +17,9 @@ use rho_protocol::{
 use super::super::text_file::{self, invalid, unreadable};
 use crate::{
     config_writer::{
-        self,
         edit_lock::{acquire_edit_lock, EditFileLock},
+        link_destination, move_to_free_path, remove_if_unchanged, replace_if_unchanged,
+        replace_regular_if_unchanged, ReplacedAccess, Replacement,
     },
     prompt_templates::{
         file_template_name, validate_entry, Contents, Definition, Definitions, Origin,
@@ -107,8 +108,17 @@ pub(super) fn set(
             let file = FileName::of(&params.name, "md");
             refuse_taken(&folder, &params.name, None)?;
             let path = folder.join(&file.0);
-            text_file::create(&path, text)
-                .map_err(|error| not_written(&path, &params.name, &path, &error))?;
+            match replace_regular_if_unchanged(
+                &path,
+                /*expected*/ None,
+                text,
+                ReplacedAccess::KeptOrUmask,
+            ) {
+                // `a.MD` makes no template, so [`refuse_taken`] let it
+                // through, but it is `a.md` where case is ignored.
+                Ok(Replacement::Changed) => return Err(taken_by(&params.name, &path)),
+                replaced => text_file::saved(&path, replaced)?,
+            }
             file
         }
         Some((file, revision)) => {
@@ -119,13 +129,11 @@ pub(super) fn set(
             }
             let text = (current.as_deref() != Some(text)).then_some(text);
             let (from, to) = (folder.join(&file.0), folder.join(&edited.0));
-            change(&from, &to, text).map_err(|error| {
-                if from == to {
-                    text_file::not_written(&from, &error)
-                } else {
-                    not_written(&from, &params.name, &to, &error)
-                }
-            })?;
+            if from != to {
+                save_and_rename(&from, &to, &params.name, current.as_deref(), text)?;
+            } else if let Some(text) = text {
+                text_file::save(&from, current.as_deref(), text)?;
+            }
             edited
         }
     };
@@ -215,9 +223,8 @@ fn taken_by(name: &str, path: &Path) -> RpcError {
 /// The template file at `path` did not become template `name` at `to`. An
 /// entry [`refuse_taken`] let through can still hold that path: `a.MD`
 /// makes no template, but is `a.md` where case is ignored.
-fn not_written(path: &Path, name: &str, to: &Path, error: &io::Error) -> RpcError {
-    // Creating the folder fails so too, where a link that leads nowhere is.
-    if error.kind() == io::ErrorKind::AlreadyExists && to.symlink_metadata().is_ok() {
+fn not_renamed(path: &Path, name: &str, to: &Path, error: &io::Error) -> RpcError {
+    if error.kind() == io::ErrorKind::AlreadyExists {
         taken_by(name, to)
     } else {
         text_file::not_written(path, error)
@@ -238,76 +245,75 @@ fn entry_names(folder: &Path) -> Result<Vec<String>, RpcError> {
     }
 }
 
-/// Renames the template file at `from` to `to` when they differ, a link and
-/// not its target, and writes `text` to it, if any. A failure leaves the
-/// file at `from` as it was, or says where it is now. A daemon that stops
-/// halfway leaves the old text under one of the names, or under the third
-/// one [`rename_case`] may use.
-fn change(from: &Path, to: &Path, text: Option<&[u8]>) -> io::Result<()> {
-    let leads_somewhere = from.exists();
-    let write = if leads_somewhere {
-        text_file::replace
-    } else {
-        // A link whose target is missing, which this creates.
-        text_file::create
-    };
-    if from == to {
-        return text.map_or(Ok(()), |text| write(from, text));
+/// Writes `text`, if any, to the template file at `from`, which held `read`,
+/// and renames it to `to`, a link and not its target. A failure leaves the
+/// file as it was, or says what it holds. A daemon that stops halfway leaves
+/// the new text under the old name, or under the third one [`rename_case`]
+/// may use.
+fn save_and_rename(
+    from: &Path,
+    to: &Path,
+    name: &str,
+    read: Option<&[u8]>,
+    text: Option<&[u8]>,
+) -> Result<(), RpcError> {
+    text_file::ensure_removable(from).map_err(|error| text_file::not_written(from, error))?;
+    if let Some(text) = text {
+        text_file::save(from, read, text)?;
     }
-    text_file::ensure_removable(from)?;
-    if text.is_some() && leads_somewhere {
-        config_writer::ensure_writable(from)?;
-    }
-    rename(from, to)?;
-    let Some(text) = text else {
-        return Ok(());
-    };
-    write(to, text).map_err(|error| {
-        let undone = if differ_only_in_case(from, to) {
-            rename_case(to, from)
-        } else {
-            fs::rename(to, from)
+    rename(from, to).map_err(|error| {
+        let mut failed = not_renamed(from, name, to, &error);
+        let undone = match (text, read) {
+            (None, _) => Ok(Replacement::Done),
+            (Some(text), Some(read)) => {
+                replace_if_unchanged(from, Some(text), read, ReplacedAccess::KeptOrUmask)
+            }
+            // The link led nowhere, so its target is new.
+            (Some(text), None) => remove_if_unchanged(&link_destination(from), Some(text)),
         };
-        match undone {
-            Ok(()) => error,
-            Err(undo) => stranded(&error, to, &undo),
+        // Someone's edit since then stays.
+        if let Err(undo) = undone {
+            failed.message = format!(
+                "{}; {} has the new text, since undoing that failed: {undo}",
+                failed.message,
+                from.display()
+            );
         }
+        failed
     })
-}
-
-/// `error`, saying that the file is now at `path`, since `undo` kept it from
-/// its old name.
-fn stranded(error: &io::Error, path: &Path, undo: &io::Error) -> io::Error {
-    io::Error::new(
-        error.kind(),
-        format!(
-            "{error}; it is now {} with its old text, since renaming it back failed: {undo}",
-            path.display()
-        ),
-    )
 }
 
 /// Renames `from` to `to` without ever replacing another file.
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    // An empty file takes the name first, and only it is replaced. A daemon
-    // that stops in between leaves it, listed as skipped, to be deleted.
-    match fs::File::create_new(to) {
-        Ok(placeholder) => {
-            // Windows may refuse to replace an open file.
-            drop(placeholder);
-            fs::rename(from, to).inspect_err(|_| {
-                let _ = fs::remove_file(to);
-            })
-        }
+    let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
+    let renamed = match move_to_free_path(from, to) {
+        Err(error) if !is_taken(&error) => rename_over_own(from, to),
+        renamed => renamed,
+    };
+    match renamed {
         // Only the case differs, on a file system that ignores it, so the
-        // file in the way is `from`: `refuse_taken` found no other.
+        // file in the way is `from`. The folder lists none of the new name
+        // then, but does where an editor has just saved one.
         Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists && differ_only_in_case(from, to) =>
+            if is_taken(&error)
+                && differ_only_in_case(from, to)
+                && !is_listed(to).unwrap_or(true) =>
         {
             rename_case(from, to)
         }
-        Err(error) => Err(error),
+        renamed => renamed,
     }
+}
+
+/// [`rename`] on a file system that cannot refuse to replace a file. An empty
+/// file takes the name first, and only it is replaced. A daemon that stops in
+/// between leaves it, listed as skipped, to be deleted.
+fn rename_over_own(from: &Path, to: &Path) -> io::Result<()> {
+    // Windows may refuse to replace an open file.
+    drop(fs::File::create_new(to)?);
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 /// Renames `from` to `to`, which name one file on a file system that ignores
@@ -315,18 +321,28 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
 /// goes through a third name.
 fn rename_case(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)?;
-    let listed = fs::read_dir(to.with_file_name(""))?
-        .filter_map(Result::ok)
-        .any(|entry| Some(entry.file_name().as_os_str()) == to.file_name());
-    if listed {
+    if is_listed(to)? {
         return Ok(());
     }
     let aside = to.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     fs::rename(from, &aside)?;
     fs::rename(&aside, to).map_err(|error| match fs::rename(&aside, from) {
         Ok(()) => error,
-        Err(undo) => stranded(&error, &aside, &undo),
+        Err(undo) => io::Error::new(
+            error.kind(),
+            format!(
+                "{error}; it is now {}, since renaming it back failed: {undo}",
+                aside.display()
+            ),
+        ),
     })
+}
+
+/// Whether the folder of `path` has an entry of just its name, case included.
+fn is_listed(path: &Path) -> io::Result<bool> {
+    Ok(fs::read_dir(path.with_file_name(""))?
+        .filter_map(Result::ok)
+        .any(|entry| Some(entry.file_name().as_os_str()) == path.file_name()))
 }
 
 fn differ_only_in_case(a: &Path, b: &Path) -> bool {

@@ -12,44 +12,11 @@ use ratatui::{
 use crate::keybindings::ReservedComposerKey;
 
 use super::{
-    activity,
-    history_cache::HistoryRenderSettings,
-    screen_layout::ScreenLayout,
-    scrollbar::{unmeasured_prefix_scroll_need, unmeasured_prefix_scrollbar_top_need},
-    App, ComposerMode, HistoryScroll, HistoryScrollbar, Theme, HISTORY_SCROLLBAR_REVEAL_DURATION,
+    activity, history_cache::HistoryRenderSettings, screen_layout::ScreenLayout, App, ComposerMode,
+    HistoryScroll, HistoryScrollbar, Theme, HISTORY_SCROLLBAR_REVEAL_DURATION,
 };
 
 impl App {
-    pub(super) fn ensure_measured_history_suffix(
-        &mut self,
-        settings: HistoryRenderSettings,
-        viewport: usize,
-    ) {
-        // One extra pane so wheel/page-up does not wrap on the first notch.
-        let min_lines = viewport.saturating_add(viewport.max(1));
-        let cwd = &self.info.runtime.cwd;
-        self.history
-            .with_lines_and_images_mut(|cache, entries, images| {
-                cache.ensure_suffix(entries, settings, min_lines, &|index, sources| {
-                    images.ready_images(index, sources, cwd)
-                });
-            });
-    }
-
-    pub(super) fn grow_measured_history_prefix(
-        &mut self,
-        settings: HistoryRenderSettings,
-        extra_lines: usize,
-    ) -> usize {
-        let cwd = &self.info.runtime.cwd;
-        self.history
-            .with_lines_and_images_mut(|cache, entries, images| {
-                cache.grow_prefix(entries, settings, extra_lines, &|index, sources| {
-                    images.ready_images(index, sources, cwd)
-                })
-            })
-    }
-
     pub(super) fn scroll_history_to_bottom(&mut self) {
         self.history.scroll_to_bottom();
     }
@@ -60,102 +27,24 @@ impl App {
         settings: HistoryRenderSettings,
         delta: isize,
     ) {
+        if self.history.scroll() == HistoryScroll::Top && delta <= 0 {
+            return;
+        }
         let content_height = layout.history_content.height as usize;
         let history_len = layout.history_len;
         let start = self.visible_history_start(history_len, content_height);
-        let had_unmeasured = self.history.has_unmeasured_prefix();
-        let overflow = unmeasured_prefix_scroll_need(start, delta, had_unmeasured);
-        if overflow > 0 {
-            // One extra pane so the next wheel ticks do not wrap immediately.
-            let prepended =
-                self.grow_measured_history_prefix(settings, overflow.max(content_height.max(1)));
-            let header_inserted = had_unmeasured && !self.history.has_unmeasured_prefix();
-            let header_shift = if header_inserted {
-                self.visible_session_header_len(settings.width)
-            } else {
-                0
-            };
-            let new_len = history_len
-                .saturating_add(prepended)
-                .saturating_add(header_shift);
-            let new_start = start
-                .saturating_add(prepended)
-                .saturating_add(header_shift)
-                .saturating_add_signed(delta);
-            self.history
-                .scroll_chrome_mut()
-                .set_top_line(new_len, content_height, new_start);
-            return;
+        let mut added = 0;
+        if delta < 0 && self.history.has_unmeasured_prefix() {
+            let missing = delta.unsigned_abs().saturating_sub(start);
+            if missing > 0 {
+                // One extra pane so the next wheel ticks do not wrap immediately.
+                let rows = missing.max(content_height);
+                added = self.measure_older_rows(settings, |_, added| added >= rows);
+            }
         }
         self.history
             .scroll_chrome_mut()
-            .scroll_by(history_len, content_height, delta);
-    }
-
-    /// Measure unmeasured prefix entries, one pane at a time, until
-    /// `deadline` passes or the transcript starts. Always measures at least
-    /// one entry, so repeated calls finish. A manual viewport keeps showing
-    /// the same rows; following the bottom stays at the bottom.
-    pub(super) fn measure_history_prefix_until(
-        &mut self,
-        layout: &ScreenLayout,
-        settings: HistoryRenderSettings,
-        deadline: Instant,
-    ) {
-        if !self.history.has_unmeasured_prefix() {
-            return;
-        }
-        let content_height = layout.history_content.height as usize;
-        let start = self.visible_history_start(layout.history_len, content_height);
-        let mut prepended = 0usize;
-        loop {
-            prepended = prepended
-                .saturating_add(self.grow_measured_history_prefix(settings, content_height.max(1)));
-            if !self.history.has_unmeasured_prefix() || Instant::now() >= deadline {
-                break;
-            }
-        }
-        // The session header joins the document once no prefix is unmeasured.
-        // Rows only grew above the viewport, so a manual position holds even
-        // when it is the last screenful, such as a focused search hit.
-        let shift = prepended.saturating_add(self.visible_session_header_len(settings.width));
-        if matches!(self.history.scroll(), HistoryScroll::Manual { .. }) {
-            self.history.scroll_chrome_mut().hold_top_line(
-                layout.history_len.saturating_add(shift),
-                content_height,
-                start.saturating_add(shift),
-            );
-        }
-    }
-
-    /// Dragging the bar to the measured top wraps one more pane of prefix.
-    ///
-    /// Same bound as page-up so a long resume does not wrap the whole
-    /// transcript on one click. Another drag at line 0 pulls the next pane.
-    pub(super) fn reveal_unmeasured_history_at_scrollbar_top(
-        &mut self,
-        layout: &ScreenLayout,
-        settings: HistoryRenderSettings,
-    ) {
-        let content_height = layout.history_content.height as usize;
-        let history_len = layout.history_len;
-        let extra = unmeasured_prefix_scrollbar_top_need(
-            self.visible_history_start(history_len, content_height),
-            self.history.has_unmeasured_prefix(),
-            content_height,
-        );
-        if extra == 0 {
-            return;
-        }
-        let prepended = self.grow_measured_history_prefix(settings, extra);
-        if prepended == 0 {
-            return;
-        }
-        self.history.scroll_chrome_mut().pin_top_line(
-            history_len.saturating_add(prepended),
-            content_height,
-            0,
-        );
+            .scroll_by(history_len + added, content_height, delta);
     }
 
     pub(super) fn reveal_history_scrollbar(&mut self, now: Instant) {
@@ -167,8 +56,10 @@ impl App {
         self.history.hide_scrollbar();
     }
 
+    /// The bar waits until every row is measured: before that, its thumb would
+    /// shrink and drift with nobody scrolling.
     pub(super) fn should_render_history_scrollbar(&self, now: Instant) -> bool {
-        self.history.should_render_scrollbar(now)
+        !self.history.has_unmeasured_prefix() && self.history.should_render_scrollbar(now)
     }
 
     pub(super) fn update_history_scrollbar_hover(
@@ -186,6 +77,11 @@ impl App {
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> Result<(), B::Error> {
+        // The next frame holds the selected card in place, within the
+        // transcript's new length. Clamping first could let go of it.
+        if matches!(self.input_ui.composer(), ComposerMode::Cards(_)) {
+            return Ok(());
+        }
         let size = terminal.size()?;
         let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
         let ctx = self.frame_context(area);
@@ -198,7 +94,7 @@ impl App {
     pub(super) fn jump_to_bottom_line(&self, width: usize) -> Line<'static> {
         let state = self.jump_chip_state();
         let text = self.jump_to_bottom_text(width, state);
-        let binding = self.info.runtime.keybindings.jump_to_bottom.to_string();
+        let binding = self.jump_to_bottom_binding().unwrap_or_default();
         let Some(action) = text.strip_suffix(&binding) else {
             return Line::styled(text, Theme::jump_to_bottom());
         };
@@ -238,6 +134,12 @@ impl App {
         }
     }
 
+    /// The key that goes to the end; `None` while an approval uses it.
+    fn jump_to_bottom_binding(&self) -> Option<String> {
+        let binding = &self.info.runtime.keybindings.jump_to_bottom;
+        (!self.is_approvals_own(binding.key())).then(|| binding.to_string())
+    }
+
     pub(super) fn jump_to_bottom_text(
         &self,
         width: usize,
@@ -245,7 +147,7 @@ impl App {
     ) -> String {
         activity::jump_to_bottom_text(
             width,
-            &self.info.runtime.keybindings.jump_to_bottom.to_string(),
+            self.jump_to_bottom_binding().as_deref(),
             /*alongside_activity*/ self.activity_status().is_some(),
             state,
         )
@@ -257,8 +159,26 @@ impl App {
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
         // Minimal mode leaves scrolling to the terminal's scrollback.
-        if self.input_ui.composer().is_centered_overlay() || self.terminal_owns_scrollback() {
+        if self.input_ui.composer().is_centered_overlay()
+            || self.terminal_owns_scrollback()
+            || self.is_approvals_own(key)
+        {
             return Ok(false);
+        }
+        // Before paging, which takes PgUp and PgDn with any modifier.
+        if let Some(jump) = self.history_jump(key) {
+            let size = terminal.size()?;
+            let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+            self.jump_history(area, jump);
+            self.input_ui.clear_paste_burst();
+            self.ctrl_c_streak = 0;
+            return Ok(true);
+        }
+        if self.info.runtime.keybindings.jump_to_bottom.matches(key) {
+            self.scroll_history_to_bottom();
+            self.input_ui.clear_paste_burst();
+            self.ctrl_c_streak = 0;
+            return Ok(true);
         }
         match ReservedComposerKey::from_key(key) {
             Some(
@@ -277,12 +197,6 @@ impl App {
                     page
                 };
                 self.scroll_history_lines(&ctx.layout, ctx.settings, delta);
-                self.input_ui.clear_paste_burst();
-                self.ctrl_c_streak = 0;
-                Ok(true)
-            }
-            _ if self.info.runtime.keybindings.jump_to_bottom.matches(key) => {
-                self.scroll_history_to_bottom();
                 self.input_ui.clear_paste_burst();
                 self.ctrl_c_streak = 0;
                 Ok(true)

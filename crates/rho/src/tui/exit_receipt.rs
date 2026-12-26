@@ -1,16 +1,11 @@
 use std::io::{self, IsTerminal, Write};
 
 use crossterm::style::Stylize;
-use rho_providers::model::{ModelMetadata, ModelUsage};
+use rho_protocol::TokenUsage;
 
-use super::{
-    session_picker::short_session_id,
-    usage_cost::{
-        cache_hit_percent, display_input_tokens, format_token_count, format_usd,
-        resolved_usage_cost_usd_micros, session_total_cost_usd_micros,
-    },
-    App,
-};
+use super::{usage_cost::session_total_cost_usd_micros, App};
+use crate::presentation::label::short_id;
+use crate::presentation::number::{format_token_count, format_usd};
 
 /// Facts printed to stdout after the interactive TUI restores the terminal.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,19 +22,20 @@ impl ExitReceipt {
     pub(super) fn capture(
         session_id: String,
         title: Option<String>,
-        usage: Option<&ModelUsage>,
-        model_metadata: Option<&ModelMetadata>,
+        main_cost_usd_micros: Option<u64>,
+        tokens: Option<TokenUsage>,
         extra_cost_usd_micros: u64,
     ) -> Self {
-        let main_cost =
-            usage.and_then(|usage| resolved_usage_cost_usd_micros(usage, model_metadata));
         Self {
             session_id,
             title,
-            total_cost_usd_micros: session_total_cost_usd_micros(main_cost, extra_cost_usd_micros),
-            input_tokens: usage.and_then(display_input_tokens),
-            output_tokens: usage.and_then(|usage| usage.output_tokens),
-            cache_hit_percent: usage.and_then(cache_hit_percent),
+            total_cost_usd_micros: session_total_cost_usd_micros(
+                main_cost_usd_micros,
+                extra_cost_usd_micros,
+            ),
+            input_tokens: tokens.and_then(|tokens| tokens.input_tokens),
+            output_tokens: tokens.and_then(|tokens| tokens.output_tokens),
+            cache_hit_percent: tokens.and_then(|tokens| tokens.cache_hit_percent()),
         }
     }
 }
@@ -48,6 +44,8 @@ impl ExitReceipt {
 pub(crate) struct ExitReport {
     /// `None` for a session that saved nothing.
     receipt: Option<ExitReceipt>,
+    /// What became drafts.
+    kept_as_draft: Option<String>,
     /// The background work that outlives this TUI, saved session or not:
     /// the daemon keeps a session loaded while its work runs.
     still_running: Option<String>,
@@ -59,21 +57,24 @@ pub(crate) fn print_exit_report(report: &ExitReport) -> io::Result<()> {
     if let Some(receipt) = &report.receipt {
         writeln!(stdout, "{}", format_exit_receipt(receipt, styled))?;
     }
+    let indent = if report.receipt.is_some() { "  " } else { "" };
+    if let Some(kept) = &report.kept_as_draft {
+        writeln!(stdout, "{indent}{kept}")?;
+    }
     if let Some(still_running) = &report.still_running {
-        let indent = if report.receipt.is_some() { "  " } else { "" };
         writeln!(stdout, "{indent}{still_running}")?;
     }
     stdout.flush()
 }
 
 impl App {
-    pub(super) fn exit_report(&self) -> ExitReport {
+    pub(super) fn exit_report(&self, kept_as_draft: Option<String>) -> ExitReport {
         let receipt = self.current_session_id().map(|session_id| {
             ExitReceipt::capture(
                 session_id,
                 self.session_title(),
-                self.usage.cumulative_usage.as_ref(),
-                self.model_metadata.as_ref(),
+                self.usage.main_cost_usd_micros,
+                self.usage.tokens,
                 self.usage.extra_cost_usd_micros(),
             )
         });
@@ -83,6 +84,7 @@ impl App {
             .flatten();
         ExitReport {
             receipt,
+            kept_as_draft,
             still_running,
         }
     }
@@ -90,15 +92,15 @@ impl App {
 
 /// Compact post-TUI session receipt. `styled` dims labels with ANSI.
 fn format_exit_receipt(receipt: &ExitReceipt, styled: bool) -> String {
-    let short_id = short_session_id(&receipt.session_id);
+    let session = short_id(&receipt.session_id);
     let headline = receipt
         .title
         .as_deref()
         .and_then(sanitize_receipt_headline)
-        .unwrap_or(short_id.clone());
+        .unwrap_or_else(|| session.clone());
     let mut lines = vec![format!("session saved: {headline}")];
     lines.push(format!(
-        "  {}  rho --resume {short_id}",
+        "  {}  rho --resume {session}",
         padded_label("resume", styled)
     ));
     if let Some(usage_line) = format_usage_line(receipt, styled) {

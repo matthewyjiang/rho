@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
-// Covers: an unstable protocol (major 0) connects only equal versions, a
-// stable one any two minors of a major, and the fix names the older side
+// Covers: major 0 connects only equal versions, a later major any two of
+// its minors, and the fix names the older side
 // (restart an older daemon, update an older client).
 // Owner: protocol version policy.
 #[test]

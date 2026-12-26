@@ -8,7 +8,12 @@ mod access;
 pub(crate) mod edit_lock;
 mod replace;
 
-pub(crate) use replace::{replace_if_unchanged, ReplaceError, Replacement};
+#[cfg(test)]
+pub(crate) use replace::meanwhile;
+pub(crate) use replace::{
+    move_to_free_path, remove_if_unchanged, replace_if_unchanged, replace_regular_if_unchanged,
+    ReplaceError, ReplacedAccess, Replacement,
+};
 
 /// How hard an atomic write works to survive a power loss.
 ///
@@ -30,8 +35,10 @@ pub(crate) enum WriteDurability {
 /// Atomically replace `path` with `contents` via a unique temp file, flushing
 /// the temp file to disk first.
 ///
-/// On Windows, an existing destination is replaced with `ReplaceFileW` so
-/// repeated updates do not fail the way a plain rename-over-existing can.
+/// A reader meanwhile finds the old contents or the new, on Windows too. The
+/// file there gets its folder's access control list, not the replaced file's,
+/// and the write fails, keeping the old file, while a program has that open
+/// without sharing its deletion.
 pub(crate) fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_bytes_atomically_with_durability(path, contents, WriteDurability::Durable)
 }
@@ -45,27 +52,13 @@ pub(crate) fn write_bytes_atomically_with_durability(
     contents: &[u8],
     durability: WriteDurability,
 ) -> std::io::Result<()> {
-    write_bytes_atomically_with_access(path, contents, StagedAccess::Private, durability)
-}
-
-/// Atomically replaces a regular file while retaining its current permissions.
-///
-/// Unlike [`write_bytes_atomically`], this rejects symlink destinations so a
-/// caller cannot follow a link while preserving source-file metadata.
-pub(crate) fn replace_regular_file_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "destination is not a regular file",
-        ));
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    write_bytes_atomically_with_access(
-        path,
-        contents,
-        StagedAccess::Permissions(metadata.permissions()),
-        WriteDurability::Durable,
-    )
+    let staged = StagedFile::beside(path, contents, StagedAccess::Private, durability)?;
+    // Not `StagedFile::replace`: `ReplaceFileW` refuses readers for a moment,
+    // and for another leaves nothing at `path`.
+    fs::rename(&staged.0, path)
 }
 
 /// The file a write to `path` reaches: its own path, or where the link there
@@ -99,30 +92,21 @@ pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
     OpenOptions::new().write(true).open(path).map(drop)
 }
 
-fn write_bytes_atomically_with_access(
-    path: &Path,
-    contents: &[u8],
-    access: StagedAccess<'_>,
-    durability: WriteDurability,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    StagedFile::beside(path, contents, access, durability)?.replace(path)
-}
-
 /// Who may use a [`StagedFile`], and so the file it becomes.
 pub(crate) enum StagedAccess<'a> {
     /// Its user alone.
     Private,
     /// Whom the umask lets, as for any file a program makes.
     Umask,
-    /// Whom these permissions let.
-    Permissions(fs::Permissions),
     /// Whom this file lets: its permissions, on Unix its owner and group, and
     /// on Linux its access control list. Staging fails when they cannot be
     /// kept.
     Like(&'a File),
+    /// As [`Self::Like`], but staging goes on when the owner or group cannot
+    /// be kept, as for a colleague's file in a shared checkout. With another
+    /// group the file is no more open than before. Staging still fails when
+    /// that would cost it its access control list.
+    LikeWherePossible(&'a File),
 }
 
 /// A file's whole new contents in a temp file in the same folder, which a
@@ -146,8 +130,10 @@ impl StagedFile {
         match access {
             StagedAccess::Umask => {}
             StagedAccess::Private => set_private_file_permissions(&file)?,
-            StagedAccess::Permissions(permissions) => file.set_permissions(permissions)?,
             StagedAccess::Like(original) => access::copy(original, &file)?,
+            StagedAccess::LikeWherePossible(original) => {
+                access::copy_where_possible(original, &file)?;
+            }
         }
         match durability {
             WriteDurability::Durable => file.sync_all()?,
@@ -165,7 +151,9 @@ impl StagedFile {
         self.0.keep().map_err(|error| error.error)
     }
 
-    /// Makes it the file at `path`, in place of any there.
+    /// Makes it the file at `path`, in place of any there, whose access
+    /// control list it keeps on Windows. Reading `path` can fail there
+    /// meanwhile.
     pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
         replace_file(&self.0, path)
     }
@@ -196,7 +184,9 @@ fn create_temp_file(path: &Path, access: &StagedAccess<'_>) -> std::io::Result<F
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(match access {
             StagedAccess::Umask => 0o666,
-            StagedAccess::Private | StagedAccess::Permissions(_) | StagedAccess::Like(_) => 0o600,
+            StagedAccess::Private | StagedAccess::Like(_) | StagedAccess::LikeWherePossible(_) => {
+                0o600
+            }
         });
     }
     options.open(path)
@@ -230,12 +220,8 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
 /// `backup` when given.
 #[cfg(windows)]
 fn replace_file_w(new: &Path, path: &Path, backup: Option<&Path>) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
     use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH};
 
-    let wide =
-        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
     let (replaced, replacement, backup) = (wide(path), wide(new), backup.map(wide));
     // SAFETY: the paths are NUL-terminated and outlive the call.
     let result = unsafe {
@@ -252,6 +238,14 @@ fn replace_file_w(new: &Path, path: &Path, backup: Option<&Path>) -> std::io::Re
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// `path` as Windows calls take it, ended by a NUL.
+#[cfg(windows)]
+fn wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
 #[cfg(unix)]

@@ -66,8 +66,8 @@ struct Want {
     /// Whether it needs a summary of its own: it is linked. A PR a branch
     /// lookup found comes with that lookup.
     linked: bool,
-    /// Whether a watch of it has not taken its baseline.
-    pending: bool,
+    /// A watch needs its baseline or a retry of the account lookup.
+    watch_needs_detail: bool,
     /// Whether a link to it is newer than the last time it was asked for,
     /// so that link has no read of its own: due whatever its cadence says,
     /// else a merge before its first read would never be found.
@@ -112,16 +112,26 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             }
             if let Some(pending) = watched {
                 want.at(Cadence::Watched);
-                want.pending |= pending;
+                want.watch_needs_detail |= pending
+                    || state
+                        .snapshots
+                        .get(&link.pr)
+                        .is_some_and(Snapshot::viewer_unavailable);
             }
         }
     }
     let mut branches: HashMap<&BranchId, Cadence> = HashMap::new();
-    for (session, interest) in state.interest.sessions() {
-        let Some(branch) = interest.checkout().branch() else {
+    let looked_up = state.interest.sessions().flat_map(|(session, interest)| {
+        interest
+            .looked_up()
+            .into_iter()
+            .map(move |(shown, checkout)| (session, shown, checkout))
+    });
+    for (session, shown, checkout) in looked_up {
+        let Some(branch) = checkout.branch() else {
             continue;
         };
-        let Some(cadence) = state.interest.cadence(session, &Shown::Branch, now) else {
+        let Some(cadence) = state.interest.cadence(session, &shown, now) else {
             continue;
         };
         // A default branch has no PR of its own, but only an observation
@@ -135,8 +145,9 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         }
         let fastest = branches.entry(branch).or_insert(cadence);
         *fastest = (*fastest).min(cadence);
-        // The PR its last lookup found is read at its cadence too.
-        if let Some(pr) = state.found(branch) {
+        // The PR its last lookup found, or the one it keeps, is read at its
+        // cadence too.
+        if let Some(pr) = state.found_for(checkout) {
             prs.entry(pr).or_default().at(cadence);
         }
     }
@@ -178,7 +189,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             Cadence::Shown | Cadence::Watched => {
                 let due = hosts.entry(host.to_owned()).or_default();
                 due.wants_detail.insert(pr.clone());
-                if want.pending || detail_due(snapshot, now) {
+                if want.watch_needs_detail || detail_due(snapshot, now) {
                     due.plan.details.push(pr.clone());
                 } else if want.linked {
                     due.plan.links.push(pr.clone());
@@ -210,7 +221,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             details,
         } = &mut due.plan;
         branches.sort_by(|a, b| {
-            (&a.repo.owner, &a.repo.name, &a.branch).cmp(&(&b.repo.owner, &b.repo.name, &b.branch))
+            (&a.repo.owner, &a.repo.name, &a.head).cmp(&(&b.repo.owner, &b.repo.name, &b.head))
         });
         links.sort_by(by_number);
         details.sort_by(by_number);
@@ -251,12 +262,9 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                 Shown::Linked(pr) => {
                     shown.insert(pr.clone());
                 }
-                Shown::Branch => {
-                    let found = interest
-                        .checkout()
-                        .branch()
-                        .and_then(|branch| state.found(branch));
-                    shown.extend(found.cloned());
+                Shown::Branch | Shown::Repo(_) => {
+                    let checkout = target.of(interest.checkout());
+                    shown.extend(checkout.and_then(|on| state.found_for(on)).cloned());
                 }
             }
         }

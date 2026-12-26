@@ -12,11 +12,16 @@
 //! SID. Only the repository's own config is read: an `origin` that only the
 //! global or system config names is not seen, nor a global config so broken
 //! git stops.
+//!
+//! The repositories a folder in no repository holds (`folder_repos`) are
+//! read the same way, with what their `origin`'s default branch is and when
+//! they were last used ([`Files::held`]).
 
 use std::{
     fs::Metadata,
     io::Read as _,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use rho_protocol::{
@@ -25,7 +30,7 @@ use rho_protocol::{
 };
 
 use super::canonical;
-use crate::git::{is_missing, open_regular, read_small};
+use crate::git::{git_dir_at, is_missing, may_have, open_regular, read_small, same_device};
 
 /// The files alone could answer otherwise than git: ask git.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +42,27 @@ pub(super) struct Checkout {
     /// Its top, resolved, as `rev-parse --show-toplevel` names it.
     pub(super) top: PathBuf,
     pub(super) repo: GitRepo,
+}
+
+/// What a repository a folder holds says of itself, as [`Files::held`]
+/// reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Held {
+    pub(super) repo: GitRepo,
+    /// The branch `refs/remotes/origin/HEAD` names, as a clone or `git
+    /// remote set-head` kept it: `origin`'s default branch.
+    pub(super) origin_head: Option<String>,
+    /// When its `HEAD` or its index last changed, whichever is later: when
+    /// it was last used.
+    pub(super) used: Option<SystemTime>,
+}
+
+/// Where a work tree's repository keeps its files.
+struct Dirs {
+    /// Its own: `HEAD` and the index.
+    git_dir: PathBuf,
+    /// The one its repository's worktrees share: refs and config.
+    common_dir: PathBuf,
 }
 
 /// Variables in git's environment that change what it finds or reads: a
@@ -81,6 +107,39 @@ impl Files {
     /// find; `None` when git would find none, as for a folder that is gone
     /// or is a file, which git cannot start in.
     pub(super) fn read(self, folder: &Path) -> Result<Option<Checkout>, AskGit> {
+        Ok(self.read_dirs(folder)?.map(|(checkout, _)| checkout))
+    }
+
+    /// What the repository at `top`, which has a `.git` of its own, says
+    /// of itself, as [`Self::read`] reads it, with its `origin`'s default
+    /// branch and when it was last used; `None` when it is gone.
+    pub(super) fn held(self, top: &Path) -> Result<Option<Held>, AskGit> {
+        let Some((Checkout { repo, .. }, dirs)) = self.read_dirs(top)? else {
+            return Ok(None);
+        };
+        let origin_head =
+            read_small(&dirs.common_dir.join("refs/remotes/origin/HEAD")).and_then(|text| {
+                let GitHead::Branch { reference } = head_as_written(&text)? else {
+                    return None;
+                };
+                reference
+                    .strip_prefix("refs/remotes/origin/")
+                    .map(str::to_owned)
+            });
+        let used = ["HEAD", "index"]
+            .into_iter()
+            .filter_map(|file| std::fs::metadata(dirs.git_dir.join(file)).ok())
+            .filter_map(|metadata| metadata.modified().ok())
+            .max();
+        Ok(Some(Held {
+            repo,
+            origin_head,
+            used,
+        }))
+    }
+
+    /// [`Self::read`], with where the repository keeps its files.
+    fn read_dirs(self, folder: &Path) -> Result<Option<(Checkout, Dirs)>, AskGit> {
         let real = match canonical(folder) {
             Ok(real) => real,
             Err(error) if is_missing(&error) => return Ok(None),
@@ -110,7 +169,11 @@ impl Files {
 
 /// The work tree at `top` (its metadata `top_metadata`), whose `.git` is
 /// `dot_git`, as git reads it once its search found `.git` there.
-fn checkout(top: &Path, top_metadata: &Metadata, dot_git: &Metadata) -> Result<Checkout, AskGit> {
+fn checkout(
+    top: &Path,
+    top_metadata: &Metadata,
+    dot_git: &Metadata,
+) -> Result<(Checkout, Dirs), AskGit> {
     let dot_git_path = top.join(".git");
     // Before reading anything another user could have put there.
     if !owned_by_me(top_metadata) || !is_mine(&dot_git_path)? {
@@ -142,24 +205,10 @@ fn checkout(top: &Path, top_metadata: &Metadata, dot_git: &Metadata) -> Result<C
             .ok_or(AskGit)?;
     }
     let head = head(&git_dir, &common_dir)?;
-    let config_path = common_dir.join("config");
-    // Git reads a repository with no config as one with an empty one.
-    let config = match stat(&config_path)? {
-        None => Config::default(),
-        Some(_) => {
-            let (file, metadata) = open_regular(&config_path)
-                .map_err(|_| AskGit)?
-                .ok_or(AskGit)?;
-            if metadata.len() > CONFIG_BYTES {
-                return Err(AskGit);
-            }
-            let mut text = String::new();
-            file.take(CONFIG_BYTES)
-                .read_to_string(&mut text)
-                .map_err(|_| AskGit)?;
-            parse_config(&text).ok_or(AskGit)?
-        }
-    };
+    let config = read_config(&common_dir.join("config"))?;
+    if config.unsure {
+        return Err(AskGit);
+    }
     let not_bare = config.bare.as_deref().is_none_or(|bare| {
         ["false", "no", "off", "0"].contains(&bare.to_ascii_lowercase().as_str())
     });
@@ -179,10 +228,68 @@ fn checkout(top: &Path, top_metadata: &Metadata, dot_git: &Metadata) -> Result<C
     if !(linked || not_bare) || !format_known || config.extensions || !work_tree_here {
         return Err(AskGit);
     }
-    Ok(Checkout {
+    let checkout = Checkout {
         top: top.to_path_buf(),
         repo: GitRepo::new(Some(head), config.origin_url),
-    })
+    };
+    Ok((
+        checkout,
+        Dirs {
+            git_dir,
+            common_dir,
+        },
+    ))
+}
+
+/// Whether the repository at `top`, which has a `.git` of its own, surely is
+/// bare, so has no files checked out there, as one with its worktrees beside
+/// its `.git`. A linked worktree of a bare one is not.
+//
+// Read whatever git's environment and platform, unlike [`Files`]: it takes no
+// more than the config saying so. Git shows no files in one marked bare by
+// mistake either.
+pub(super) fn is_bare(top: &Path) -> bool {
+    let Some(git_dir) = git_dir_at(top) else {
+        return false;
+    };
+    if may_have(&git_dir, "commondir") {
+        return false;
+    }
+    let Ok(config) = read_config(&git_dir.join("config")) else {
+        return false;
+    };
+    // Which may set both, over the config.
+    let own = match config.worktree_config.as_deref().is_some_and(is_true) {
+        true => read_config(&git_dir.join("config.worktree")),
+        false => Ok(Config::default()),
+    };
+    let Ok(own) = own else {
+        return false;
+    };
+    let bare = own.bare.or(config.bare);
+    bare.as_deref().is_some_and(is_true) && own.work_tree.or(config.work_tree).is_none()
+}
+
+/// Whether a config `value` is one git takes for true.
+fn is_true(value: &str) -> bool {
+    ["true", "yes", "on", "1"].contains(&value.to_ascii_lowercase().as_str())
+}
+
+/// The config file at `path`, when git surely reads it as [`parse_config`]
+/// does. Git reads a missing one as an empty one.
+fn read_config(path: &Path) -> Result<Config, AskGit> {
+    if stat(path)?.is_none() {
+        return Ok(Config::default());
+    }
+    let (file, metadata) = open_regular(path).map_err(|_| AskGit)?.ok_or(AskGit)?;
+    if metadata.len() > CONFIG_BYTES {
+        return Err(AskGit);
+    }
+    let mut text = String::new();
+    file.take(CONFIG_BYTES)
+        .read_to_string(&mut text)
+        .map_err(|_| AskGit)?;
+    parse_config(&text).ok_or(AskGit)
 }
 
 /// The path a git pointer file at `path` holds after `tag`, as git reads
@@ -295,13 +402,20 @@ struct Config {
     work_tree: Option<String>,
     /// Whether it has an `[extensions]` section.
     extensions: bool,
+    /// `extensions.worktreeConfig`.
+    worktree_config: Option<String>,
     /// `remote.origin.url`.
     origin_url: Option<String>,
+    /// Whether another value, `origin_url`'s among them, is one git reads
+    /// otherwise than it is written, such as a quoted one.
+    unsure: bool,
 }
 
 /// A config file's `text` as git reads it, as far as [`Config`] goes;
 /// `None` for any line this does not read as git surely would, such as an
-/// include, a quoted or escaped value, or a legacy `[section.sub]` header.
+/// include, a value continued on the next line, or a legacy `[section.sub]`
+/// header, and for a quoted or escaped value of a key that says what the
+/// repository is.
 fn parse_config(text: &str) -> Option<Config> {
     let mut config = Config::default();
     let mut section: Option<(String, Option<&str>)> = None;
@@ -346,11 +460,14 @@ fn parse_config(text: &str) -> Option<Config> {
         let rest = rest.trim_start_matches([' ', '\t']);
         // `key` alone is true: for one of these keys, git's to read. Git
         // refuses anything else after a key but `=`, a comment included.
-        let value = if rest.is_empty() {
-            None
-        } else {
-            Some(plain_value(rest.strip_prefix('=')?)?)
+        let written = match rest.is_empty() {
+            true => None,
+            false => Some(rest.strip_prefix('=')?),
         };
+        let value = written.and_then(plain_value);
+        if value.is_none() && rest.ends_with('\\') {
+            return None;
+        }
         let slot = match (
             name.as_str(),
             *subsection,
@@ -359,8 +476,16 @@ fn parse_config(text: &str) -> Option<Config> {
             ("core", None, "repositoryformatversion") => &mut config.format_version,
             ("core", None, "bare") => &mut config.bare,
             ("core", None, "worktree") => &mut config.work_tree,
-            ("remote", Some("origin"), "url") => &mut config.origin_url,
-            _ => continue,
+            ("extensions", None, "worktreeconfig") => &mut config.worktree_config,
+            ("remote", Some("origin"), "url") => {
+                config.unsure |= value.is_none();
+                config.origin_url = value;
+                continue;
+            }
+            _ => {
+                config.unsure |= written.is_some() && value.is_none();
+                continue;
+            }
         };
         *slot = Some(value?);
     }
@@ -431,19 +556,6 @@ fn owned_by_me(metadata: &Metadata) -> bool {
 /// Not reached: [`Files::for_environment`] leaves Windows to git.
 #[cfg(not(unix))]
 fn owned_by_me(_: &Metadata) -> bool {
-    false
-}
-
-/// Whether two folders are on one filesystem.
-#[cfg(unix)]
-fn same_device(one: &Metadata, other: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    one.dev() == other.dev()
-}
-
-/// Not reached: [`Files::for_environment`] leaves Windows to git.
-#[cfg(not(unix))]
-fn same_device(_: &Metadata, _: &Metadata) -> bool {
     false
 }
 

@@ -27,6 +27,7 @@ pub(super) mod cli;
 pub(super) mod device_origins;
 pub(super) mod device_pair;
 pub(super) mod devices;
+pub(super) mod hosted;
 mod link_redeem;
 pub(super) mod listen;
 #[cfg(any(target_os = "macos", test))]
@@ -34,9 +35,9 @@ mod macos_firewall;
 pub(crate) mod macos_firewall_commands;
 pub(super) mod pairing_codes;
 pub(crate) mod peer;
+pub(crate) use bridge::host_environment;
 mod push_registrations;
 pub(super) mod redeem;
-mod refusals;
 mod self_check;
 mod server;
 pub(super) mod setup;

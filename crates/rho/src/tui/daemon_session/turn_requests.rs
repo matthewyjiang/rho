@@ -7,7 +7,7 @@ use rho_protocol::{
         SessionAnswer, SessionCancel, SessionHold, SessionSteerQueried, SessionSurfaceAction,
         SessionUnsteer,
     },
-    ClientError, ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
+    ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
     SessionHoldParams, SessionSteerParams, SessionSteerQuery, SessionSurfaceActionParams,
     SessionUnsteerParams, SteerId, UnsteerOutcome,
 };
@@ -15,7 +15,8 @@ use rho_sdk::SteeringId;
 
 use super::{DaemonSession, Following, LOST};
 use crate::tui::{
-    daemon_events::DaemonView, daemon_inputs::AnswerRefusal, daemon_prompt::steer_parts, ChatMedia,
+    daemon_events::DaemonView, daemon_failure::DaemonFailure, daemon_inputs::AnswerRefusal,
+    daemon_prompt::steer_parts, ChatMedia,
 };
 
 impl DaemonSession {
@@ -27,7 +28,7 @@ impl DaemonSession {
         let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
             return Ok(());
         };
-        link.request::<SessionCancel>(&SessionCancelParams { session })
+        link.ask::<SessionCancel>(&SessionCancelParams { session })
             .await?;
         Ok(())
     }
@@ -47,7 +48,7 @@ impl DaemonSession {
             anyhow::bail!("this rho daemon steers with text alone");
         }
         let query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
-        let steered = link.request::<SessionSteerQueried>(&query).await;
+        let steered = link.ask::<SessionSteerQueried>(&query).await;
         let id = match steered {
             Ok(response) => response.id,
             Err(error) => return Err(steer_refused(error)),
@@ -61,7 +62,7 @@ impl DaemonSession {
         let session = self.opened_id()?;
         let withdrawn = self
             .live_link()?
-            .request::<SessionUnsteer>(&SessionUnsteerParams {
+            .ask::<SessionUnsteer>(&SessionUnsteerParams {
                 session,
                 id: SteerId::new(id.as_str()),
             })
@@ -88,7 +89,7 @@ impl DaemonSession {
             answer,
         };
         let answered = match self.live_link() {
-            Ok(link) => link.request::<SessionAnswer>(&params).await.map_err(Some),
+            Ok(link) => link.ask::<SessionAnswer>(&params).await.map_err(Some),
             Err(_) => Err(None),
         };
         let refusal = match answered {
@@ -96,7 +97,7 @@ impl DaemonSession {
             Err(Some(error)) if error.error_code() == Some(ErrorCode::InputNotOpen) => {
                 AnswerRefusal::NotOpen
             }
-            Err(Some(error)) => AnswerRefusal::Failed(format!("{:#}", anyhow::Error::new(error))),
+            Err(Some(error)) => AnswerRefusal::Failed(error.to_string()),
             // Following ends once the TUI reads the connection's loss.
             Err(None) => AnswerRefusal::Failed(LOST.to_owned()),
         };
@@ -122,13 +123,12 @@ impl DaemonSession {
             session,
             request: id,
         };
-        match link.request::<SessionHold>(&params).await {
+        match link.ask::<SessionHold>(&params).await {
             Ok(_) => true,
             Err(error) if error.error_code() == Some(ErrorCode::InputNotOpen) => true,
             Err(error) => {
                 self.pending.push(DaemonView::Error(format!(
-                    "could not hold the request: {:#}",
-                    anyhow::Error::new(error)
+                    "could not hold the request: {error}"
                 )));
                 false
             }
@@ -138,16 +138,16 @@ impl DaemonSession {
     /// Hands the session what the user did on `surface`: `action` is
     /// A2UI's `action` message, and `data_model` the surface's data model
     /// when it was created to send one. Once a refusal fails it, its error
-    /// row waits for [`Self::take_views`].
+    /// row waits for [`Self::take_views`]. Returns whether the session accepted it.
     pub(in crate::tui) async fn surface_action(
         &mut self,
         surface: String,
         action: serde_json::Value,
         data_model: Option<serde_json::Value>,
-    ) {
+    ) -> bool {
         let sent = match (self.live_link(), self.opened_id()) {
             (Ok(link), Ok(session)) => link
-                .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+                .ask::<SessionSurfaceAction>(&SessionSurfaceActionParams {
                     session,
                     surface,
                     action,
@@ -155,7 +155,7 @@ impl DaemonSession {
                 })
                 .await
                 .map(drop)
-                .map_err(|error| format!("{:#}", anyhow::Error::new(error))),
+                .map_err(|error| error.to_string()),
             // Following ends once the TUI reads the connection's loss.
             _ => Err(LOST.to_owned()),
         };
@@ -163,15 +163,17 @@ impl DaemonSession {
             self.pending.push(DaemonView::Error(format!(
                 "could not send the surface action: {error}"
             )));
+            return false;
         }
+        true
     }
 }
 
 /// Why a steer, or its withdrawal, was refused, as the TUI says it.
-fn steer_refused(error: ClientError) -> anyhow::Error {
+fn steer_refused(error: DaemonFailure) -> anyhow::Error {
     if error.error_code() == Some(ErrorCode::NotSteerable) {
         anyhow::anyhow!("no model request is taking input")
     } else {
-        anyhow::Error::new(error)
+        error.into()
     }
 }

@@ -3,7 +3,7 @@
 //! attached client hears each change. The daemon reads GitHub with the `gh`
 //! on its own `PATH`, here a script that answers with a captured read.
 
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use std::process::Command;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -32,13 +32,45 @@ const CAPTURED: &str = concat!(
 
 /// A detail read, as [`CAPTURED`] is, of [`OPEN_PULL_REQUEST`], which is
 /// open with its checks running.
-pub(super) const CAPTURED_OPEN: &str = concat!(
+const CAPTURED_OPEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/app/pull_requests/fixtures/gh_checks_running.json"
 );
 
 /// The pull request [`CAPTURED_OPEN`] is of.
 pub(super) const OPEN_PULL_REQUEST: &str = "https://github.com/matthewyjiang/rho-ui/pull/105";
+
+/// What a sandbox's `gh` answers of [`OPEN_PULL_REQUEST`], which a test
+/// changes while daemons run.
+pub(super) struct FakeGitHub(String);
+
+impl FakeGitHub {
+    /// The pull request with its checks running, as [`CAPTURED_OPEN`].
+    pub(super) fn checks_running(sandbox: &Sandbox) -> Self {
+        let answer = sandbox.isolated.rho_home().join("gh-answer.json");
+        std::fs::copy(CAPTURED_OPEN, &answer).unwrap();
+        Self(answer.to_str().unwrap().to_owned())
+    }
+
+    /// The file with the answer, for [`rho_reading_github`].
+    pub(super) fn answer(&self) -> &str {
+        &self.0
+    }
+
+    /// One of its running checks failed.
+    pub(super) fn fail_a_check(&self) {
+        let running = r#""status": "IN_PROGRESS",
+            "conclusion": null"#;
+        let failed = r#""status": "COMPLETED",
+            "conclusion": "FAILURE""#;
+        let answer = std::fs::read_to_string(&self.0).unwrap();
+        assert!(answer.contains(running), "a check runs");
+        // Whole at once: the daemon may read it meanwhile.
+        let next = format!("{}.next", self.0);
+        std::fs::write(&next, answer.replacen(running, failed, 1)).unwrap();
+        std::fs::rename(next, &self.0).unwrap();
+    }
+}
 
 /// `rho` in `sandbox` with the fixture provider in `mode`, as
 /// [`Sandbox::rho`], whose `PATH` leads with a `gh` that answers every read
@@ -59,8 +91,7 @@ pub(super) fn rho_reading_github(sandbox: &Sandbox, mode: &str, captured: &str) 
          *) sed 's/\"p0\":/\"l0\":/' '{captured}' ;;\n\
          esac\n"
     );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(&gh, &script);
     let mut command = sandbox.rho(mode);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     command.env("PATH", path);

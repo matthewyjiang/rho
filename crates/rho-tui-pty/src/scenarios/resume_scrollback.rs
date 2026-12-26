@@ -36,7 +36,7 @@ const HEADER_ROW: &str = "rho  v9.8.7";
 
 // Covers: resume wheel scroll reaches early rows, then the session header.
 // Owner: interactive TUI
-// See also `run_search_phases` for find on a lazily measured resume.
+// See also `run_search_phases` for find after a resume.
 pub(super) fn is_resume_scrollback_scenario(name: &str) -> bool {
     name == RESUME_SCROLLBACK_ID
 }
@@ -99,7 +99,7 @@ credential_store = "file"
         harness.set_artifact_writer(ArtifactWriter::new(root));
     }
     let result = run_wheel_phases(&mut harness).and_then(|()| {
-        // A fresh resume: wheeling above already measured the whole prefix.
+        // A fresh resume, with the view at its end again.
         let search_plan = resume_plan
             .clone()
             .with_env("RHO_TUI_DISPLAY_VERSION", HEADER_VERSION);
@@ -167,16 +167,15 @@ fn run_wheel_phases(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-// Covers: search on a resume finds rows that were not measured yet (the
-// session header), and Esc returns to the same rows after measuring older
-// entries moved them down.
+// Covers: search on a resume finds the session header, and Esc returns to the
+// same rows, though older ones may have come in above meanwhile.
 fn run_search_phases(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("resumed_search_tail");
     harness.wait_for_text(LATE_LINE, STARTUP)?;
     harness.inject_key(&Key::PageUp)?;
     harness.wait_for_text_gone(LATE_LINE, STREAM)?;
     let before = history_rows(harness);
-    harness.set_phase("search_unmeasured_header");
+    harness.set_phase("search_header");
     harness.inject_key(&Key::Ctrl('f'))?;
     harness.type_into_field(HEADER_QUERY)?;
     harness.wait_for_text(HEADER_ROW, STREAM)?;

@@ -5,34 +5,61 @@
 //! request: a process's environment, output limit, and timeout stay in the
 //! daemon, so its details show only what the ask says rather than guess.
 
-use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
+use rho_protocol::{ApprovalAsk, ApprovalSource, BotAction, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
-use super::render::{
-    format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
-    Actor, ApprovalDetails, ApprovalPrompt,
+use crate::{agent::AgentRuntime, app::asked_act::asked_act};
+
+use super::{
+    render::{
+        format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
+        Actor, ApprovalDetails, ApprovalPrompt,
+    },
+    Offer,
 };
 
 impl ApprovalPrompt {
     /// The prompt for a daemon session's approval ask.
     pub(in crate::tui) fn of_daemon_ask(ask: &ApprovalAsk) -> Self {
+        if let Operation::Bot(approval) = &ask.operation {
+            let allow = match &approval.action {
+                BotAction::StartWork(_) => "Start",
+                _ => "Allow",
+            };
+            return Self {
+                title: format!("{allow} this?"),
+                details: ApprovalDetails {
+                    primary: ask.reason.lines().map(sanitize_controls).collect(),
+                    ..ApprovalDetails::default()
+                },
+                reason: String::new(),
+                offer: Offer::Bot { allow },
+            };
+        }
         let actor = match &ask.source {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
             ApprovalSource::Rho => Actor::Rho,
-            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(runtime),
+            ApprovalSource::ExternalAgent { runtime } => {
+                Actor::ExternalAgent(match runtime.parse::<AgentRuntime>() {
+                    Ok(known) => known.display_name(),
+                    // One this rho does not know goes by its id.
+                    Err(_) => runtime,
+                })
+            }
             // `Unknown`, or a source a newer daemon sends.
             _ => Actor::Rho,
         };
         let title = match &ask.operation {
             // An agent's own tool, which its details name.
-            Operation::AgentTool { .. } => title_doing(actor, "use its tool"),
+            Operation::AgentTool { .. } => title_doing(actor, "use a tool"),
             operation => title(actor, kind(operation)),
         };
         Self {
             title,
             details: details(&ask.operation),
-            reason: ask.reason.clone(),
+            reason: sanitize_controls(ask.reason.trim()),
+            offer: Offer::Capability,
         }
     }
 }
@@ -61,6 +88,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
         | Operation::DiscoverInstructions { path, scope } => ApprovalDetails {
             primary: vec![sanitize_controls(&path.to_string_lossy())],
             meta: vec![path_scope(scope)],
+            sent: None,
         },
         Operation::RunProcess {
             program,
@@ -80,13 +108,14 @@ fn details(operation: &Operation) -> ApprovalDetails {
             ApprovalDetails {
                 primary: vec![primary],
                 meta: vec![meta.join(" · ")],
+                sent: None,
             }
         }
         Operation::Network { url } => ApprovalDetails {
             primary: vec![sanitize_controls(
                 url.as_deref().unwrap_or("tool-managed network access"),
             )],
-            meta: Vec::new(),
+            ..ApprovalDetails::default()
         },
         Operation::LoadSkill { name, path } => ApprovalDetails {
             primary: vec![sanitize_controls(name)],
@@ -94,6 +123,7 @@ fn details(operation: &Operation) -> ApprovalDetails {
                 .iter()
                 .map(|path| format!("path {}", sanitize_controls(&path.to_string_lossy())))
                 .collect(),
+            sent: None,
         },
         Operation::ControlSession {
             action,
@@ -101,14 +131,13 @@ fn details(operation: &Operation) -> ApprovalDetails {
             workspace,
             text,
         } => session_control_details(
-            action.as_str(),
-            session.as_ref().map(rho_protocol::SessionId::as_str),
+            &asked_act(*action, session.as_ref(), text.as_deref()),
             workspace,
             text.as_deref(),
         ),
         Operation::AgentTool { title } => ApprovalDetails {
             primary: vec![sanitize_controls(title)],
-            meta: Vec::new(),
+            ..ApprovalDetails::default()
         },
         // `Unknown`, or an operation a newer daemon sends: the title says
         // this rho cannot name it.

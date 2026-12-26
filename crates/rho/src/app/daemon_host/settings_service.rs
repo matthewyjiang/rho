@@ -4,8 +4,47 @@
 //! request to the module that owns it.
 
 use super::*;
+use rho_protocol::methods::{
+    SharedFollowParams, SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetQuery,
+    SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
+};
 
 impl SettingsService for DaemonHost {
+    async fn inherit_started_sessions(
+        &self,
+        params: SessionStartedInheritParams,
+    ) -> Result<SessionStartedInheritResponse, RpcError> {
+        self.sessions.inherit_started_sessions(params).await
+    }
+
+    async fn shared_get(
+        &self,
+        _: SharedGetParams,
+    ) -> Result<(SharedSetup, tokio::sync::watch::Receiver<()>), RpcError> {
+        let changes = self.shared_setup.changed();
+        Ok((self.shared_setup.get().await?, changes))
+    }
+
+    async fn shared_start(&self, _: SharedStartParams) -> Result<SharedSetup, RpcError> {
+        self.shared_setup.start().await
+    }
+
+    async fn shared_stop(&self, params: SharedStopParams) -> Result<SharedStopResponse, RpcError> {
+        self.shared_setup.stop(params).await
+    }
+
+    async fn shared_set_query(&self, query: SharedSetQuery) -> Result<SharedItem, RpcError> {
+        self.shared_setup.set(query).await
+    }
+
+    async fn shared_only_here(&self, params: SharedOnlyHereParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.only_here(params).await
+    }
+
+    async fn shared_follow(&self, params: SharedFollowParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.follow(params).await
+    }
+
     async fn get_monitor(
         &self,
         owner: rho_protocol::ConnectionId,
@@ -145,7 +184,7 @@ impl SettingsService for DaemonHost {
     }
 
     async fn list_hooks(&self, params: HooksListParams) -> Result<HooksListResponse, RpcError> {
-        configured::hooks(params)
+        configured::hooks(params, self.sessions.settings()).await
     }
 
     async fn read_hooks_file(
@@ -174,6 +213,14 @@ impl SettingsService for DaemonHost {
         params: HooksConfigSetParams,
     ) -> Result<HooksConfigSetResponse, RpcError> {
         hooks_config::set(&self.hooks_store, params).await
+    }
+
+    async fn set_hooks_trust(
+        &self,
+        params: HooksTrustSetParams,
+    ) -> Result<HooksTrustSetResponse, RpcError> {
+        self.sessions.set_hooks_trust(params.trusted).await?;
+        Ok(HooksTrustSetResponse::default())
     }
 
     async fn read_instructions_file(

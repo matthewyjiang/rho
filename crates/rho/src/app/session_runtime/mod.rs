@@ -6,7 +6,8 @@
 //! it reports, holding it exclusively for each prompt or setting change.
 //! Nothing here knows a wire protocol or a client: hosts parse their own
 //! requests and map the runtime's results, events, and errors back to
-//! theirs.
+//! theirs. Only why a turn failed is named here (see `failure.rs`), as the
+//! session's file keeps it.
 //!
 //! Between prompts a host calls the runtime's settings cores directly:
 //! permission mode, model and provider switches, reasoning level, and fast
@@ -39,6 +40,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{agent_binding::BoundAgent, session_assembly::BuiltSession},
     config::{Config, ConversationModel},
+    display_transcript::NotificationRow,
     permission::PermissionMode,
     tools::mcp::config::McpConfig,
 };
@@ -57,10 +59,12 @@ mod credentials;
 mod current_mcp;
 mod delegation;
 mod events;
+mod failure;
 mod handle;
 mod handoff;
 mod host_prompt;
 mod inspect;
+mod instructions;
 mod left_out;
 mod mode;
 mod open;
@@ -72,6 +76,7 @@ mod prompt_gate;
 mod prompt_turn;
 mod providers;
 mod pump;
+mod ran_on;
 mod saved_settings;
 mod session_tools;
 mod settings;
@@ -85,6 +90,7 @@ mod title;
 mod tool_sources;
 mod tree;
 mod turn;
+mod turn_anchor;
 mod workflow;
 mod workspace_rewind;
 
@@ -100,6 +106,7 @@ pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
     SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
+pub(crate) use compact::SavedCompaction;
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
 pub(crate) use current_mcp::CurrentMcp;
@@ -108,6 +115,7 @@ pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
+pub(crate) use failure::{failure_kind, turn_error};
 pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
@@ -116,14 +124,16 @@ pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
-pub(crate) use prompt::PromptScope;
-pub(crate) use prompt_turn::{PlanReport, TurnView};
-pub(crate) use saved_settings::saved_model;
+pub(crate) use prompt::{PromptScope, REASONING_DEADLINE_REACHED};
+pub(crate) use prompt_gate::CancelCause;
+pub(crate) use prompt_turn::{PlanReport, TurnView, IMPLEMENT_PLAN};
 use saved_settings::SettingsPolicy;
+pub(crate) use saved_settings::{kept_model, saved_model};
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
@@ -206,7 +216,7 @@ pub(crate) struct SessionRuntime {
     turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
     continuation: persistent::Continuation,
     built: BuiltSession,
-    storage: SessionStorage,
+    storage: std::sync::Arc<SessionStorage>,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -236,6 +246,8 @@ pub(crate) struct SessionRuntime {
     /// because hosts such as T3 Code discard live updates while a load is in
     /// flight.
     opening_notices: Vec<String>,
+    /// A card the next turn shows the person, for the same reason.
+    opening_card: Option<Box<NotificationRow>>,
     /// The problems with other models' prompt files already reported.
     reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
     /// Child notice binding kept between prompts, since children outlive them.
@@ -250,7 +262,7 @@ pub(crate) struct SessionRuntime {
     settings: SettingsPolicy,
     /// What the sessions this one starts through session control open
     /// with; saved apart from its settings (see `started_sessions.rs`).
-    started_sessions: StartedSessions,
+    started_sessions: started_sessions::SharedChoice,
     /// Set once checkpoint storage failed or filled: later turns take no
     /// workspace checkpoint.
     checkpoints_paused: bool,
@@ -262,12 +274,17 @@ impl SessionRuntime {
         self.opening_notices.extend(notice);
     }
 
+    /// Shows the person `row` with the next turn. No model reads it.
+    pub(crate) fn card_with_next_turn(&mut self, row: NotificationRow) {
+        self.opening_card = Some(Box::new(row));
+    }
+
     /// A runtime for `opened`.
     fn new(opened: OpenedSession) -> Self {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
@@ -277,7 +294,7 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_storage(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         let handle = SessionHandle::new(storage.saved_tree().clone());
@@ -286,7 +303,7 @@ impl SessionRuntime {
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage,
+            storage: std::sync::Arc::new(storage),
             agent,
             build,
             host_mcp,
@@ -301,12 +318,13 @@ impl SessionRuntime {
             title: TitleState::Unasked,
             unsaved_compaction: false,
             opening_notices: Vec::new(),
+            opening_card: None,
             reported_model_prompts: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
-            started_sessions: StartedSessions::default(),
+            started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
         };
         runtime.report_ignored_model_prompts();
@@ -491,11 +509,21 @@ impl SessionRuntime {
         }
     }
 
+    /// The session as one of the machine's bot, if it is one.
+    pub(crate) fn bot(&self) -> Option<&crate::app::bot::BotSession> {
+        self.build.host.bot.as_ref()
+    }
+
     /// Whether running background work holds a prompt open, or the host
     /// wakes the idle session once it finishes, as the session's host says
     /// (see [`BackgroundWait::of`]).
     pub(crate) fn background_wait(&self) -> BackgroundWait {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+    }
+
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) fn lost_work(&self) -> Option<&crate::app::lost_work::LostInbox> {
+        self.build.host.lost_work.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

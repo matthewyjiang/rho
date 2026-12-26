@@ -11,7 +11,13 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::super::{exposure::CodeModeSurface, tool::CodeModeTool, CODEMODE_TOOL_NAME};
+use super::super::{
+    exposure::CodeModeSurface,
+    shown::{ShownSurfaces, MAX_SURFACE_BYTES},
+    tool::CodeModeTool,
+    CODEMODE_TOOL_NAME,
+};
+use crate::{session::tree::ShownSurface, tools::ui::ReportedSurface};
 
 /// A sibling that shows something besides text: it reports `progress`,
 /// if any, then waits for `release`, as a `ui` call waits on its form, and
@@ -148,5 +154,67 @@ async fn nested_progress_metadata_reaches_codemode_progress_while_waiting() {
     assert_eq!(
         (shown.assets(), output.presentation().assets()),
         (surface.assets(), surface.assets())
+    );
+}
+
+// Covers: a surface, which clients get as a call of its own, does not take
+// the browser tab an earlier call showed off codemode's output.
+// Owner: codemode ToolHost output boundary.
+#[tokio::test]
+async fn a_surface_leaves_the_tab_shown_before_it() {
+    let tab = asset("application/vnd.test-tab");
+    let surface = ReportedSurface {
+        waiting: false,
+        shown: Arc::new(ShownSurface {
+            call: "nested".into(),
+            surface: "s".into(),
+            messages: Vec::new(),
+        }),
+    };
+    let release = Arc::new(tokio::sync::Notify::new());
+    release.notify_one();
+    let host = host(ShowingTool {
+        progress: Some(ToolMetadata::new().asset(tab.clone())),
+        release,
+        output: ToolOutput::text("shown").metadata(surface.metadata().unwrap()),
+    });
+
+    let output = host
+        .invoke(ToolHostCall::new(
+            CODEMODE_TOOL_NAME,
+            json!({"script": "call_tool(\"show\")"}),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(output.presentation().assets(), &[tab]);
+}
+
+// Covers: a script whose surfaces reached the limit is refused another
+// before it shows, naming the limit and the size, so nothing is shown that
+// a save leaves out.
+// Owner: codemode nested presentation.
+#[test]
+fn a_script_past_the_surface_limit_shows_no_more() {
+    let shown = |text: usize| ShownSurface {
+        call: format!("call-{text}"),
+        surface: "s".into(),
+        messages: vec![json!("x".repeat(text))],
+    };
+    let mut surfaces = ShownSurfaces::default();
+    // Four bytes more than its text each: a JSON array of one string.
+    surfaces.present(&shown(MAX_SURFACE_BYTES - 5));
+    let below = surfaces.refused();
+    // A call that waited reports its surface twice.
+    surfaces.present(&shown(MAX_SURFACE_BYTES - 5));
+    let repeated = surfaces.refused();
+    surfaces.present(&shown(1));
+    let refused = surfaces.refused().unwrap();
+
+    assert_eq!((below, repeated), (None, None));
+    let named = |bytes: usize| refused.contains(&bytes.to_string());
+    assert!(
+        named(MAX_SURFACE_BYTES) && named(MAX_SURFACE_BYTES + 4),
+        "{refused}"
     );
 }

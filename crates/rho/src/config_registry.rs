@@ -10,12 +10,13 @@ use std::num::NonZeroUsize;
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
-    any_value, AnySetting, Apply, ConversationModelSetting, IntegerSpec, ModelSetting, ModelSpec,
-    Setting, SettingMeta,
+    any_value, AnySetting, Apply, AutomaticPercent, ConversationModelSetting, IntegerSpec,
+    ModelSetting, ModelSpec, Setting, SettingMeta,
 };
 use super::{
-    AuthOrigin, CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
-    InternalAgentTarget, OpenAiSearchConnection, SearchBackend, WebSearchMode,
+    AuthOrigin, AuthSource, CodemodeMode, Config, EditTool, ExaSearchConnection,
+    InternalAgentModelConfig, InternalAgentTarget, OpenAiSearchConnection, SearchBackend,
+    WebSearchMode,
 };
 use {
     crate::agent::{ADVISOR_AGENT_ID, PERMISSION_CLASSIFIER_AGENT_ID},
@@ -43,6 +44,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
+    &SUGGEST_NEXT_MESSAGE,
     &AUTO_COMPACT,
     &COMPACT_THRESHOLD,
     &COMPACT_TARGET,
@@ -64,6 +66,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &WORKTREE_FROM_REMOTE,
     &PUSH_GRACE,
     &CREDENTIAL_STORE,
+    &TRUST_PROJECT_HOOKS,
 ];
 
 const fn meta(
@@ -356,7 +359,7 @@ static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
         "agent",
         Some("Subagents"),
         "Peer conversation hops",
-        "Most prompts two sessions that did not start each other may send each other in reply, since a person last prompted either. A person's prompt to either starts the count over. A tripwire against sessions replying to each other forever.",
+        "Most prompts two sessions that did not start each other may send each other in reply. The count starts over once a person writes to either, or the session that started one of them writes to that one. A tripwire against sessions replying to each other forever.",
         Apply::NextSession,
     ),
     // The ceiling is the type's: a larger count turns the tripwire off
@@ -443,6 +446,21 @@ static KEEP_CACHE_WARM: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+static SUGGEST_NEXT_MESSAGE: Setting<Config, bool> = Setting {
+    key: "behavior.suggest_next_message",
+    meta: meta(
+        "agent",
+        Some("Workspace"),
+        "Suggest next message",
+        "Shows your likely next message. Uses tokens after each reply.",
+        Apply::Immediately,
+    ),
+    spec: (),
+    get: |config| config.suggest_next_message,
+    set: |config, enabled| config.suggest_next_message = enabled,
+    validate: any_value,
+};
+
 static AUTO_COMPACT: Setting<Config, bool> = Setting {
     key: "compaction.auto_compact",
     meta: meta(
@@ -458,33 +476,39 @@ static AUTO_COMPACT: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static COMPACT_THRESHOLD: Setting<Config, u64> = Setting {
+static COMPACT_THRESHOLD: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_threshold_percent",
     meta: meta(
         "context",
         None,
         "Compact threshold",
-        "Percent of the effective context window that triggers auto compaction.",
+        "Automatic: 40% of windows from 450k tokens, 60% from 100k, 85% below.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_threshold_percent),
-    set: |config, percent| config.compact_threshold_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_threshold_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.threshold),
+    },
+    set: |config, percent| config.compact_threshold_percent = percent.own,
     validate: any_value,
 };
 
-static COMPACT_TARGET: Setting<Config, u64> = Setting {
+static COMPACT_TARGET: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_target_percent",
     meta: meta(
         "context",
         None,
         "Compact target",
-        "Post-compaction target percent for text-summary compaction; must be below the threshold.",
+        "Automatic: 6% of windows from 450k tokens, 15% from 100k, 50% below. Must stay below the threshold.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_target_percent),
-    set: |config, percent| config.compact_target_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_target_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.target),
+    },
+    set: |config, percent| config.compact_target_percent = percent.own,
     validate: any_value,
 };
 
@@ -740,6 +764,14 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+/// Default for `push.grace_secs`, how long a request waits on the person
+/// before the daemon pushes it.
+//
+// A guess: long enough for a person at the desk to answer before their
+// phone buzzes, short enough that one away from it hears soon. To measure
+// on the device (M7).
+pub(crate) const DEFAULT_PUSH_GRACE_SECS: u64 = 10;
+
 static PUSH_GRACE: Setting<Config, u64> = Setting {
     key: "push.grace_secs",
     meta: daemon_wide(meta(
@@ -780,6 +812,27 @@ static CREDENTIAL_STORE: Setting<Config, Option<CredentialStoreBackend>> = Setti
     validate: any_value,
 };
 
+/// Changed only through `rho/hooks/trust/set`, which an agent's connection
+/// may not call: a hook runs commands as the user, outside the sandbox.
+static TRUST_PROJECT_HOOKS: Setting<Config, Option<bool>> = Setting {
+    key: "behavior.trust_project_hooks",
+    // It speaks for the projects on this machine.
+    meta: read_only(
+        per_machine(daemon_wide(meta(
+            "agent",
+            None,
+            "Trust projects' hooks",
+            "Lets projects run commands as you.",
+            Apply::NextSession,
+        ))),
+        "rho/hooks/trust/set",
+    ),
+    spec: (),
+    get: |config| config.trust_project_hooks,
+    set: |config, trusted| config.trust_project_hooks = trusted,
+    validate: any_value,
+};
+
 fn endpoint_url(url: &Option<String>) -> Result<(), String> {
     match url {
         Some(url) => super::parse_search_endpoint_url("endpoint", url)
@@ -798,7 +851,7 @@ pub(super) fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSet
                 Some(alias) => format!("@{alias}"),
                 None => rho.model.clone(),
             },
-            auth: Some(rho.auth.clone()),
+            auth: rho.configured_auth().map(str::to_owned),
         },
         InternalAgentTarget::ClaudeCli { model } => ModelSetting::ClaudeCli {
             model: model.clone(),
@@ -825,11 +878,13 @@ pub(super) fn set_internal_agent_model(config: &mut Config, id: &str, model: Opt
             model,
             auth,
         } => {
-            // A row always names its auth: `model_from_wire` keeps the
-            // row's own on the same provider, so `None` is another
-            // provider's default.
-            let auth = auth.unwrap_or_else(|| crate::config::provider_default_auth(&provider));
-            InternalAgentModelConfig::new(provider, model, auth)
+            let (auth, source) = match auth {
+                Some(auth) => (auth, AuthSource::Entry),
+                None => {
+                    crate::config::filled_in_auth(&provider, config.conversation_model.as_ref())
+                }
+            };
+            InternalAgentModelConfig::on_rho(provider, model, auth, source)
         }
         ModelSetting::ClaudeCli { model } => InternalAgentModelConfig::claude_cli(model),
     };

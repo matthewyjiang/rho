@@ -46,6 +46,7 @@
 //! | [`MESH_REMOVE_EVERYWHERE`] | [`MeshRemoveEverywhereParams`] | [`MeshRemoveEverywhereResponse`] |
 //! | [`MESH_UNLINK_PEER`] | [`MeshUnlinkPeerParams`] | [`MeshUnlinkedResponse`] |
 //! | [`MESH_DEVICE_REVOKE`] | [`MeshDeviceRevokeParams`] | [`MeshDeviceRevokeResponse`] |
+//! | [`MESH_SHARED_EXCHANGE`] | [`SharedExchange`] | [`SharedExchange`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -88,10 +89,12 @@
 //! | [`SESSION_HOOKS_RELOAD`] | [`SessionHooksReloadParams`] | [`SessionHooksReloadResponse`] |
 //! | [`SESSION_COMMANDS_REFRESH`] | [`SessionCommandsRefreshParams`] | [`SessionCommandsRefreshResponse`] |
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
+//! | [`SESSION_STARTED_INHERIT`] | [`SessionStartedInheritParams`] | [`SessionStartedInheritResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
+//! | [`SESSION_EVIDENCE`] | [`SessionEvidenceParams`] | [`SessionEvidenceResponse`] |
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
 //! | [`SESSION_SEEN`] | [`SessionSeenParams`] | [`SessionSeenResponse`] |
@@ -100,6 +103,28 @@
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`WORKTREE_LIST`] | [`WorktreeListParams`] | [`WorktreeListResponse`] |
 //! | [`WORKTREE_DELETE`] | [`WorktreeDeleteParams`] | [`WorktreeDeleteResponse`] |
+//! | [`TRIGGERS_LIST`] | [`TriggersListParams`] | [`TriggerList`] |
+//! | [`TRIGGERS_SAVE`] | [`TriggersSaveParams`] | [`TriggersSaveResponse`] |
+//! | [`TRIGGERS_REMOVE`] | [`TriggersRemoveParams`] | [`TriggersRemoveResponse`] |
+//! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
+//! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
+//! | [`BOT_GET`] | [`BotGetParams`] | [`BotState`] |
+//! | [`BOT_ADD`] | [`BotAddParams`] | [`BotState`] |
+//! | [`BOT_SET`] | [`BotSetParams`] | [`BotSetResponse`] |
+//! | [`BOT_OPEN`] | [`BotOpenParams`] | [`BotOpenResponse`] |
+//! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_REMOVAL`] | [`BotRemovalParams`] | [`BotRemoval`] |
+//! | [`BOT_DISCORD_REMOVE`] | [`BotDiscordRemoveParams`] | [`BotChangeResponse`] |
+//! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
+//! | [`BOT_CHANNEL_ADD`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
+//! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
+//! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
+//! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -119,17 +144,24 @@
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
 //! | [`AUTH_LOGIN_CANCEL`] | [`AuthLoginCancelParams`] | [`AuthLoginCancelResponse`] |
 //! | [`AUTH_CHOOSE_STORE`] | [`AuthChooseStoreParams`] | [`AuthChooseStoreResponse`] |
-//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchemaAnswer`]: [`ConfigSchema`], with the settings that take no cap beside it |
+//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchemaAnswer`]: [`ConfigSchema`], with the settings that take no cap, and the automatic ones, beside it |
 //! | [`CONFIG_REGISTER`] | [`ConfigRegisterParams`] | [`ConfigRegisterResponse`] |
 //! | [`CONFIG_GET`] | [`ConfigGetParams`] | [`ConfigGetResponse`] |
 //! | [`CONFIG_SET`] | [`ConfigSetParams`] | [`ConfigSetResponse`] |
 //! | [`CONFIG_TABLE_GET`] | [`ConfigTableGetParams`] | [`ConfigTableGetResponse`] |
 //! | [`CONFIG_TABLE_SET`] | [`ConfigTableSetParams`] | [`ConfigTableSetResponse`] |
+//! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
+//! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
+//! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
+//! | [`SHARED_SET`] | [`SharedSetQuery`]: [`SharedSetParams`], with the value it replaces beside it | [`SharedItem`] |
+//! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
+//! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
 //! | [`GUEST_CREATE`] | [`GuestCreateParams`] | [`GuestCreateResponse`] |
 //! | [`GUEST_STATUS`] | [`GuestStatusParams`] | [`GuestStatusResponse`] |
+//! | [`GUEST_INSTALL`] | [`GuestInstallParams`] | [`GuestInstallResponse`] |
 //! | [`GUEST_REVOKE`] | [`GuestRevokeParams`] | [`GuestRevokeResponse`] |
 //! | [`MCP_GET`] | [`McpGetParams`] | [`McpGetResponse`] |
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
@@ -137,6 +169,7 @@
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
 //! | [`HOOKS_CONFIG_GET`] | [`HooksConfigGetParams`] | [`HooksConfigGetResponse`] |
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
+//! | [`HOOKS_TRUST_SET`] | [`HooksTrustSetParams`] | [`HooksTrustSetResponse`] |
 //! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
 //! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
 //! | [`MODEL_PROMPTS_LIST`] | [`ModelPromptsListParams`] | [`ModelPromptsListResponse`] |
@@ -196,8 +229,11 @@
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
+//! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
+//! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
+//! | [`BOT_CHANGED`] | [`BotState`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
 //! | [`BROWSER_CURSOR`] | [`BrowserCursorParams`] |
@@ -215,6 +251,9 @@ use serde::{de::DeserializeOwned, Serialize};
 mod agents;
 mod auth;
 mod background;
+pub(crate) mod bot;
+pub(crate) mod bot_approval;
+pub(crate) mod bot_linked;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -222,13 +261,14 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_stopping;
 mod daemon_update;
 mod device;
 mod device_join;
 mod device_revoke;
 mod entries;
 mod event;
-mod forge;
+pub(crate) mod forge;
 mod fs;
 mod git;
 mod git_head;
@@ -238,6 +278,7 @@ mod handoff;
 mod hooks_config;
 mod hooks_file;
 mod hooks_list;
+mod hooks_trust;
 mod host;
 mod input;
 mod inspect;
@@ -263,6 +304,7 @@ mod mesh_notices;
 mod model_prompts;
 mod models;
 mod monitor;
+mod network_status;
 mod options;
 mod origin;
 mod outcome;
@@ -280,24 +322,33 @@ mod session;
 mod session_address;
 mod session_commands;
 mod session_control;
+mod session_evidence;
 mod session_hooks;
+mod session_new;
 mod setup;
+mod shared_setup;
 mod shell;
 mod skills;
 mod store;
 mod surface;
 mod sync;
 mod sync_journal;
+mod token_usage;
 mod tool_output;
 pub(crate) mod transcript;
 mod tree;
+mod trigger;
 mod upload;
 mod usage;
+mod whole;
 mod worktree;
 
 pub use agents::*;
 pub use auth::*;
 pub use background::*;
+pub use bot::*;
+pub use bot_approval::*;
+pub use bot_linked::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -305,6 +356,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
@@ -321,6 +373,7 @@ pub use handoff::*;
 pub use hooks_config::*;
 pub use hooks_file::*;
 pub use hooks_list::*;
+pub use hooks_trust::*;
 pub use host::*;
 pub use input::*;
 pub use inspect::*;
@@ -346,6 +399,7 @@ pub use mesh_notices::*;
 pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
+pub use network_status::*;
 pub use options::*;
 pub use origin::*;
 pub use outcome::*;
@@ -363,263 +417,37 @@ pub use session::*;
 pub use session_address::*;
 pub use session_commands::*;
 pub use session_control::*;
+pub use session_evidence::*;
 pub use session_hooks::*;
+pub use session_new::*;
 pub use setup::*;
+pub use shared_setup::*;
 pub use shell::*;
 pub use skills::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
 pub use sync_journal::*;
+pub use token_usage::*;
 pub use tool_output::*;
 pub use transcript::*;
 pub use tree::*;
+pub use trigger::*;
 pub use upload::*;
 pub use usage::*;
+pub use whole::*;
 pub use worktree::*;
 
 /// A request method with typed params and result.
 ///
-/// Implemented by the zero-sized markers this module declares, so
-/// [`crate::Client::request`] can check a call's types at compile time. Each
+/// Implemented by the zero-sized markers this module and `whole.rs` declare,
+/// so [`crate::Client::request`] can check a call's types at compile time. Each
 /// pairs `NAME` with the params and result types the daemon uses for that
 /// method.
 pub trait Method {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
     type Result: Serialize + DeserializeOwned + JsonSchema;
-}
-
-/// [`HELLO`] as the daemon answers it, which [`crate::Client`] decodes
-/// whole: [`HelloAnswer`], where [`Hello`] reads its [`HelloResponse`]
-/// alone. The schema publishes the method once, under [`Hello`].
-pub struct HelloAnswered;
-
-impl Method for HelloAnswered {
-    const NAME: &'static str = HELLO;
-    type Params = HelloParams;
-    type Result = HelloAnswer;
-}
-
-/// [`HELLO`] as the daemon reads and answers it, which a client that
-/// offers compression sends and decodes whole: [`HelloQuery`] and
-/// [`HelloAnswer`], where [`HelloAnswered`] sends its [`HelloParams`]
-/// alone. The schema publishes the method once, under [`Hello`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
-///
-/// [`HelloAnswered`]'s params are [`HelloParams`], which cannot take a
-/// field in a minor, and changing a method's params type is a major change,
-/// so the offer travels on this marker until then.
-pub struct HelloQueried;
-
-impl Method for HelloQueried {
-    const NAME: &'static str = HELLO;
-    type Params = HelloQuery;
-    type Result = HelloAnswer;
-}
-
-/// [`DAEMON_STATUS`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`DaemonStatusAnswer`], where
-/// [`Status`] reads its [`DaemonStatus`] alone. The schema publishes the
-/// method once, under [`Status`].
-pub struct StatusAnswered;
-
-impl Method for StatusAnswered {
-    const NAME: &'static str = DAEMON_STATUS;
-    type Params = StatusParams;
-    type Result = DaemonStatusAnswer;
-}
-
-/// [`CONFIG_SCHEMA`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`ConfigSchemaAnswer`], where
-/// [`ConfigSchemaMethod`] reads its [`ConfigSchema`] alone. The schema
-/// publishes the method once, under [`ConfigSchemaMethod`].
-pub struct ConfigSchemaAnswered;
-
-impl Method for ConfigSchemaAnswered {
-    const NAME: &'static str = CONFIG_SCHEMA;
-    type Params = ConfigSchemaParams;
-    type Result = ConfigSchemaAnswer;
-}
-
-/// [`SESSION_PROMPT`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionPromptAnswer`], where
-/// [`SessionPrompt`] reads its [`SessionPromptResponse`] alone. The schema
-/// publishes the method once, under [`SessionPrompt`].
-pub struct SessionPromptAnswered;
-
-impl Method for SessionPromptAnswered {
-    const NAME: &'static str = SESSION_PROMPT;
-    type Params = SessionPromptParams;
-    type Result = SessionPromptAnswer;
-}
-
-/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
-/// and [`SessionPromptAnswer`], where [`SessionPromptAnswered`] sends its
-/// [`SessionPromptParams`] alone. The schema publishes the method once,
-/// under [`SessionPrompt`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
-///
-/// [`SessionPromptParams`] cannot gain fields in a minor, so the query that
-/// carries the sender travels under this marker until the major.
-pub struct SessionPromptQueried;
-
-impl Method for SessionPromptQueried {
-    const NAME: &'static str = SESSION_PROMPT;
-    type Params = SessionPromptQuery;
-    type Result = SessionPromptAnswer;
-}
-
-/// [`SESSION_BACKGROUND_LIST`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole:
-/// [`SessionBackgroundListAnswer`], where [`SessionBackgroundList`] reads
-/// its [`SessionBackgroundListResponse`] alone. The schema publishes the
-/// method once, under [`SessionBackgroundList`].
-pub struct SessionBackgroundListAnswered;
-
-impl Method for SessionBackgroundListAnswered {
-    const NAME: &'static str = SESSION_BACKGROUND_LIST;
-    type Params = SessionBackgroundListParams;
-    type Result = SessionBackgroundListAnswer;
-}
-
-/// [`SESSION_MCP`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionMcpInventoryAnswer`],
-/// where [`SessionMcp`] reads its [`SessionMcpInventory`] alone. The schema
-/// publishes the method once, under [`SessionMcp`].
-pub struct SessionMcpAnswered;
-
-impl Method for SessionMcpAnswered {
-    const NAME: &'static str = SESSION_MCP;
-    type Params = SessionMcpParams;
-    type Result = SessionMcpInventoryAnswer;
-}
-
-/// [`SESSION_MCP_RELOAD`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionMcpReloadAnswer`],
-/// where [`SessionMcpReload`] reads its [`SessionMcpReloadResponse`] alone.
-/// The schema publishes the method once, under [`SessionMcpReload`].
-pub struct SessionMcpReloadAnswered;
-
-impl Method for SessionMcpReloadAnswered {
-    const NAME: &'static str = SESSION_MCP_RELOAD;
-    type Params = SessionMcpReloadParams;
-    type Result = SessionMcpReloadAnswer;
-}
-
-/// [`JOB_LIST`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`JobListQuery`], where [`JobList`] sends its
-/// [`JobListParams`] alone. The schema publishes the method once, under
-/// [`JobList`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
-///
-/// [`JobListParams`] cannot gain fields in a minor, so the query that
-/// carries them travels under this marker until the major.
-pub struct JobListQueried;
-
-impl Method for JobListQueried {
-    const NAME: &'static str = JOB_LIST;
-    type Params = JobListQuery;
-    type Result = JobListResponse;
-}
-
-/// [`SESSION_NEW`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`SessionNewQuery`], where [`SessionNew`] sends its
-/// [`SessionNewParams`] alone. The schema publishes the method once, under
-/// [`SessionNew`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
-///
-/// [`SessionNewParams`] cannot gain fields in a minor, so the query that
-/// carries the runtime travels under this marker until the major.
-pub struct SessionNewQueried;
-
-impl Method for SessionNewQueried {
-    const NAME: &'static str = SESSION_NEW;
-    type Params = SessionNewQuery;
-    type Result = SessionNewResponse;
-}
-
-/// [`SESSION_STEER`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`SessionSteerQuery`], where [`SessionSteer`] sends its
-/// [`SessionSteerParams`] alone. The schema publishes the method once, under
-/// [`SessionSteer`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
-///
-/// [`SessionSteerParams`] cannot gain fields in a minor, so the query that
-/// carries the attachments travels under this marker until the major.
-pub struct SessionSteerQueried;
-
-impl Method for SessionSteerQueried {
-    const NAME: &'static str = SESSION_STEER;
-    type Params = SessionSteerQuery;
-    type Result = SessionSteerResponse;
-}
-
-/// [`SESSION_ANSWER`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`SessionAnswerQuery`], where [`SessionAnswer`] sends its
-/// [`SessionAnswerParams`] alone. The schema publishes the method once, under
-/// [`SessionAnswer`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
-///
-/// [`SessionAnswerParams`] cannot gain fields in a minor, so the query that
-/// carries the fingerprint travels under this marker until the major.
-pub struct SessionAnswerQueried;
-
-impl Method for SessionAnswerQueried {
-    const NAME: &'static str = SESSION_ANSWER;
-    type Params = SessionAnswerQuery;
-    type Result = SessionAnswerResponse;
-}
-
-/// [`SESSION_ATTACH`] as the daemon reads and answers it, which
-/// [`crate::Client::request`] sends and decodes whole: [`SessionAttachQuery`]
-/// and [`SessionAttachAnswer`], where [`SessionAttach`] sends its
-/// [`SessionAttachParams`] and reads its [`SessionAttachResponse`] alone.
-/// The schema publishes the method once, under [`SessionAttach`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-pub struct SessionAttachQueried;
-
-impl Method for SessionAttachQueried {
-    const NAME: &'static str = SESSION_ATTACH;
-    type Params = SessionAttachQuery;
-    type Result = SessionAttachAnswer;
-}
-
-/// [`SESSION_OBSERVE`] as the daemon reads and answers it, as
-/// [`SessionAttachQueried`] is for [`SESSION_ATTACH`]. The schema publishes
-/// the method once, under [`SessionObserve`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-pub struct SessionObserveQueried;
-
-impl Method for SessionObserveQueried {
-    const NAME: &'static str = SESSION_OBSERVE;
-    type Params = SessionObserveQuery;
-    type Result = SessionAttachAnswer;
 }
 
 /// A notification the daemon sends, typed like [`Method`].
@@ -698,9 +526,9 @@ macro_rules! protocol {
 protocol! {
     methods {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-        // NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
+        // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
@@ -740,15 +568,16 @@ protocol! {
         MeshRemoveEverywhere = MESH_REMOVE_EVERYWHERE: MeshRemoveEverywhereParams => MeshRemoveEverywhereResponse,
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
-        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+        MeshSharedExchange = MESH_SHARED_EXCHANGE: SharedExchange => SharedExchange,
+        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
-        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         // NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
@@ -758,9 +587,9 @@ protocol! {
         SessionControlAct = SESSION_CONTROL_ACT: SessionControlActParams => SessionControlActResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
         SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
         SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
@@ -769,6 +598,7 @@ protocol! {
         SessionToolOutput = SESSION_TOOL_OUTPUT: SessionToolOutputParams => SessionToolOutputResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
+        SessionStartedInherit = SESSION_STARTED_INHERIT: SessionStartedInheritParams => SessionStartedInheritResponse,
         // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
         SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
@@ -796,15 +626,38 @@ protocol! {
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
+        SessionEvidenceRead = SESSION_EVIDENCE: SessionEvidenceParams => SessionEvidenceResponse,
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
-        // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+        // NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
         WorktreeDelete = WORKTREE_DELETE: WorktreeDeleteParams => WorktreeDeleteResponse,
+        TriggersList = TRIGGERS_LIST: TriggersListParams => TriggerList,
+        TriggersSave = TRIGGERS_SAVE: TriggersSaveParams => TriggersSaveResponse,
+        TriggersRemove = TRIGGERS_REMOVE: TriggersRemoveParams => TriggersRemoveResponse,
+        TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
+        TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
+        BotGet = BOT_GET: BotGetParams => BotState,
+        BotAdd = BOT_ADD: BotAddParams => BotState,
+        BotSet = BOT_SET: BotSetParams => BotSetResponse,
+        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
+        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval,
+        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
+        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
+        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
+        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
+        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
+        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
+        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
+        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
+        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
+        BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
+        BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -824,18 +677,26 @@ protocol! {
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,
         AuthLoginCancel = AUTH_LOGIN_CANCEL: AuthLoginCancelParams => AuthLoginCancelResponse,
         AuthChooseStore = AUTH_CHOOSE_STORE: AuthChooseStoreParams => AuthChooseStoreResponse,
-        // NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+        // NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
         ConfigSchemaMethod = CONFIG_SCHEMA: ConfigSchemaParams => ConfigSchema as ConfigSchemaAnswer,
         ConfigRegister = CONFIG_REGISTER: ConfigRegisterParams => ConfigRegisterResponse,
         ConfigGet = CONFIG_GET: ConfigGetParams => ConfigGetResponse,
         ConfigSet = CONFIG_SET: ConfigSetParams => ConfigSetResponse,
         ConfigTableGet = CONFIG_TABLE_GET: ConfigTableGetParams => ConfigTableGetResponse,
         ConfigTableSet = CONFIG_TABLE_SET: ConfigTableSetParams => ConfigTableSetResponse,
+        SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
+        SharedStart = SHARED_START: SharedStartParams => SharedSetup,
+        SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
+        // NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+        SharedSet = SHARED_SET: SharedSetParams as SharedSetQuery => SharedItem,
+        SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
+        SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,
         McpList = MCP_LIST: McpListParams => McpListResponse,
         GuestCreate = GUEST_CREATE: GuestCreateParams => GuestCreateResponse,
         GuestStatus = GUEST_STATUS: GuestStatusParams => GuestStatusResponse,
+        GuestInstall = GUEST_INSTALL: GuestInstallParams => GuestInstallResponse,
         GuestRevoke = GUEST_REVOKE: GuestRevokeParams => GuestRevokeResponse,
         McpGet = MCP_GET: McpGetParams => McpGetResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,
@@ -850,6 +711,7 @@ protocol! {
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,
         HooksConfigGet = HOOKS_CONFIG_GET: HooksConfigGetParams => HooksConfigGetResponse,
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
+        HooksTrustSet = HOOKS_TRUST_SET: HooksTrustSetParams => HooksTrustSetResponse,
         InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
         InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
         ModelPromptsList = MODEL_PROMPTS_LIST: ModelPromptsListParams => ModelPromptsListResponse,
@@ -907,6 +769,7 @@ protocol! {
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
+        ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
@@ -922,8 +785,11 @@ protocol! {
         AuthLoginPromptNotification = AUTH_LOGIN_PROMPT: AuthLoginPromptParams,
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
+        SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
+        TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
+        BotChangedNotification = BOT_CHANGED: BotState,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
         BrowserCursorNotification = BROWSER_CURSOR: BrowserCursorParams,

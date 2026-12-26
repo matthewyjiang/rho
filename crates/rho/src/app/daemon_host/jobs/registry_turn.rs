@@ -1,0 +1,107 @@
+//! The turn a job's record keeps: its start, that it began, the steers it
+//! took, and whether the daemon's stop cut it off.
+
+use std::sync::atomic::Ordering;
+
+use super::{persist, prompted, JobRegistry, Moved, StartTurnError, UnknownJob, Word};
+use crate::{
+    app::daemon_host::jobs::{Admission, JobEvent, JobId, SentSteer, TurnEnd, TurnRecord},
+    caller_context::CallerContext,
+};
+
+impl JobRegistry {
+    /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
+    /// unless a turn is already under way. The job's record keeps the grant
+    /// from then on, held to the job's own depth and limit (#1796, see
+    /// [`JobRecord::held`]). Returns the state the
+    /// turn starts in, `queued` for a session another job started, whose
+    /// turns wait for capacity in the daemon-wide budget (#1714), `running`
+    /// otherwise, and the grant the turn got. Checked and
+    /// applied under one lock, so of two prompts that race only one starts
+    /// a turn.
+    pub(in crate::app::daemon_host) fn start_turn(
+        &self,
+        id: &JobId,
+        turn: TurnRecord,
+        grant: CallerContext,
+    ) -> Result<(Moved, CallerContext), StartTurnError> {
+        let mut jobs = self.lock();
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(StartTurnError::Closed);
+        }
+        let event = match jobs.get(id).map(|record| record.admission) {
+            Some(Admission::SharedBudget) => JobEvent::TurnQueued,
+            Some(Admission::Immediate) | None => JobEvent::TurnStarted,
+        };
+        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
+        let was_in_progress = record.state.in_progress();
+        // A turn starts from every state but those of a turn under way.
+        self.transition(record, event)
+            .map_err(|_| StartTurnError::Busy)?;
+        // The outcome kept was the last turn's.
+        record.outcome = None;
+        record.turn = Some(turn);
+        prompted::turn_started(record);
+        // A session that owes its starter word is at work on it again: a
+        // stop it was about to be told of no longer holds (see
+        // `stop_unreported`, which this lock orders against).
+        if let Some(owed) = &mut record.word {
+            owed.word = Word::Working;
+        }
+        record.grant = record.held(grant);
+        let grant = record.grant.clone();
+        Ok((self.wrote(record, was_in_progress), grant))
+    }
+
+    /// Records that job `id`'s turn `turn` began, inserting `message` if
+    /// it is known, so a later daemon still answers a prompt sent again
+    /// with the turn's key instead of running it. Does nothing once it is
+    /// recorded, or once another turn started.
+    pub(in crate::app::daemon_host) fn turn_began(
+        &self,
+        id: &JobId,
+        turn: &rho_protocol::TurnId,
+        message: Option<rho_protocol::MessageId>,
+    ) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            let current = record.turn.as_mut();
+            if let Some(turn) = current.filter(|current| current.id == *turn && !current.began) {
+                turn.began = true;
+                turn.message = message;
+                persist(&self.store, record);
+            }
+        }
+    }
+
+    /// Job `id`'s last turn, if the daemon stopped, or died, during it and
+    /// none started since.
+    pub(in crate::app::daemon_host) fn interrupted_turn(
+        &self,
+        id: &JobId,
+    ) -> Option<rho_protocol::TurnId> {
+        let jobs = self.lock();
+        let record = jobs.get(id)?;
+        match record.state.ended()? {
+            TurnEnd::Interrupted => Some(record.turn.as_ref()?.id.clone()),
+            TurnEnd::Completed
+            | TurnEnd::Cancelled
+            | TurnEnd::TimedOut { .. }
+            | TurnEnd::Failed(_) => None,
+        }
+    }
+
+    /// Records that job `id`'s turn under way took `steer` under its
+    /// idempotency key, and writes the record before the steer is answered,
+    /// so a later load knows the key. Does nothing for a job with no turn.
+    pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if let Some(turn) = record.turn.as_mut() {
+            turn.steer_keys.push(steer);
+            persist(&self.store, record);
+        }
+    }
+}

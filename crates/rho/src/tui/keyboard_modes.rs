@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use super::paste_mode::PasteMode;
+use crate::terminal_input::paste_mode::PasteMode;
 use crossterm::{
     event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags},
     execute,

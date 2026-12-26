@@ -21,19 +21,20 @@ pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 use super::display_marks::attach_outputs;
 pub(crate) use super::display_marks::{
     finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
-    MessageKey, ShownOutput, SubagentLink,
+    MessageKey, ShownOutput, ShownSurface, SubagentLink,
 };
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
     parse_timestamp, session_id_from_path, validate_session_version, PersistedSessionState,
     SessionEntry, StoredDisplayMessage, SESSION_VERSION,
 };
+use super::settled_turn::{SettledTurn, TurnEnd, TurnMark};
 use super::snapshot_delta::StoredSnapshotDelta;
 use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
 use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
 
 /// Where a projected display row was saved: row `row` of node `node`, a
-/// compaction node's row following its saved rows. Unique to one insertion
+/// compaction node's rows following its saved rows. Unique to one insertion
 /// even when the same text is saved twice, and the same on every load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DisplayRowOrigin {
@@ -57,6 +58,9 @@ pub(crate) struct ProjectedMessage {
     /// How the turn whose final save holds the row ended; `None` for rows
     /// any other save holds, and for rows the load adds.
     pub(crate) turn_end: Option<TurnEnd>,
+    /// Whether a turn saved the row: not one added between turns, as a
+    /// shell command's output, nor one an older rho saved without saying.
+    pub(crate) in_turn: bool,
     /// The subagent the `agent` call whose result this row is started, as
     /// saved with the row; `None` for any other row, and for one saved
     /// before subagents were.
@@ -69,6 +73,9 @@ pub(crate) struct ProjectedMessage {
     /// saved for it; `None` for one that showed no more, and for one saved
     /// before outputs were.
     pub(crate) output: Option<Arc<ShownOutput>>,
+    /// How the turn the row closes ended; `None` for a row that is not its
+    /// turn's last, and for a turn an older rho left without an end.
+    pub(crate) settled: Option<SettledTurn>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -120,23 +127,6 @@ pub(crate) enum SessionNodeKind {
     Compaction,
 }
 
-/// How a turn ended, recorded on the save that settled it
-/// ([`SessionNode::turn_end`]): the saved, data-free form of the turn's
-/// outcome, which says why the calls that save interrupted stopped. A new
-/// end must stay a plain name, as `Unknown` reads only those; data an end
-/// needs goes in a node field of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TurnEnd {
-    Completed,
-    Cancelled,
-    Failed,
-    /// An end a later rho records, which reads as no end this one knows,
-    /// so its node still loads. Never written.
-    #[serde(other)]
-    Unknown,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum StoredStateTransition {
@@ -166,6 +156,16 @@ pub(crate) struct StoredCompactionFacts {
     /// that kept the model. An older rho ignores it and shows a compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
+    /// The agent's instructions the session runs on from here, when this
+    /// compaction moved it to them (see `session/instructions.rs`). An older
+    /// rho ignores them and runs on the header's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) instructions: Option<crate::agent::PromptPolicy>,
+    /// Whether Rho compacted the quiet session by itself, which is no
+    /// activity of it ([`SessionNode::active_at`]). An older rho ignores it
+    /// and counts it as one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) quiet: bool,
 }
 
 impl StoredCompactionFacts {
@@ -220,17 +220,25 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// rows are projected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_outputs: DisplayOutputs,
-    /// How the turn ended when this node is its final save; `None` for
-    /// every other save, and in files written before turn ends were
-    /// recorded. Rho before them ignores the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) turn_end: Option<TurnEnd>,
+    /// The save's place in its turn, and how that ended.
+    #[serde(flatten)]
+    pub(crate) turn: TurnMark,
 }
 
 /// A node whose display rows are full messages.
 pub(crate) type LoadedNode = SessionNode<StoredDisplayMessage>;
 
 impl SessionNode {
+    /// When the session was active, as this save says; `None` when it says
+    /// nothing of that.
+    pub(super) fn active_at(&self) -> Option<&str> {
+        let quiet = self
+            .compaction_facts
+            .as_ref()
+            .is_some_and(|facts| facts.quiet);
+        (!quiet).then_some(self.timestamp.as_str())
+    }
+
     /// Resolves stored rows against this node's own transition; `format`
     /// comes from the file header.
     pub(crate) fn resolve_display(self, format: DisplayRowFormat) -> anyhow::Result<LoadedNode> {
@@ -277,7 +285,7 @@ impl SessionNode {
             display_subagents: DisplaySubagents::new(),
             display_origins: DisplayOrigins::new(),
             display_outputs: self.display_outputs,
-            turn_end: self.turn_end,
+            turn: self.turn,
         })
     }
 }
@@ -331,7 +339,11 @@ impl RestoredNode {
     }
 
     pub(crate) fn turn_end(&self) -> Option<TurnEnd> {
-        self.record.turn_end
+        self.record.turn.turn_end
+    }
+
+    pub(super) fn turn(&self) -> &TurnMark {
+        &self.record.turn
     }
 
     pub(crate) fn revision(&self) -> Revision {
@@ -494,7 +506,7 @@ impl SessionTree {
         })
     }
 
-    #[cfg(test)]
+    /// The nodes saved right after node `id`, on every branch.
     pub(crate) fn children(&self, id: &NodeId) -> &[NodeId] {
         self.children.get(id).map_or(&[], Vec::as_slice)
     }
@@ -594,13 +606,26 @@ impl SessionTree {
                         },
                     ),
                 };
-                display.push((
-                    origin(node.display_messages().len()),
-                    StoredDisplayMessage::new(
-                        node.record.timestamp.clone(),
-                        DisplayTranscript(vec![row]).display_message(),
-                    ),
-                ));
+                let updated = node
+                    .compaction_facts()
+                    .and_then(|facts| facts.instructions.as_ref())
+                    .map(|_| DisplayRow::InstructionsUpdated);
+                let first = node.display_messages().len();
+                display.extend(
+                    [row]
+                        .into_iter()
+                        .chain(updated)
+                        .enumerate()
+                        .map(|(index, row)| {
+                            (
+                                origin(first + index),
+                                StoredDisplayMessage::new(
+                                    node.record.timestamp.clone(),
+                                    DisplayTranscript(vec![row]).display_message(),
+                                ),
+                            )
+                        }),
+                );
             }
         }
         Ok(display)
@@ -668,7 +693,7 @@ impl SessionTree {
 
     pub(crate) fn apply_explicit_node(&mut self, node: SessionNode) -> anyhow::Result<()> {
         self.require_header("node")?;
-        if let Some(ts) = parse_timestamp(&node.timestamp) {
+        if let Some(ts) = node.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
         }
         // A delta node leaves its state as a pending replay: materializing
@@ -749,13 +774,8 @@ impl SessionTree {
 
         let (message_count, first_user_message, last_user_message) =
             if let Some(display) = self.active_display() {
-                let first = display
-                    .iter()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
-                let last = display
-                    .iter()
-                    .rev()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
+                let first = display.iter().find_map(|entry| entry.user_text());
+                let last = display.iter().rev().find_map(|entry| entry.user_text());
                 (display.len() as u64, first, last)
             } else {
                 (0, None, None)
@@ -800,7 +820,7 @@ impl SessionTree {
         entry: SessionEntry,
         expected_session_id: Option<&str>,
     ) -> anyhow::Result<()> {
-        if let Some(ts) = parse_timestamp(entry.event_timestamp()) {
+        if let Some(ts) = entry.active_at().and_then(parse_timestamp) {
             self.observe_timestamp(ts);
         }
         match entry {

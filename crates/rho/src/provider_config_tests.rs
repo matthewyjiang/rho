@@ -257,6 +257,10 @@ fn endpoint_updates_preserve_unrelated_custom_options() {
         edit_tool: Some(rho_tools::EditFormat::ApplyPatch),
         prompt_cache_ttl: Some(std::time::Duration::from_secs(3600)),
         request_compression: Some(rho_providers::providers::RequestCompression::Zstd),
+        auth: Some(
+            crate::credential_command::CredentialCommandConfig::new(vec!["~/bin/token".into()])
+                .unwrap(),
+        ),
     };
     providers
         .custom
@@ -319,7 +323,8 @@ fn custom_provider_edit_tool_configures_auto_resolution() {
 
 // Covers: every custom endpoint option loads, interns into provider
 // construction, and survives a settings write and reload, while an omitted
-// api stays Chat Completions.
+// api stays Chat Completions. A host with a credential command takes only
+// that auth mode, and a selection saved as keyless moves to it.
 // Owner: provider config
 #[test]
 fn custom_endpoint_options_load_intern_and_persist() {
@@ -333,7 +338,7 @@ fn custom_endpoint_options_load_intern_and_persist() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "[model]\nprovider = \"litellm\"\nmodel = \"gpt-5.6\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
+        "[model]\nprovider = \"composer\"\nmodel = \"gpt-5.6\"\nauth = \"none\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\nauth = { command = [\"~/bin/token\", \"--host\", \"composer\"] }\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
     )
     .unwrap();
 
@@ -356,24 +361,44 @@ fn custom_endpoint_options_load_intern_and_persist() {
     );
     let composer = &config.providers.custom["composer"];
     assert_eq!(
-        (composer.api, composer.catalog_lookup),
+        (
+            composer.api,
+            composer.catalog_lookup,
+            composer.auth.as_ref().map(|auth| auth.command().to_vec()),
+        ),
         (
             OpenAiCompatibleApi::ChatCompletions,
-            CatalogLookupMode::ModelId
+            CatalogLookupMode::ModelId,
+            Some(vec![
+                "~/bin/token".into(),
+                "--host".into(),
+                "composer".into()
+            ]),
         )
     );
+    assert_eq!(config.expect_conversation_model().auth, "composer-command");
     let litellm = interned_custom_provider("litellm").unwrap();
     let composer = interned_custom_provider("composer").unwrap();
+    let auth_ids = |descriptor: &rho_providers::provider::ProviderDescriptor| {
+        descriptor
+            .auth_modes()
+            .map(|mode| mode.id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         (
             litellm.openai_compatible_api(),
             composer.openai_compatible_api(),
             composer.catalog_lookup(),
+            auth_ids(litellm),
+            auth_ids(composer),
         ),
         (
             OpenAiCompatibleApi::Responses,
             OpenAiCompatibleApi::ChatCompletions,
             CatalogLookupMode::ModelId,
+            vec!["none", "litellm-api-key"],
+            vec!["composer-command"],
         )
     );
 
@@ -446,6 +471,21 @@ fn invalid_endpoint_options_name_the_offending_field() {
             "ollama request_compression",
             format!("{ollama}request_compression = \"zstd\"\n"),
             "providers.ollama does not accept request_compression",
+        ),
+        (
+            "auth command without a program",
+            format!("{custom}auth = {{ command = [] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "auth command run through a shell",
+            format!("{custom}auth = {{ command = [\"token --host x\"] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "ollama auth",
+            format!("{ollama}auth = {{ command = [\"token\"] }}\n"),
+            "providers.ollama does not accept auth",
         ),
     ];
     let dir = tempfile::tempdir().unwrap();
@@ -560,5 +600,213 @@ fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
     ] {
         std::fs::write(&path, format!("{profile}\n{invalid}\n")).unwrap();
         assert!(Config::load(Some(path.clone())).is_err(), "{invalid}");
+    }
+}
+
+// Covers: Bedrock stays off, and never contacts AWS, until its table exists;
+// the table round-trips with or without a region and profile, a configured
+// region picks the runtime endpoint, a configured profile reaches discovery,
+// and a region or profile that cannot be one fails to load.
+// Owner: provider config
+#[test]
+fn aws_bedrock_is_off_until_its_table_is_configured() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let eu_west_1 = rho_providers::providers::bedrock_runtime_url("eu-west-1")
+        .unwrap()
+        .to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("saved.toml");
+    let cases = [
+        ("", Ok((true, None, None))),
+        ("[providers.aws-bedrock]\n", Ok((false, None, None))),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1'\nprofile = 'work'\n",
+            Ok((false, Some(eu_west_1.as_str()), Some("work"))),
+        ),
+        (
+            "[providers.aws-bedrock]\nprofile = '--debug'\n",
+            Err("providers.aws-bedrock.profile"),
+        ),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1.example.test'\n",
+            Err("providers.aws-bedrock.region"),
+        ),
+        (
+            "[providers.aws-bedrock]\naws_secret_access_key = 'x'\n",
+            Err("aws_secret_access_key"),
+        ),
+    ];
+    for (table, expected) in cases {
+        std::fs::write(&path, table).unwrap();
+        let loaded = Config::load(Some(path.clone())).map(|config| {
+            config.save(Some(target.clone())).unwrap();
+            let saved = Config::load(Some(target.clone())).unwrap();
+            assert_eq!(config.providers, saved.providers, "{table}");
+            let endpoint = saved.resolved_provider_endpoint("aws-bedrock");
+            let profile = match saved.provider_model_endpoint("aws-bedrock", endpoint.as_ref()) {
+                rho_providers::model::provider_models::ProviderModelEndpoint::Bedrock {
+                    profile,
+                    ..
+                } => profile.map(String::from),
+                other => panic!("{table}: {other:?}"),
+            };
+            (
+                saved.providers.awaits_endpoint_login(bedrock),
+                endpoint.map(String::from),
+                profile,
+            )
+        });
+        match expected {
+            Ok((off, endpoint, profile)) => assert_eq!(
+                loaded.ok(),
+                Some((off, endpoint.map(String::from), profile.map(String::from))),
+                "{table}"
+            ),
+            Err(field) => {
+                let error = loaded.unwrap_err();
+                assert!(format!("{error:#}").contains(field), "{table}: {error:#}");
+            }
+        }
+    }
+}
+
+// Covers: Bedrock's login record. An AWS login records its profile and
+// region, an API key's region keeps that profile, a bad profile or region is refused, a long-lived
+// config adopts the file's record, and logout forgets the table.
+// Owner: provider config
+#[test]
+fn bedrock_login_is_recorded_in_its_table_and_forgotten_on_logout() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let mut configs = ProviderConfigs::default();
+    assert!(configs.awaits_endpoint_login(bedrock));
+    assert_eq!(configs.bedrock_login(), None);
+
+    // Each step, then the record it leaves.
+    type Step = fn(&mut ProviderConfigs) -> bool;
+    type Record = Option<(Option<&'static str>, Option<&'static str>)>;
+    let steps: [(&str, Step, Record); 6] = [
+        (
+            "an AWS login records its profile and region",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("work"), "us-west-2")
+                    .is_ok()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "a recorded login is not recorded over",
+            |configs| {
+                !configs
+                    .record_login(
+                        *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                    )
+                    .unwrap()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "an API key's region keeps the profile",
+            |configs| configs.set_bedrock_region("eu-west-1").is_ok(),
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a profile that reads as a flag is refused",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("--debug"), "us-west-2")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a region that is not one is refused",
+            |configs| {
+                configs
+                    .set_bedrock_region("eu-west-1.example.test")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "logout forgets the table",
+            |configs| {
+                configs.forget_login(
+                    *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                )
+            },
+            None,
+        ),
+    ];
+    for (name, step, expected) in steps {
+        assert!(step(&mut configs), "{name}");
+        assert_eq!(configs.bedrock_login(), expected, "{name}");
+        assert_eq!(
+            configs.awaits_endpoint_login(bedrock),
+            expected.is_none(),
+            "{name}"
+        );
+    }
+    assert!(!configs.forget_login(bedrock));
+
+    let mut on_disk = ProviderConfigs::default();
+    on_disk.set_bedrock_aws_login(None, "ap-south-1").unwrap();
+    configs.adopt_login(on_disk, bedrock);
+    assert_eq!(configs.bedrock_login(), Some((Some("ap-south-1"), None)));
+    configs.adopt_login(ProviderConfigs::default(), bedrock);
+    assert!(configs.awaits_endpoint_login(bedrock));
+}
+
+// Covers: CLIProxyAPI counts as an hour of prompt cache, under either table,
+// unless its table says otherwise, which a save keeps; and a host nothing is
+// known of has no lifetime, though Rho assumes one.
+// Owner: provider config
+#[test]
+fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
+    use rho_providers::provider::custom_provider_registry_test_lock;
+    use std::time::Duration;
+    let _lock = custom_provider_registry_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // Its own file: a save in place leaves an unchanged table as it was.
+    let saved = dir.path().join("saved.toml");
+    let custom = |name: &str| format!("[providers.custom.{name}]\nbase_url = 'http://h/v1'\n");
+    let (five, hour) = (
+        Some(Duration::from_secs(300)),
+        Some(Duration::from_secs(3600)),
+    );
+    for (table, provider, known) in [
+        ("[providers.cliproxyapi]\n".to_owned(), "cliproxyapi", hour),
+        (
+            "[providers.cliproxyapi]\nprompt_cache_ttl = '5m'\n".to_owned(),
+            "cliproxyapi",
+            five,
+        ),
+        (custom("cliproxyapi"), "cliproxyapi", hour),
+        (
+            custom("cliproxyapi") + "prompt_cache_ttl = '5m'\n",
+            "cliproxyapi",
+            five,
+        ),
+        (custom("vllm"), "vllm", None),
+    ] {
+        std::fs::write(&path, &table).unwrap();
+        Config::load(Some(path.clone()))
+            .unwrap()
+            .save(Some(saved.clone()))
+            .unwrap();
+        let providers = Config::load(Some(saved.clone())).unwrap().providers;
+        assert_eq!(
+            (
+                providers.prompt_cache_ttl(provider),
+                providers.resolved_prompt_cache_ttl(provider),
+            ),
+            (
+                known,
+                known.unwrap_or(ProviderConfigs::DEFAULT_PROMPT_CACHE_TTL)
+            ),
+            "{table}"
+        );
     }
 }

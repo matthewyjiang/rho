@@ -11,12 +11,6 @@ use rho_protocol::{
     MeshListParams, SessionId,
 };
 use serde_json::{json, Value};
-use tokio::{
-    io::AsyncWriteExt as _,
-    net::{TcpListener, TcpStream},
-    sync::watch,
-    task::{JoinHandle, JoinSet},
-};
 
 use super::{
     super::started,
@@ -24,89 +18,13 @@ use super::{
     on_b, Outside,
 };
 use crate::{
-    devices::{install_bridge_record, serve_bridge},
+    devices::serve_bridge,
+    gate::Gate,
     mcp::{bash, Sandbox, BLOCKED},
 };
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
 const HIGHER: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-
-/// A loopback TCP relay to a bridge that holds each dial, which opens with a
-/// `GET`, while it is shut; linking, which `POST`s, always passes. Stops
-/// relaying when dropped.
-struct Gate {
-    address: String,
-    open: watch::Sender<bool>,
-    /// How many dials wait at it.
-    held: watch::Sender<usize>,
-    accepting: JoinHandle<()>,
-}
-
-impl Gate {
-    async fn to(upstream: String) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let open = watch::Sender::new(false);
-        let held = watch::Sender::new(0);
-        let accepting = tokio::spawn({
-            let (open, held) = (open.clone(), held.clone());
-            async move {
-                // Dropped with this task, which ends every connection.
-                let mut connections = JoinSet::new();
-                while let Ok((mut client, _)) = listener.accept().await {
-                    let (mut opened, held) = (open.subscribe(), held.clone());
-                    let upstream = upstream.clone();
-                    connections.spawn(async move {
-                        let mut first = [0];
-                        if !matches!(client.peek(&mut first).await, Ok(1)) {
-                            return;
-                        }
-                        if first == *b"G" {
-                            held.send_modify(|held| *held += 1);
-                            let open = opened.wait_for(|open| *open).await.is_ok();
-                            held.send_modify(|held| *held -= 1);
-                            if !open {
-                                return;
-                            }
-                        }
-                        let mut upstream = TcpStream::connect(upstream).await.unwrap();
-                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
-                        let _ = client.shutdown().await;
-                    });
-                }
-            }
-        });
-        Self {
-            address,
-            open,
-            held,
-            accepting,
-        }
-    }
-
-    fn open(&self) {
-        self.open.send_replace(true);
-    }
-
-    fn shut(&self) {
-        self.open.send_replace(false);
-    }
-
-    /// Waits until a dial waits at it.
-    async fn holds_one(&self) {
-        let mut held = self.held.subscribe();
-        tokio::time::timeout(crate::mcp::DEADLINE, held.wait_for(|held| *held > 0))
-            .await
-            .expect("a dial reaches the gate")
-            .unwrap();
-    }
-}
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        self.accepting.abort();
-    }
-}
 
 /// A machine with a bridge behind a [`Gate`], where the other dials it.
 struct Machine {
@@ -124,8 +42,7 @@ impl Machine {
         write_identity(&sandbox.isolated.rho_home(), name, id);
         let client = sandbox.start_titling_daemon("tool-call").await;
         let (bridge, listening) = serve_bridge(&sandbox).await;
-        let gate = Gate::to(listening.clone()).await;
-        install_bridge_record(&sandbox, &format!("ws://{}/ws", gate.address), &listening);
+        let gate = Gate::before(&sandbox, &listening).await;
         Self {
             sandbox,
             client,
@@ -166,7 +83,7 @@ impl Machine {
 
 /// Whether a client of `daemon` follows `session`, whose turn is under way:
 /// what a delete that refuses both says, the client first.
-async fn followed(daemon: &Client, session: &SessionId) -> bool {
+pub(super) async fn followed(daemon: &Client, session: &SessionId) -> bool {
     let refused = daemon
         .request::<SessionDelete>(&SessionDeleteParams {
             session: session.clone(),

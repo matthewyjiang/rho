@@ -13,6 +13,7 @@ use crate::{
     },
     providers::{
         anthropic::AnthropicProvider,
+        bedrock::{BedrockAuth, BedrockTransport},
         github_copilot::GitHubCopilotProvider,
         google::{GoogleProvider, API_BASE as GOOGLE_API_BASE},
         openai::{auth::Auth, OpenAiProvider},
@@ -47,6 +48,10 @@ pub struct ProviderBuildOptions {
     async_tools: BTreeSet<String>,
     /// Prefer xAI hosted image generation when the transport supports it.
     hosted_image_generation: bool,
+    /// The AWS profile Bedrock exports credentials for.
+    aws_profile: Option<String>,
+    /// The AWS region Bedrock requests go to.
+    aws_region: Option<String>,
 }
 
 impl ProviderBuildOptions {
@@ -80,6 +85,8 @@ impl ProviderBuildOptions {
             hosted_web_search: true,
             async_tools: BTreeSet::new(),
             hosted_image_generation: true,
+            aws_profile: None,
+            aws_region: None,
         })
     }
 
@@ -150,6 +157,33 @@ impl ProviderBuildOptions {
         self
     }
 
+    /// Signs Bedrock requests as AWS profile `profile` instead of the one
+    /// `AWS_PROFILE` selects. Fails for providers that do not sign with AWS
+    /// credentials, rather than being silently ignored.
+    pub fn aws_profile(mut self, profile: impl Into<String>) -> Result<Self, ModelError> {
+        if self.profile.provider.runtime != ProviderRuntime::Bedrock {
+            return Err(ModelError::InvalidResponse(format!(
+                "an AWS profile is configurable only for aws-bedrock, not '{}'",
+                self.profile.provider_name()
+            )));
+        }
+        self.aws_profile = Some(profile.into());
+        Ok(self)
+    }
+
+    /// Sends Bedrock requests to `region` instead of the one `AWS_REGION`
+    /// selects. Fails for providers that do not run on AWS.
+    pub fn aws_region(mut self, region: impl Into<String>) -> Result<Self, ModelError> {
+        if self.profile.provider.runtime != ProviderRuntime::Bedrock {
+            return Err(ModelError::InvalidResponse(format!(
+                "an AWS region is configurable only for aws-bedrock, not '{}'",
+                self.profile.provider_name()
+            )));
+        }
+        self.aws_region = Some(region.into());
+        Ok(self)
+    }
+
     pub(crate) fn provider(&self) -> &str {
         self.profile.provider_name()
     }
@@ -183,12 +217,43 @@ impl ProviderBuildOptions {
 /// Formatting reveals only the credential kind. Application login, environment
 /// lookup, and keychain access are intentionally absent from this type.
 pub enum ProviderCredential {
-    OpenAi { auth: Auth },
+    OpenAi {
+        auth: Auth,
+    },
     AnthropicApiKey(SecretString),
     GoogleApiKey(SecretString),
     GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
     OpenAiCompatible(CompatibleAuth),
+    /// Bedrock signs with credentials the AWS CLI exports for these settings.
+    Aws(AwsEnvironmentCredential),
+}
+
+/// The environment of the party a Bedrock provider signs for. The AWS CLI
+/// runs with the whole of it to export credentials on the first request, and
+/// they are cached. With a Bedrock API key, requests carry the key instead
+/// and the CLI is not run.
+pub struct AwsEnvironmentCredential {
+    environment: crate::aws::AwsEnvironment,
+    api_key: Option<SecretString>,
+}
+
+impl AwsEnvironmentCredential {
+    /// The environment of whoever `store` belongs to, a daemon client's
+    /// included.
+    pub fn of_store(store: &dyn crate::credentials::CredentialStore) -> Self {
+        Self {
+            environment: crate::aws::AwsEnvironment::of_store(store),
+            api_key: None,
+        }
+    }
+
+    /// Sends `key`, a Bedrock API key, as a bearer token instead of signing
+    /// requests with AWS credentials.
+    pub fn with_api_key(mut self, key: String) -> Self {
+        self.api_key = Some(SecretString::new(key));
+        self
+    }
 }
 
 impl fmt::Debug for ProviderCredential {
@@ -200,6 +265,7 @@ impl fmt::Debug for ProviderCredential {
             Self::GitHubCopilot(_) => "github-copilot",
             Self::Xai(_) => "xai",
             Self::OpenAiCompatible(_) => "openai-compatible",
+            Self::Aws(_) => "aws",
         };
         formatter
             .debug_struct("ProviderCredential")
@@ -271,6 +337,31 @@ impl ProviderBuilder {
                     endpoint.unwrap_or_else(|| ANTHROPIC_API_BASE.into()),
                 );
                 Ok(Arc::new(provider))
+            }
+            (
+                ProviderRuntime::Bedrock,
+                ProviderCredential::Aws(AwsEnvironmentCredential {
+                    environment,
+                    api_key,
+                }),
+            ) => {
+                let auth = BedrockAuth::select(
+                    environment.clone(),
+                    api_key.map(SecretString::into_secret),
+                    self.options.aws_profile,
+                );
+                let transport = BedrockTransport::new(
+                    client.clone(),
+                    self.options.aws_region.as_deref(),
+                    &environment,
+                    auth,
+                )?;
+                Ok(Arc::new(AnthropicProvider::new_bedrock(
+                    self.options.model,
+                    client,
+                    transport,
+                    provider_name,
+                )))
             }
             (ProviderRuntime::Google, ProviderCredential::GoogleApiKey(api_key)) => {
                 Ok(Arc::new(GoogleProvider::new_with_transport(
@@ -363,6 +454,7 @@ fn compatible_auth_matches_kind(auth: &CompatibleAuth, kind: ProviderAuthKind) -
                 CompatibleAuth::OllamaDevice(_),
                 ProviderAuthKind::OllamaDeviceKey { .. }
             )
+            | (CompatibleAuth::Command(_), ProviderAuthKind::Command { .. })
     )
 }
 
@@ -373,7 +465,7 @@ fn auth_matches_mode(auth: &Auth, mode: OpenAiRuntimeAuth) -> bool {
     }
 }
 
-fn provider_http_client(
+pub(super) fn provider_http_client(
     timeout: Option<Duration>,
     descriptor: &provider::ProviderDescriptor,
     endpoint: Option<&Url>,
@@ -381,6 +473,11 @@ fn provider_http_client(
     let mut builder = crate::reqwest_client_builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
+    }
+    if descriptor.runtime == ProviderRuntime::Bedrock {
+        // reqwest would send another host the conversation and the session
+        // token, which it does not know to be a credential.
+        builder = builder.redirect(reqwest::redirect::Policy::none());
     }
     descriptor
         .endpoint_client(builder, endpoint)?
@@ -434,6 +531,18 @@ fn build_openai_compatible_provider(
             OpenAiProvider::new_with_identity(
                 model,
                 Some(Auth::ApiKey(key)),
+                build.client,
+                Some(build.api_base),
+                hosted_web_search,
+                build.async_tools.clone(),
+                provider_name,
+            )
+            .with_request_compression(build.compression),
+        )),
+        (CatalogSdkAdapter::OpenAiResponses, CompatibleAuth::Command(auth)) => Ok(Arc::new(
+            OpenAiProvider::new_with_identity(
+                model,
+                Some(Auth::Command(auth)),
                 build.client,
                 Some(build.api_base),
                 hosted_web_search,
@@ -509,3 +618,7 @@ mod session_tests;
 #[cfg(test)]
 #[path = "builder_compression_tests.rs"]
 mod compression_tests;
+
+#[cfg(test)]
+#[path = "builder_command_tests.rs"]
+mod command_tests;

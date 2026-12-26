@@ -27,9 +27,34 @@ flowchart TD
     out --> more{Need more output?}
     more -->|yes| poll
     more -->|stop or done| stop["stop: process_id"]
-    stop --> end[Process tree terminated]
+    stop --> done[How it ended, and its last output]
     id --> stop
 ```
+
+## Commands that take long
+
+A `bash` or `powershell` call waits up to 2 minutes for its command. A command
+that takes longer goes on as a `process` task, so that one that hangs doesn't
+hold the agent. It is the same command with the same output; nothing starts
+again. The call returns the output so far, that the command still runs, and its
+`process_id`. From then on it is a task like any other: it shows in the list of
+background work, `poll` and `stop` reach it, and its end is delivered to the
+agent.
+
+- **A command that prints nothing for 30 minutes** after that is reported to the
+  agent once, so that it can check or stop it. Tasks started with `process` are
+  never reported this way.
+- **`timeout_seconds` still holds.** It counts from the start of the command and
+  kills it then, before or after the 2 minutes.
+- **Stopping the turn** kills a command its call still waits for. One that
+  already went to the background goes on; stop it from the list. It also goes on
+  when you switch to plan mode.
+- **The limit of 16 live processes** doesn't stop it, since the command runs
+  already. It does count for the next `start`.
+- **Only agents that have the `process` tool too** get this. For others a call
+  waits until its command ends, since they couldn't poll or stop it.
+- **Hooks** see the end of the call, with `process` as `null`, as the command
+  hasn't exited.
 
 ## Actions
 
@@ -37,7 +62,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | `start` | `command` | `kind` (`task` or `service`, default `task`), `timeout_seconds` (≥ 1) | Compact snapshot with `process_id`, `command`, and early output |
 | `poll` | `process_id` | `cursor`, `wait_seconds` (0–30) | Compact snapshot of retained output from the cursor |
-| `stop` | `process_id` | | Stop request for that managed process tree |
+| `stop` | `process_id` | | How the process ended, for a task |
 
 ### `start`
 
@@ -50,7 +75,9 @@ Launches the command through the platform shell with:
 
 Returns a compact text snapshot that includes `process_id` and `command`. Optional
 `timeout_seconds` bounds how long the process may run before Rho marks it timed
-out and stops the tree. Optional `kind` says whether the session waits on the
+out and stops the tree. As after a [`stop`](#stop), Rho then reads its output for up
+to 2 more seconds, also when the process itself exited before and only its output
+is still open. Optional `kind` says whether the session waits on the
 process; see [Tasks and services](#tasks-and-services).
 
 ### Tasks and services
@@ -82,9 +109,29 @@ Requests termination of the managed process tree (process group on Unix, job
 object on Windows), not only the direct child. On Unix, Rho waits a short grace
 period, then force-kills if needed. Windows terminates the job immediately.
 
+For a task, `stop` waits for the end and answers with it: the final state, the
+exit code or signal, how long it ran, and up to the last 4 KiB of output that no
+`poll` returned. If that leaves some out, the answer names the cursor that reads
+all of it. This exit is not delivered again, so it doesn't wake the session. A
+task that exited by itself just before the stop reached it is `exited`, not
+`terminated`.
+
+Once the task ended, Rho reads its output for up to 2 more seconds, as it does
+after a [command that took long](#commands-that-take-long) ended by itself. A
+program that left the process group can hold it open longer; `detail` then says
+that Rho stopped reading.
+
+If the task still runs after 7 seconds, the answer says so, and the exit is
+delivered when it comes. The same goes for a call cancelled while it waits: the
+stop goes on.
+
+For a service, `stop` answers `stop requested` at once, as its exit never wakes
+the session. A stop from the activity rail or another client doesn't wait
+either; the model gets that exit as any other.
+
 ## Snapshot fields
 
-`start` and `poll` return compact text, not JSON. Typical lines:
+`start`, `poll`, and a task's `stop` return compact text, not JSON. Typical lines:
 
 | Line | Meaning |
 | --- | --- |
@@ -96,6 +143,11 @@ period, then force-kills if needed. Windows terminates the job immediately.
 | `pending` | More retained output exists past this window |
 | `exit: …` | Non-zero or failed exit code |
 | `detail: …` | Extra detail for failed or forced ends |
+| `ran: …` | `stop` only: how long the process ran |
+| `signal: …` | `stop` only, on Unix: the signal that ended the process |
+| `output: from cursor …` | `stop` only: what polls already returned is left out |
+| `start left out: …` | `stop` only: just the end of the output follows; how to read all of it |
+| `still running: …` | `stop` only: the process outlived the wait |
 | `stdout:` / `stderr:` | Coalesced stream text after a blank line; omitted when empty |
 | `kind: service` | `start` only: the process is a service, which does not hold the turn or wake the session |
 
@@ -112,6 +164,7 @@ Default manager limits (per Rho instance):
 | Completed-record retention | 30 minutes |
 | `poll` wait | 0–30 seconds |
 | `stop` grace | 2 seconds |
+| `stop` wait for a task's end | 7 seconds, the grace included |
 
 Rho prunes completed records past retention and drops the oldest completed
 records when the record cap is hit. Live processes count against `max_live`.
@@ -141,7 +194,8 @@ and can affect files inside or outside the workspace the same way a shell in
 that account could.
 
 Foreground `bash` and `powershell` are separate tools for work that should
-finish inside one tool call. Prefer `process` when you need to keep a command
+finish inside one tool call; a command that doesn't [goes on in the
+background](#commands-that-take-long). Prefer `process` when you need to keep a command
 running across turns and read its output later.
 
 ## Related

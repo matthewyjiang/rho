@@ -8,13 +8,16 @@
 //! and per-model prompts,
 //! `rho/skills/*`, the skills and the user's own,
 //! `rho/agents/*`, the agents and the user's agent files,
-//! `rho/plugins/*`, the agent plugins and managing them, and
+//! `rho/plugins/*`, the agent plugins and managing them,
+//! `rho/shared/*`, a person's shared settings, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
 //! [`SettingsService`] methods every [`crate::Service`] answers, and
 //! forwarding a namespace's changes, or the models', once a client reads
 //! them.
 
 use std::{future::Future, sync::Arc};
+
+use tokio::sync::watch::Receiver;
 
 use crate::methods::*;
 use crate::{
@@ -28,13 +31,86 @@ use crate::{
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
-/// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`, which
+/// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, `rho/shared/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Remove the override for future child sessions. See [`SESSION_STARTED_INHERIT`].
+    fn inherit_started_sessions(
+        &self,
+        _params: SessionStartedInheritParams,
+    ) -> impl Future<Output = Result<SessionStartedInheritResponse, RpcError>> + Send {
+        unsupported(SESSION_STARTED_INHERIT)
+    }
+
+    /// Subscribe before reading the snapshot so changes during the read
+    /// still trigger [`SHARED_CHANGED`].
+    fn shared_get(
+        &self,
+        _params: SharedGetParams,
+    ) -> impl Future<Output = Result<(SharedSetup, Receiver<()>), RpcError>> + Send {
+        unsupported(SHARED_GET)
+    }
+
+    /// Start sharing here. See [`SHARED_START`].
+    fn shared_start(
+        &self,
+        _params: SharedStartParams,
+    ) -> impl Future<Output = Result<SharedSetup, RpcError>> + Send {
+        unsupported(SHARED_START)
+    }
+
+    /// Leave the shared setup. See [`SHARED_STOP`].
+    fn shared_stop(
+        &self,
+        _params: SharedStopParams,
+    ) -> impl Future<Output = Result<SharedStopResponse, RpcError>> + Send {
+        unsupported(SHARED_STOP)
+    }
+
+    /// Make or deliver a change. See [`SHARED_SET`].
+    fn shared_set(
+        &self,
+        _params: SharedSetParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_SET)
+    }
+
+    /// Handles [`SHARED_SET`] as [`Self::shared_set`] does, with the value the
+    /// person saw here ([`SharedSetQuery::replaces`]). By default,
+    /// [`Self::shared_set`] with the params alone, so nothing is checked. A
+    /// service that checks it, and does the rest, names
+    /// [`crate::methods::DaemonFeature::SharedChecks`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+    fn shared_set_query(
+        &self,
+        query: SharedSetQuery,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        self.shared_set(query.params)
+    }
+
+    /// Pin a local override. See [`SHARED_ONLY_HERE`].
+    fn shared_only_here(
+        &self,
+        _params: SharedOnlyHereParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_ONLY_HERE)
+    }
+
+    /// Accept the shared value and its effects here. See [`SHARED_FOLLOW`].
+    fn shared_follow(
+        &self,
+        _params: SharedFollowParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_FOLLOW)
+    }
+
     /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
     fn get_monitor(
         &self,
@@ -87,12 +163,13 @@ pub trait SettingsService: Send + Sync {
     }
 
     /// Answers `rho/config/schema` as [`Self::config_schema`] does, also
-    /// naming the settings that take no cap ([`ConfigSchemaAnswer`]). By
-    /// default, the answer of [`Self::config_schema`], which names none.
+    /// naming the settings that take no cap and the automatic ones
+    /// ([`ConfigSchemaAnswer`]). By default, the answer of
+    /// [`Self::config_schema`], which names none.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+    /// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
     fn answer_config_schema(
         &self,
     ) -> impl Future<Output = Result<ConfigSchemaAnswer, RpcError>> + Send {
@@ -270,6 +347,16 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<HooksConfigSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(HOOKS_CONFIG_SET)
+    }
+
+    /// Handles `rho/hooks/trust/set`: save whether sessions trust projects'
+    /// hooks where their client does not say.
+    fn set_hooks_trust(
+        &self,
+        params: HooksTrustSetParams,
+    ) -> impl Future<Output = Result<HooksTrustSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(HOOKS_TRUST_SET)
     }
 
     /// Answers `rho/instructions/file/get`: the user's global instructions
@@ -632,6 +719,7 @@ pub trait SettingsService: Send + Sync {
 
 /// A read that subscribes its connection to the state it read.
 pub(crate) enum WatchRequest {
+    Shared(SharedGetParams),
     Config(ConfigGetParams),
     Models(ModelListParams),
 }
@@ -646,6 +734,12 @@ pub(crate) async fn watch<Svc: SettingsService>(
 ) {
     let outbox = responder.outbox.clone();
     match request {
+        WatchRequest::Shared(params) => match service.shared_get(params).await {
+            Ok((setup, receiver)) => forwarders.watch_shared(receiver, outbox, move || {
+                responder.send(encode_result::<SharedGet>(&setup));
+            }),
+            Err(error) => responder.send(Err(error)),
+        },
         WatchRequest::Config(params) => {
             let namespace = params.namespace.clone();
             match service.get_config(params).await {

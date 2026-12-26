@@ -69,7 +69,7 @@ fn launch_run_id(harness: &PtyHarness) -> Result<String> {
     // Scope the receipt to the launch card, excluding the child rail and the
     // assistant response. Run IDs follow the real six-hex-digit contract.
     let card = screen
-        .split_once("running in background")
+        .split_once("started in background")
         .and_then(|(_, body)| body.split_once("agent prompt launched"))
         .map(|(card, _)| card)
         .ok_or_else(|| anyhow::anyhow!("launch card missing:\n{screen}"))?;

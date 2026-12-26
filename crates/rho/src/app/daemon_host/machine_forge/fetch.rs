@@ -59,6 +59,8 @@ const GITHUB_IMAGES: &str = ".githubusercontent.com";
 /// redirect to.
 const GITHUB_ATTACHMENTS: &str = "github-production-user-asset-6210df.s3.amazonaws.com";
 
+const DISCORD_CDN: &str = "cdn.discordapp.com";
+
 /// The proxy schemes a login's environment may name that the daemon's
 /// fetch can't go through: reqwest is built without its `socks` feature.
 const SOCKS: [&str; 4] = ["socks4", "socks4a", "socks5", "socks5h"];
@@ -172,11 +174,20 @@ async fn follow(
     gh: Option<&Path>,
     environment: &ClientEnvironment,
 ) -> Result<Response, RpcError> {
+    // Older daemons refuse the CDN when given this deliberately unrelated host.
+    let discord = host == "discord-avatar" || host.eq_ignore_ascii_case(DISCORD_CDN);
+    if discord && plain_host(&url, web).as_deref() != Some(DISCORD_CDN) {
+        return Err(refused(
+            "Discord pictures must come from the Discord CDN.".to_owned(),
+        ));
+    }
     let token = OnceCell::new();
     for hop in 0..=FORGE_FETCH_MAX_REDIRECTS {
-        allowed(&url, host, web)?;
+        if !discord {
+            allowed(&url, host, web)?;
+        }
         let signing = match gh {
-            Some(gh) if signs_in(&url, host, web) => {
+            Some(gh) if !discord && signs_in(&url, host, web) => {
                 Some(token.get_or_init(|| ask(gh, host, environment)).await)
             }
             _ => None,
@@ -208,6 +219,9 @@ async fn follow(
         }
         if !status.is_redirection() {
             return Err(hop_failed(format!("It answered {status}")));
+        }
+        if discord {
+            return Err(refused("Discord pictures cannot redirect.".to_owned()));
         }
         let location = response
             .headers()

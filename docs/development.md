@@ -113,7 +113,7 @@ python3 scripts/check_protocol_compat.py
 
 Pull requests that add methods, fields, or errors to different parts of the protocol merge cleanly in either order, with no regeneration, as long as each follows these rules. Two that add methods to the same part, such as two session methods, still meet at that part's end of the `protocol!` table, `Service`, and `ServiceCall`.
 
-- In `rho-protocol`'s `server*.rs` modules, `declared.rs`, and `crates/rho/src/app/daemon_host/mod.rs`, import `methods` items through the glob (`use crate::methods::*;`, `use rho_protocol::methods::*;`), not in a list: rustfmt rewraps a whole list to fit one new name. The crate root re-exports them one per line, in name order, in `root_methods.rs`.
+- In `rho-protocol`'s `server*.rs` modules, `declared.rs`, and `crates/rho/src/app/daemon_host/mod.rs`, import `methods` items through the glob (`use crate::methods::*;`, `use rho_protocol::methods::*;`), not in a list: rustfmt rewraps a whole list to fit one new name. The crate root re-exports them one per line, in name order, in `root_methods.rs`, except for a module whose public items all belong there, such as `forge`, which it re-exports whole.
 - A new error code takes an unused code from -32000 to -32099 at random, not the next one: pick it with `shuf -i 32000-32099 -n 1`, not by hand, and draw again if it is taken. It goes in at its name in `ErrorCode` and in the [error table](/protocol#errors). A test holds the order and the range and refuses retired codes. Two pull requests that draw the same code still merge cleanly, so the compiler refuses the second code only on the merged `main`; the rest of these rules make conflicts rare, not every clean merge a passing one.
 - Add to a sorted list, such as `NEEDS_ANSWER` in `declared.rs` or the open enums' cases in `schema_tests.rs`, at the item's place, not at the end; tests hold both in order. Write a dispatch test's requests with `numbered`, which numbers them, rather than writing request ids.
 - Leave `schema/protocol.json` as the example prints it. A test holds its layout as well as its content, so a merge of two pull requests that each regenerated it needs no regeneration.
@@ -458,7 +458,10 @@ The script uses only the Python standard library and reads policy from `scripts/
 - Generated Rust files are excluded only when their exact path and reason are recorded in `generated_files` in `scripts/architecture.json`. There are currently no generated-file exclusions.
 - Existing oversized production files are listed explicitly in `legacy_file_budgets`. Their ceilings prevent further growth and should be lowered or removed as the files are split.
 - `crates/rho-providers/src/credentials` must remain independent of `model`, keeping credential storage separate from model runtime metadata (`forbidden_dependencies`).
+- In `crates/rho/src`, settings, credentials, the CLI and updating must not name `app`, which is built on them. This is a `forbidden_source_patterns` entry, whose `roots` may be files, directories or globs, so it covers new `config_*.rs` files too.
 - `crates/rho/src/main.rs` has a 50-line thin-binary budget so application orchestration remains in the library (`thin_binary_budgets`).
+- `crates/rho/src/app` may not name `tui`, except in the few files that open the TUI, so application code also runs without a terminal. `crates/rho/src/terminal_input`, which the TUI and prompts printed outside it share, names neither `tui` nor `app` (`forbidden_source_patterns`).
+- `forbidden_source_patterns` match sequences of tokens. The scanner returns only identifiers, `::`, `{`, `}`, `;` and `,`, so a sequence that names anything else, such as `<`, `.` or `(`, could never match and is an error.
 - Package dependency boundaries are also declared in `forbidden_package_dependencies` so lower-level crates cannot depend on the application or reverse the intended layering. `crates/rho-protocol` depends on no other rho crate, so an SDK or application major release cannot break frontends that only speak the daemon protocol. `crates/rho-a2ui` depends on no other rho crate either, so clients such as Rho UI can use the A2UI core without the rest of rho. `crates/rho-browser` depends on no other rho crate, so the browser driver stays generic: tools, permissions and sessions build on it.
 
 Current legacy file budgets are: none.
@@ -472,6 +475,13 @@ The `rho-sdk` minimum supported Rust version (MSRV) is **1.86**. The
 credential, and terminal-native Mermaid rendering dependencies require a newer
 compiler. Both values are declared as `package.rust-version` in Cargo metadata
 and tested in CI.
+
+Every other CI job, and the release builds, use the one Rust version named in
+`.github/rust-toolchain.toml`. Dependabot raises it in a pull request of its own,
+so fix a new version's Clippy lints there, and run the
+[macOS checks](#macos-checks) on its branch, because pull requests run none. The
+file does not change the toolchain your own builds use. The Arch and Fedora
+packages build with their distribution's Rust.
 
 rustc 1.92.0's default compilation-thread stack is 8 MiB. Type-checking this
 workspace's dependency graph (and some individual crates such as `hashbrown`,

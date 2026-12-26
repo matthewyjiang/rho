@@ -16,12 +16,12 @@ use crate::{
         conversation_switch::replace_system_prompt,
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
-        sdk_config::WorkspaceOptions,
         session_assembly::ApprovalInputs,
     },
     compaction::CompactionConfig,
     config::Config,
     permission::{PermissionMode, SessionWriteLog},
+    sdk_config::WorkspaceOptions,
 };
 
 /// Permission state one session owns. Starts from the process config's
@@ -191,19 +191,6 @@ impl SessionRuntime {
         Ok(())
     }
 
-    /// `process_config` scoped to the session's model, in `mode`, or
-    /// [`SettingChangeError::Unsupported`] when that config cannot run
-    /// `mode`: auto without a classifier model.
-    pub(super) fn config_for_mode(
-        &self,
-        mode: PermissionMode,
-        process_config: &Config,
-    ) -> Result<Config, SettingChangeError> {
-        let config = model_scoped_config(&self.current_model(), process_config);
-        let credentials = self.build.host.environment.credentials();
-        config_in_mode(&config, mode, credentials.as_ref())
-    }
-
     /// Rebuilds the SDK runtime around the live conversation and the tool
     /// set as it stands, with `mode`'s policy and approvals over `writes`
     /// whatever mode `config` names, keeping the session's run shape. The
@@ -262,6 +249,7 @@ impl SessionRuntime {
         }
         .build_workspace(&self.added_dirs)
         .map_err(|error| SettingChangeError::Apply(error.into()))?;
+        let workspace = mode.tool_workspace(workspace);
         // The whole run shape, as when the session opened: a rebuild keeps
         // its step limit, attribution and hook labels.
         let RunShape {
@@ -278,6 +266,7 @@ impl SessionRuntime {
                     mode,
                     writes,
                     self.build.host.environment.current().path(),
+                    self.build.host.channel(),
                 ),
                 approval_session: approval.session,
                 system_prompt: self.built.prompt.system.clone(),
@@ -293,6 +282,7 @@ impl SessionRuntime {
                 hooks: self.built.hooks.as_ref(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
+                next_prompt: self.built.next_prompt.clone(),
                 model_requests: self.build.host.model_requests.clone(),
             },
             *max_steps,

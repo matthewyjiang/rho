@@ -1,0 +1,401 @@
+//! Adding a bot, signing in as one on Discord, and choosing its channels, who may ask in them and
+//! what it may read for them.
+
+use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
+
+use rho_protocol::{
+    BotAccount, BotFace, BotLevel, BotServer, BotState, BotVisibleChannel, SecretValue,
+};
+
+use super::{
+    discord::{
+        api::{Api, ApiError},
+        wire::{Application, User},
+    },
+    folders,
+    ids::{AccountId, ChannelId},
+    record::{Account, Bot, Channel, Discord, Level, Owner, Server},
+    service::{Bots, Live, Refused},
+    shown::{cleaned, shown_account, NAME_CHARS},
+};
+use crate::credential_store::read_off_workers;
+
+/// The credential-store account that holds the bot's token.
+pub(super) const TOKEN: &str = "discord:bot-token";
+
+/// The id `text` names.
+pub(crate) fn id<T: FromStr>(text: &str) -> Result<T, Refused> {
+    text.parse().map_err(|_| Refused::Id(cleaned(text)))
+}
+
+/// The bot of `app` and the one person who owns it.
+fn of_one_person(app: &Application) -> Result<(&User, Owner), Refused> {
+    match (&app.bot, &app.owner, &app.team) {
+        (Some(account), Some(owner), None) => {
+            let name = cleaned(&owner.username);
+            Ok((account, Owner { id: owner.id, name }))
+        }
+        _ => Err(Refused::Team),
+    }
+}
+
+/// `name` as a bot can have it.
+fn name_of_bot(name: &str) -> Result<String, Refused> {
+    match name.trim().chars().count() {
+        0 => Err(Refused::NoName),
+        1..=NAME_CHARS => Ok(cleaned(name)),
+        chars => Err(Refused::LongName(chars)),
+    }
+}
+
+/// `face`, unless it is one this Rho can't draw.
+fn known(face: BotFace) -> Result<BotFace, Refused> {
+    match face {
+        BotFace::Unknown => Err(Refused::UnknownFace),
+        face => Ok(face),
+    }
+}
+
+impl Bots {
+    /// Adds a bot that lives in Rho alone.
+    pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
+        let bot = Bot::new(name_of_bot(name)?, known(face)?);
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            if let Some(bot) = &record.bot {
+                return Err(Refused::AnotherBot(bot.name.clone()));
+            }
+            record.bot = Some(bot);
+            Ok(())
+        })?;
+        Ok(self.shown())
+    }
+
+    /// Gives the bot `name`, `face` or both.
+    pub(crate) fn set(&self, name: Option<&str>, face: Option<BotFace>) -> Result<(), Refused> {
+        let name = name.map(name_of_bot).transpose()?;
+        let face = face.map(known).transpose()?;
+        self.change(|record, _| {
+            let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
+            if let Some(name) = name {
+                bot.name = name;
+            }
+            if let Some(face) = face {
+                bot.face = face;
+            }
+            Ok(())
+        })
+    }
+
+    /// Signs in as the bot of `token`. That of the bot this machine has
+    /// replaces its token, and keeps its channels. A machine without a bot
+    /// gets one, called what it is on Discord.
+    pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
+        let _signing = self.signing().await?;
+        self.change(|record, live| record.refuse_while_removing(live))?;
+        let token = token.expose().trim();
+        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(Refused::NotAToken);
+        }
+        let token = SecretValue::new(token);
+        let api = Api::new(self.0.hosts.clone(), token.clone())?;
+        let app = api.application().await?;
+        let (account, owner) = of_one_person(&app)?;
+        if let Some(Bot {
+            name,
+            discord: Some(discord),
+            ..
+        }) = &self.state().record.bot
+        {
+            if discord.application != app.id {
+                return Err(Refused::AnotherBot(name.clone()));
+            }
+        }
+        api.turn_on_text(&app).await?;
+        let credentials = Arc::clone(&self.0.credentials);
+        read_off_workers(move || credentials.set_secret(TOKEN, token.expose()))
+            .await
+            .and_then(|saved| saved)
+            .map_err(|error| Refused::NotSaved(error.to_string()))?;
+        let saved = self.change(|record, _| {
+            let bot = record
+                .bot
+                .get_or_insert_with(|| Bot::new(cleaned(&account.username), BotFace::default()));
+            let discord = bot.discord.get_or_insert_with(|| Discord {
+                application: app.id,
+                account: account.id,
+                owner: owner.clone(),
+                channels: BTreeMap::new(),
+            });
+            discord.is_of(owner);
+            Ok(())
+        });
+        if saved.is_err() && self.state().record.discord().is_err() {
+            // Or it would be of a bot nobody can remove.
+            let credentials = Arc::clone(&self.0.credentials);
+            let _ = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
+        }
+        saved?;
+        self.state().live = Live {
+            api: Some(Arc::new(api)),
+            ..Live::default()
+        };
+        self.publish();
+        self.0.signed_in.notify_one();
+        Ok(self.shown())
+    }
+
+    /// Reads who owns the bot's app now. What a new owner wrote and Rho hasn't read yet counts as the owner's.
+    pub(super) async fn read_app(&self, api: &Api) -> Result<(), Refused> {
+        let app = api.application().await?;
+        let (_, owner) = of_one_person(&app)?;
+        self.change(|record, _| {
+            let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
+            let discord = bot.discord.as_mut();
+            let discord = discord.filter(|discord| discord.application == app.id);
+            discord.ok_or(Refused::NotOnDiscord)?.is_of(owner);
+            Ok(())
+        })
+    }
+
+    /// Asks Discord as the bot, with the token read from the credential
+    /// store the first time.
+    pub(super) async fn api(&self) -> Result<Arc<Api>, Refused> {
+        self.readable()?;
+        {
+            let state = self.state();
+            state.record.discord()?;
+            if let Some(api) = &state.live.api {
+                return Ok(Arc::clone(api));
+            }
+        }
+        let credentials = Arc::clone(&self.0.credentials);
+        let token = read_off_workers(move || credentials.get_secret_fresh(TOKEN))
+            .await
+            .and_then(|read| read)
+            .map_err(|error| Refused::TokenNotRead(error.to_string()))?;
+        let token = SecretValue::new(token.ok_or(Refused::BadToken)?);
+        let api = Arc::new(Api::new(self.0.hosts.clone(), token)?);
+        let live = &mut self.state().live;
+        Ok(Arc::clone(live.api.get_or_insert(api)))
+    }
+
+    /// The channels the bot can see, by server and name.
+    pub(crate) async fn channels(&self) -> Result<Vec<BotVisibleChannel>, Refused> {
+        let api = self.api().await?;
+        let mut visible = Vec::new();
+        for server in api.servers().await? {
+            let id = server.id;
+            let name = cleaned(server.name.as_deref().unwrap_or_default());
+            let server = BotServer::new(id.to_string(), name);
+            for channel in api.channels(id).await? {
+                let name = cleaned(channel.name.as_deref().unwrap_or_default());
+                visible.push(BotVisibleChannel::new(
+                    channel.id.to_string(),
+                    name,
+                    server.clone(),
+                ));
+            }
+        }
+        visible.sort_by(|left, right| {
+            (&left.server.name, &left.name).cmp(&(&right.server.name, &right.name))
+        });
+        Ok(visible)
+    }
+
+    /// Adds `channel`. Only the @s written from now on count.
+    pub(crate) async fn add_channel(&self, channel: ChannelId) -> Result<(), Refused> {
+        let api = self.api().await?;
+        let found = match api.channel(channel).await {
+            Err(ApiError::NotShown) => return Err(Refused::NotAChannel),
+            found => found?,
+        };
+        let server = found
+            .guild_id
+            .filter(|_| found.is_text())
+            .ok_or(Refused::NotAChannel)?;
+        let servers = api.servers().await?;
+        let of = servers.into_iter().find(|on| on.id == server);
+        let server_name = of.and_then(|on| on.name).ok_or(Refused::NotAChannel)?;
+        let noticed = match self.newest(&api, server, &found).await {
+            Err(ApiError::NotShown) => return Err(Refused::NoHistory),
+            noticed => noticed?,
+        };
+        let folder = self.folder(channel);
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            let discord = record.discord_mut()?;
+            // Under the record's lock: made before, a removal could begin in
+            // between and leave it behind.
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
+            discord.channels.entry(channel).or_insert_with(|| {
+                let server = Server {
+                    id: server,
+                    name: cleaned(&server_name),
+                };
+                let name = cleaned(found.name.as_deref().unwrap_or_default());
+                Channel::new(name, server, noticed)
+            });
+            Ok(())
+        })?;
+        self.0.behind.notify_one();
+        Ok(())
+    }
+
+    /// Who has a level in `channel`, then who else wrote there of late.
+    pub(crate) async fn writers(&self, channel: ChannelId) -> Result<Vec<BotAccount>, Refused> {
+        let api = self.api().await?;
+        if !self
+            .state()
+            .record
+            .discord()?
+            .channels
+            .contains_key(&channel)
+        {
+            return Err(Refused::NotAdded);
+        }
+        let messages = api.messages(channel, /*before*/ None).await?;
+        let state = self.state();
+        let discord = state.record.discord()?;
+        let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+        // A webhook's posts carry any name, and no account.
+        let others: BTreeMap<_, _> = messages
+            .into_iter()
+            .filter(|message| message.webhook_id.is_none() && message.author.id != discord.account)
+            .filter(|message| discord.level(channel, message.author.id) == Level::None)
+            .map(|message| (message.author.id, message.author))
+            .collect();
+        let mut others: Vec<_> = others
+            .into_iter()
+            .map(|(id, user)| {
+                let account = Account {
+                    name: cleaned(&user.username),
+                    bot: user.bot,
+                    level: Level::None,
+                };
+                shown_account(id, &account)
+            })
+            .collect();
+        others.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut accounts = discord.accounts(added);
+        accounts.append(&mut others);
+        Ok(accounts)
+    }
+
+    /// Sets what `account` may do in `channel`: less at once, more from its
+    /// next @.
+    pub(crate) async fn set_level(
+        &self,
+        channel: ChannelId,
+        account: AccountId,
+        level: BotLevel,
+    ) -> Result<(), Refused> {
+        let level = match level {
+            BotLevel::None => Level::None,
+            BotLevel::Ask => Level::Ask,
+            BotLevel::Work => Level::Work,
+            _ => return Err(Refused::UnknownLevel),
+        };
+        let (now, known) = {
+            let state = self.state();
+            let discord = state.record.discord()?;
+            let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+            if account == discord.owner.id {
+                return Err(Refused::Owner);
+            }
+            let known = added.accounts.get(&account).cloned();
+            (discord.level(channel, account), known)
+        };
+        let user = match known {
+            Some(known) => Account { level, ..known },
+            None if level == Level::None => return Ok(()),
+            None => match self.api().await?.account(account).await {
+                Err(ApiError::NotShown) => return Err(Refused::NoAccount),
+                user => {
+                    let user = user?;
+                    Account {
+                        name: cleaned(&user.username),
+                        bot: user.bot,
+                        level,
+                    }
+                }
+            },
+        };
+        let _reading = if level > now {
+            // What he wrote before now, and Rho hasn't read, keeps his old
+            // level.
+            let reading = self.0.reading.lock().await;
+            let api = self.api().await?;
+            let read = self.read_history(&api, channel, &reading).await;
+            if read.is_err() {
+                // The channel is behind now, whoever asked for it.
+                self.0.behind.notify_one();
+            }
+            read?;
+            Some(reading)
+        } else {
+            None
+        };
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            // Lowered while this waited, it stays so.
+            if discord.level(channel, account) != now {
+                return Err(Refused::LevelChanged);
+            }
+            let channel = discord
+                .channels
+                .get_mut(&channel)
+                .ok_or(Refused::NotAdded)?;
+            match level {
+                Level::None => {
+                    channel.accounts.remove(&account);
+                    channel.owes_nobody(account);
+                }
+                Level::Ask | Level::Work => {
+                    channel.accounts.insert(account, user);
+                    if level < Level::Work {
+                        channel.withdraw_work(account);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Lets the bot read the folder `path` for `channel`, or no longer.
+    pub(crate) fn set_can_read(
+        &self,
+        channel: ChannelId,
+        path: &Path,
+        allowed: bool,
+    ) -> Result<(), Refused> {
+        let real = match allowed {
+            true => Some(folders::readable(path, &self.0.rho_home).map_err(Refused::Folder)?),
+            false => crate::paths::canonicalize(path).ok(),
+        };
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            let can_read = &mut discord
+                .channels
+                .get_mut(&channel)
+                .ok_or(Refused::NotAdded)?
+                .can_read;
+            if allowed {
+                can_read.extend(real);
+                return Ok(());
+            }
+            // Listed as it was when added: one that is gone, or leads
+            // elsewhere by now, comes off by that.
+            let by_real = real.is_some_and(|real| can_read.remove(&real));
+            match can_read.remove(path) || by_real {
+                true => Ok(()),
+                false => Err(Refused::NotReadable),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "setup_tests.rs"]
+mod tests;

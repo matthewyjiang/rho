@@ -27,7 +27,7 @@ use super::{
     inputs::{self, AgentAnswerer},
     reopen, LoadedSession, SessionLimit, Sessions,
 };
-use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed};
+use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed, triggers::By};
 
 impl Sessions {
     /// Hands `by`'s answer to one of a session's open questions, when `by`
@@ -87,6 +87,19 @@ impl Sessions {
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::StartingSession)
         })?;
+        if limit.is_none() {
+            self.triggers.spoke(By::Agent(&by), &session);
+        }
+        // Its starter's answer starts its conversations over, as any message
+        // of its starter's does (see `peer_hops`).
+        let from = match limit {
+            Some(limit) => limit.sender.clone(),
+            None => reopen::parse_session(&by).ok().map(Addressed::Here),
+        };
+        if let Some(from) = from {
+            self.jobs
+                .session_wrote(&asking.job, &asking.address(), &from);
+        }
         Ok(SessionAnswerQuestionResponse {})
     }
 

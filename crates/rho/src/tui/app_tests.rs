@@ -1,7 +1,5 @@
-use super::{
-    command_palette::slash_command_args, event_adapter::ViewModelEvent,
-    paste_burst::normalize_paste, *,
-};
+use super::{command_palette::slash_command_args, paste_burst::normalize_paste, *};
+use crate::presentation::view_model_event::ViewModelEvent;
 use crate::tui::composer_buffer::ComposerEditKey;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
@@ -54,9 +52,9 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             added_dirs: Default::default(),
             show_reasoning_output: true,
             zen_mode: false,
+            bot: None,
+            bot_details: false,
             advisor_mode: false,
-            cache_miss_notices: false,
-            prompt_cache_ttl: crate::config::ProviderConfigs::DEFAULT_PROMPT_CACHE_TTL,
             show_header_hints: true,
             notifications: true,
             auth: "api-key".into(),
@@ -72,7 +70,7 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
         session: SessionBootstrap {
             no_save: false,
             session_id: None,
-            open_resume_picker: false,
+            open_sessions_at_start: false,
             resume_launch: Default::default(),
             startup_prompt: None,
             daemon: crate::tui::DaemonSession::ended_for_tests(PathBuf::from("/tmp/project")),

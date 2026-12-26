@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::model::{ContentBlock, Message, ModelError};
-use crate::protocol::openai_responses::lower_codex_history_message;
+use crate::protocol::openai_responses::{lower_codex_history_message, InputItem, ResponsesBody};
 
 use super::codex_continuation::{split_request_context, CodexContinuationCandidate};
 
@@ -19,9 +19,9 @@ pub(super) enum SteerMatch {
 
 #[derive(Debug)]
 pub(super) struct PendingSteer {
-    pub(super) request_properties: Value,
-    pub(super) request_input: Vec<Value>,
-    pub(super) steer_items: Vec<Value>,
+    pub(super) request_properties: Map<String, Value>,
+    pub(super) request_input: Vec<InputItem>,
+    pub(super) steer_items: Vec<InputItem>,
     pub(super) mode: SteerMode,
 }
 
@@ -54,30 +54,28 @@ impl PendingSteer {
     }
 }
 
-fn blocks_auto_continuation(item: &Value) -> bool {
-    if item.get("role").and_then(Value::as_str) == Some("user") {
-        return true;
-    }
-    matches!(
-        item.get("type").and_then(Value::as_str),
-        Some("function_call_output" | "configuration_update")
-    )
+fn blocks_auto_continuation(item: &InputItem) -> bool {
+    item.role() == Some("user")
+        || matches!(
+            item.kind(),
+            Some("function_call_output" | "configuration_update")
+        )
 }
 
-pub(super) fn steer_items(content: &[ContentBlock]) -> Result<Vec<Value>, ModelError> {
+pub(super) fn steer_items(content: &[ContentBlock]) -> Result<Vec<InputItem>, ModelError> {
     lower_codex_history_message(&Message::User(content.into()), &mut Vec::new(), None)
 }
 
 pub(super) fn steer_frame(
     response_id: &str,
     content: &[ContentBlock],
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let items = steer_items(content)?;
-    Ok(Value::Object(Map::from_iter([
+    let members = Map::from_iter([
         ("type".into(), "response.steer".into()),
         ("previous_response_id".into(), response_id.into()),
-        ("input".into(), Value::Array(items)),
-    ])))
+    ]);
+    Ok(ResponsesBody::new(members, items))
 }
 
 pub(super) fn steer_event_type(value: &Value) -> Option<&str> {

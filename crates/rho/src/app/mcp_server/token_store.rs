@@ -54,12 +54,16 @@ pub(crate) fn load<S: StoredSet>(store: &dyn CredentialStore) -> anyhow::Result<
     else {
         return Ok(S::default());
     };
-    serde_json::from_str(&saved).with_context(|| format!("the saved {} do not parse", S::WHAT))
-}
-
-/// [`Accounts::load_fresh`] from the store rho opened.
-pub(crate) async fn load_fresh<S: StoredSet + Send + 'static>() -> anyhow::Result<S> {
-    Accounts::rho().load_fresh().await
+    // Where it breaks, not serde's own error, which can quote a saved value,
+    // and this one goes to logs.
+    serde_json::from_str(&saved).map_err(|error| {
+        anyhow::anyhow!(
+            "the saved {} are damaged: line {}, column {}",
+            S::WHAT,
+            error.line(),
+            error.column()
+        )
+    })
 }
 
 pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow::Result<()> {

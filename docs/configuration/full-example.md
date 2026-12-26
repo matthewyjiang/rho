@@ -22,11 +22,16 @@ max_output_bytes = 64000
 
 [compaction]
 auto_compact = true # set false to opt out
-compact_threshold_percent = 85
-compact_target_percent = 50
+# compact_threshold_percent = 70 # both follow the model's context window while unset
+# compact_target_percent = 30
 
 [internal_agents.session-title]
 # provider = "openai"
+# model = "gpt-5.6-sol"
+# auth = "api-key"
+
+[internal_agents.prompt-suggestion]
+# provider = "openai" # sees the end of each conversation while suggestions are on
 # model = "gpt-5.6-sol"
 # auth = "api-key"
 
@@ -89,12 +94,17 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 
+# [providers.aws-bedrock] # turns on AWS Bedrock; `/login aws-bedrock` writes it
+# region = "us-west-2" # optional; else AWS_REGION or AWS_DEFAULT_REGION
+# profile = "work" # optional AWS CLI profile; else AWS_PROFILE or default
+
 [providers.custom.composer]
 base_url = "http://127.0.0.1:8787/v1"
 # catalog = "llmgateway" # optional models.dev slug for context, price, and reasoning
 # catalog_mode = "model-id" # look up unsplit slug/model ids in models.dev
 # edit_tool = "apply_patch" # auto preference: str_replace or apply_patch
 # request_compression = "zstd" # or "gzip"; only if the host decodes that request encoding
+# auth = { command = ["~/bin/composer-token"] } # prints {"token": "...", "expires_at": "..."}
 
 [codemode]
 mode = "on" # "on": natives and codemode declared; "only": tools reached only through codemode
@@ -108,12 +118,14 @@ advisor_mode = false
 enable_subagents = true
 agent_concurrency = 10 # 1 to 512, or "unlimited"
 provider_max_retries = 9 # waits double from 1 second up to 5 minutes; 0 never retries
+suggest_next_message = false # true suggests your next message; uses tokens after each reply
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
 rtk = true
 inline_shell = "bash" # bash default on macOS/Linux; powershell on Windows
 # credential_store = "os" # or "file"; omit until first /login chooses
+# trust_project_hooks = true # run projects' .rho/hooks.toml; off until you set it
 
 [prompt_templates]
 review = "Review this code for correctness, security, and maintainability."
@@ -130,7 +142,6 @@ zen_mode = false
 output_streaming = "live" # live, paragraph, off; /config → Display → Output streaming
 max_tool_output_lines = 10
 prompt_history_limit = 1000 # 0 disables saving; at most 10000
-cache_miss_notices = false
 show_header_hints = true # keyboard hints under the session header; sign-in hints stay while signed out
 notifications = true # OSC 9 or bell when a session finishes, fails or needs you while unfocused; off under Herdr
 window_title = true # the session's title, after how many sessions need you
@@ -151,10 +162,15 @@ search_transcript = "ctrl+f"
 # reset_conversation = "ctrl+shift+n" # same as /new; unbound by default
 open_editor = "ctrl+g"
 jump_to_bottom = "ctrl+end"
+jump_to_top = "ctrl+home"
+previous_message = "alt+pageup"
+next_message = "alt+pagedown"
+select_card = "alt+o"
 toggle_tool_output = "ctrl+o"
 cycle_streaming_mode = "alt+s"
 open_background = "alt+j"
 cycle_permission_mode = "alt+m"
+open_sessions = "ctrl+t"
 insert_newline = "ctrl+j"
 queue_prompt = "alt+enter" # ctrl+enter always works as a fallback
 paste_image = "ctrl+v"

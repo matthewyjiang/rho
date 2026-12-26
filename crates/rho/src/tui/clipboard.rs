@@ -89,7 +89,7 @@ impl App {
         true
     }
 
-    fn attach_ready_image(&mut self, image: ImageContent) {
+    pub(super) fn attach_ready_image(&mut self, image: ImageContent) {
         let summary = image_summary(&image);
         let id = MediaAttachId::new();
         self.input_ui

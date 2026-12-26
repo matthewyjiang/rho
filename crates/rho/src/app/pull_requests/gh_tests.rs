@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 #[cfg(unix)]
 use crate::{
-    app::pull_requests::model::{BranchId, Budget, RepoId},
+    app::pull_requests::model::{BranchId, Budget, Head, RepoId},
     executable::write_program,
 };
 
@@ -257,7 +257,7 @@ async fn a_read_takes_what_gh_printed_whatever_it_exits_with() {
     let plan = FetchPlan {
         branches: vec![BranchId {
             repo: gone.clone(),
-            branch: "main".to_owned(),
+            head: Head::Branch("main".to_owned()),
         }],
         links: Vec::new(),
         details: Vec::new(),

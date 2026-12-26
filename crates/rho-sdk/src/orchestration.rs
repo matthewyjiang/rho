@@ -56,15 +56,12 @@ use provider_request::{request_valid_response, ProviderRequestScope, RequestFail
 use run_hooks::RunHooks;
 pub(in crate::orchestration) use steering_control::{
     accept_command as accept_non_tool_command, accepting_commands,
-    apply_staged as apply_staged_steering, drain_commands,
+    apply_staged as apply_staged_steering, apply_taken as apply_taken_steering, drain_commands,
     handle_outcome as handle_steering_outcome,
 };
 use stream_capture::{capture_provider_event, StreamCapture};
-use terminal::{commit_terminal, commit_terminal_history, TerminalKind};
-use tool_turn::{
-    final_assistant_content, resolve_tool_turn_result, run_staged_tool_turn, split_tool_calls,
-    StagedToolTurn,
-};
+use terminal::commit_terminal_history;
+use tool_turn::{final_assistant_content, run_staged_tool_turn, split_tool_calls, StagedToolTurn};
 
 /// Runs one turn loop and reports its terminal outcome to lifecycle hooks.
 ///
@@ -129,7 +126,7 @@ async fn execute_turn_loop(
     {
         Ok(()) => {}
         Err(Error::Cancelled) => {
-            return commit_terminal_history(core, history, TerminalKind::Cancelled, &events).await;
+            return commit_terminal_history(core, history, Error::Cancelled, &events).await;
         }
         Err(error) => return Err(error),
     }
@@ -174,15 +171,11 @@ async fn execute_turn_loop(
                 return control.terminate(core, history, error).await;
             }
         }
-        let initial_result =
-            run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control).await;
-        history =
-            match resolve_tool_turn_result(Arc::clone(&core), history, initial_result, &events)
-                .await
-            {
-                Ok(history) => history,
-                Err(terminal) => return *terminal,
-            };
+        if let Err(error) =
+            run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control).await
+        {
+            return control.terminate(core, history, error).await;
+        }
     }
     // The registry is immutable for the duration of a run, so build the specs
     // (which deep-clone every tool's JSON schema) once. The advertised subset
@@ -214,11 +207,12 @@ async fn execute_turn_loop(
         let terminal_call = sync_turn
             .take()
             .and_then(|index| boundary_input::terminal_call(&history, index));
-        let request_scope = ProviderRequestScope {
+        let mut request_scope = ProviderRequestScope {
             runtime: &runtime,
             session_id: core.id(),
             run_id: &run_id,
             step_index: step,
+            may_end_empty: false,
         };
         // Completion input and running async calls stay verbatim through
         // automatic compaction and overflow recovery. Everything after the
@@ -299,6 +293,7 @@ async fn execute_turn_loop(
                         Err(error) => return control.terminate(core, history, error).await,
                     }
                 }
+                Ok(Collected::MayEnd) => request_scope.may_end_empty = true,
                 Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
@@ -355,7 +350,7 @@ async fn execute_turn_loop(
             // have changed history since the automatic compaction policy check.
             let messages = core.project_request(&runtime, &history, &tool_specs);
             let estimate = core.advance_request_context(&history, &messages.context, &tool_specs);
-            let error = match request_valid_response(
+            let mut error = match request_valid_response(
                 request_scope,
                 &messages.messages,
                 &tool_specs,
@@ -406,22 +401,25 @@ async fn execute_turn_loop(
                             error = %recovery_error,
                             "context overflow compaction failed"
                         );
-                        if matches!(recovery_error, Error::Cancelled | Error::Interrupted { .. }) {
-                            return control.terminate(core, history, recovery_error).await;
+                        match recovery_error {
+                            Error::Cancelled | Error::Interrupted { .. } => {
+                                return control.terminate(core, history, recovery_error).await;
+                            }
+                            // Nothing will make room here later either, so why
+                            // says more than that the request was too large.
+                            Error::Provider(why) if !why.is_retryable() => error.error = why,
+                            _ => {}
                         }
                     }
                 }
             }
-            let kind = if cancellation.is_cancelled() {
-                TerminalKind::Cancelled
+            let RequestFailure { error, capture } = *error;
+            let error = if cancellation.is_cancelled() {
+                Error::Cancelled
             } else {
-                TerminalKind::Failed(Error::from(error.error))
+                error.into()
             };
-            control
-                .async_jobs
-                .interrupt(control.pending_outputs, &mut history, hooks, &events)
-                .await;
-            return commit_terminal(core, history, error.capture, kind, &events).await;
+            return control.end(core, history, capture, error).await;
         };
         accumulated_usage = accumulated_usage.saturating_add(capture.usage());
         // Delivered steering can change the physical request outside this
@@ -450,15 +448,20 @@ async fn execute_turn_loop(
             })
             .collect::<Vec<_>>();
         let model_stop_reason = capture.stop_reason();
-        let (reasoning_summary, provider_context) = capture.take_assistant_context();
-        let assistant = AssistantMessage {
-            content,
-            provenance: Some(runtime.provider.identity()),
-            reasoning_summary,
-            provider_context,
-        };
-        history.push(Message::assistant(assistant));
-        core.append_context_estimate(history.last().expect("assistant was appended"));
+        // Only where the host let the run end so. Providers reject a message
+        // without content, so history has none.
+        let ended_empty = content.is_empty();
+        if !ended_empty {
+            let (reasoning_summary, provider_context) = capture.take_assistant_context();
+            let assistant = AssistantMessage {
+                content,
+                provenance: Some(runtime.provider.identity()),
+                reasoning_summary,
+                provider_context,
+            };
+            history.push(Message::assistant(assistant));
+            core.append_context_estimate(history.last().expect("assistant was appended"));
+        }
         if let Err(error) = checkpoints.save(&core, &runtime, &history).await {
             history.extend(
                 tool_calls.iter().map(|call| {
@@ -469,6 +472,25 @@ async fn execute_turn_loop(
         }
         drain_commands(control.commands, control.steering);
         let was_steered = control.steering.has_staged();
+        // Only a steer goes on from a refused turn within this run. Background
+        // work must not: its results would send the refused exchange again
+        // unasked.
+        if model_stop_reason == Some(crate::model::ModelStopReason::Refusal) && !was_steered {
+            control
+                .async_jobs
+                .interrupt(control.pending_outputs, &mut history, hooks, &events)
+                .await;
+            let content = final_assistant_content(&history);
+            return terminal::complete(
+                &core,
+                history,
+                content,
+                accumulated_usage,
+                StopReason::Refusal,
+                &events,
+            )
+            .await;
+        }
         let (async_calls, sync_calls) = split_tool_calls(tool_calls, &runtime, &tool_specs);
         let spawned_async = !async_calls.is_empty();
         core.publish_in_flight_history(&history);
@@ -499,30 +521,12 @@ async fn execute_turn_loop(
                 sync_turn = Some(history.len() - 1);
             }
             let mut tool_turn = StagedToolTurn::model_requested(sync_calls);
-            let model_tool_result =
+            if let Err(error) =
                 run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control)
-                    .await;
-            let should_interrupt_jobs = match &model_tool_result {
-                Ok(status) => status.is_cancelled(),
-                Err(_) => true,
-            };
-            if should_interrupt_jobs {
-                control
-                    .async_jobs
-                    .interrupt(control.pending_outputs, &mut history, hooks, &events)
-                    .await;
-            }
-            history = match resolve_tool_turn_result(
-                Arc::clone(&core),
-                history,
-                model_tool_result,
-                &events,
-            )
-            .await
+                    .await
             {
-                Ok(history) => history,
-                Err(terminal) => return *terminal,
-            };
+                return control.terminate(core, history, error).await;
+            }
             continue;
         }
         if spawned_async {
@@ -593,7 +597,7 @@ async fn execute_turn_loop(
                     preserve_from = Some(input_start);
                     continue;
                 }
-                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {
+                Ok(Collected::Empty | Collected::FinishAfterTool(_) | Collected::MayEnd) => {
                     // A steer that arrived with the reply applies too.
                     drain_commands(control.commands, control.steering);
                     if control.steering.has_staged() {
@@ -605,7 +609,10 @@ async fn execute_turn_loop(
                 }
             }
         }
-        let content = final_assistant_content(&history);
+        let content = match ended_empty {
+            true => Vec::new(),
+            false => final_assistant_content(&history),
+        };
         return terminal::complete(
             &core,
             history,
@@ -620,6 +627,7 @@ async fn execute_turn_loop(
     async_jobs
         .interrupt(&mut pending_outputs, &mut history, hooks, &events)
         .await;
+    apply_taken_steering(&mut steering, &mut history, &events).await;
     let last_content = final_assistant_content(&history);
     terminal::complete(
         &core,
@@ -643,33 +651,40 @@ pub(super) struct RunControl<'a> {
 }
 
 impl RunControl<'_> {
-    /// Settle detached jobs before committing a terminal error. Event-consumer
-    /// interrupts stay uncommitted; cancellation and failures preserve text pairing.
+    /// Ends the run on `error`, between model responses.
     async fn terminate(
         &mut self,
         core: Arc<SessionCore>,
+        history: Vec<Message>,
+        error: Error,
+    ) -> Result<RunOutcome, Error> {
+        self.end(core, history, StreamCapture::default(), error)
+            .await
+    }
+
+    /// Ends a cancelled or failed run. Commits the user turn and any completed
+    /// steps, results for detached jobs, what streamed of an unfinished
+    /// response as `AbortedAssistant`, and then the steers the provider took,
+    /// which no later request of the run applies. Event-consumer interrupts
+    /// stay uncommitted.
+    async fn end(
+        &mut self,
+        core: Arc<SessionCore>,
         mut history: Vec<Message>,
+        capture: StreamCapture,
         error: Error,
     ) -> Result<RunOutcome, Error> {
         self.async_jobs
             .interrupt(self.pending_outputs, &mut history, self.hooks, self.events)
             .await;
-        match error {
-            Error::Cancelled => {
-                commit_terminal_history(core, history, TerminalKind::Cancelled, self.events).await
-            }
-            Error::Interrupted { .. } => Err(error),
-            error => {
-                commit_terminal(
-                    core,
-                    history,
-                    StreamCapture::default(),
-                    TerminalKind::Failed(error),
-                    self.events,
-                )
-                .await
-            }
+        if matches!(error, Error::Interrupted { .. }) {
+            return Err(error);
         }
+        if let Some(aborted) = capture.into_aborted_assistant() {
+            history.push(Message::AbortedAssistant(Arc::new(aborted)));
+        }
+        apply_taken_steering(self.steering, &mut history, self.events).await;
+        commit_terminal_history(core, history, error, self.events).await
     }
 }
 
@@ -868,6 +883,7 @@ async fn provider_turn(
                     capture,
                 ));
             }
+            control.steering.restage_unaccepted();
             Ok((response, capture))
         }
         Err(error) => {
@@ -965,3 +981,7 @@ mod tests;
 #[cfg(test)]
 #[path = "orchestration/context_estimate_tests.rs"]
 mod context_estimate_tests;
+
+#[cfg(test)]
+#[path = "orchestration/steering_end_tests.rs"]
+mod steering_end_tests;

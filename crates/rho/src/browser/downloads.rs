@@ -2,8 +2,9 @@
 //! daemon's, and each session's finished ones to `downloads` in the
 //! session's temp directory, which its commands have as `TMPDIR`.
 
+use super::free_space::{free_space, FREE_RESERVE};
 use crate::session_temp_dir::{temp_root, SessionTempDir};
-use rho_browser::downloads::{DownloadOptions, Downloads};
+use rho_browser::downloads::{DownloadOptions, Downloads, Space};
 use rho_sdk::SessionId;
 use std::collections::HashMap;
 use std::io;
@@ -16,6 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(super) struct Unfinished {
     rho_home: PathBuf,
     cleared: Mutex<bool>,
+    /// What every session's downloads leave free.
+    space: Space,
     /// Each session's downloads, which outlive the session's unload, so one
     /// opened again is told what the unload cut off.
     sessions: Mutex<HashMap<SessionId, Downloads>>,
@@ -26,6 +29,7 @@ impl Unfinished {
         Arc::new(Self {
             rho_home: rho_home.to_path_buf(),
             cleared: Mutex::new(false),
+            space: Space::new(FREE_RESERVE, Arc::new(free_space)),
             sessions: Mutex::default(),
         })
     }
@@ -77,6 +81,7 @@ impl Unfinished {
             Arc::new(move || {
                 SessionTempDir::downloads(&temp_root(), &session).map_err(io::Error::other)
             }),
+            self.space.clone(),
         ))
     }
 }

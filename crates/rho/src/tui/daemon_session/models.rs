@@ -22,6 +22,6 @@ impl DaemonSession {
             only,
         };
         let link = self.connected_link().await?;
-        Ok(link.request::<ModelRefresh>(&params).await?)
+        Ok(link.ask::<ModelRefresh>(&params).await?)
     }
 }

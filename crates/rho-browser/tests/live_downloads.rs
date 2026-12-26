@@ -5,7 +5,7 @@
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::downloads::{
-    DownloadOptions, Downloads, Failure, Outcome, PrepareDir, Reports, STALL_LIMIT,
+    DownloadOptions, Downloads, Failure, Outcome, PrepareDir, Reports, Space, STALL_LIMIT,
 };
 use rho_browser::manager::{Context, Executable, Manager, ManagerOptions};
 use rho_browser::proxy::Destination;
@@ -179,7 +179,7 @@ impl Fixture {
         let downloads = Downloads::new(DownloadOptions {
             file_limit: limits.file,
             stall_limit: limits.stall,
-            ..DownloadOptions::new(dir("incoming"), dir("saved"))
+            ..DownloadOptions::new(dir("incoming"), dir("saved"), Space::unlimited())
         });
         let context = manager.context_saving(&"me", &downloads).await.unwrap();
         let viewport = Viewport {

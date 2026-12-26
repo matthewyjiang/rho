@@ -58,7 +58,8 @@ pub(super) fn repository() -> ConfigRepository {
 /// custom providers of the daemon's config.
 pub(super) async fn list(params: AuthListParams) -> Result<AuthListResponse, RpcError> {
     let credentials = client_credentials(&params.environment)?;
-    let (_, signed_in) = config_and_auths(credentials).await?;
+    let (config, mut signed_in) = config_and_auths(credentials).await?;
+    signed_in.retain(|auth| !config.providers.awaits_config_login(auth));
     Ok(AuthListResponse {
         auths: offered(&signed_in),
     })
@@ -145,25 +146,26 @@ pub(super) async fn save_key(params: AuthKeyParams) -> Result<AuthKeyResponse, R
     let credentials = client_credentials(&environment)?;
     let asked = Arc::clone(&credentials);
     let (config, login, key) = off_workers(move || -> Result<_, CredentialWriteError> {
-        let config = credential_writes::load_config_and_store(&repository())?;
+        let mut config = credential_writes::load_config_and_store(&repository())?;
         let login = ApiKeyAuth::resolve(&auth, asked.as_ref())?;
         let key = key.trim();
         if key.is_empty() {
             return Err(CredentialWriteError::BlankKey);
         }
+        login.settle_region(&mut config, asked.as_ref())?;
         Ok((config, login, key.to_owned()))
     })
     .await??;
     let check = login.check(&key, &config).await?;
     let saved_to = Arc::clone(&credentials);
-    off_workers(move || {
+    let config = off_workers(move || {
         login.save(&key, saved_to.as_ref())?;
-        login.record_login(&repository())
+        login.record_login(&repository(), &config)?;
+        Ok::<_, CredentialWriteError>(config)
     })
     .await??;
     tracing::info!(auth = %login.auth(), "saved an API key");
-    let refreshed =
-        super::models::refresh_after_sign_in(login.auth(), credentials.as_ref(), &config).await;
+    let refreshed = super::models::refresh_after_sign_in(login.auth(), credentials, &config).await;
     Ok(AuthKeyResponse {
         unchecked: unchecked(check),
         refreshed,
@@ -222,6 +224,7 @@ impl From<CredentialWriteError> for RpcError {
             CredentialWriteError::UnknownAuth { .. }
             | CredentialWriteError::NotAnApiKey { .. }
             | CredentialWriteError::NoCredentials { .. }
+            | CredentialWriteError::NoRegion
             | CredentialWriteError::BlankKey => ErrorCode::InvalidParams,
             // A credential in the asking client's environment wins over a
             // saved one in that client's sessions, so the message says where

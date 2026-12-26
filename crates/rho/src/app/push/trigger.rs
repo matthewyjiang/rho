@@ -7,28 +7,26 @@
 //! (`held_by`). The spell starts when the first such request opens, the
 //! moment the `input_requested` hook fires, or when a question a session
 //! held comes back to the person as the holder's turn ends unanswered or
-//! the holder goes, and ends once none is left. The feed,
-//! which keeps the session's open requests, decides each change under its
-//! own lock from the requests open before and after, and names the request
-//! that started the spell, so nothing here can drift from it, as while push
-//! is off. Only once push is on does [`due_for`] make it a push.
+//! the holder goes. It ends once none is left, or once its push told no one,
+//! as it reached no device or its request was answered first: then the next
+//! request whose push has not gone starts another. The feed, which keeps the
+//! session's open requests, decides each change under its own lock from the
+//! requests open before and after and from whether the last push told anyone,
+//! and names the request that started the spell, so nothing here can drift
+//! from it, as while push is off. Only once push is on does [`due_for`] make
+//! it a push.
 //!
 //! The push waits out the grace period first and goes only if the spell is
 //! still the one under way and the request that started it is still open
 //! and the person's: answered meanwhile, as at the desk, it never goes, and
 //! a later spell, even on the same request, sends its own push instead. A
-//! request opened later in the same spell sends nothing.
-
-use std::time::Duration;
+//! request opened later in the same spell sends nothing, unless that spell's
+//! push tells no one. What the bot asks and what a turn asks have spells of
+//! their own.
 
 use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 
-/// The grace period unless `push.grace_secs` says otherwise.
-//
-// A guess: long enough for a person at the desk to answer before their
-// phone buzzes, short enough that one away from it hears soon. To measure
-// on the device (M7).
-pub(crate) const DEFAULT_GRACE: Duration = Duration::from_secs(10);
+use crate::app::bot::asked_by_bot;
 
 /// A push that is due once its grace period passes, if its spell is still
 /// under way and its request still waits on the person then.
@@ -52,6 +50,9 @@ pub(crate) enum Category {
     Approval,
     Plan,
     Question,
+    /// What the machine's bot asks. It can wait for days, so its push replaces
+    /// none about another request.
+    Bot,
     Secret,
 }
 
@@ -60,7 +61,7 @@ impl Category {
         match self {
             Self::Approval => "rho.approval",
             Self::Plan => "rho.plan",
-            Self::Question => "rho.question",
+            Self::Question | Self::Bot => "rho.question",
             Self::Secret => "rho.secret",
         }
     }
@@ -70,9 +71,12 @@ impl Category {
 /// knows push is on, off the feed's lock, as it fingerprints the ask.
 pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due {
     let (category, question, choices) = match &request.ask {
+        // It shows a line of what a yes must be to all of, so it only opens
+        // the app: the category, too, has no buttons.
+        ask if asked_by_bot(ask).is_some() => (Category::Bot, "Needs you".to_owned(), None),
         wire::Ask::Approval(approval) => (
             Category::Approval,
-            operation(&approval.operation),
+            asked(approval),
             Some(vec!["Allow once".to_owned(), "Deny".to_owned()]),
         ),
         // No lock-screen choices: approving a plan names the permission
@@ -108,7 +112,25 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
     }
 }
 
-/// What an approval asks to do, in a line. A network target names only its
+/// What an approval asks to do, then its reason when it has one, such as the
+/// schedule a command will run on, then the text it sends to a session, which
+/// comes last, as an agent writes it at any length.
+fn asked(approval: &wire::ApprovalAsk) -> String {
+    let mut asked = operation(&approval.operation);
+    match first_line(&approval.reason).as_str() {
+        "" => {}
+        reason => asked.push_str(&format!(" ({reason})")),
+    }
+    if let wire::Operation::ControlSession {
+        text: Some(sent), ..
+    } = &approval.operation
+    {
+        asked.push_str(&format!(": {}", one_line(sent)));
+    }
+    asked
+}
+
+/// What an operation does, in a line. A network target names only its
 /// host: a URL's userinfo and query can hold tokens.
 fn operation(operation: &wire::Operation) -> String {
     match operation {
@@ -152,11 +174,13 @@ fn operation(operation: &wire::Operation) -> String {
 
 /// The first non-empty line of `text`, control characters made spaces.
 fn first_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .chars()
+    let mut lines = text.lines().map(str::trim);
+    one_line(lines.find(|line| !line.is_empty()).unwrap_or_default())
+}
+
+/// All of `text` in one line, control characters made spaces.
+fn one_line(text: &str) -> String {
+    text.chars()
         .map(|character| {
             if character.is_control() {
                 ' '

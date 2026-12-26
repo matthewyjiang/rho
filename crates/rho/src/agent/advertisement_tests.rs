@@ -48,27 +48,28 @@ fn changes_describe_and_replay_catalog_edits() {
 }
 
 // Covers: the built-in lead is a session's own agent and is not offered for
-// delegation, but a user's own agent under that id still is, as it was
-// before rho shipped one.
+// delegation, but a user's own agent under that id, or the bot's, still is,
+// as it was before rho shipped one.
 // Owner: agent catalog advertisement.
 #[test]
 fn the_built_in_lead_is_not_advertised_but_a_users_own_is() {
     let root = tempfile::tempdir().unwrap();
-    let advertised = |catalog: &AgentCatalog| {
-        AdvertisedAgents::from_catalog(catalog)
+    let advertised = |id: &str| {
+        let catalog = AgentCatalog::discover_with_home(root.path(), Some(root.path())).unwrap();
+        AdvertisedAgents::from_catalog(&catalog)
             .iter()
-            .find(|(id, _)| *id == "lead")
+            .find(|(advertised, _)| *advertised == id)
             .map(|(_, description)| description.to_owned())
     };
-
-    let built_in = AgentCatalog::discover_with_home(root.path(), Some(root.path())).unwrap();
-    assert_eq!(advertised(&built_in), None);
+    assert_eq!(advertised("lead"), None);
 
     let agents = root.path().join(".rho/agents");
     std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(agents.join("lead.md"), "---\ndescription: mine\n---\n").unwrap();
-    let with_own = AgentCatalog::discover_with_home(root.path(), Some(root.path())).unwrap();
-    assert_eq!(advertised(&with_own), Some("mine".to_owned()));
+    for id in ["lead", "bot"] {
+        let file = agents.join(format!("{id}.md"));
+        std::fs::write(file, "---\ndescription: mine\n---\n").unwrap();
+        assert_eq!(advertised(id), Some("mine".to_owned()), "{id}");
+    }
 }
 
 // Covers: an agent that reports to the session that starts it runs only as

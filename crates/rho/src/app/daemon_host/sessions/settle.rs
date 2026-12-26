@@ -39,7 +39,7 @@ impl LoadedSession {
     }
 
     /// Whether the session is settled and nothing may wake it, not even
-    /// news of a pull request it watches: a session that reports to its
+    /// news of a pull request it watches or a trigger: a session that reports to its
     /// starter then works no more on what it owes it. Tells the session's
     /// clients whether it is settled, if that changed.
     pub(super) fn nothing_may_wake(&self) -> bool {
@@ -48,7 +48,7 @@ impl LoadedSession {
         let news_may_wake = || {
             self.background
                 .awaited()
-                .is_some_and(|work| work.watches_pull_requests())
+                .is_some_and(|work| work.expects_outside_news())
         };
         settled && !news_may_wake()
     }
@@ -109,6 +109,7 @@ impl LoadedSession {
     /// once it lets go.
     pub(super) fn hold_wake_under(&self, _turn: &TurnSlot) {
         self.wake_held.store(true, Ordering::Relaxed);
+        self.background.set_held(true);
     }
 
     /// Whether the session's results wait for its next turn (see
@@ -153,6 +154,7 @@ impl LoadedSession {
         self.wake_gave_up.store(false, Ordering::Relaxed);
         self.wake_held.store(false, Ordering::Relaxed);
         self.wake_held_for_prompt.store(false, Ordering::Relaxed);
+        self.background.set_held(false);
     }
 
     /// Whether the daemon or the session's host will start a turn for work

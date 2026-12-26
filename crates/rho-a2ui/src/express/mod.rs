@@ -32,29 +32,73 @@ const VERSION: &str = "1.0";
 /// teaches a model the notation.
 ///
 /// Building one reads every catalog's signatures and compiles its
-/// validation schema, so build it once per set of catalogs and keep it.
+/// validation schema, unless a clone of the catalog has it already, so build
+/// it once per set of catalogs and keep it.
 ///
-/// With one catalog, a compiled `createSurface` names it and components do
-/// not. With several, `createSurface` names none and every component and
-/// function call names its own, found by looking its name up across the
-/// catalogs; a name several catalogs define must say which with
-/// `catalogId=`.
+/// [`Express::new`] names a single catalog on the surface, or each of
+/// several catalogs on its components and calls. [`Express::with_default`]
+/// combines these: the surface names the default, and only components and
+/// calls outside it name their own catalog.
 #[derive(Debug, Clone)]
 pub struct Express {
     catalogs: Vec<Catalog>,
+    ids: CatalogIds,
     signatures: Vec<Signatures>,
     validators: Vec<CatalogValidator>,
     system: BTreeMap<String, FunctionSignature>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CatalogIds {
+    SurfaceDefault,
+    PerUse,
+}
+
 impl Express {
-    /// Prepares the format for `catalogs`, the default catalog first.
+    /// Prepares the format for `catalogs`. When several define a name,
+    /// the caller must disambiguate it with `catalogId=`.
     ///
     /// # Errors
     ///
     /// An [`ErrorKind::Catalog`] error when there is no catalog, two share
     /// an id, or a catalog's schemas do not compile.
     pub fn new(catalogs: Vec<Catalog>) -> Result<Self, ExpressError> {
+        let ids = if catalogs.len() == 1 {
+            CatalogIds::SurfaceDefault
+        } else {
+            CatalogIds::PerUse
+        };
+        Self::build(catalogs, ids)
+    }
+
+    /// Teaches the components and functions of `default` and `extras` as
+    /// one vocabulary. Surfaces keep `default` even when a later update
+    /// first uses a component from another catalog.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::new`], and also when a component or function name
+    /// occurs in more than one catalog.
+    pub fn with_default(default: Catalog, extras: Vec<Catalog>) -> Result<Self, ExpressError> {
+        let catalogs: Vec<_> = std::iter::once(default).chain(extras).collect();
+        let mut names = HashSet::new();
+        for catalog in &catalogs {
+            for name in catalog
+                .components()
+                .keys()
+                .chain(catalog.functions().keys())
+            {
+                if !names.insert(name) {
+                    return Err(ExpressError::catalog(format!(
+                        "the name {name:?} occurs more than once in the combined catalogs"
+                    )));
+                }
+            }
+        }
+        Self::build(catalogs, CatalogIds::SurfaceDefault)
+    }
+
+    fn build(catalogs: Vec<Catalog>, ids: CatalogIds) -> Result<Self, ExpressError> {
         if catalogs.is_empty() {
             return Err(ExpressError::catalog(
                 "Express needs at least one catalog to describe",
@@ -73,6 +117,7 @@ impl Express {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| ExpressError::catalog(e.to_string()))?;
         Ok(Self {
+            ids,
             signatures: catalogs.iter().map(Signatures::new).collect(),
             catalogs,
             validators,
@@ -105,8 +150,18 @@ impl Express {
         names
     }
 
-    fn is_multi_catalog(&self) -> bool {
-        self.catalogs.len() > 1
+    fn default_catalog(&self) -> Option<&Catalog> {
+        (self.ids == CatalogIds::SurfaceDefault).then(|| &self.catalogs[0])
+    }
+
+    fn check_default(&self, id: &str) -> Result<(), ExpressError> {
+        let index = self.catalog_for(id)?;
+        if index != 0 {
+            return Err(ExpressError::validation(format!(
+                "a surface must use the default catalog, not {id:?}"
+            )));
+        }
+        Ok(())
     }
 
     /// The index of the catalog with id `id`.

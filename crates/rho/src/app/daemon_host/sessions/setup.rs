@@ -19,8 +19,10 @@
 //! The opening client owns its MCP servers, whose `env` and `headers` may
 //! hold secrets, whether it shows questions and draws surfaces, and whether
 //! its own threads run the session's children, which goes with the MCP server they go
-//! through: a reopen takes them from its own request alone, so a prompt,
-//! which brings no setup, reopens a session without them.
+//! through: a reopen takes them from its own request alone, so a client's
+//! prompt, which brings no setup, reopens a session without them. One from
+//! session control brings what the session last opened with
+//! ([`Sessions::last_setup`](super::Sessions::last_setup)).
 
 use std::path::Path;
 
@@ -74,6 +76,40 @@ pub(super) struct Setup {
     /// reopen saves at once rather than lose it to an unload before the
     /// next turn saves.
     pub(super) adds_to_saved: bool,
+}
+
+impl Setup {
+    /// Leaves it nothing that reaches beyond a conversation, for a session
+    /// that answers in a channel of the machine's bot: no tools but what the
+    /// session gets as that, nobody to ask, and no folders or servers its
+    /// client named.
+    pub(super) fn confine(&mut self) {
+        self.left_out = LeftOut {
+            tools: true,
+            subagents: true,
+            system_prompt: false,
+        };
+        self.questions = QuestionSupport::Unavailable;
+        self.surfaces = None;
+        self.session_secret_asks = SessionSecretAsks::Unavailable;
+        self.children = ChildAgents::InProcess;
+        self.idle_turns = IdleTurns::Host;
+        self.added_dirs = AddedDirs::default();
+        self.host_mcp = McpConfig::default();
+        self.persistence = SessionPersistence::Saved;
+    }
+}
+
+/// `requested` as the bot's private chat takes it, whatever client opens it.
+pub(super) fn for_chat(requested: SessionSetup) -> SessionSetup {
+    SessionSetup {
+        // A client shows of the chat what `message_channel` sent, so a `ui`
+        // call would wait unseen.
+        surfaces: Surfaces::Unsupported,
+        child_threads: ChildThreads::Daemon,
+        idle_wake: IdleWake::Turn,
+        ..requested
+    }
 }
 
 /// The saved session a setup builds on, if any.

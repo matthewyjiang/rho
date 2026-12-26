@@ -45,6 +45,10 @@ impl App {
     }
 
     pub(super) fn handle_pending_input_key(&mut self, key: KeyEvent) -> bool {
+        // An open panel covers the queue and has the keys.
+        if matches!(self.input_ui.composer(), ComposerMode::Panel(_)) {
+            return false;
+        }
         if self
             .info
             .runtime

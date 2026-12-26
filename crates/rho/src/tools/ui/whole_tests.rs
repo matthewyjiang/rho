@@ -12,6 +12,21 @@ fn column(id: &str, children: &[&str]) -> Value {
     json!({ "id": id, "component": "Column", "children": children })
 }
 
+#[test]
+fn a_whole_surface_keeps_a_sections_body_and_actions() {
+    let created = json!({"version": PROTOCOL_VERSION, "createSurface": {
+        "surfaceId": "board", "catalogId": Catalog::basic().id(),
+        "components": [
+            {"id":"root", "component":"Collapsible", "@catalogId":Catalog::rho().id(),
+             "title":"Deploy?", "content":"details", "actions":["approve"]},
+            text("details", "All checks passed."),
+            {"id":"approve", "component":"Button", "child":"label", "action":{"event":{"name":"deploy"}}},
+            text("label", "Deploy")
+        ]
+    }});
+    assert_eq!(whole_surface("board", [&created]), Some(vec![created]));
+}
+
 // Covers: no message removes a component, so without this a long-lived
 // surface would carry every part it ever had to each client that needs it
 // whole. A part that an update writes again must be back, as last written.

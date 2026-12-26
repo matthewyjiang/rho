@@ -13,6 +13,7 @@ use {
     crate::credential_store::AppCredentialStore,
     crate::diagnostics::RuntimeDiagnostics,
     crate::herdr::HerdrReporter,
+    crate::sdk_config::SdkBootstrapOptions,
     crate::session::SessionPersistence,
     crate::tui::SetupEntry,
     crate::update,
@@ -23,14 +24,26 @@ use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
-    agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
-    automation, cli_config,
+    agent_binding::{host_capabilities, AgentBinder, AgentInvocation, AgentRole},
+    automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
-    sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
-    sessions_cli, workflow_cli, worktrees_cli,
+    sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
+
+/// The runtime [`run`] runs `cli` on: a thread per core, but only the calling
+/// thread for the workflow planner worker. Each further thread takes about
+/// 64 MiB of address space for its memory arena, so on a machine with many
+/// cores they alone would exceed the worker's address-space limit.
+pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
+    let mut builder = if workflow_cli::planner_worker_requested(cli) {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    builder.enable_all().build()
+}
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if !daemon_cli::runs_daemon(cli.command.as_ref()) {
@@ -114,7 +127,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     }
 
     let keyring_notice = crate::credential_store::StartupKeyringNotice::begin(
-        /*interactive*/ cli.command.is_none(),
+        /*interactive*/ cli.opens_terminal(),
     );
     let PreparedStartup {
         cli,
@@ -198,7 +211,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     }
     if let Some(Command::Uninstall { purge, dry_run }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
-            crate::uninstall::run(*purge, *dry_run).await,
+            super::uninstall::run(*purge, *dry_run).await,
         ));
     }
     if let Some(Command::Workflow { command }) = &cli.command {
@@ -213,7 +226,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         )));
     }
     if let Some(Command::Sessions { command }) = &cli.command {
-        return Ok(EarlyDispatch::Handled(sessions_cli::run(command)));
+        return Ok(EarlyDispatch::Handled(sessions_cli::run(command).await));
     }
     if let Some(Command::Mcp { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(mcp_cli::run(command, cli).await));
@@ -233,6 +246,17 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     if let Some(Command::Machines { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
             machines_cli::run(command.clone(), *json).await,
+        ));
+    }
+    // The chat opens a terminal further on.
+    if let (Some(Command::Bot { command, json }), false) = (&cli.command, cli.opens_bot_chat()) {
+        return Ok(EarlyDispatch::Handled(
+            bot_cli::run(command.clone(), *json).await,
+        ));
+    }
+    if let Some(Command::Triggers { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            triggers_cli::run(command.clone(), *json).await,
         ));
     }
     if let Some(Command::Worktrees { command }) = &cli.command {
@@ -392,7 +416,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let mut config = config_repository.load()?;
     // Register every [providers.custom.*] name before refresh, pickers, and /model.
     config.providers.activate()?;
-    let absolute_config = absolute_config_path(&config_repository)?;
+    let absolute_config = config_repository.absolute_path()?;
     crate::credential_store::initialize_from_config(&mut config, &absolute_config)?;
     let cwd = std::env::current_dir()?;
     let added_dirs = crate::added_dirs::launch_added_dirs(&cli.add_dirs, &cwd)?;
@@ -426,7 +450,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
         let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let added = {
+            // The person asks for it themselves.
+            let allowed = crate::worktree::Allowed::All;
+            crate::worktree::add(&root, &workspace, start, allowed).await?
+        };
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)
@@ -563,7 +591,7 @@ async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Resul
         startup.prompt,
         automation::Startup {
             config: startup.config,
-            config_path: absolute_config_path(startup.config_repository)?,
+            config_path: startup.config_repository.absolute_path()?,
             cwd: startup.cwd,
             left_out: launch_left_out(startup.cli),
             agent: startup.bound_agent,
@@ -734,35 +762,6 @@ fn launch_left_out(cli: &Cli) -> LeftOut {
     }
 }
 
-pub(super) fn host_capabilities(
-    cli: &Cli,
-    config: &crate::config::Config,
-    role: AgentRole,
-) -> crate::agent::AgentCapabilities {
-    use crate::agent::ToolCapability;
-
-    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
-    if launch == LaunchTools::None {
-        return crate::agent::AgentCapabilities::default();
-    }
-    let mut tools = root_host_tools(config, launch);
-    if role != AgentRole::InteractiveRoot {
-        tools.remove(&ToolCapability::Questionnaire);
-    }
-    tools
-}
-
-pub(super) fn absolute_config_path(
-    repository: &ConfigRepository,
-) -> anyhow::Result<std::path::PathBuf> {
-    let path = repository.configured_path()?;
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Ok(std::env::current_dir()?.join(path))
-    }
-}
-
 /// Opens the first-run setup screen so the flow can be reviewed without
 /// deleting a working config. See [`parse_first_run_override`] for the values.
 const FIRST_RUN_OVERRIDE_VAR: &str = "RHO_FIRST_RUN";
@@ -799,8 +798,7 @@ fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEnt
 }
 
 fn validate_terminal_mode(cli: &Cli) -> anyhow::Result<()> {
-    if cli.command.is_none() && (!crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal())
-    {
+    if cli.opens_terminal() && (!crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal()) {
         anyhow::bail!(
             "rho's default mode is the interactive TUI; use `rho run` for non-interactive automation"
         );
@@ -813,6 +811,7 @@ fn is_interactive_startup_unavailable_error(error: &ModelError) -> bool {
         error,
         ModelError::MissingCredentials(_)
             | ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::UnsupportedProvider(_)
     )
 }

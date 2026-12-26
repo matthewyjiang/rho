@@ -112,44 +112,25 @@ jobs:
             spectool --get-files --directory "$topdir/SOURCES" "$spec"
           fi
 
-          # _binary_payload pins Fedora's default (zstd level 19) so the size
-          # budget below stays tied to a known setting. Not yet measured for
-          # rho: makepkg's zstd level 3 left 2.19.0 at 26.8 MB and --ultra -20
-          # packed it to 20.1 MB, so level 19 should land near the latter.
+          # xz level 9 packed the Linux release binary 9.8% smaller than
+          # Fedora's default payload (zstd level 19).
           #
           # CI already ran the full test suite. --nocheck skips %check so
           # packaging does not recompile the workspace under the test profile.
           rpmbuild -bb --nocheck \
             --define "_topdir $topdir" \
-            --define "_binary_payload w19.zstdio" \
+            --define "_binary_payload w9.xzdio" \
             "$spec"
 
           mkdir -p dist
           find "$topdir/RPMS" -type f -name '*.rpm' -exec cp -t dist {} +
-
-      # mjiang-extras is served by Cloudflare Pages, which rejects files over
-      # 25 MiB. An oversized package still pushes to git but the site deploy
-      # fails silently and keeps serving the previous release, so fail here.
-      - name: Check package size budget
-        run: |
-          set -euo pipefail
-          limit=$((25 * 1024 * 1024))
-          status=0
-          for pkg in dist/*.rpm; do
-            size=$(stat -c %s "$pkg")
-            echo "$pkg: $size bytes (Cloudflare Pages file limit: $limit)"
-            if ((size > limit)); then
-              echo "::error::$pkg is $size bytes, over the Cloudflare Pages 25 MiB ($limit byte) file limit"
-              status=1
-            fi
-          done
-          exit "$status"
 
       # Proves the automatic Requires resolve and the binary runs on Fedora.
       - name: Install built RPM
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
+          rpm -qp --qf '%{PAYLOADCOMPRESSOR} %{PAYLOADFLAGS}\n' dist/*.rpm
           dnf -y install dist/*.rpm
           rho --version
 
@@ -164,7 +145,6 @@ jobs:
     needs: build
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
-    container: fedora:44
     permissions:
       actions: read
       contents: read
@@ -178,10 +158,6 @@ jobs:
             echo "MJIANG_EXTRAS_PUSH_TOKEN is required when publish=true" >&2
             exit 1
           fi
-
-      - name: Install publish tools
-        run: |
-          dnf -y install --setopt=install_weak_deps=False createrepo_c git rpm
 
       - name: Checkout publish helper
         uses: actions/checkout@v7
@@ -199,27 +175,8 @@ jobs:
           name: ${{ needs.build.outputs.artifact-name }}
           path: packages
 
-      - name: Checkout mjiang-extras
-        uses: actions/checkout@v7
-        with:
-          repository: matthewyjiang/mjiang-extras
-          token: ${{ secrets.MJIANG_EXTRAS_PUSH_TOKEN }}
-          path: mjiang-extras
-
-      - name: Publish package files
+      - name: Publish package
         env:
-          SOURCE_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # The container runs as root; git refuses the checkout without this.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/mjiang-extras"
-          mapfile -t packages < <(find packages -maxdepth 1 -type f -name '*.rpm' | sort)
-          if [[ ${#packages[@]} -eq 0 ]]; then
-            echo "No RPMs found in the artifact" >&2
-            exit 1
-          fi
-          bash scripts/publish_to_extras.sh \
-            --kind fedora \
-            --extras-dir mjiang-extras \
-            --source-repo "$SOURCE_REPO" \
-            "${packages[@]}"
+          EXTRAS_TOKEN: ${{ secrets.MJIANG_EXTRAS_PUSH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/publish_to_extras.sh packages/*.rpm

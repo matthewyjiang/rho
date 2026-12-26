@@ -7,14 +7,13 @@
 //! looking at the session in another terminal, which then says it was seen.
 //! One TUI tells it: each claims the call first (`told_calls.rs`), and one
 //! whose terminal has the focus claims it without a word, as its count
-//! already shows it.
+//! already shows it. What its count leaves out it leaves to the others.
 //!
 //! A daemon that cannot be followed says nothing here; the TUI then
 //! notifies of its own session alone (`App::send_notification`).
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::Event;
 use ratatui::style::Style;
 use rho_protocol::SessionId;
 
@@ -102,11 +101,15 @@ impl SessionCalls {
         self.calling = calling;
     }
 
-    /// How many sessions but `open` call.
+    /// How many of the counted sessions but `open` call.
     pub(super) fn count_but(&self, open: Option<&str>) -> Option<CallCount> {
         let (mut need, mut failed, mut done) = (0, 0, 0);
-        let others = self.calling.iter().flatten();
-        for calling in others.filter(|calling| Some(calling.session.as_str()) != open) {
+        let counted = self
+            .calling
+            .iter()
+            .flatten()
+            .filter(|calling| calling.counted);
+        for calling in counted.filter(|calling| Some(calling.session.as_str()) != open) {
             match calling.call {
                 Call::NeedsYou { .. } => need += 1,
                 Call::Failed { .. } => failed += 1,
@@ -134,15 +137,18 @@ impl SessionCalls {
     fn take_due(&mut self, open: Option<&str>, focused: bool, now: Instant) -> Vec<Calling> {
         let mut due = Vec::new();
         self.untold.retain(|(untold, since)| {
+            let is_open = Some(untold.session.as_str()) == open;
+            // It shows it nowhere; another terminal may have it open.
+            if focused && !untold.counted && !is_open {
+                return false;
+            }
             if !focused && now < *since + wait_for(&untold.session, open) {
                 return true;
             }
             // How the open session's turns end is always told.
             let news = match untold.call {
                 Call::NeedsYou { .. } | Call::Failed { .. } => true,
-                Call::Done { for_person, .. } => {
-                    for_person || Some(untold.session.as_str()) == open
-                }
+                Call::Done { for_person, .. } => for_person || is_open,
             };
             if news {
                 due.push(untold.clone());
@@ -196,10 +202,9 @@ fn wait_for(session: &SessionId, open: Option<&str>) -> Duration {
 
 impl App {
     pub(super) fn show_session_calls(&mut self, calls: Option<Vec<Calling>>) {
-        if calls.is_none() && self.info.session.daemon.id().is_some() {
-            // The next read follows the jobs again, once the session is
-            // attached again. Before it opened, a read would start the
-            // daemon someone just stopped.
+        if calls.is_none() {
+            // The next read that finds a daemon follows its jobs again. It
+            // never starts one.
             self.owe_daemon_jobs();
         }
         self.session_calls.update(calls, Instant::now());
@@ -245,15 +250,6 @@ impl App {
         }
     }
 
-    /// Tracks the terminal's focus. Both loops call it for every event.
-    pub(super) fn observe_focus(&mut self, event: &Event) {
-        self.notifier.observe_focus(event);
-        if *event == Event::FocusGained {
-            // The person may have deleted a session elsewhere meanwhile.
-            self.info.session.daemon.recheck_session_calls();
-        }
-    }
-
     /// The count of the other sessions for the message box's top rule;
     /// `None` when none calls, under `--no-save`, or while a request is
     /// open, whose own keys that rule then carries.
@@ -269,10 +265,10 @@ impl App {
         DividerCaption::new(with_key.into_iter().chain([label]), count.style())
     }
 
-    /// The key that opens the sessions list, as a person reads it. There is
-    /// no such list yet.
+    /// The key that opens the sessions list, as a person reads it.
     fn sessions_key(&self) -> Option<String> {
-        None
+        let key = self.info.runtime.keybindings.open_sessions.as_ref()?;
+        Some(key.chrome_label())
     }
 }
 

@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, OnceLock};
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::{Retrieve, Uri};
@@ -21,7 +23,8 @@ const CATALOG_URI: &str = "https://a2ui.org/specification/v1_0/catalog.json";
 const IDENTIFIER_PATTERN: &str = r"^[\p{XID_Start}_][\p{XID_Continue}]*$";
 
 /// Checks component instances and function calls against one catalog, with
-/// its schemas compiled once.
+/// its schemas compiled once for the catalog and its clones, which share
+/// them.
 ///
 /// A function call runs in the catalog its `catalogId` names, else in the
 /// surface's default catalog. The validator fully checks the calls that run
@@ -32,8 +35,25 @@ const IDENTIFIER_PATTERN: &str = r"^[\p{XID_Start}_][\p{XID_Continue}]*$";
 #[derive(Clone)]
 pub struct CatalogValidator {
     catalog_id: String,
-    components: HashMap<String, jsonschema::Validator>,
-    functions: HashMap<String, jsonschema::Validator>,
+    components: Arc<HashMap<String, jsonschema::Validator>>,
+    functions: Arc<HashMap<String, jsonschema::Validator>>,
+}
+
+/// The validator of a [`Catalog`], compiled when first asked for and shared
+/// by the catalog's clones: in a renderer with many processors, each would
+/// otherwise take the time to compile it and the memory to hold it.
+///
+/// A catalog is unwind safe and stays so: the validator is only set whole,
+/// and never changes after.
+#[derive(Clone, Default)]
+pub(crate) struct SharedValidator(
+    Arc<AssertUnwindSafe<OnceLock<Result<CatalogValidator, CatalogError>>>>,
+);
+
+impl fmt::Debug for SharedValidator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedValidator").finish_non_exhaustive()
+    }
 }
 
 const _: () = {
@@ -83,13 +103,19 @@ pub enum Violation {
 }
 
 impl CatalogValidator {
-    /// Compiles the schemas of `catalog`'s components and functions.
+    /// The schemas of `catalog`'s components and functions, compiled unless
+    /// the catalog or a clone of it has them already.
     ///
     /// # Errors
     ///
     /// Fails with [`CatalogError::InvalidSchema`] when a definition is not a
     /// valid JSON Schema, such as one with a malformed `pattern`.
     pub fn new(catalog: &Catalog) -> Result<Self, CatalogError> {
+        let compiled = catalog.validator.0.get_or_init(|| Self::compile(catalog));
+        compiled.clone()
+    }
+
+    fn compile(catalog: &Catalog) -> Result<Self, CatalogError> {
         let mut bundle = catalog.validation_document();
         let defs = bundle
             .entry("$defs")
@@ -121,7 +147,7 @@ impl CatalogValidator {
                 let root = json!({ "$ref": format!("#/components/{}", fragment_token(name)) });
                 Ok((name.clone(), build(EntryKind::Component, name, root)?))
             })
-            .collect::<Result<_, CatalogError>>()?;
+            .collect::<Result<HashMap<_, _>, CatalogError>>()?;
         let functions = catalog
             .functions()
             .keys()
@@ -135,11 +161,11 @@ impl CatalogValidator {
                 });
                 Ok((name.clone(), build(EntryKind::Function, name, root)?))
             })
-            .collect::<Result<_, CatalogError>>()?;
+            .collect::<Result<HashMap<_, _>, CatalogError>>()?;
         Ok(Self {
             catalog_id: catalog.id().to_owned(),
-            components,
-            functions,
+            components: Arc::new(components),
+            functions: Arc::new(functions),
         })
     }
 
@@ -152,6 +178,16 @@ impl CatalogValidator {
     ///
     /// Fails with every [`Violation`] found.
     pub fn validate_component(&self, instance: &Value) -> Result<(), ValidationError> {
+        self.validate_component_with(instance, &[])
+    }
+
+    /// With a known surface default, a call can run in a different catalog
+    /// from the component containing it. The first catalog is the default.
+    pub(crate) fn validate_component_with(
+        &self,
+        instance: &Value,
+        catalogs: &[Self],
+    ) -> Result<(), ValidationError> {
         let Some(name) = instance.get("component").and_then(Value::as_str) else {
             return Err(Violation::NotAComponent.into());
         };
@@ -175,7 +211,18 @@ impl CatalogValidator {
             }
         };
         schema_violations(validator, &body, "", &mut violations);
-        self.check_calls(&body, home, &mut String::new(), &mut violations);
+        if catalogs.is_empty() {
+            self.check_calls(&body, home, &mut String::new(), &mut violations);
+        } else {
+            for (index, catalog) in catalogs.iter().enumerate() {
+                let home = if index == 0 {
+                    Home::SurfaceDefault
+                } else {
+                    Home::Named
+                };
+                catalog.check_calls(&body, home, &mut String::new(), &mut violations);
+            }
+        }
         ValidationError::check(violations)
     }
 

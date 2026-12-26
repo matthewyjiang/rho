@@ -27,6 +27,9 @@ pub(super) const FILES: [&str; 11] = [
     "fonts/JetBrainsMonoNerdFont-BoldItalic.ttf",
 ];
 
+/// The largest pack rho reads, or downloads.
+pub(super) const MAX_PACK: u64 = 64 << 20;
+
 pub(super) struct Pack(HashMap<&'static str, Bytes>);
 
 impl Pack {
@@ -44,10 +47,9 @@ impl Pack {
         .map_err(|_| "Could not load guest pack".to_owned())?
     }
 
-    fn read(path: &Path) -> anyhow::Result<Self> {
+    pub(super) fn read(path: &Path) -> anyhow::Result<Self> {
         let file = File::open(path)?;
         let metadata = file.metadata()?;
-        const MAX_PACK: u64 = 64 << 20;
         const MAX_INFLATED: u64 = 256 << 20;
         ensure!(
             metadata.is_file() && metadata.len() <= MAX_PACK,

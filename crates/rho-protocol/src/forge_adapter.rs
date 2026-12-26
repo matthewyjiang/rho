@@ -10,6 +10,7 @@
 //! | `branch` | [`BranchRequest`] | [`Summary`] or `null` | [`read_branch`] |
 //! | `summary` | [`PullRequestRequest`] | [`Summary`] | [`read_summary`] |
 //! | `detail` | [`PullRequestRequest`] | [`Detail`] | [`read_detail`] |
+//! | `diff` | [`PullRequestRequest`] | [`Diff`] | [`read_diff`] |
 //! | `status` | [`HostRequest`] | [`Status`] | [`read_status`] |
 //! | `resolve` | [`ResolveRequest`] | [`Resolved`] or `null` | [`read_resolved`] |
 //! | `act` | [`ActRequest`] | [`Acted`] | [`read_acted`] |
@@ -35,6 +36,7 @@
 mod answer;
 mod custom;
 mod detail;
+mod diff;
 mod link;
 mod read;
 mod request;
@@ -42,25 +44,26 @@ mod scalar;
 pub mod schema;
 
 pub use answer::{
-    Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, OptionalVerb,
-    PullRequestState, Rollup, Status, Summary,
+    Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, Lookup,
+    OptionalVerb, PullRequestState, Rollup, Status, Summary,
 };
 pub use custom::{
     CustomAction, CustomAvailability, CustomGroup, CustomId, InvalidCustomId, InvalidText, Label,
     Note, Scheduled, MERGE_GROUP,
 };
 pub use detail::{
-    Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadState, Verdict,
+    Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadSide, ThreadState, Verdict,
 };
+pub use diff::{Diff, LeftOutFile, LeftOutWhy};
 pub use link::{
     InvalidLinkHost, LinkHost, ResolveRequest, Resolved, PATTERN_MAX_CHARS, REFERENCE_MAX_CHARS,
 };
 pub use read::{
-    read_acted, read_branch, read_description, read_detail, read_failure, read_resolved,
+    read_acted, read_branch, read_description, read_detail, read_diff, read_failure, read_resolved,
     read_status, read_summary, AnswerError,
 };
 pub use request::{
-    ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo,
+    ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo, RepoHead,
 };
 pub use scalar::{
     CommitId, InvalidCommitId, InvalidTimestamp, InvalidWebUrl, OrLater, Timestamp, WebUrl,

@@ -7,41 +7,44 @@
 use std::{
     ffi::CString,
     fs,
+    future::Future,
     io::Write,
     os::unix::{
         ffi::OsStrExt,
-        fs::{symlink, OpenOptionsExt, PermissionsExt},
+        fs::{symlink, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{Replace, SessionAttach, SessionCancel, Status},
-    AnswerStop, Client, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
-    DaemonNotification, DaemonStoppingParams, DetachReason, IdleWake, JobState, MessageOrigin,
-    Notifications, PendingUpgrade, ReplaceParams, Replay, RhoNotice, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionEvent, SessionId, SessionSetup,
-    StatusParams, TurnId, TurnOutcome,
+    methods::{InstructionsFileGet, Replace, SessionAttach, SessionCancel, SessionNew, Status},
+    AnswerStop, Client, ClientError, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
+    DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdleWake,
+    InstructionsFileGetParams, JobState, MessageOrigin, Notifications, PendingUpgrade,
+    ReplaceParams, Replay, RhoNotice, SessionAttachParams, SessionAttachResponse,
+    SessionCancelParams, SessionEvent, SessionId, SessionNewParams, SessionSetup, StatusParams,
+    TurnId, TurnOutcome,
 };
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::net::UnixStream;
 
 use super::{
+    git_repo::init_repo,
     message_origins::replayed_user_messages,
     sessions::{settled_job, Sandbox, DEADLINE, REPLY},
 };
 
 /// `rho` installed at a path a test replaces, as an upgrade does: at first
 /// a symlink to the binary under test.
-struct Install {
-    dir: TempDir,
-    path: PathBuf,
+pub(super) struct Install {
+    pub(super) dir: TempDir,
+    pub(super) path: PathBuf,
 }
 
 impl Install {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("rho");
         symlink(env!("CARGO_BIN_EXE_rho"), &path).unwrap();
@@ -53,6 +56,11 @@ impl Install {
     /// it starts first waits until `gate`, a FIFO, is opened for writing,
     /// when given, so the test acts while the daemon re-executes.
     fn upgrade(&self, gate: Option<&Path>) {
+        self.upgrade_to(env!("CARGO_PKG_VERSION"), gate);
+    }
+
+    /// [`Self::upgrade`] to an executable that says it is `version`.
+    pub(super) fn upgrade_to(&self, version: &str, gate: Option<&Path>) {
         let wait = gate
             .map(|gate| {
                 format!(
@@ -62,12 +70,11 @@ impl Install {
             })
             .unwrap_or_default();
         let script = format!(
-            "#!/bin/sh\n{wait}exec '{}' \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rho {version}'; exit; fi\n{wait}exec '{}' \"$@\"\n",
             env!("CARGO_BIN_EXE_rho")
         );
         let staged = self.dir.path().join("rho.new");
-        fs::write(&staged, script).unwrap();
-        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&staged, &script);
         fs::rename(&staged, &self.path).unwrap();
     }
 }
@@ -103,7 +110,7 @@ pub(super) async fn held_reader(sandbox: &Sandbox, gate: &Path) -> fs::File {
 }
 
 /// Everything the daemon sends on a connection until it closes it.
-async fn until_closed(notifications: &mut Notifications) -> Vec<DaemonNotification> {
+pub(super) async fn until_closed(notifications: &mut Notifications) -> Vec<DaemonNotification> {
     let mut heard = Vec::new();
     while let Some(notification) = tokio::time::timeout(DEADLINE, notifications.recv())
         .await
@@ -334,6 +341,67 @@ async fn pending_upgrade(sandbox: &Sandbox, client: &Client) -> PendingUpgrade {
                 .upgrade
         })
         .await
+}
+
+// Covers: a daemon whose executable is replaced while a session is still
+// being opened, here one whose new worktree waits on the repository's own
+// hook, counts that session as what the upgrade waits for, lets it open, and
+// only then re-executes.
+// Owner: daemon upgrade in place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upgrade_waits_for_a_session_being_opened() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let install = Install::new();
+    let release = fifo(install.dir.path().join("checkout.fifo"));
+    let hook = sandbox.workspace.join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    rho_tui_pty::write_program(
+        &hook,
+        &format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
+    );
+    let (daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
+        .await;
+    let (opener, mut notifications) = sandbox.connect_following().await;
+    let params = SessionNewParams {
+        cwd: sandbox.workspace.clone(),
+        environment: sandbox.client_environment(),
+        agent: None,
+        setup: SessionSetup::default(),
+        parent: None,
+        grant: None,
+        worktree: true,
+    };
+    // Keeps the connection, which only the restart closes.
+    let opening =
+        tokio::spawn(async move { (opener.request::<SessionNew>(&params).await, opener) });
+    let mut hook = held_reader(&sandbox, &release).await;
+
+    install.upgrade(None);
+    let pending = pending_upgrade(&sandbox, &client).await;
+    hook.write_all(b"go\n").unwrap();
+    drop(hook);
+    let (opened, _opener) = opening.await.unwrap();
+    until_closed(&mut notifications).await;
+    // Waits while the daemon re-executes.
+    let status = sandbox
+        .connect()
+        .await
+        .request::<Status>(&StatusParams {})
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            pending.waiting_for,
+            opened.map(|opened| opened.worktree.is_some()).ok(),
+            (status.pid, status.upgrade),
+        ),
+        (1, Some(true), (daemon.id(), None)),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
 }
 
 // Covers: a replaced daemon with no turn under way still waits for a
@@ -616,5 +684,124 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
         ),
         "daemon log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+/// Asks for the user's instructions and leaves the daemon reading them, a
+/// FIFO with nothing in it, on a blocking thread, as a slow disk would. The
+/// read ends only once the returned writer drops. Also returns what the
+/// daemon refuses the request with.
+async fn stuck_read(
+    sandbox: &Sandbox,
+    client: Client,
+) -> (impl Future<Output = Option<ErrorCode>>, fs::File) {
+    let instructions = fifo(sandbox.isolated.rho_home().join("AGENTS.md"));
+    let asked = tokio::spawn(async move {
+        match client
+            .request::<InstructionsFileGet>(&InstructionsFileGetParams::new())
+            .await
+        {
+            Err(ClientError::Rpc { error, .. }) => error.error_code(),
+            answer => panic!("expected a refusal: {answer:?}"),
+        }
+    });
+    let writer = sandbox
+        .poll_until("the daemon to read the instructions", async || {
+            fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&instructions)
+                .ok()
+        })
+        .await;
+    fs::remove_file(instructions).unwrap();
+    let refused = async {
+        tokio::time::timeout(DEADLINE, asked)
+            .await
+            .expect("the stopping daemon answers the stuck read")
+            .unwrap()
+    };
+    (refused, writer)
+}
+
+// Covers: a request that only reads, stuck on a thread nothing can cancel,
+// holds neither `rho daemon restart`, which re-executes the daemon as the
+// same process, nor the process of a daemon `rho daemon stop` stops. The
+// client that asked is told the daemon is stopping, so it can ask the next.
+// Owner: daemon restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stuck_read_holds_neither_a_restart_nor_a_stop() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let command = |ending: &str| {
+        let mut command = sandbox.rho("fixed");
+        command.args(["daemon", ending]);
+        move || command.status().unwrap().success()
+    };
+
+    let (asked, _restart_reading) = stuck_read(&sandbox, client).await;
+    let restarted = tokio::task::spawn_blocking(command("restart"));
+    let refused_by_restart = asked.await;
+    let restarted = restarted.await.unwrap();
+    let client = sandbox.connect().await;
+    let pid = client
+        .request::<Status>(&StatusParams {})
+        .await
+        .unwrap()
+        .pid;
+
+    let (asked, _stop_reading) = stuck_read(&sandbox, client).await;
+    let stopped = tokio::task::spawn_blocking(command("stop"));
+    let refused_by_stop = asked.await;
+    let stopped = stopped.await.unwrap();
+    let exited = sandbox
+        .poll_until("the stopped daemon's process to end", async || {
+            daemon.try_wait().unwrap()
+        })
+        .await;
+
+    assert_eq!(
+        (
+            (refused_by_restart, restarted, pid),
+            (refused_by_stop, stopped, exited.success()),
+        ),
+        (
+            (Some(ErrorCode::DaemonStopping), true, daemon.id()),
+            (Some(ErrorCode::DaemonStopping), true, true),
+        ),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a title request stuck reading the credentials it signs in with,
+// as while a keychain asks the user, keeps no stopped daemon's process
+// alive: nobody asked for that read, so nothing else ends the wait.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let held = sandbox.hold_credentials().await;
+
+    sandbox.prompt(&client, &session).await.unwrap();
+    sandbox.credentials_asked().await;
+    let mut stop = sandbox.rho("fixed");
+    stop.args(["daemon", "stop"]);
+    tokio::task::spawn_blocking(move || stop.status().unwrap())
+        .await
+        .unwrap();
+    let exited = sandbox
+        .poll_until("the stopped daemon's process to end", async || {
+            daemon.try_wait().unwrap()
+        })
+        .await;
+    drop(held);
+
+    let log = sandbox.isolated.daemon_log();
+    assert!(
+        exited.success() && log.contains("gave up naming a session"),
+        "{exited}; daemon log:\n{log}"
     );
 }

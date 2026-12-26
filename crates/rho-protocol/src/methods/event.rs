@@ -183,9 +183,10 @@ pub enum SessionEvent {
         message: MessageId,
         content: Vec<ContentBlock>,
         /// Present when the message is a steer that just applied: it crossed
-        /// into the conversation for the turn's next model request, under
-        /// the id [`super::SESSION_STEER`] answered with. Replayed history
-        /// carries none.
+        /// into the conversation, for the turn's next model request or as
+        /// [`Self::SteeringDelivered`] says, under the id
+        /// [`super::SESSION_STEER`] answered with. Replayed history carries
+        /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },
@@ -262,7 +263,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the provider said to wait before the next request.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when no wait is scheduled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },
@@ -328,12 +330,14 @@ pub enum SessionEvent {
     },
     /// The provider already took steer `id` mid-request: it can no longer
     /// be withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a
-    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request.
+    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request,
+    /// or before the turn's end when it fails or is cancelled first.
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping
-    /// cost something. Sent only for a session whose `process` tool offers
-    /// `keep_warm`. Why warming stopped early is a [`Self::Notice`].
+    /// cost something. Sent only for a session the daemon can keep warm, also
+    /// after a switch to a model it cannot. Why warming stopped early is a
+    /// [`Self::Notice`].
     CacheWarm {
         /// The pings sent, while the daemon warms the cache: a process
         /// holds it and no turn runs. Absent otherwise.
@@ -410,6 +414,15 @@ pub enum SessionEvent {
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// Sent after [`Self::Engine`] on reset when there is a source, and
+    /// with [`Self::StartedSessionDefaults`] whenever either changes.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.
+    ///
+    /// A new field would break Rust struct literals. Read both events until then.
+    StartedSessionsSource(super::StartedSessionsSource),
     /// Persistent reasoning for new user turns. Sent on reset when supported,
     /// and whenever availability or the setting changes. No event on reset,
     /// or `enabled` absent, means unavailable. Never inherited or restored.
@@ -493,6 +506,62 @@ pub enum SessionEvent {
         // Boxed so the largest event stays small on every queue.
         browser: Box<super::SessionBrowser>,
     },
+    /// What the person is likely to type next, `text`, a guess to show in an
+    /// empty message box and never to send or act on by itself: one line of
+    /// plain text, checked by the daemon. Absent `text` withdraws the last
+    /// one, as when a turn starts. Replaces the last one this stream gave,
+    /// and only a daemon with the `behavior.suggest_next_message` setting on
+    /// sends any. No saved conversation holds it. An attach or observe of a
+    /// loaded session that has one replays it just before the trailing
+    /// [`Self::Activity`], counted in
+    /// [`super::SessionAttachResponse::replay_events`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.
+    ///
+    /// `SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a
+    /// major change; until then the replay carries the suggestion as this
+    /// event.
+    Suggestion {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// How a turn of the saved conversation ended, after its last saved row
+    /// and in that row's entry. Only a replay and a
+    /// [`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from
+    /// it alone: once a replay held one, ignore each [`Self::TurnEnded`] of
+    /// that replay whose turn no [`Self::State`] of the replay started,
+    /// which is there for clients that do not know this event. A turn cut
+    /// off before it saved its end, as one the daemon died in, is
+    /// [`super::PastEnd::Stopped`]. One an older rho left without an end has
+    /// none, and of the turns another runtime ran, only the last has one.
+    PastTurnEnd {
+        end: super::PastEnd,
+        /// How long the turn ran. Absent for one cut off before it saved
+        /// its end, one an older rho saved, and one another runtime ran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+        /// Why it failed, for one that ended as [`super::PastEnd::Failed`].
+        /// Absent for one an older rho saved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<super::TurnError>,
+    },
+    /// The tokens the session has used so far, over the same requests as
+    /// [`Self::Usage`]'s cost: every purpose (turns, compaction, titles,
+    /// prompt suggestions, keep-warm pings, advisor, permission classifier)
+    /// and the sessions it started directly, such as subagents, turns before
+    /// a daemon restart included. Sent after each [`Self::Usage`], live and
+    /// in a replay, once a request reported tokens. Daemons before 3.35
+    /// never send it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SessionEvent::TokenUsage into a tokens field of SessionEvent::Usage and JobUsage.
+    ///
+    /// Neither is `#[non_exhaustive]`, so a field is a major change; until
+    /// then read both events.
+    TokenUsage(super::TokenUsage),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -807,8 +876,10 @@ pub enum CompactionTrigger {
     /// A `/compact` prompt: the turn runs the compaction and no model
     /// request, and its reply says again what the compaction did.
     Command,
-    /// The session, within a model turn: the context reached its threshold,
-    /// or a request overflowed the model's window.
+    /// The session itself. Within a model turn: the context reached its
+    /// threshold, or a request overflowed the model's window. Or between
+    /// turns, with none under way: the session was quiet, and its provider's
+    /// prompt cache was about to run out. A prompt sent meanwhile waits.
     Automatic,
     /// A handoff: a change of the session's model or runtime that hands
     /// the conversation over, or a `/handoff` prompt asking to start over

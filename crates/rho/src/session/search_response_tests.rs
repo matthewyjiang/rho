@@ -17,8 +17,10 @@ fn group(text: &str) -> Group {
             total_chars: text.chars().count(),
             text: text.into(),
             omitted_blocks: 0,
+            saved: None,
         }],
         omitted_matches: 2,
+        note: None,
     }
 }
 

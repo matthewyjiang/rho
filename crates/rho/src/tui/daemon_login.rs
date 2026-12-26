@@ -29,9 +29,7 @@
 //! where Esc cancels it. An approval that takes the composer meanwhile
 //! keeps it, and `/mcp login` shows the login again.
 
-use rho_protocol::{
-    ClientError, ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget,
-};
+use rho_protocol::{ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
 use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
@@ -47,6 +45,7 @@ use rho_providers::{
 
 use super::{
     daemon_events::LoginUpdate,
+    daemon_failure::DaemonFailure,
     login::{KeyLogin, RemovedLogin},
     login_presentation,
     model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
@@ -54,7 +53,10 @@ use super::{
     App, ComposerMode, DaemonSession, DefaultTerminal, Entry, PendingLoginComposer,
     PendingLoginFinish, PendingLoginStage,
 };
-use crate::credential_store::AppCredentialStore;
+use crate::{
+    app::endpoint_login::{HostLogin, SavedHost},
+    credential_store::AppCredentialStore,
+};
 
 /// What became of a signed-in provider's model lists.
 pub(super) enum LoginModelLists {
@@ -76,6 +78,9 @@ pub(super) struct DaemonLogin {
     /// The composer it shows, kept so that starting it again shows it
     /// again once an approval took the composer.
     shown: Option<PendingLoginComposer>,
+    /// Settings saved for the daemon to read (Bedrock's profile and
+    /// region), put back when this is dropped before the login succeeded.
+    host: Option<SavedHost>,
 }
 
 /// What a login the daemon runs signs in.
@@ -118,6 +123,9 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
+        if !key.is_empty() {
+            self.show_key_check(rho_providers::provider::CliProxyApi::NAME, terminal)?;
+        }
         let store = self.daemon_session().credential_store_status().await;
         match store.and_then(|store| {
             sign_in
@@ -129,16 +137,21 @@ impl App {
                     .await
             }
             Ok((target, _lock)) => {
-                match self.check_daemon_key(&target, key, terminal).await? {
+                match self.check_daemon_key(&target, key).await {
                     Ok(lists) => {
                         self.finish_proxy_login(target, lists, sign_in.base, terminal)
                             .await?;
                     }
-                    Err(error) => self.proxy_login_error(
-                        sign_in
-                            .login
-                            .key_failure(&self.info.services.config_repository, &error),
-                    ),
+                    Err(error) => {
+                        let refusal = error
+                            .downcast_ref::<DaemonFailure>()
+                            .and_then(DaemonFailure::error_code);
+                        self.proxy_login_error(
+                            sign_in
+                                .login
+                                .key_failure(&self.info.services.config_repository, refusal),
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -161,35 +174,36 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
-        if !self.save_login_host(&login) {
+        self.show_key_check(&login.target.provider, terminal)?;
+        let Some(saved) = self.save_host(login.host.as_deref().cloned()) else {
             return Ok(());
-        }
-        match self.check_daemon_key(&login.target, key, terminal).await? {
+        };
+        match self.check_daemon_key(&login.target, key).await {
             Ok(lists) => {
+                if let Some(saved) = saved {
+                    saved.keep();
+                }
                 self.announce_login_host(&login);
                 self.finish_daemon_login(login.target, lists, terminal)
                     .await
             }
             Err(error) => {
                 let provider = &login.target.provider;
-                let refusal = error.downcast_ref::<ClientError>();
-                let reason = match refusal {
-                    Some(ClientError::Rpc { error, .. }) => {
-                        let reason = format!("could not save the {provider} key: {}", error.message);
-                        self.undo_login_host(&login, reason)
-                    }
+                let failure = error.downcast_ref::<DaemonFailure>();
+                let reason = if failure.is_some_and(DaemonFailure::was_unanswered) {
                     // The daemon may still save the key, which must not go
                     // to the address the host had before.
-                    Some(_) => format!(
-                        "could not confirm that the {provider} key was saved; sign in again: {error:#}"
-                    ),
-                    // It was never asked.
-                    None => {
-                        let reason = format!("could not save the {provider} key: {error:#}");
-                        self.undo_login_host(&login, reason)
+                    if let Some(saved) = saved {
+                        saved.keep();
                     }
+                    format!(
+                        "could not confirm that the {provider} key was saved; sign in again: {error:#}"
+                    )
+                } else {
+                    drop(saved);
+                    format!("could not save the {provider} key: {error:#}")
                 };
-                if refusal.and_then(ClientError::error_code) == Some(ErrorCode::KeyRefused) {
+                if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::KeyRefused) {
                     self.retry_key(login, typed, reason);
                 } else {
                     self.fail_sign_in("login failed", reason);
@@ -199,20 +213,26 @@ impl App {
         }
     }
 
+    /// Shows that `provider`'s key is being checked. Before anything is
+    /// saved for the login, as painting can fail.
+    fn show_key_check(
+        &mut self,
+        provider: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.set_status(format!("checking the {provider} key"));
+        self.paint(terminal)?;
+        Ok(())
+    }
+
     /// Has the daemon check `key` with `target`'s provider and save it. The
-    /// inner error is the daemon's, or of reaching it.
+    /// error is the daemon's, or of reaching it.
     async fn check_daemon_key(
         &mut self,
         target: &LoginTarget,
         key: String,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<anyhow::Result<LoginModelLists>> {
-        self.set_status(format!("checking the {} key", target.provider));
-        self.paint(terminal)?;
-        let saved = match self.daemon_session().save_key(&target.auth, key).await {
-            Ok(saved) => saved,
-            Err(error) => return Ok(Err(error)),
-        };
+    ) -> anyhow::Result<LoginModelLists> {
+        let saved = self.daemon_session().save_key(&target.auth, key).await?;
         if let Some(unchecked) = saved.unchecked {
             let notice = format!(
                 "saved the {} key without checking it: {}",
@@ -221,16 +241,18 @@ impl App {
             self.note_in_setup(NoticeTone::Info, notice.clone());
             self.insert_entry(&Entry::Notice(notice));
         }
-        Ok(Ok(LoginModelLists::Fetched(saved.refreshed)))
+        Ok(LoginModelLists::Fetched(saved.refreshed))
     }
 
-    /// Starts `target`'s interactive login in the daemon. Its prompt and
-    /// end arrive as views; see [`Self::show_daemon_login`].
+    /// Starts `target`'s interactive login in the daemon, which reads the
+    /// settings `host` saves for it, if any. Its prompt and end arrive as
+    /// views; see [`Self::show_daemon_login`].
     pub(super) async fn start_daemon_login(
         &mut self,
         target: LoginTarget,
         provider_label: &'static str,
         mode: InteractiveLoginMode,
+        host: Option<HostLogin>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         // The daemon's end maps them back (`app/login/relay_wire.rs`,
@@ -243,6 +265,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::Provider(target),
             provider_label.to_owned(),
+            host,
             async |session: &mut DaemonSession| session.start_login(&auth, flow).await,
             terminal,
         )
@@ -262,6 +285,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::McpServer(identity.to_owned()),
             format!("MCP server {identity}"),
+            /*host*/ None,
             async |session: &mut DaemonSession| session.start_mcp_login(identity).await,
             terminal,
         )
@@ -274,12 +298,13 @@ impl App {
         &mut self,
         target: LoginSubject,
         label: String,
+        host: Option<HostLogin>,
         start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.refuse_second_daemon_login() {
+        let Some(host) = self.prepare_daemon_login(host) else {
             return Ok(());
-        }
+        };
         self.set_status(format!("starting {label} login"));
         self.paint(terminal)?;
         match start(self.daemon_session_mut()).await {
@@ -297,6 +322,7 @@ impl App {
                     },
                     cancelling: false,
                     shown: None,
+                    host,
                 });
                 self.show_daemon_login_composer(PendingLoginComposer {
                     label: heading,
@@ -310,6 +336,31 @@ impl App {
                     format!("could not start the {label} login: {error:#}"),
                 );
                 Ok(())
+            }
+        }
+    }
+
+    /// Saves `host` for a login about to start. `None`, once said why, when
+    /// that failed or another login runs, whose settings stay as they are.
+    fn prepare_daemon_login(&mut self, host: Option<HostLogin>) -> Option<Option<SavedHost>> {
+        if self.refuse_second_daemon_login() {
+            return None;
+        }
+        self.save_host(host)
+    }
+
+    /// Saves the settings `host` holds, if any, for the login that needs
+    /// them. `None`, once said why, when that failed.
+    pub(super) fn save_host(&mut self, host: Option<HostLogin>) -> Option<Option<SavedHost>> {
+        let Some(host) = host else {
+            return Some(None);
+        };
+        let name = host.name().to_owned();
+        match SavedHost::save(host, &self.info.services.config_repository) {
+            Ok(saved) => Some(Some(saved)),
+            Err(error) => {
+                self.fail_sign_in("login failed", format!("could not save {name}: {error:#}"));
+                None
             }
         }
     }
@@ -397,6 +448,7 @@ impl App {
                     prompt: PromptSource::ShownHere { url },
                     cancelling: false,
                     shown: None,
+                    host: None,
                 });
                 Ok(())
             }
@@ -420,7 +472,7 @@ impl App {
         update: LoginUpdate,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let Some(login) = &self.daemon_login else {
+        let Some(login) = &mut self.daemon_login else {
             return Ok(());
         };
         match update {
@@ -434,6 +486,11 @@ impl App {
                 refreshed,
             } if id == login.id => {
                 let (target, cancelling) = (login.target.clone(), login.cancelling);
+                if matches!(outcome, LoginOutcome::Succeeded) {
+                    if let Some(host) = login.host.take() {
+                        host.keep();
+                    }
+                }
                 self.end_daemon_login();
                 match outcome {
                     // Also one the provider approved before a cancel
@@ -585,8 +642,8 @@ impl App {
         self.daemon_session().cancel_login(id);
     }
 
-    /// Forgets the login of a session the TUI stops following: closing its
-    /// connection cancels it in the daemon.
+    /// Forgets the login of a session the TUI stops following, and puts back
+    /// the settings it saved: closing its connection cancels it in the daemon.
     pub(super) fn drop_daemon_login(&mut self) {
         self.daemon_login = None;
     }
@@ -651,7 +708,7 @@ impl App {
     fn login_to_remove(&self, target: &LoginTarget) -> RemovedLogin {
         let forgot_login = rho_providers::provider::provider_descriptor(&target.provider)
             .is_some_and(|descriptor| {
-                descriptor.collects_login_endpoint()
+                descriptor.records_login_in_config()
                     && self
                         .info
                         .services

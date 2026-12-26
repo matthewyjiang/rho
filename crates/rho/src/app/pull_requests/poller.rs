@@ -1,8 +1,7 @@
 //! The poller: one pass over what is due ([`Shared::tick`]), the reads a
 //! watch's baseline and a client's show make themselves
-//! ([`Shared::read_detail`], [`Shared::read_branch`]). All of them go
-//! through the one door to the forges ([`super::reader::Reader`]), one
-//! read at a time on each host.
+//! ([`Shared::read_detail`], [`Shared::read_branch`]). All of them wait in
+//! their host's line ([`super::line`]), whose task reads one batch at a time.
 //!
 //! A tick reads each host, apart from the others, once for what [`due`] says is due: branch
 //! lookups, cheap summaries, and the full detail of those that need it. A
@@ -33,10 +32,12 @@ use super::{
     checkout::{Checkout, Worktree},
     due::{self, Due},
     gh::ReadError,
-    model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
+    line::Want,
+    model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId, PrSummary},
+    reader::Reader,
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
-    service::{AllMerged, Applied, Detailed, Shared, State, Told, Trouble},
+    service::{AllMerged, Applied, Detailed, Shared, ShowRead, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
 };
@@ -125,38 +126,74 @@ pub(super) enum DetailError {
     Failed(ReadError),
 }
 
+/// What [`Shared::read_branch`] read.
+pub(super) struct LookedUp {
+    /// The PR the lookup found.
+    found: Option<PrSummary>,
+    /// That PR in full, when that was read too.
+    pub(super) detail: Option<Detailed>,
+    /// When the lookup was, in unix milliseconds.
+    at: u64,
+}
+
+/// A lookup the forge gave no answer to, which the next try may get: its
+/// host is paused, or the read failed for no [`ReadError::definite`] cause.
+#[derive(Debug)]
+pub(super) struct NoAnswer;
+
 impl Shared {
     /// One poll pass at `now` (unix milliseconds); see the module docs. Each
     /// host is read, and what it answered applied, on its own, so one that
     /// hangs holds up no other.
-    pub(super) async fn tick(&self, now: u64) {
+    pub(super) async fn tick(self: &Arc<Self>, now: u64) {
         let hosts: Vec<String> = due::due(&self.state(), now).into_keys().collect();
         // What reads outside a tick left to tell, and what no one asks for
         // any more: neither waits on a host.
-        let applied = self.update(|state| self.apply(state, None, &Reads::default(), now));
+        let applied = self.update(|state| self.apply(state, &Reads::default(), now));
         self.tell(applied);
-        join_all(hosts.iter().map(|host| self.tick_host(host, now))).await;
+        join_all(hosts.iter().map(|host| self.poll(host, now))).await;
     }
 
-    /// Reads what is due of `host`, applies it and tells what it found.
-    async fn tick_host(&self, host: &str, now: u64) {
-        let Some(mut reader) = self.readers.tick_turn(host).await else {
-            return;
-        };
+    /// Reads what is due at `now` of `reader`'s host, applies it and tells
+    /// what it found.
+    pub(super) async fn tick_host(&self, reader: &mut Reader, now: u64) {
+        let host = &reader.host().to_owned();
         if reader.paused(now).is_some() {
             return;
         }
         // Asked only now: a read this one waited on may have answered it.
-        let Some(Due {
-            plan,
-            mut wants_detail,
-            shown_branches,
-        }) = due::due(&self.state(), now).remove(host)
-        else {
+        let Some(mut due) = due::due(&self.state(), now).remove(host) else {
             return;
         };
         let mut reads = Reads::default();
-        read_into(&mut reader, plan, now, &mut reads).await;
+        if due.plan.goes_by_commit() {
+            match reader.goes_by_branch().await {
+                Ok(false) => {}
+                // Planned again before anything is asked: the branches are
+                // looked up by name, each once and only if that is due.
+                Ok(true) => {
+                    let by_branch = self.update(|state| {
+                        state.interest.go_by_branch(host);
+                        due::due(state, now).remove(host)
+                    });
+                    let Some(by_branch) = by_branch else {
+                        return;
+                    };
+                    due = by_branch;
+                }
+                // The read would ask `describe` again, and may hang on it.
+                Err(error) => {
+                    reads.fail(host, &due.plan, &error);
+                    due = Due::default();
+                }
+            }
+        }
+        let Due {
+            plan,
+            mut wants_detail,
+            shown_branches,
+        } = due;
+        read_into(reader, plan, now, &mut reads).await;
         // The PR a shown branch's lookup found wants its detail as a
         // shown PR does, though the planner may not have known it.
         wants_detail.extend(shown_branches.iter().filter_map(|branch| {
@@ -187,80 +224,94 @@ impl Shared {
             details: moved,
             ..FetchPlan::default()
         };
-        read_into(&mut reader, plan, now, &mut reads).await;
-        // Applied before `reader` is released, so a show's read that waited
-        // on it lands after, and this tick's older reads never overwrite it.
-        let applied = self.update(|state| self.apply(state, Some(host), &reads, now));
-        drop(reader);
+        read_into(reader, plan, now, &mut reads).await;
+        let applied = self.update(|state| self.apply(state, &reads, now));
         self.tell(applied);
     }
 
-    /// Reads `pr` in full at `now`, in the same turns and budget guard
-    /// as a tick: a watch's baseline, or a client's show. What it reads, or
-    /// why it could not, is kept as [`Self::keep_unjudged`] keeps it.
-    pub(super) async fn read_detail(&self, pr: &PrId, now: u64) -> Result<PrDetail, DetailError> {
-        let mut reader = self.readers.turn(&pr.repo.host).await;
-        if let Some(budget) = reader.paused(now) {
-            return Err(DetailError::Paused(budget));
-        }
-        let plan = FetchPlan {
-            details: vec![pr.clone()],
-            ..FetchPlan::default()
+    /// Reads `pr` in full, asked for at `now`, in its host's line and through
+    /// its budget guard: a watch's baseline, or a client's show. What it
+    /// reads, or why it could not, is kept as [`Self::keep_unjudged`] keeps it.
+    pub(super) async fn read_detail(
+        self: &Arc<Self>,
+        pr: &PrId,
+        now: u64,
+    ) -> Result<Detailed, DetailError> {
+        let failed = |why| Err(DetailError::Failed(ReadError::Failed(why)));
+        let host = &pr.repo.host;
+        let Some(answer) = self.ask(host, Want::Detail(pr.clone()), now).await else {
+            return failed(format!("rho stopped before it read {pr}"));
         };
-        let mut reads = Reads::default();
-        read_into(&mut reader, plan, now, &mut reads).await;
-        let detail = match reads.prs.get(pr) {
-            Some(Read::Detail(detail)) => Ok(PrDetail::clone(detail)),
+        match answer.reads.prs.get(pr) {
+            Some(Read::Detail(detail)) => Ok(Detailed {
+                detail: PrDetail::clone(detail),
+                at: answer.at,
+            }),
             Some(Read::Refused(why)) => Err(DetailError::Refused(why.clone())),
             Some(Read::Failed(error)) => Err(DetailError::Failed(error.clone())),
-            Some(Read::Summary(_)) | None => Err(DetailError::Failed(ReadError::Failed(format!(
-                "GitHub's answer left out {pr}"
-            )))),
-        };
-        self.keep_unjudged(reads, now);
-        drop(reader);
-        detail
+            Some(Read::Summary(_)) | None => match answer.paused {
+                Some(budget) => Err(DetailError::Paused(budget)),
+                None => failed(format!("GitHub's answer left out {pr}")),
+            },
+        }
     }
 
-    /// Looks `branch` up at `now`, with the detail of the PR its last
-    /// lookup found, in one query, and the detail of a PR it finds anew in
-    /// a second: a client's show of a session's branch. Returns the detail
-    /// it read of the PR the lookup found; what it could not read is kept
-    /// as trouble, and a paused host reads nothing.
-    pub(super) async fn read_branch(&self, branch: &BranchId, now: u64) -> Option<Detailed> {
-        let mut reader = self.readers.turn(&branch.repo.host).await;
-        if reader.paused(now).is_some() {
-            return None;
-        }
-        let known = self.state().found(branch).cloned();
-        let plan = FetchPlan {
-            branches: vec![branch.clone()],
-            links: Vec::new(),
-            details: known.iter().cloned().collect(),
+    /// Looks the branch of `checkout` up, asked for at `now`, with the detail
+    /// of the PR its last lookup found, and the detail of a PR it finds
+    /// anew: a client's show of a session's branch, which `read`
+    /// made due. Returns the detail it read of the PR the lookup found; what
+    /// it could not read is kept as trouble, and a paused host reads nothing.
+    /// [`NoAnswer`] is about this lookup alone, not what an earlier one kept.
+    ///
+    /// A `checkout` with a commit drops it when its host's adapter goes by
+    /// branch. It is then read only if that branch is due for `read` too,
+    /// as it may have been looked up already.
+    pub(super) async fn read_branch(
+        self: &Arc<Self>,
+        checkout: &mut Checkout,
+        read: ShowRead,
+        now: u64,
+    ) -> Result<LookedUp, NoAnswer> {
+        let nothing = LookedUp {
+            found: None,
+            detail: None,
+            at: now,
         };
-        let mut reads = Reads::default();
-        read_into(&mut reader, plan, now, &mut reads).await;
-        let found = match reads.branches.get(branch) {
-            Some(Ok(Found::Pr(summary))) => Some(summary.id.clone()),
-            Some(Ok(Found::None | Found::OnlyForks(_)) | Err(_)) | None => None,
+        let Some(branch) = checkout.branch() else {
+            return Ok(nothing);
         };
-        if let Some(pr) = found.as_ref().filter(|pr| Some(*pr) != known.as_ref()) {
-            let plan = FetchPlan {
-                details: vec![pr.clone()],
-                ..FetchPlan::default()
-            };
-            read_into(&mut reader, plan, now, &mut reads).await;
+        let host = branch.repo.host.clone();
+        let want = Want::Branch(checkout.clone(), read);
+        let answer = self.ask(&host, want, now).await.ok_or(NoAnswer)?;
+        if answer.by_branch {
+            checkout.go_by_branch(&host);
         }
-        let detail = found.and_then(|pr| match reads.prs.get(&pr) {
+        let Some(branch) = checkout.branch() else {
+            return Ok(nothing);
+        };
+        let found = match answer.reads.branches.get(branch) {
+            Some(Ok(Found::Pr(summary))) => Some(summary),
+            Some(Ok(Found::None | Found::OnlyForks(_)) | Err(Trouble::Refused(_))) => None,
+            Some(Err(Trouble::Failed(error))) => {
+                error.definite().ok_or(NoAnswer)?;
+                None
+            }
+            None if answer.paused.is_some() => return Err(NoAnswer),
+            // It was not due.
+            None => None,
+        };
+        let detail = found.and_then(|pr| match answer.reads.prs.get(&pr.id) {
             Some(Read::Detail(detail)) => Some(Detailed {
                 detail: PrDetail::clone(detail),
-                at: now,
+                at: answer.at,
             }),
             Some(Read::Summary(_) | Read::Refused(_) | Read::Failed(_)) | None => None,
         });
-        self.keep_unjudged(reads, now);
-        drop(reader);
-        detail
+        Ok(LookedUp {
+            found: found.map(|pr| PrSummary::clone(pr)),
+            detail,
+            at: answer.at,
+        })
     }
 
     /// Keeps what a read outside a tick learned. A tick tells a watch's
@@ -275,42 +326,46 @@ impl Shared {
     /// with when it failed apart from the tick's ask: a cached show retries
     /// it only once the shown cadence allows since then (see
     /// [`due::show_reads`]), so at most once per show a client sends at its
-    /// cadence. Call it holding `reader`, so a tick cannot read in between.
-    fn keep_unjudged(&self, mut reads: Reads, now: u64) {
+    /// cadence. Only the host's task calls it, so a tick cannot read in
+    /// between. `reads` is as it was afterwards.
+    pub(super) fn keep_unjudged(&self, reads: &mut Reads, now: u64) {
         self.update(|state| {
-            let watched: Vec<PrId> = reads
-                .prs
-                .keys()
-                .filter(|pr| state.watched(pr))
-                .cloned()
-                .collect();
-            for pr in watched {
-                let Some(read) = reads.prs.remove(&pr) else {
-                    continue;
-                };
-                let snapshot = state.snapshots.entry(pr).or_default();
+            let (watched, others) = std::mem::take(&mut reads.prs)
+                .into_iter()
+                .partition(|(pr, _)| state.watched(pr));
+            reads.prs = others;
+            keep(state, reads, now);
+            for (pr, read) in &watched {
+                let snapshot = state.snapshots.entry(pr.clone()).or_default();
                 match read {
-                    Read::Summary(summary) => snapshot.saw_summary(summary, now),
-                    Read::Detail(detail) => snapshot.saw_unjudged(*detail, now),
-                    Read::Refused(why) => snapshot.show_failed(Trouble::Refused(why), now),
-                    Read::Failed(error) => snapshot.show_failed(Trouble::Failed(error), now),
+                    Read::Summary(summary) => {
+                        snapshot.saw_summary(PrSummary::clone(summary), now);
+                    }
+                    Read::Detail(detail) => snapshot.saw_unjudged(PrDetail::clone(detail), now),
+                    Read::Refused(why) => snapshot.show_failed(Trouble::Refused(why.clone()), now),
+                    Read::Failed(error) => {
+                        snapshot.show_failed(Trouble::Failed(error.clone()), now);
+                    }
                 }
             }
-            keep(state, &reads, now);
+            reads.prs.extend::<HashMap<_, _>>(watched);
         });
     }
 
-    /// Keeps what a tick read of `host` in `state`, evaluates every watch against
+    /// Keeps what a tick read in `state`, evaluates every watch against
     /// it, queues and saves each session's news, and keeps how each linked
     /// pull request stands as the newest read of it says, a read outside a
-    /// tick included. `host` is `None` when it read nothing. Returns what to
-    /// tell.
-    fn apply(&self, state: &mut State, host: Option<&str>, reads: &Reads, now: u64) -> Applied {
+    /// tick included. Returns what to tell.
+    fn apply(&self, state: &mut State, reads: &Reads, now: u64) -> Applied {
         keep(state, reads, now);
-        let merged_on_branch = host.map_or_else(HashMap::new, |host| {
-            link_branch_pull_requests(state, host, now)
-        });
+        let merged_on_branch = link_branch_pull_requests(state, reads, now);
         let shown = due::shown(state, now);
+        let kept: HashSet<BranchId> = state
+            .interest
+            .sessions()
+            .flat_map(|(_, looked)| looked.looked_up())
+            .filter_map(|(_, checkout)| state.kept(checkout).cloned())
+            .collect();
         let State {
             sessions,
             snapshots,
@@ -364,13 +419,16 @@ impl Shared {
             }
         }
         // Forget the sessions that only ever asked for news, the branches
-        // no session has checked out, what no session links and no lookup
-        // found, and the details no session watches and no client shows.
+        // no session has checked out as far as is known, or keeps the PR of,
+        // what no session links and no lookup found, and the details no
+        // session watches and no client shows.
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
-            interest
-                .sessions()
-                .any(|(_, looked)| looked.checkout().branch() == Some(branch))
+            kept.contains(branch)
+                || interest.sessions().any(|(_, looked)| {
+                    let mut own = looked.looked_up().into_iter();
+                    own.any(|(_, own)| own.branch().is_some_and(|own| own.is_or_becomes(branch)))
+                })
         });
         let found: HashSet<&PrId> = branches
             .values()
@@ -398,17 +456,20 @@ impl Shared {
     }
 }
 
-/// Links to each session in a worktree of its own ([`Worktree::Own`]) the
-/// pull request a lookup of its branch on `host` at `now` (this tick's) found, as
-/// [`LinkOrigin::Branch`]: one open, or one merged that opened after the
+/// Links to each session in a worktree of its own ([`Worktree::Own`]), or a
+/// folder of them, the pull request a lookup of its branch in `reads`,
+/// this tick's, found at `now`, as [`LinkOrigin::Branch`]: one open, or one merged that opened after the
 /// daemon added the worktree, which is the session's own work whose merge
 /// no read saw coming, as when no client listed the session while it was
 /// open. Its merge then settles the session as any link's does (see
 /// [`SessionRecord::all_merged`]), also once the worktree is gone and its
 /// branch no longer looked up. A session in a shared checkout gets none:
 /// another session's, or a person's, branch may be checked out there for a
-/// while. Only this tick's own lookup counts, which runs only while a
-/// client lists or shows the session: an older one, or one shared with a
+/// while, nor does one whose workspace holds repositories
+/// ([`Checkout::Repos`]) and isn't its own: every session there shares them,
+/// so their pull requests are shown and only the agent's link tool or a
+/// person links one. Only this tick's own lookup counts, which runs only
+/// while a client lists or shows the session: an older one, or one shared with a
 /// session listed since, may show open a pull request that has merged. A
 /// merged pull request that opened before the worktree, as an old branch
 /// checked out again, is not the session's work, nor one closed without
@@ -418,47 +479,61 @@ impl Shared {
 /// when it merged (unix milliseconds; `now` when the answer did not say),
 /// whose record the caller saves and whose merge counts as one found, as of
 /// then: a person who put the session back since keeps it so.
-fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap<SessionId, u64> {
+fn link_branch_pull_requests(
+    state: &mut State,
+    reads: &Reads,
+    now: u64,
+) -> HashMap<SessionId, u64> {
     let found: Vec<(SessionId, BranchPr)> = state
         .interest
         .sessions()
-        .filter_map(|(session, interest)| {
+        // One whose last look was cut short may have moved on from it.
+        .filter(|(_, interest)| !interest.cut_short())
+        .flat_map(|(session, interest)| {
+            let each = interest.looked_up().into_iter();
+            each.map(move |(_, checkout)| (session, checkout))
+        })
+        .filter_map(|(session, checkout)| {
             let Checkout::Branch {
                 branch,
                 worktree: Worktree::Own { added_at },
-            } = interest.checkout()
+                ..
+            } = checkout
             else {
                 return None;
             };
-            if branch.repo.host != host {
+            let Ok(Found::Pr(summary)) = reads.branches.get(branch)? else {
                 return None;
-            }
-            let found = own_branch_pr(state, branch, *added_at, now)?;
+            };
+            let found = own_branch_pr(state, branch, summary, *added_at, now)?;
             Some((session.clone(), found))
         })
         .collect();
-    let mut linked_merged = HashMap::new();
+    // The last merge, of a session with several branches.
+    let mut linked_merged: HashMap<SessionId, u64> = HashMap::new();
     for (session, found) in found {
         let record = &mut state.entry(&session).record;
         if let Some(at) = found.link(record, now) {
-            linked_merged.insert(session, at);
+            let last = linked_merged.entry(session).or_default();
+            *last = at.max(*last);
         }
     }
     linked_merged
 }
 
 /// The pull request of the branch of a session's own worktree, added at
-/// `added_at` (unix seconds), that the lookup of `branch` at `now` found
-/// for [`link_branch_pull_requests`] to link; `None` when it found none
-/// that is the session's own, or when its last lookup was not at `now`.
-fn own_branch_pr(state: &State, branch: &BranchId, added_at: u64, now: u64) -> Option<BranchPr> {
-    let read = state.branches.get(branch)?;
-    if read.asked_at != Some(now) || read.trouble.is_some() || state.is_default(branch) {
+/// `added_at` (unix seconds), as the lookup of `branch` at `now` found
+/// `summary`; `None` when it is not the session's own.
+fn own_branch_pr(
+    state: &State,
+    branch: &BranchId,
+    summary: &PrSummary,
+    added_at: u64,
+    now: u64,
+) -> Option<BranchPr> {
+    if state.is_default(branch) {
         return None;
     }
-    let Some(Found::Pr(summary)) = &read.found else {
-        return None;
-    };
     let stood = match Stood::from(summary.state) {
         Stood::Open => BranchStood::Open,
         Stood::Merged => {
@@ -517,24 +592,32 @@ impl BranchPr {
 }
 
 impl Shared {
-    /// Looks `branch`, that of a session's own worktree added at `added_at`
-    /// (unix seconds), up at `now`, and links the pull request it finds to
-    /// `session` as a tick's lookup would ([`link_branch_pull_requests`]),
-    /// saving the record when that linked one: as a session-control turn
+    /// Looks the branch of `checkout`, a session's own worktree added at
+    /// `added_at` (unix seconds), up at `now`, and links the pull request it
+    /// finds to `session` as a tick's lookup would
+    /// ([`link_branch_pull_requests`]), saving the record when that linked one: as a session-control turn
     /// ends, so a pull request the turn opened counts before the session is
     /// marked done again, though no client lists it. One found open is kept
     /// as read open, so its merge settles the session even when no tick
-    /// reads it open first.
+    /// reads it open first. [`NoAnswer`] when the branch may have one the
+    /// forge didn't tell of.
     pub(super) async fn look_up_own_branch(
-        &self,
+        self: &Arc<Self>,
         session: &SessionId,
-        branch: &BranchId,
+        mut checkout: Checkout,
         added_at: u64,
         now: u64,
-    ) {
-        self.read_branch(branch, now).await;
+    ) -> Result<(), NoAnswer> {
+        let looked = self
+            .read_branch(&mut checkout, ShowRead::Fresh, now)
+            .await?;
+        // Not from the state: a later batch may have failed since.
+        let (Some(branch), Some(found)) = (checkout.branch(), &looked.found) else {
+            return Ok(());
+        };
+        let now = looked.at;
         self.update(|state| {
-            let Some(found) = own_branch_pr(state, branch, added_at, now) else {
+            let Some(found) = own_branch_pr(state, branch, found, added_at, now) else {
                 return;
             };
             let BranchPr { pr, url, stood } = found;
@@ -548,6 +631,7 @@ impl Shared {
                 let _ = self.save(session, record);
             }
         });
+        Ok(())
     }
 }
 
@@ -581,13 +665,16 @@ fn evaluate(
         };
         changed |= end.is_some() || link.watch.as_ref() != Some(&next);
         let head = next.head_oid.clone();
+        let seen = next.seen.clone();
         link.watch = if end.is_some() { None } else { Some(next) };
         if !changes.is_empty() || end.is_some() {
-            let pushed = link
-                .told_head
-                .as_ref()
-                .is_some_and(|told| head.as_ref().is_some_and(|head| head != told));
+            // A pull request that changes several repositories has new
+            // commits when any of its heads moved, `seen` says.
+            let moved = |told: &Option<String>, now: &Option<String>| matches!((told, now), (Some(told), Some(now)) if told != now);
+            let head_moved = moved(&link.told_head, &head);
+            let seen_moved = moved(&link.told_seen, &seen);
             link.told_head = head.clone().or(link.told_head.take());
+            link.told_seen = seen.or(link.told_seen.take());
             let checks = match read {
                 Read::Detail(detail) => Some(CheckTally::of(detail)),
                 Read::Summary(_) | Read::Refused(_) | Read::Failed(_) => None,
@@ -601,7 +688,8 @@ fn evaluate(
                 changes,
                 end,
                 at: now,
-                pushed,
+                pushed: head_moved || seen_moved,
+                pushed_elsewhere: seen_moved && !head_moved,
                 checks,
             });
         }

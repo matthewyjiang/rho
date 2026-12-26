@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
     serve_http::{
-        free_port, next_line, status_without_token, swap_running_rho, took_over, write_newer_rho,
+        next_line, status_without_token, swap_running_rho, took_over, write_newer_rho, HeldAddress,
     },
     sessions::{Sandbox, DEADLINE},
 };
@@ -67,9 +67,9 @@ impl Drop for Successor {
 // Owner: rho daemon serve upgrade in place (Windows relaunch).
 #[tokio::test]
 async fn a_replaced_server_hands_its_address_to_the_new_rho() {
+    let address = HeldAddress::claim();
     let sandbox = Sandbox::new();
     let install = Install::new();
-    let address = format!("127.0.0.1:{}", free_port());
     let mut command = tokio::process::Command::from(sandbox.rho_at(&install.rho(), "fixed"));
     command
         .args(["daemon", "serve", "--http", &address])

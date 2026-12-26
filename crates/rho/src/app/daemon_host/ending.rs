@@ -1,0 +1,46 @@
+//! How the daemon begins to stop, restart or give way to another: its
+//! sessions refuse new work and let their clients go before the transport
+//! closes.
+
+use rho_protocol::methods::DetachReason;
+
+use super::DaemonHost;
+use crate::daemon::Ending;
+
+impl DaemonHost {
+    /// Starts the daemon's stop: refuses new sessions and prompts, detaches
+    /// every attached client as `daemon_stopping`, then requests the
+    /// transport's `shutdown`, which closes the connections, each told how
+    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
+    /// `rho/daemon/stop` or a signal.
+    pub(in crate::app) fn begin_stop(&self) {
+        self.begin(Ending::Stop);
+    }
+
+    /// Starts the daemon's restart, as [`Self::begin_stop`] starts its stop
+    /// but telling clients `restarting`; the caller re-executes the daemon
+    /// once its turns are stopped. The session turns it interrupts that may
+    /// continue are marked for the re-executed daemon to continue (see
+    /// `sessions/restart_resume.rs`).
+    pub(in crate::app) fn begin_restart(&self) {
+        self.begin(Ending::Restart);
+    }
+
+    /// Starts the daemon's stop for a client that has another daemon take
+    /// its place, as [`Self::begin_stop`] does but telling clients so.
+    pub(super) fn begin_replace(&self) {
+        self.begin(Ending::Replace);
+    }
+
+    fn begin(&self, ending: Ending) {
+        self.shutdown.request(ending, |ending| {
+            // Before any turn stops, so the registry records each turn the
+            // stop interrupts as this ending leaves it.
+            self.jobs.stopping_for(ending);
+            self.sessions.begin_stop(match ending {
+                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
+                Ending::Restart => DetachReason::Restarting,
+            });
+        });
+    }
+}

@@ -49,9 +49,10 @@ use super::{
     acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
+    last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
-    turn::{spawn_title, DaemonView, Ran},
+    turn::{DaemonView, Ran},
     LoadedSession,
 };
 use crate::{
@@ -61,10 +62,9 @@ use crate::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
-        session_events::{runtime_model, ExternalEvents},
-        session_runtime::{
-            first_user_message, stamp_origin, StartedSessions, TitleJob, TitleState,
-        },
+        session_events::ExternalEvents,
+        session_options::available_auths,
+        session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         starter_report::StarterReport,
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
@@ -74,7 +74,7 @@ use crate::{
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{
         tree::{MessageKey, ProjectedMessage},
-        Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
+        DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
@@ -110,13 +110,16 @@ pub(super) fn open(
     let mut turns = match opening {
         Opening::New {
             started_by,
-            permission_mode,
+            asked_mode,
+            chosen_mode,
             ..
         } => {
             // Checked before the file is written, which names it; the
             // set-up keeps an asked or chosen one (`new.rs`).
             let mut agent = agent;
-            let mode = permission_mode.unwrap_or(agent.permission_mode());
+            let mode = asked_mode
+                .or(chosen_mode)
+                .unwrap_or(agent.permission_mode());
             if let Err(refused) = agent.set_permission_mode(mode) {
                 return Err(ModeUnsupported::of(&agent, mode, &refused).into());
             }
@@ -153,7 +156,16 @@ pub(super) fn open(
         true => tools.subagent_pool.child_observer(),
         false => None,
     };
-    turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
+    tools.environment.name_session(turns.id.as_str());
+    turns.tools = match tools.serve(&turns.id, &turns.file, &turns.agent) {
+        Ok(tools) => tools,
+        Err(error) => {
+            if fresh {
+                turns.discard();
+            }
+            return Err(error.into());
+        }
+    };
     Ok(turns)
 }
 
@@ -162,7 +174,7 @@ pub(super) struct AcpTurns {
     id: SessionId,
     workspace: PathBuf,
     agent: ExternalAgent,
-    file: StoredSession,
+    file: Arc<StoredSession>,
     /// The directories the session added beside its workspace, which the
     /// agent gets each time its conversation opens.
     added_dirs: AddedDirs,
@@ -185,8 +197,6 @@ pub(super) struct AcpTurns {
     children: Option<Arc<dyn ChildObserver>>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
-    /// What the sessions it starts open with (see `started.rs`).
-    started_sessions: StartedSessions,
     /// What the first run of the agent's conversation carries ahead of its
     /// prompt, for a session a handoff moved to it (see `handed_off.rs`):
     /// sent until a run starts that conversation.
@@ -214,11 +224,11 @@ impl AcpTurns {
             agent.permission_mode().into(),
         )?;
         Ok(Self {
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             id,
             workspace,
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history: Vec::new(),
@@ -228,7 +238,6 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions: StartedSessions::default(),
             handoff_summary: None,
             earlier: Vec::new(),
         })
@@ -272,10 +281,6 @@ impl AcpTurns {
             .transpose()
             .map_err(|_| anyhow::anyhow!("the session runs in a mode this rho does not know"))?;
         settings::restore(&mut agent, &artifacts, handed_off_mode)?;
-        // Without a choice in its folder, it keeps what its file kept, as
-        // Rho's loop did before a handoff.
-        let started_sessions =
-            started::read_kept(&artifacts).unwrap_or_else(|| StartedSessions::saved_in(&file));
         let (history, handoff_summary, earlier) = match handed_off {
             Some(handed_off) => (
                 handed_off.history,
@@ -294,9 +299,9 @@ impl AcpTurns {
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history,
@@ -306,7 +311,6 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions,
             handoff_summary,
             earlier,
         })
@@ -336,7 +340,7 @@ impl AcpTurns {
         let id = self.id.clone();
         // Its lease goes with it, so the delete takes the file.
         drop(self);
-        if let Err(error) = StoredSession::delete_exact(id.as_str()) {
+        if let Err(error) = StoredSession::delete_exact(id.as_str(), DeleteOptions::default()) {
             tracing::warn!(
                 session = %id,
                 error = format!("{error:#}"),
@@ -350,7 +354,7 @@ impl AcpTurns {
     }
 
     /// The session's file.
-    pub(super) fn file(&self) -> &StoredSession {
+    pub(super) fn file(&self) -> &Arc<StoredSession> {
         &self.file
     }
 
@@ -405,7 +409,8 @@ impl AcpTurns {
     /// The feed of the session, its turns recorded on `job`: what it
     /// showed before a handoff moved it to the agent, if one did, what the
     /// agent showed in the turns before, from its attach journal, then how
-    /// the job's last turn ended, which a new session has none of.
+    /// the job's last turn ended, which a new session has none of. The
+    /// surfaces the journal shows go to the served `ui` tool too.
     pub(super) fn opening_feed(&mut self, job: &JobRecord) -> Feed {
         let last = job.moved();
         let feed = Feed::new(
@@ -418,16 +423,18 @@ impl AcpTurns {
             self.options(),
             self.agent_id().to_owned(),
         );
-        feed.seed_started_session_defaults(super::options::started_session_defaults(
-            &self.started_sessions,
-        ));
         feed.seed_runtime_options(self.runtime_options().clone().into());
         let earlier = std::mem::take(&mut self.earlier);
         handed_off::publish_earlier(&feed, &earlier, &self.workspace);
         let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
         if journal.exists() {
             match AttachmentReader::new(journal).read_new() {
-                Ok(events) => publish_journal(&feed, &events),
+                Ok(events) => {
+                    publish_journal(&feed, &events, last_turn::of_job(job).as_ref());
+                    if let Some(tools) = self.served() {
+                        tools.restore_surfaces(&events);
+                    }
+                }
                 Err(error) => tracing::warn!(
                     session = %self.id,
                     error = format!("{error:#}"),
@@ -518,21 +525,21 @@ impl AcpTurns {
         // A person's prompt, saved: the session's name comes from its first.
         if matches!(save, PromptSave::First(_)) {
             if let Some(title) = self.request_title(&view.session).await {
-                spawn_title(&view.session, title);
+                view.name_session(title);
             }
         }
-        let RunEnd { prompted, ended } = self
+        let run = self
             .run(view, sent, record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
-        if prompted {
+        if run.prompted {
             self.prompted = true;
             view.session.mark_turn_started();
         }
         // What the adapter said as the turn started it reaches clients.
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
-        if let (PromptSave::OnceSent(message), true) = (save, prompted) {
+        if let (PromptSave::OnceSent(message), true) = (save, run.prompted) {
             if let Err(error) = self.save_messages(vec![message]) {
                 tracing::warn!(
                     session = %self.id,
@@ -541,19 +548,11 @@ impl AcpTurns {
                 );
             }
         }
-        let (status, said, left_plan_for) = ended?;
-        // The agent left plan mode as the person approved: so do its later
-        // turns, and the session's clients see it.
-        if let Some(mode) = left_plan_for {
-            if let Err(error) = self.set_permission_mode(mode) {
-                tracing::warn!(
-                    session = %self.id,
-                    error = format!("{error:#}"),
-                    "could not keep the mode an approved plan moved the agent to"
-                );
-            }
-            view.session.feed.update_options(self.options());
+        // However its run ended.
+        if let Some(mode) = run.left_plan_for {
+            self.keep_left_plan_for(mode, &view.session);
         }
+        let (status, said) = run.ended?;
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -598,9 +597,13 @@ impl AcpTurns {
         let first = first_user_message(&self.history)?;
         // Fails only before any config loaded, when no session opens.
         let config = session.settings.agent_config().await.ok()?;
+        let mut config = (*config).clone();
+        if let Some(chosen) = &mut config.conversation_model {
+            chosen.settle_inferred_auth(&available_auths(session.environment.credentials()).await);
+        }
         Some(TitleJob::new(
             TitleRequest {
-                config: (*config).clone(),
+                config,
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),
                 added_dirs: self.added_dirs.clone(),
@@ -779,6 +782,12 @@ impl AcpTurns {
                     // The calls of rho's tools the agent makes once it
                     // leaves plan mode run in the mode it leaves for.
                     if let Some(plan) = asks.answered(answer, allowed) {
+                        // Exclude steers above their cap before either the
+                        // served tools or the agent learns of the approval.
+                        {
+                            let _turn = view.session.turn();
+                            view.session.feed.update_permission_mode(plan.mode().into());
+                        }
                         if let Some(served) = served.as_mut() {
                             served.leave_plan(plan.mode()).await;
                         }
@@ -807,6 +816,10 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
+        // An approval the agent never took changes no later turn.
+        if left_plan_for.is_none() && mode == PermissionMode::Plan {
+            view.session.feed.update_permission_mode(mode.into());
+        }
         let Told { said, prompted } = of_run;
         let ended = ran
             .map_err(|error| failed(format!("{error:#}")))
@@ -815,9 +828,13 @@ impl AcpTurns {
                 if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
                     unkept.keep();
                 }
-                (status, said, left_plan_for)
+                (status, said)
             });
-        RunEnd { prompted, ended }
+        RunEnd {
+            prompted,
+            left_plan_for,
+            ended,
+        }
     }
 }
 
@@ -846,11 +863,12 @@ enum PromptSave {
 struct RunEnd {
     /// Whether the run sent the agent its prompt.
     prompted: bool,
-    /// Its final status, what was said in it after its prompt (its replies,
-    /// one for each of its turns that gave one, and the steers the agent
-    /// took), and the mode a plan the person approved moved it to; or why
-    /// it failed to run.
-    ended: Result<(RunStatus, Vec<Message>, Option<PermissionMode>), wire::TurnError>,
+    /// The mode a plan the person approved moved it to.
+    left_plan_for: Option<PermissionMode>,
+    /// Its final status, and what was said in it after its prompt (its
+    /// replies, one for each of its turns that gave one, and the steers the
+    /// agent took); or why it failed to run.
+    ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
 }
 
 /// The user message a steer the agent took saves as, if `event` shows one:
@@ -976,14 +994,4 @@ fn failed(message: String) -> wire::TurnError {
         kind: wire::TurnErrorKind::Other,
         message,
     }
-}
-
-/// The model the session's file records its turns on.
-fn model_of(agent: &ExternalAgent) -> ModelIdentity {
-    let identity = agent.agent().artifact_identity();
-    ModelIdentity::new(
-        identity.provider.clone(),
-        identity.runtime.as_str(),
-        runtime_model(identity.model.as_deref()),
-    )
 }

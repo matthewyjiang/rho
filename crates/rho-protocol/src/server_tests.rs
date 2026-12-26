@@ -99,8 +99,14 @@ macro_rules! nobody_uses_it {
 #[path = "upload_tests.rs"]
 mod uploads;
 
+#[path = "backlog_tests.rs"]
+mod backlog;
+
 #[path = "export_tests.rs"]
 mod exports;
+
+#[path = "closing_tests.rs"]
+mod closing;
 
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,6 +393,25 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
     let id = |id| Some(RequestId::Number(id));
     let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
     let cases: Vec<(&str, Vec<String>, Vec<Outcome>)> = vec![
+        numbered(
+            "an agent cannot change or inherit child defaults but may still configure",
+            "agent",
+            &[],
+            {
+                use serde_json::json;
+                let configure = |change, outcome| {
+                    (SESSION_CONFIGURE, Some(json!({"session": "s", "change": change})), outcome)
+                };
+                vec![
+                    configure(json!({"kind":"started_session_permission_mode"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_model"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_runtime", "runtime":"rho"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_reasoning"}), CAPABILITY_REQUIRED),
+                    (SESSION_STARTED_INHERIT, Some(json!({"session":"s"})), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"permission_mode", "mode":"plan"}), Err(Some(ErrorCode::MethodNotFound))),
+                ]
+            },
+        ),
         (
             "request before hello",
             vec![request_line(1, DAEMON_STATUS)],
@@ -590,6 +615,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (DEVICE_REVOKE, None, CAPABILITY_REQUIRED),
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (HOOKS_TRUST_SET, None, CAPABILITY_REQUIRED),
                 (INSTRUCTIONS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MODEL_PROMPTS_FILE_DELETE, None, CAPABILITY_REQUIRED),
                 (MODEL_PROMPTS_FILE_SET, None, CAPABILITY_REQUIRED),
@@ -606,6 +632,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
                 (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
+                (SHARED_FOLLOW, None, CAPABILITY_REQUIRED),
+                (SHARED_GET, None, CAPABILITY_REQUIRED),
+                (SHARED_ONLY_HERE, None, CAPABILITY_REQUIRED),
+                (SHARED_SET, None, CAPABILITY_REQUIRED),
+                (SHARED_START, None, CAPABILITY_REQUIRED),
+                (SHARED_STOP, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
                 (WORKTREE_DELETE, None, CAPABILITY_REQUIRED),
@@ -828,6 +860,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(20, SKILLS_FILE_GET),
                 request_line(21, SKILLS_FILE_SET),
                 request_line(22, SKILLS_DELETE),
+                request_line(23, SHARED_FOLLOW),
                 request_with_params(
                     7,
                     SESSION_NEW,
@@ -858,6 +891,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(20), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(21), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(22), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(23), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),
@@ -866,6 +900,22 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 hello_as(1, PROTOCOL_VERSION, "agent", &[]),
                 request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "another machine's history is for its links alone, not a client on the daemon's own socket",
+            vec![
+                hello_line(1, PROTOCOL_VERSION),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "nor a device's connection through the bridge",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
             ],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
         ),
@@ -2045,7 +2095,9 @@ async fn a_panicking_handler_answers_with_an_internal_error() {
 // every request it already read, including the `rho/daemon/stop` that caused
 // the shutdown, and then closes on its own.
 // Owner: protocol server dispatch.
-#[tokio::test]
+// Time is paused, so the status, which only reads, answers before the second
+// it has at shutdown.
+#[tokio::test(start_paused = true)]
 async fn requests_run_concurrently_and_shutdown_answers_those_in_flight() {
     let id = |id| Some(RequestId::Number(id));
     let service = Arc::new(GatedService::default());
@@ -2302,7 +2354,18 @@ impl Peer {
             .await
             .expect("the daemon sends or closes within RESPONSE_DEADLINE")
             .unwrap()?;
-        Some(match Message::parse(&line).unwrap() {
+        Some(Self::seen(&line))
+    }
+
+    /// As [`Self::read`], however long it takes, for a test whose clock is
+    /// paused.
+    async fn next_message(&mut self) -> Option<Seen> {
+        let line = self.reader.read_line().await.unwrap()?;
+        Some(Self::seen(&line))
+    }
+
+    fn seen(line: &[u8]) -> Seen {
+        match Message::parse(line).unwrap() {
             Message::Response(Response { id, outcome }) => {
                 Seen::Response((id, outcome.map(drop).map_err(|error| error.error_code())))
             }
@@ -2324,7 +2387,7 @@ impl Peer {
                 }
             }
             Message::Request(request) => panic!("unexpected request {request:?}"),
-        })
+        }
     }
 
     /// The next `count` messages, failing the test if the daemon closes
@@ -3245,7 +3308,7 @@ async fn model_list_answers_then_forwards_each_changed_list() {
 
 /// Serves the job list, which the test publishes.
 struct JobService {
-    jobs: tokio::sync::watch::Sender<Arc<JobListResponse>>,
+    jobs: tokio::sync::watch::Sender<Arc<crate::BuiltJobs>>,
 }
 
 impl Service for JobService {
@@ -3258,11 +3321,11 @@ impl Service for JobService {
     async fn restart(&self) {}
 
     async fn list_jobs(&self) -> JobListResponse {
-        JobListResponse::clone(&self.jobs.borrow())
+        self.jobs.borrow().list.clone()
     }
 
     async fn watch_jobs(&self) -> Option<JobWatch> {
-        Some(JobWatch::new(self.jobs.subscribe()))
+        Some(JobWatch::built(self.jobs.subscribe()))
     }
 
     nobody_uses_it!();
@@ -3295,7 +3358,53 @@ fn job(id: &str, state: JobState) -> JobSummary {
         child: None,
         seen: Default::default(),
         prompted_by: None,
+        waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
+        bot_channel: None,
     }
+}
+
+/// `jobs`, as a list built `after` some moment.
+fn built_jobs(after: Duration, jobs: Vec<JobSummary>) -> Arc<crate::BuiltJobs> {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000) + after;
+    Arc::new(crate::BuiltJobs::new(JobListResponse { jobs }, at))
+}
+
+/// A client on a connection of its own to `service`.
+async fn job_client(service: &Arc<JobService>) -> (Client, crate::Notifications) {
+    let (client, server) = duplex(64 * 1024);
+    let service = Arc::clone(service);
+    tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let hello = crate::ClientHello::frontend(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    });
+    let (client, notifications, _) = Client::handshake(client, hello).await.unwrap();
+    (client, notifications)
+}
+
+async fn listed_jobs(client: &Client, query: JobListQuery) -> Vec<JobSummary> {
+    tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
+        .await
+        .expect("the list answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .jobs
+}
+
+/// The jobs of the next notification, which removes none.
+async fn next_job_change(notifications: &mut crate::Notifications) -> Vec<JobSummary> {
+    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
+        .await
+        .expect("the change arrives within RESPONSE_DEADLINE");
+    let Some(DaemonNotification::JobChanged(changed)) = received else {
+        panic!("expected a job change, got {received:?}");
+    };
+    assert_eq!(changed.removed, []);
+    changed.jobs
 }
 
 // Covers: a followed `rho/job/list` answers without finished jobs by
@@ -3308,30 +3417,13 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
     let running = job("a", JobState::Running);
     let done = job("b", JobState::Completed);
     let service = Arc::new(JobService {
-        jobs: tokio::sync::watch::Sender::new(Arc::new(JobListResponse {
-            jobs: vec![running.clone(), done.clone()],
-        })),
+        jobs: tokio::sync::watch::Sender::new(built_jobs(
+            Duration::ZERO,
+            vec![running.clone(), done.clone()],
+        )),
     });
-    let (client, server) = duplex(64 * 1024);
-    tokio::spawn({
-        let service = Arc::clone(&service);
-        async move { serve_connection(server, &test_info(), service, std::future::pending()).await }
-    });
-    let hello = crate::ClientHello::frontend(ClientInfo {
-        name: "test".into(),
-        version: "0".into(),
-    });
-    let (client, mut notifications, _) = Client::handshake(client, hello).await.unwrap();
-    let request = |query| {
-        let client = &client;
-        async move {
-            tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
-                .await
-                .expect("the list answers within RESPONSE_DEADLINE")
-                .unwrap()
-                .jobs
-        }
-    };
+    let (client, mut notifications) = job_client(&service).await;
+    let request = |query| listed_jobs(&client, query);
     let follow = JobListQuery {
         follow: true,
         ..JobListQuery::default()
@@ -3344,19 +3436,62 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
 
     let finished = job("a", JobState::Completed);
     let started = job("c", JobState::Running);
-    service.jobs.send_replace(Arc::new(JobListResponse {
-        jobs: vec![finished.clone(), done, started.clone()],
-    }));
-    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
-        .await
-        .expect("the change arrives within RESPONSE_DEADLINE");
+    service.jobs.send_replace(built_jobs(
+        Duration::ZERO,
+        vec![finished.clone(), done, started.clone()],
+    ));
     assert_eq!(
-        received,
-        Some(DaemonNotification::JobChanged(JobChangedParams::new(
-            vec![finished, started],
-            Vec::new(),
-        )))
+        next_job_change(&mut notifications).await,
+        [finished, started]
     );
+}
+
+// Covers: of two connections that follow the same list, the one that
+// counts the turns' time itself gets no job of which only that time passed,
+// and the job whole once something else of it changes, while the one that
+// does not ask for it gets both, as before the field.
+// Owner: protocol server job forwarding.
+#[tokio::test]
+async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
+    let running = |elapsed, title: Option<&str>| JobSummary {
+        live: Some(crate::JobLive {
+            title: title.map(str::to_owned),
+            model: ModelRef {
+                provider: "xai".into(),
+                model: "grok-fixture".into(),
+            },
+            turn_elapsed_ms: Some(elapsed),
+            usage: None,
+            inputs: Vec::new(),
+        }),
+        ..job("a", JobState::Running)
+    };
+    let service = Arc::new(JobService {
+        jobs: tokio::sync::watch::Sender::new(built_jobs(
+            Duration::ZERO,
+            vec![running(5_000, None)],
+        )),
+    });
+    let (counting, mut counted) = job_client(&service).await;
+    let (plain, mut every) = job_client(&service).await;
+    let follow = JobListQuery::following(FinishedJobs::Omit);
+    listed_jobs(&counting, follow.clone().counting_turn_time()).await;
+    listed_jobs(&plain, follow).await;
+
+    let ran = running(5_500, None);
+    service
+        .jobs
+        .send_replace(built_jobs(Duration::from_millis(500), vec![ran.clone()]));
+    assert_eq!(next_job_change(&mut every).await, [ran]);
+    let titled = running(6_000, Some("Bench the parser"));
+    service
+        .jobs
+        .send_replace(built_jobs(Duration::from_secs(1), vec![titled.clone()]));
+    assert_eq!(
+        next_job_change(&mut every).await,
+        std::slice::from_ref(&titled)
+    );
+    assert_eq!(next_job_change(&mut counted).await, [titled]);
 }
 
 /// Records which connection took a session's browser over, and which

@@ -12,7 +12,7 @@ use super::{
     gh::ReadError,
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
@@ -23,7 +23,8 @@ use super::{
 /// the order linked, each with its newest summary, and its branch's, once
 /// a client listed or showed it since the daemon started. `paused` names a
 /// host's budget while reads of it wait; that wins over a read's own
-/// trouble, since nothing is read there until it resets.
+/// trouble, since nothing is read there until it resets. A workspace in no
+/// repository that holds some has each one's branch too.
 pub(super) fn session(
     state: &State,
     paused: impl Fn(&str) -> Option<Budget>,
@@ -37,11 +38,33 @@ pub(super) fn session(
             .map(|link| linked(state, &paused, link))
             .collect()
     });
-    let branch = state
-        .interest
-        .session(session)
-        .map(|interest| branch(state, &paused, interest.checkout()));
-    wire::SessionPullRequests::new(branch, linked)
+    let interest = state.interest.session(session);
+    let checkout = interest.map(|interest| interest.checkout());
+    let cut_short = interest.is_some_and(|interest| interest.cut_short());
+    let own = checkout.map(|checkout| branch(state, &paused, checkout));
+    let (repos, left_out) = match checkout {
+        Some(Checkout::Repos { repos, left_out }) => {
+            let repos = repos
+                .iter()
+                .filter_map(|repo| {
+                    let folder = wire::HostPath::new(repo.folder.to_str()?);
+                    let branch = branch(state, &paused, &repo.checkout);
+                    Some(wire::RepoPullRequest::new(folder, branch))
+                })
+                .collect();
+            let left_out = u32::try_from(*left_out).unwrap_or(u32::MAX);
+            (repos, left_out)
+        }
+        Some(
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. },
+        )
+        | None => (Vec::new(), 0),
+    };
+    wire::SessionPullRequests::new(own, linked).with_repos(repos, left_out, cut_short)
 }
 
 /// `link` with the last read of its pull request.
@@ -73,39 +96,55 @@ fn linked(
 /// What `checkout` is on, and what the last lookup of its branch found.
 /// A branch never answered is still looking; a lookup that failed keeps
 /// what the one before it found, and says why, as does a failed read of
-/// the pull request it found.
+/// the pull request it found. A detached head or default branch looked up
+/// by commit says what it is on until a pull request is found. While a
+/// lookup by commit finds none, the checkout shows the one it keeps
+/// ([`State::kept`]).
 fn branch(
     state: &State,
     paused: &impl Fn(&str) -> Option<Budget>,
     checkout: &Checkout,
 ) -> wire::BranchPullRequest {
-    let branch = match checkout {
-        Checkout::NotGit => {
+    let (branch, unfound) = match checkout {
+        // The repositories it holds answer for themselves.
+        Checkout::NotGit | Checkout::Repos { .. } => {
             return wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None)
         }
-        Checkout::Detached { commit } => {
-            let lookup = wire::BranchLookup::Detached {
+        Checkout::Detached { commit, lookup } => {
+            let on = wire::BranchLookup::Detached {
                 commit: commit.clone(),
             };
-            return wire::BranchPullRequest::new(None, lookup, None);
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(None, on, None),
+            }
         }
         Checkout::NoForge { branch } => {
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
-        Checkout::DefaultBranch { branch } => {
-            let lookup = wire::BranchLookup::DefaultBranch;
-            return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
+        Checkout::DefaultBranch { branch, lookup } => {
+            let on = wire::BranchLookup::DefaultBranch;
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(Some(branch.clone()), on, None),
+            }
         }
-        Checkout::Branch { branch, .. } => branch,
+        Checkout::Branch { branch, .. } => (branch, None),
     };
-    let name = Some(branch.branch.clone());
+    let name = branch.head.branch().map(str::to_owned);
     if state.is_default(branch) {
         return wire::BranchPullRequest::new(name, wire::BranchLookup::DefaultBranch, None);
     }
     let read = state.branches.get(branch);
     let found = read.and_then(|read| read.found.as_ref());
-    let lookup = match found {
+    let kept = match found {
+        Some(Found::Pr(_)) => None,
+        Some(Found::None | Found::OnlyForks(_)) | None => state
+            .kept(checkout)
+            .and_then(|kept| state.branches.get(kept)?.found.as_ref()),
+    };
+    let lookup = match kept.or(found) {
         None => wire::BranchLookup::Looking,
         Some(Found::None) => wire::BranchLookup::None,
         Some(Found::OnlyForks(forks)) => wire::BranchLookup::OnlyForks {
@@ -124,8 +163,12 @@ fn branch(
             }
         }
     };
+    let lookup = match (lookup, unfound) {
+        (found @ wire::BranchLookup::Found { .. }, _) | (found, None) => found,
+        (_, Some(on)) => on,
+    };
     let found_trouble = state
-        .found(branch)
+        .found_for(checkout)
         .and_then(|pr| state.snapshots.get(pr))
         .and_then(|snapshot| snapshot.trouble.as_ref());
     let own = read
@@ -175,6 +218,19 @@ fn trouble(
     })
 }
 
+impl From<&wire::PullRequestId> for PrId {
+    fn from(id: &wire::PullRequestId) -> Self {
+        Self {
+            repo: RepoId {
+                host: id.host.clone(),
+                owner: id.owner.clone(),
+                name: id.name.clone(),
+            },
+            number: id.number,
+        }
+    }
+}
+
 impl From<&PrId> for wire::PullRequestId {
     fn from(pr: &PrId) -> Self {
         Self::new(&pr.repo.host, &pr.repo.owner, &pr.repo.name, pr.number)
@@ -188,17 +244,18 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             title,
             url,
             state,
-            change:
-                ChangeKey {
-                    updated_at,
-                    head_oid,
-                    rollup,
-                },
+            change,
             opened_at: _,
             merged_at: _,
             mergeable,
             review,
         } = summary;
+        let ChangeKey {
+            updated_at,
+            head_oid,
+            repos,
+            rollup,
+        } = change;
         let mut sent = Self::new(
             id.into(),
             title,
@@ -212,6 +269,11 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             sent.mergeable = mergeable.map(Into::into);
             sent.review = review.map(Into::into);
         }
+        sent.repos = repos
+            .iter()
+            .map(|each| wire::PullRequestRepoHead::new(&each.owner, &each.name, &each.head_oid))
+            .collect();
+        sent.seen = change.seen();
         sent
     }
 }
@@ -267,7 +329,7 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.older_posts = *older_posts;
         sent.threads = threads.iter().map(Into::into).collect();
         sent.older_threads = *older_threads;
-        sent.viewer.clone_from(viewer);
+        sent.viewer = viewer.login().map(str::to_owned);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
         sent.actions.clone_from(actions);
@@ -323,6 +385,7 @@ impl From<&Thread> for wire::PullRequestThread {
             id,
             path,
             line,
+            side,
             state,
             comments,
             more_comments,
@@ -335,6 +398,8 @@ impl From<&Thread> for wire::PullRequestThread {
             comments.iter().map(Into::into).collect(),
             *more_comments,
         )
+        // It says how to count the line, so without one there is none.
+        .with_side(line.and(*side).map(Into::into))
     }
 }
 
@@ -425,6 +490,15 @@ impl From<Verdict> for wire::PullRequestVerdict {
             Verdict::ChangesRequested => Self::ChangesRequested,
             Verdict::Commented => Self::Commented,
             Verdict::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
+impl From<ThreadSide> for wire::PullRequestThreadSide {
+    fn from(side: ThreadSide) -> Self {
+        match side {
+            ThreadSide::Old => Self::Old,
+            ThreadSide::New => Self::New,
         }
     }
 }

@@ -117,23 +117,6 @@ impl RuntimeFrom {
             Self::Starter(_) => Some(format!("which {choosing}, its starter, runs on")),
         }
     }
-
-    /// A changed choice only invalidates a runtime picked by that choice.
-    pub(super) fn check_choice(
-        self,
-        choosing: &SessionId,
-        now: Option<wire::AgentRuntime>,
-    ) -> Result<(), RpcError> {
-        match self {
-            Self::Choice(decided) if now != decided => Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!(
-                    "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
-                ),
-            )),
-            Self::Request | Self::Choice(_) | Self::Starter(_) => Ok(()),
-        }
-    }
 }
 
 /// The agent a `new` names.

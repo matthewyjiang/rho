@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
-use rho_providers::credentials::{open_credential_store, CredentialResult, CredentialStore};
+use rho_providers::credentials::{CredentialResult, CredentialStore};
 
-use super::{selected_store, selection, tracked_delete, tracked_set, ENV_BACKEND};
+use super::{selected_store, selection, tracked_delete, tracked_set, under_way, ENV_BACKEND};
 use crate::client_variables::ClientVariables;
 
 /// Whether a write through a store moves the credential generation (see
@@ -59,7 +59,7 @@ impl ClientCredentialStore {
     fn store(&self) -> CredentialResult<Arc<dyn CredentialStore>> {
         let chosen = self.environment.get(ENV_BACKEND);
         match selection::parse_environment(chosen)? {
-            Some(backend) => open_credential_store(backend),
+            Some(backend) => under_way::open(backend),
             None => selected_store(),
         }
     }
@@ -92,6 +92,15 @@ impl CredentialStore for ClientCredentialStore {
 
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.environment.get(name).map(str::to_owned)
+    }
+
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        Some(
+            self.environment
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+        )
     }
 }
 

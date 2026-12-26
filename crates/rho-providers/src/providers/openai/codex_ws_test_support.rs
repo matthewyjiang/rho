@@ -7,8 +7,9 @@ use tokio_tungstenite::{accept_async, tungstenite::Message, WebSocketStream};
 
 use crate::credentials::CodexTokens;
 use crate::model::{Message as ModelMessage, ModelRequest};
+use crate::protocol::openai_responses::ResponsesBody;
 
-pub(super) fn request_body(messages: &[ModelMessage]) -> Value {
+pub(super) fn request_body(messages: &[ModelMessage]) -> ResponsesBody {
     super::super::codex_request::build_codex_responses_body(
         "gpt-5-codex",
         ModelRequest {
@@ -22,7 +23,7 @@ pub(super) fn request_body(messages: &[ModelMessage]) -> Value {
     .unwrap()
 }
 
-pub(super) fn body(input: Vec<Value>) -> Value {
+pub(super) fn body(input: Vec<Value>) -> ResponsesBody {
     json!({
         "model": "gpt-5-codex",
         "instructions": "system",
@@ -34,6 +35,7 @@ pub(super) fn body(input: Vec<Value>) -> Value {
         "tool_choice": "auto",
         "reasoning": {"effort":"low","summary":"auto"},
     })
+    .into()
 }
 
 pub(super) fn tokens() -> CodexTokens {

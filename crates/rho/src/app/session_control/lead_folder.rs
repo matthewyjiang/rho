@@ -1,5 +1,5 @@
-//! Where `new` starts a lead. A lead keeps its goal and decisions in
-//! `brief.md` in its working directory, so two leads in one folder share
+//! Where `new` starts a lead. A lead keeps its goal and standing rules in
+//! `BRIEF.md` in its working directory, so two leads in one folder share
 //! one brief. A lead started with no `workspace` gets a folder of its own
 //! in the rho home's `leads`, named from its first prompt ([`slug`]), as
 //! rho-ui gives the leads a person opens there; and a lead may not start
@@ -55,7 +55,7 @@ pub(super) fn asked<'a>(params: &'a NewParams, target: &Target) -> Result<Asked<
             "rho makes a lead's folder only on this machine; name a folder on {machine} as `workspace`"
         ));
     }
-    if params.worktree {
+    if params.worktree.wanted() {
         return refused(
             "`worktree` needs `workspace`, the repository to add the worktree from; leave `worktree` out for a lead to get a folder of its own".to_owned(),
         );
@@ -70,7 +70,7 @@ fn is_lead(params: &NewParams) -> bool {
 
 impl SessionControl {
     /// Refuses a lead that a lead starts in its own folder, `workspace`:
-    /// both would keep their goal in its one `brief.md`. In a worktree of
+    /// both would keep their goal in its one `BRIEF.md`. In a worktree of
     /// it, the new lead has a checkout of its own.
     pub(super) async fn keep_briefs_apart(
         &self,
@@ -81,7 +81,7 @@ impl SessionControl {
         let Some(starter) = &caller.session else {
             return Ok(());
         };
-        if !is_lead(params) || params.worktree {
+        if !is_lead(params) || params.worktree.wanted() {
             return Ok(());
         }
         // A starter that runs outside the daemon, as a foreground `rho run`
@@ -102,7 +102,7 @@ impl SessionControl {
             return Ok(());
         }
         Err(ControlError::Invalid(format!(
-            "{} is this lead's own folder: both leads would keep their goal in its one `brief.md`; leave `workspace` out, and rho makes the new lead a folder of its own",
+            "{} is this lead's own folder: both leads would keep their goal in its one `BRIEF.md`; leave `workspace` out, and rho makes the new lead a folder of its own",
             workspace.display()
         )))
     }
@@ -224,7 +224,7 @@ impl NewWorkspace {
                         .make(&name)
                         .map_err(|error| ControlError::Folder(error.message))?;
                     // As the daemon records workspaces.
-                    super::canonical(&made)
+                    super::resolved(&made)
                 })
                 .await
                 .map_err(|error| ControlError::Folder(error.to_string()))??;

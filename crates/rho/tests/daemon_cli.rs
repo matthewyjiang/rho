@@ -10,7 +10,7 @@
 //! work in in [`worktrees`]; the tool processes the daemon's stop ends
 //! are in [`tools`], signing it in and out over its socket in [`auth`],
 //! and the interactive logins it relays to clients, `rho login` among
-//! them, in [`login`], signing in where no OS credential store answers in
+//! them, in [`login`], Bedrock's sign-ins in [`bedrock`], signing in where no OS credential store answers in
 //! [`headless`]; `rho mcp serve` driving its sessions is in [`mcp`],
 //! and the sessions a session starts, as its children, in [`started`];
 //! reading and changing settings over its socket is in [`config`], and
@@ -30,7 +30,9 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`].
+//! open files is in [`open_files`], and one that listens on the network
+//! itself in [`network`]; the job of a session only looked at is in
+//! [`unused_jobs`].
 
 use std::{
     fs::File,
@@ -131,6 +133,9 @@ mod input_ids;
 #[path = "support/daemon_seen.rs"]
 mod seen;
 
+#[path = "support/daemon_unused_jobs.rs"]
+mod unused_jobs;
+
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]
 #[path = "support/daemon_message_origins.rs"]
@@ -141,6 +146,10 @@ mod message_origins;
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
 
+#[cfg(unix)]
+#[path = "support/daemon_linked_bot.rs"]
+mod linked_bot;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
@@ -149,6 +158,11 @@ mod tool_output;
 
 #[path = "support/daemon_worktrees.rs"]
 mod worktrees;
+
+// Unix: its hooks are shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_folder_of_worktrees.rs"]
+mod folder_of_worktrees;
 
 // Unix: the tool processes are shell commands, found by process group.
 #[cfg(unix)]
@@ -185,6 +199,15 @@ mod auth;
 
 #[path = "support/daemon_login.rs"]
 mod login;
+
+// Unix: its `aws` is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_bedrock.rs"]
+mod bedrock;
+// Unix: the programs are shell scripts, found by pid.
+#[cfg(unix)]
+#[path = "support/daemon_restart_programs.rs"]
+mod restart_programs;
 
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
@@ -239,6 +262,10 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+// Unix: it stands before a bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_gate.rs"]
+mod gate;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;
@@ -263,6 +290,10 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_mesh_revoke.rs"]
 mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]
@@ -272,6 +303,18 @@ mod machines;
 #[cfg(unix)]
 #[path = "support/daemon_machines_join.rs"]
 mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_machines_sync.rs"]
+mod machines_sync;
+// Unix: it runs on those machines too, at a PTY.
+#[cfg(unix)]
+#[path = "support/daemon_tui_sync.rs"]
+mod tui_sync;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]
@@ -302,6 +345,9 @@ mod serve_again;
 #[path = "support/serve_http.rs"]
 mod serve_http;
 
+#[path = "support/daemon_network.rs"]
+mod network;
+
 // Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_start_config.rs"]
@@ -317,6 +363,14 @@ mod skew;
 #[path = "support/daemon_hooks.rs"]
 mod hooks;
 
+// Unix: its hooks and its `gh` are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_hooks_trust.rs"]
+mod hooks_trust;
+
+#[path = "support/daemon_bot.rs"]
+mod bot;
+
 // Unix: its hooks are shell scripts, and it reads `/proc`.
 #[cfg(unix)]
 #[path = "support/daemon_identity.rs"]
@@ -326,6 +380,11 @@ mod identity;
 #[cfg(unix)]
 #[path = "support/daemon_grants.rs"]
 mod grants;
+
+// Unix: its sessions run shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_shell.rs"]
+mod trigger_shell;
 
 #[path = "support/daemon_doctor.rs"]
 mod doctor;
@@ -349,11 +408,19 @@ mod memory;
 #[path = "support/daemon_pull_requests.rs"]
 mod pull_requests;
 
+// Unix: the `gh` it reads pull requests with is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_unattended.rs"]
+mod unattended;
+
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;
 
 #[path = "support/scripted_host.rs"]
 mod scripted_host;
+
+#[path = "support/daemon_suggestion.rs"]
+mod suggestion;
 
 use sessions::Sandbox;
 

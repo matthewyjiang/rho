@@ -8,6 +8,7 @@ use crate::{model::ContentBlock, SteeringId};
 pub(crate) enum ClaimState {
     Available,
     Claimed,
+    Accepted,
     Retracted,
 }
 
@@ -88,26 +89,18 @@ impl ProviderSteeringRequest {
         }
     }
 
-    fn ensure_claimed(&self) -> bool {
+    /// Backend acknowledged it will apply the input inside this turn.
+    pub fn accept(mut self) {
         let mut state = self
             .claim
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match *state {
-            ClaimState::Available => {
-                *state = ClaimState::Claimed;
-                true
-            }
-            ClaimState::Claimed => true,
-            ClaimState::Retracted => false,
+        if *state == ClaimState::Retracted {
+            return;
         }
-    }
-
-    /// Backend acknowledged it will apply the input inside this turn.
-    pub fn accept(mut self) {
-        if self.ensure_claimed() {
-            self.outcome = ProviderSteeringOutcome::Accepted;
-        }
+        *state = ClaimState::Accepted;
+        drop(state);
+        self.outcome = ProviderSteeringOutcome::Accepted;
     }
 
     /// Provider will not deliver it; the SDK applies it at the turn boundary.
@@ -181,6 +174,13 @@ pub fn provider_steering_channel() -> (ProviderSteeringSender, ProviderSteeringR
         ProviderSteeringSender { tx },
         ProviderSteeringReceiver { rx },
     )
+}
+
+pub(crate) fn is_accepted(claim: &Mutex<ClaimState>) -> bool {
+    *claim
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        == ClaimState::Accepted
 }
 
 pub(crate) fn try_retract_claim(claim: &Arc<Mutex<ClaimState>>) -> bool {

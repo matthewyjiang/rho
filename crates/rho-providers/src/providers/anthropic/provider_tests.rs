@@ -484,7 +484,7 @@ fn tool_result_turn_marks_prior_write_and_newest_result() {
         let mut expected_tail = (1..=new_blocks)
             .map(|index| AnthropicContentBlock::ToolResult {
                 tool_use_id: format!("toolu_{index}"),
-                content: index.to_string(),
+                content: index.to_string().into(),
                 is_error: false,
                 cache_control: if index == new_blocks {
                     marker.clone()

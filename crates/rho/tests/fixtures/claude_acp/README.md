@@ -112,6 +112,11 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   option (`default`, `plan`, `bypassPermissions`) and image prompts. Its one
   turn reports `running`, says `rho-claude-v2-working`, waits for a steering
   `session/prompt`, says `rho-claude-v2-steered`, and goes `idle`.
+- `session_v2_plan.json`: `session_v2_steer.json`'s agent, without images,
+  for a session a person opened in Plan. Its one turn asks to leave plan mode
+  (tool call `toolu_plan`, kind `switch_mode`, plan `Run the command`), then
+  to run `touch go` (tool call `toolu_bash`), says `rho-claude-v2-planned`,
+  and goes `idle`.
 - `session_v2_answers.json`: `session_v2_steer.json`'s agent, without
   images, whose one turn says `rho-claude-v2-reply` and goes `idle`.
 - `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one

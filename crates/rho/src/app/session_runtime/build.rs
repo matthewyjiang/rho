@@ -13,6 +13,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{
         agent_binding::BoundAgent,
+        bot::{BotSession, ChannelSession},
         session_assembly::{
             assemble_session, ApprovalInputs, BuiltSession, HookStart, ModelOwner, SessionAssembly,
             SessionAssemblyOptions, SignIn,
@@ -84,6 +85,12 @@ pub(crate) struct HostCapabilities {
     /// daemon root session whose host starts its turns; `None` leaves the
     /// session without the pull request tools.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the daemon's triggers, for a session whose
+    /// idle turns the daemon starts; `None` leaves the session without the
+    /// `trigger` tool, and no trigger runs in it.
+    pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) lost_work: Option<crate::app::lost_work::LostInbox>,
     /// The session's way to the daemon's browser, for a session the daemon
     /// runs; `None` leaves the session without the browser tools.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
@@ -125,6 +132,8 @@ pub(crate) struct HostCapabilities {
     /// sent; `None` sends them at once. Every runtime the session builds
     /// keeps it.
     pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
+    /// The session as one of the machine's bot; `None` for any other.
+    pub(crate) bot: Option<BotSession>,
 }
 
 /// Whether a host runs a session or only reads what it saved.
@@ -142,6 +151,12 @@ pub(crate) enum SessionUse {
 }
 
 impl HostCapabilities {
+    /// What the session may do as one that answers in a channel of the
+    /// machine's bot, if it is one.
+    pub(super) fn channel(&self) -> Option<&ChannelSession> {
+        self.bot.as_ref()?.channel()
+    }
+
     /// A host nobody watches live (`rho run`, Rho subagents, workflow
     /// nodes): it asks nobody, the session decides its approvals with
     /// `approvals`, and its children run in this process on its own pool.
@@ -151,6 +166,8 @@ impl HostCapabilities {
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             surfaces: None,
             pull_requests: None,
+            triggers: None,
+            lost_work: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,
@@ -165,6 +182,7 @@ impl HostCapabilities {
             tool_sources: ToolSourceLoad::Inline,
             cache_warming: CacheWarming::None,
             model_requests: None,
+            bot: None,
         }
     }
 }
@@ -172,7 +190,8 @@ impl HostCapabilities {
 /// Whether the session's host runs a cache warmer (see
 /// [`crate::cache_warm`]), which decides whether `process start` offers
 /// `keep_warm`. The host chooses as the session opens, so a rebuilt tool
-/// set offers what the first one did.
+/// set shares the first one's route, which hides the option while the
+/// session's model cannot be pinged.
 #[derive(Clone, Debug)]
 pub(crate) enum CacheWarming {
     /// Nothing warms the cache, so `keep_warm` stays hidden.
@@ -182,13 +201,16 @@ pub(crate) enum CacheWarming {
     /// the session keeps up to date as its provider changes.
     // Only the daemon warms a session it runs.
     Host(crate::tools::process::CacheWarmRoute),
+    /// The host never pings, so `keep_warm` stays hidden, but it follows
+    /// what the cache holds, to compact a quiet session it marks for that.
+    Followed(crate::tools::process::CacheWarmRoute),
 }
 
 impl CacheWarming {
     /// What `process start` offers under this host.
     pub(super) fn offer(&self) -> crate::tools::process::KeepWarmOffer {
         match self {
-            Self::None => crate::tools::process::KeepWarmOffer::Hidden,
+            Self::None | Self::Followed(_) => crate::tools::process::KeepWarmOffer::Hidden,
             Self::Host(route) => crate::tools::process::KeepWarmOffer::Offered(route.clone()),
         }
     }
@@ -199,7 +221,7 @@ impl CacheWarming {
     pub(super) fn bind(&self, provider: &dyn rho_sdk::provider::ModelProvider) {
         match self {
             Self::None => {}
-            Self::Host(route) => {
+            Self::Host(route) | Self::Followed(route) => {
                 route.set_supported(provider.honors_max_output_tokens());
                 route.prefix_dropped();
             }
@@ -212,7 +234,7 @@ impl CacheWarming {
     pub(super) fn reasoning_changed(&self, model: &rho_sdk::model::ModelIdentity) {
         match self {
             Self::None => {}
-            Self::Host(route) => {
+            Self::Host(route) | Self::Followed(route) => {
                 if !rho_providers::providers::openai::reasoning_change_preserves_prefix(model) {
                     route.prefix_dropped();
                 }
@@ -220,11 +242,12 @@ impl CacheWarming {
         }
     }
 
-    /// The route the host's warmer reads, when it runs one.
+    /// The route the host reads what the cache holds from, when it follows
+    /// it.
     pub(crate) fn route(&self) -> Option<&crate::tools::process::CacheWarmRoute> {
         match self {
             Self::None => None,
-            Self::Host(route) => Some(route),
+            Self::Host(route) | Self::Followed(route) => Some(route),
         }
     }
 }
@@ -427,6 +450,7 @@ pub(super) async fn build_session(
         questionnaire_enabled: questions,
         surfaces: build.host.surfaces.clone(),
         pull_requests: build.host.pull_requests.clone(),
+        triggers: build.host.triggers.clone(),
         browser: build.host.browser.clone(),
         mcp_elicitation: if questions {
             crate::tools::mcp::McpElicitationSupport::Available
@@ -439,9 +463,12 @@ pub(super) async fn build_session(
             SessionUse::Read => ToolSourceAttach::None,
         },
         tool_source_load: build.host.tool_sources,
-        hook_start: match build.host.session_use {
-            SessionUse::Run(_) => HookStart::Start,
-            SessionUse::Read => HookStart::Skip,
+        hook_start: match (build.host.session_use, build.host.channel()) {
+            (SessionUse::Run(_), None) => HookStart::Start,
+            // Other people's text starts no command of the user's, but what
+            // his hooks forbid stays forbidden.
+            (SessionUse::Run(_), Some(_)) => HookStart::Gate,
+            (SessionUse::Read, _) => HookStart::Skip,
         },
         sign_in: match build.host.session_use {
             SessionUse::Run(sign_in) => sign_in,
@@ -460,7 +487,18 @@ pub(super) async fn build_session(
         subagent_pool: build.host.subagent_pool.clone(),
         process_keep_warm: build.host.cache_warming.offer(),
         model_requests: build.host.model_requests.clone(),
+        channel: build.host.channel().cloned(),
         extend_tools: |mut tools: AppToolSet| {
+            match &build.host.bot {
+                Some(BotSession::Channel(channel)) => {
+                    tools.add_channel_tools(channel, config.max_output_bytes);
+                    return tools;
+                }
+                Some(BotSession::Chat(chat)) => {
+                    tools.add_bundle(crate::tools::message_channel::chat_bundle(chat.clone()));
+                }
+                None => {}
+            }
             if let Some(inbox) = &build.host.peer_sessions {
                 tools.bind_peer_sessions(inbox.for_agent(agent));
             }

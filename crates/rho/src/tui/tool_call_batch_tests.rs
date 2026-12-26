@@ -156,10 +156,12 @@ fn interrupted_entries_drop_the_live_clock() {
     let call = call_id("call-shell");
     batch.started(call.clone(), card("running"));
     let interrupted = batch.interrupted_entries();
-    assert!(interrupted.iter().all(|entry| entry.started_at.is_none()));
     assert!(interrupted
         .iter()
-        .all(|entry| matches!(&entry.presentation,
+        .all(|(_, entry)| entry.started_at.is_none()));
+    assert!(interrupted
+        .iter()
+        .all(|(_, entry)| matches!(&entry.presentation,
             rho_protocol::display::Presentation::Card(card) if card.status == ToolCardStatus::Interrupted)));
 }
 

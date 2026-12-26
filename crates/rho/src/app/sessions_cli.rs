@@ -4,17 +4,22 @@ use std::{
     collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
+use rho_protocol::{methods::SessionDelete, DeleteWork, SessionDeleteParams, SessionId};
 use serde::Serialize;
 
+use super::daemon_cli::{self, Reach};
 use crate::{
     cli::SessionsCommand,
+    daemon::ConnectAs,
     export::{self, ExportWriteOptions},
-    session::{is_cross_project, DeleteOptions, Session, SessionListing, SessionSummary},
+    presentation::label::{format_updated_ago, short_id},
+    session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
 
-pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
+pub(super) async fn run(command: &SessionsCommand) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     match command {
         SessionsCommand::List {
@@ -24,9 +29,9 @@ pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
             json,
         } => {
             let mut sessions = if *all_projects {
-                Session::list_all(SessionListing::PersonFacing)?
+                Session::list_all()?
             } else {
-                Session::list(&cwd, SessionListing::PersonFacing)?
+                Session::list(&cwd)?
             };
             if let Some(query) = search.as_deref() {
                 sessions.retain(|session| session_matches(session, query));
@@ -42,9 +47,9 @@ pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
             format,
             force,
         } => export_one(&cwd, id_prefix, output.as_deref(), *format, *force)?,
-        SessionsCommand::Rm { ids, force, yes } => delete_sessions(&cwd, ids, *force, *yes)?,
+        SessionsCommand::Rm { ids, force, yes } => delete_sessions(&cwd, ids, *force, *yes).await?,
         SessionsCommand::Cleanup { force, yes } => {
-            cleanup_missing_workspaces(*force, *yes)?;
+            cleanup_missing_workspaces(*force, *yes).await?;
         }
         SessionsCommand::Rename { id_prefix, title } => {
             rename_one(&cwd, id_prefix, &title.join(" "))?;
@@ -198,11 +203,38 @@ fn rename_one(cwd: &Path, id_prefix: &str, title: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long a delete waits for a daemon that does not answer. Not a
+/// measurement: one that runs answers in milliseconds, and nothing is lost
+/// when it does not.
+const TELL_DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Has a daemon that runs forget the sessions just deleted now, also after
+/// a failure, which may have deleted a session's children. Asked to delete
+/// a session nothing is saved under, it looks for every one deleted without
+/// it, so the request names a new id: a deleted one may also be saved in
+/// another workspace, whose session would go. Best effort: the daemon also
+/// looks by itself.
+async fn tell_daemon() {
+    let tell = async {
+        let connection = daemon_cli::connect_with(Reach::Running, ConnectAs::Command).await;
+        if let Ok(connection) = connection {
+            let params = SessionDeleteParams {
+                session: SessionId::new(rho_sdk::SessionId::new().as_str()),
+                unless_attached: true,
+                work: DeleteWork::Refuse,
+            };
+            // It answers that it found none.
+            let _ = connection.client.request::<SessionDelete>(&params).await;
+        }
+    };
+    let _ = tokio::time::timeout(TELL_DAEMON_TIMEOUT, tell).await;
+}
+
 /// Deletes the sessions `ids` name. Every id is resolved, and confirmed
 /// when it is another workspace's, before any is deleted; they are deleted
 /// in one batch, so naming a child after the parent it went with is no
 /// failure, and one that fails does not stop the rest.
-fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow::Result<()> {
+async fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow::Result<()> {
     let mut targets = Vec::with_capacity(ids.len());
     for id_prefix in ids {
         // Resolve once so confirmation and deletion retain the same workspace identity.
@@ -213,13 +245,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
         targets.push(session.target());
     }
 
-    let outcome = Session::delete_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::delete_targets(&targets, DeleteOptions { force })?;
 
     let counted = |count: usize, noun: &str| match count {
         0 => String::new(),
@@ -238,7 +264,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
             "deleted session {} ({}){}{}",
             short_id(&deleted.id),
             crate::paths::display(&deleted.cwd),
-            counted(deleted.deleted_child_session_count, "child session"),
+            counted(deleted.deleted_child_sessions.len(), "child session"),
             counted(deleted.deleted_run_count, "related run"),
         );
     }
@@ -250,6 +276,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
             failure.error
         );
     }
+    tell_daemon().await;
     if !outcome.failures.is_empty() {
         anyhow::bail!(
             "could not delete {} of {} session(s)",
@@ -260,7 +287,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
     Ok(())
 }
 
-fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
+async fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
     let candidates = Session::list_missing_workspaces()?;
     if candidates.is_empty() {
         println!("no sessions found for missing workspace directories");
@@ -279,13 +306,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
         .into_iter()
         .map(|session| session.target())
         .collect::<Vec<_>>();
-    let outcome = Session::cleanup_missing_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::cleanup_missing_targets(&targets, DeleteOptions { force })?;
     for deleted in &outcome.deleted {
         if !deleted.forced_run_ids.is_empty() {
             eprintln!(
@@ -306,6 +327,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
 
     let deleted = outcome.deleted.len();
     if !outcome.failures.is_empty() {
+        tell_daemon().await;
         anyhow::bail!(
             "cleanup deleted {deleted} session(s), but {} failed",
             outcome.failures.len()
@@ -319,6 +341,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
     } else {
         println!("deleted {deleted} session(s) for missing workspace directories");
     }
+    tell_daemon().await;
     Ok(())
 }
 
@@ -348,7 +371,7 @@ fn confirm_missing_workspace_cleanup(
     Ok(())
 }
 
-fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<SessionSummary> {
+pub(super) fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<SessionSummary> {
     // Prefer the same resolution rules as delete (local workspace first), but
     // do not resync every workspace just to confirm the target.
     let candidates = Session::find_by_id_prefix(cwd, id_prefix)?;
@@ -400,10 +423,6 @@ fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
 fn one_line(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 72 {
@@ -412,23 +431,6 @@ fn one_line(text: &str) -> String {
     let mut preview = text.chars().take(71).collect::<String>();
     preview.push('…');
     preview
-}
-
-fn format_updated_ago(updated_at: u64, now: u64) -> String {
-    let age_secs = now.saturating_sub(updated_at);
-    if age_secs < 60 {
-        return format!("{age_secs}s ago");
-    }
-    let minutes = age_secs / 60;
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 48 {
-        return format!("{hours}h ago");
-    }
-    let days = hours / 24;
-    format!("{days}d ago")
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! A session file from rho before 1.11 (format 1-3) is refused with the
-//! release that still opens it, and its presence does not break the resume
-//! picker.
+//! release that still opens it, and its presence does not break the list
+//! of sessions.
 
 use std::fs;
 
@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     daemon_resume::write_daemon_config,
-    sessions_hub::{workspace_key, write_seed_session},
+    session_commands::{workspace_key, write_seed_session},
     STARTUP, STREAM,
 };
 
@@ -68,7 +68,7 @@ fn setup(home: &IsolatedHome) -> Result<()> {
 }
 
 // Covers: `--resume` of a format 2 session exits naming rho 2.x instead of a
-// parse error, and the resume picker still lists the current session.
+// parse error, and the list of sessions still shows the current session.
 // Owner: session persistence, through the TUI
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -93,12 +93,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         refused.assert_raw_contains(REFUSAL.as_bytes())?;
         anyhow::ensure!(code != 0, "resuming a pre-1.11 session exited cleanly");
 
-        let picker = harness.insert(spawn(&plan.clone().with_arg("--resume"))?);
-        picker.set_phase("resume_picker");
-        picker.wait_for_text("Resume session", STARTUP)?;
-        picker.wait_for_text(CURRENT_PROMPT, STREAM)?;
-        let code = picker.quit_with_exit_command()?;
-        anyhow::ensure!(code == 0, "picker session exited with code {code}");
+        let list = harness.insert(spawn(&plan.clone().with_arg("--resume"))?);
+        list.set_phase("list_at_start");
+        list.wait_for_text("Sessions · ", STARTUP)?;
+        list.wait_for_text(CURRENT_PROMPT, STREAM)?;
+        let code = list.quit_with_exit_command()?;
+        anyhow::ensure!(code == 0, "the session exited with code {code}");
         Ok(())
     })();
 

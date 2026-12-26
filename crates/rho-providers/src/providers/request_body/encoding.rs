@@ -4,8 +4,9 @@ use std::io::Write;
 
 use flate2::{write::GzEncoder, Compression};
 use reqwest::header::{HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE};
+use serde::Serialize;
 
-use super::{EndpointCompression, RequestCompression};
+use super::{json_size::json_size, EndpointCompression, RequestCompression};
 
 // A conservative large-payload cutoff, not a request-size limit. The benchmark
 // sweeps 1 KiB–1 MiB and records CPU and paced-upload costs; see the docs report.
@@ -16,6 +17,23 @@ pub(super) const MIN_COMPRESSED_BYTES: usize = 16 * 1024;
 // 0.4 ms of CPU is repaid by 15 KB less upload at any WAN bandwidth below
 // ~300 Mbit/s.
 const ZSTD_LEVEL: i32 = 3;
+
+/// Encodes `body` into one allocation that fits it.
+///
+/// A buffer that grows while it is written ends up to twice as large as the
+/// body and allocates about three times its size on the way, and a body with
+/// screenshots takes tens of megabytes.
+pub(super) fn json_bytes(body: &(impl Serialize + ?Sized)) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(json_size(body)?);
+    serde_json::to_writer(&mut bytes, body)?;
+    Ok(bytes)
+}
+
+/// [`json_bytes`] for a WebSocket text frame.
+pub(crate) fn json_text(body: &(impl Serialize + ?Sized)) -> std::io::Result<String> {
+    String::from_utf8(json_bytes(body)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
 
 /// Compresses a buffered JSON body when `policy` names an encoding for its URL.
 /// Existing content encodings and streaming bodies are left to their owner.

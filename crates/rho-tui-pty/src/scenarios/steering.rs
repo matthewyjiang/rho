@@ -46,6 +46,22 @@ fn assert_applied_steer_is_user_line(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
+/// Neither the pending panel nor the composer still holds the steer.
+fn assert_steer_shows_once(harness: &mut PtyHarness) -> Result<()> {
+    let rows = harness.screen().rows_text();
+    let shown = rows
+        .iter()
+        .filter(|row| row.contains("fixture steer detail"))
+        .count();
+    if shown != 1 {
+        anyhow::bail!(
+            "the steer shows {shown} times:\n{}",
+            harness.screen().debug_dump()
+        );
+    }
+    Ok(())
+}
+
 pub(super) const STEER_APPEARS_IN_TRANSCRIPT_SCENARIO: Scenario = Scenario::new(
     "steer_appears_in_transcript",
     "Applied steering appears as a transcript user message",
@@ -85,6 +101,14 @@ pub(super) const STEER_DELIVERED_MARKER_SCENARIO: Scenario = Scenario::new(
     "Delivered steering shows a delivered marker in pending input",
     DEFAULT_SIZE,
     STEER_DELIVERED_MARKER_STEPS,
+    false,
+);
+
+pub(super) const CANCEL_KEEPS_DELIVERED_STEER_SCENARIO: Scenario = Scenario::new(
+    "cancel_keeps_delivered_steer",
+    "Esc keeps a steer the model already took in the conversation, not the composer",
+    DEFAULT_SIZE,
+    CANCEL_KEEPS_DELIVERED_STEER_STEPS,
     false,
 );
 
@@ -243,6 +267,36 @@ const STEER_DELIVERED_MARKER_STEPS: &[Step] = &[
         text: "STEER",
         timeout: STREAM,
     },
+    Step::ExitCommand,
+];
+
+const CANCEL_KEEPS_DELIVERED_STEER_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("start_turn"),
+    Step::SubmitText("fixture mid-turn steer then cancel"),
+    Step::WaitText {
+        text: "waiting for mid-turn steer",
+        timeout: STREAM,
+    },
+    Step::Phase("steer"),
+    Step::SubmitText("fixture steer detail"),
+    Step::WaitText {
+        text: "delivered",
+        timeout: STREAM,
+    },
+    Step::Phase("cancel"),
+    Step::Key(Key::Esc),
+    // Said once queued work is back in the composer.
+    Step::WaitText {
+        text: "model interrupted",
+        timeout: STREAM,
+    },
+    Step::Custom(assert_applied_steer_is_user_line),
+    Step::Custom(assert_steer_shows_once),
     Step::ExitCommand,
 ];
 

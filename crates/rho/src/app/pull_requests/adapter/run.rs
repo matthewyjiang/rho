@@ -18,9 +18,9 @@ use serde::{de::IgnoredAny, Serialize};
 use tokio::process::Command;
 
 use crate::{
-    app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
     config::{AdapterConfig, ForgeProgram},
+    daemon::user_login::{Origin, UserLogin},
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output_capped, CappedError, OutputCaps},
     session_environment::Ambient,
@@ -49,6 +49,7 @@ pub(crate) enum Verb {
     Branch,
     Summary,
     Detail,
+    Diff,
     Status,
     Resolve,
     Act,
@@ -61,6 +62,7 @@ impl Verb {
             Self::Branch => "branch",
             Self::Summary => "summary",
             Self::Detail => "detail",
+            Self::Diff => "diff",
             Self::Status => "status",
             Self::Resolve => "resolve",
             Self::Act => "act",

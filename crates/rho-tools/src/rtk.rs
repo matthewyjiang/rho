@@ -1,6 +1,10 @@
 //! Optional [RTK](https://github.com/rtk-ai/rtk) integration for agent shell
 //! commands: `rtk rewrite` turns a command into its token-efficient form, and
 //! each run is recorded where `rtk discover` reads Claude Code transcripts.
+//! `rtk` leaves output out, so a result it may have shortened says so
+//! ([`note`]).
+
+pub(crate) mod note;
 
 use std::{
     ffi::OsString,
@@ -14,6 +18,7 @@ use rho_sdk::ProcessEnvironment;
 use serde_json::json;
 
 use crate::process_env::process_variable;
+use note::Rewrite;
 use tokio::{io::AsyncWriteExt, process::Command, sync::OnceCell};
 
 /// Matches the budget RTK's own agent hooks give `rtk rewrite`. A rewrite
@@ -52,7 +57,7 @@ fn disabled_in(environment: &ProcessEnvironment) -> bool {
 /// The `rtk rewrite` form of `command`, or `None` to run it unchanged.
 async fn rewrite_with(rtk: &mut Command, command: &str) -> Option<String> {
     let command = command.trim();
-    if command.is_empty() || command.starts_with("rtk ") {
+    if command.is_empty() || command.starts_with("rtk ") || note::turns_off(command) {
         return None;
     }
 
@@ -92,12 +97,30 @@ pub(crate) struct Rtk {
     program: OsString,
     /// Leading arguments, e.g. a fake-rtk script run through `sh` in tests.
     program_args: Vec<OsString>,
-    available: Arc<OnceCell<bool>>,
+    installed: Arc<OnceCell<Installed>>,
+}
+
+/// The `rtk` that `rtk --version` found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Installed {
+    /// None, or one too old to rewrite commands.
+    Unusable,
+    Usable(Release),
+}
+
+/// Which `rtk` it is, as far as what it leaves out depends on it ([`note`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Release {
+    V1,
+    /// Another version, or one Rho can't read.
+    Other,
 }
 
 /// A command ready to authorize, and its pending discover record.
 pub(crate) struct Prepared {
     pub(crate) command: String,
+    /// Set when `command` is not the one asked for.
+    pub(crate) rewrite: Option<Rewrite>,
     pub(crate) record: Option<DiscoverRecord>,
 }
 
@@ -105,6 +128,7 @@ impl Prepared {
     pub(crate) fn unchanged(command: String) -> Self {
         Self {
             command,
+            rewrite: None,
             record: None,
         }
     }
@@ -134,7 +158,7 @@ impl Rtk {
         Self {
             program,
             program_args,
-            available: Arc::new(OnceCell::new()),
+            installed: Arc::new(OnceCell::new()),
         }
     }
 
@@ -149,39 +173,69 @@ impl Rtk {
         cwd: &Path,
         environment: &ProcessEnvironment,
     ) -> Prepared {
-        if disabled_in(environment) {
+        // Known to be unavailable: don't search `PATH` for it at each command.
+        if self.installed.get() == Some(&Installed::Unusable) || disabled_in(environment) {
             return Prepared::unchanged(command);
         }
         let Some(mut rtk) = self.command(cwd, environment) else {
             return Prepared::unchanged(command);
         };
-        if !self.is_available(cwd, environment).await {
+        let Installed::Usable(release) = self.installed(cwd, environment).await else {
             return Prepared::unchanged(command);
-        }
-        let command = rewrite_with(&mut rtk, &command).await.unwrap_or(command);
+        };
+        let rewritten = rewrite_with(&mut rtk, &command).await;
+        let rewrite = rewritten
+            .as_deref()
+            .map(|rewritten| Rewrite::new(rewritten, release));
+        let command = rewritten.unwrap_or(command);
         let record = discover_projects_dir(environment).map(|projects_dir| DiscoverRecord {
             projects_dir,
             command: command.clone(),
         });
-        Prepared { command, record }
+        Prepared {
+            command,
+            rewrite,
+            record,
+        }
     }
 
     /// `None` when `environment` cannot be applied; RTK then stays out of the way.
     fn command(&self, cwd: &Path, environment: &ProcessEnvironment) -> Option<Command> {
-        let mut command = Command::new(&self.program);
+        let mut command = self.program_command(cwd, environment);
         command.args(&self.program_args).current_dir(cwd);
         crate::apply_process_environment(&mut command, environment).ok()?;
         Some(command)
     }
 
-    async fn is_available(&self, cwd: &Path, environment: &ProcessEnvironment) -> bool {
+    /// `rtk` as the child will find it, on the `PATH` of `environment`, so
+    /// that starting it doesn't fork this process
+    /// ([`crate::process_session::program_on_path`]).
+    fn program_command(&self, cwd: &Path, environment: &ProcessEnvironment) -> Command {
+        #[cfg(unix)]
+        {
+            let path = process_variable(environment, "PATH");
+            let found =
+                crate::process_session::program_on_path(&self.program, path.as_deref(), cwd);
+            if let Some(found) = found {
+                use std::os::unix::process::CommandExt;
+                let mut command = Command::new(found);
+                command.as_std_mut().arg0(&self.program);
+                return command;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (cwd, environment);
+        Command::new(&self.program)
+    }
+
+    async fn installed(&self, cwd: &Path, environment: &ProcessEnvironment) -> Installed {
         *self
-            .available
+            .installed
             .get_or_init(|| async {
                 let Some(mut command) = self.command(cwd, environment) else {
-                    return false;
+                    return Installed::Unusable;
                 };
-                let version = tokio::time::timeout(
+                let output = tokio::time::timeout(
                     REWRITE_TIMEOUT,
                     command
                         .arg("--version")
@@ -190,8 +244,17 @@ impl Rtk {
                         .output(),
                 )
                 .await;
-                matches!(version, Ok(Ok(output)) if output.status.success()
-                    && supports_rewrite(&String::from_utf8_lossy(&output.stdout)))
+                let version = match &output {
+                    Ok(Ok(output)) if output.status.success() => {
+                        String::from_utf8_lossy(&output.stdout)
+                    }
+                    _ => return Installed::Unusable,
+                };
+                match parse_version(&version) {
+                    _ if !supports_rewrite(&version) => Installed::Unusable,
+                    Some((1, _, _)) => Installed::Usable(Release::V1),
+                    _ => Installed::Usable(Release::Other),
+                }
             })
             .await
     }

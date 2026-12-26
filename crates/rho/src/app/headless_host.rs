@@ -20,13 +20,15 @@ use rho_sdk::{CancellationToken, RunOutcome};
 use rho_tools::cancellation::RunCancellation;
 
 use super::{
-    session_runtime::{PromptScope, SessionHandle, SessionRuntime, TurnOutcome},
+    session_runtime::{CancelCause, PromptScope, SessionHandle, SessionRuntime, TurnOutcome},
     shutdown_signal::{ShutdownSignal, ShutdownSignals},
 };
 use crate::config::Config;
 
 mod child;
+mod event_adapter;
 mod reporter;
+mod sdk_writer;
 mod view;
 
 pub(super) use child::{run_child, ChildRun, ChildSession};
@@ -231,7 +233,12 @@ async fn cancel_on_stop<T>(
         biased;
         ended = &mut prompt => ended,
         () = tripwire.token.cancelled() => {
-            handle.cancel();
+            handle.cancel_for(match tripwire.cause() {
+                Some(StopCause::Timeout) => CancelCause::TimeLimit,
+                Some(StopCause::Interrupted(_) | StopCause::Cancelled) | None => {
+                    CancelCause::Stopped
+                }
+            });
             prompt.await
         }
     }

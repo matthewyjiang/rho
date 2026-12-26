@@ -11,6 +11,7 @@ use std::{
     io::{self, Read, Write},
     num::NonZeroUsize,
     path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -36,11 +37,12 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     herdr::{HerdrReporter, HerdrState},
     session::SessionPersistence,
+    session_environment::SessionEnvironment,
 };
 
 mod terminal;
 
-pub(super) use terminal::outcome_exit;
+pub(super) use terminal::{outcome_exit, CUT_OFF};
 
 /// Error returned after an automation run has cleaned up and selected a stable exit code.
 #[derive(Clone, Debug)]
@@ -166,6 +168,8 @@ pub(super) fn prompt_for_command(command: &Option<Command>) -> anyhow::Result<Op
             | Command::Forge { .. }
             | Command::Worktrees { .. }
             | Command::Machines { .. }
+            | Command::Triggers { .. }
+            | Command::Bot { .. }
             | Command::Acp(_)
             | Command::Daemon { .. },
         )
@@ -291,6 +295,10 @@ async fn run_session(
     reporter: Option<&mut RunReporter>,
     jsonl: Option<&mut JsonlStream>,
 ) -> RunTerminal {
+    let environment = SessionEnvironment::of_terminal(startup.config);
+    let watch = environment.watch().clone();
+    // How many missing hooks the terminal was told of.
+    let said = AtomicUsize::new(0);
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path: startup.config_path.clone(),
@@ -300,7 +308,10 @@ async fn run_session(
             prompt_suffix: None,
             host_prompt: None,
         },
-        host: HostCapabilities::unattended(UnattendedApprovals::Alone),
+        host: HostCapabilities {
+            environment,
+            ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        },
         run: RunShape {
             role: SessionRole::Run,
             max_steps: startup.max_steps,
@@ -332,6 +343,7 @@ async fn run_session(
             ModelSettles::AtOpen,
         )
         .await?;
+        said.store(crate::hooks::warn_on_stderr(&watch, 0), Ordering::Relaxed);
         let _ = herdr.report_state(HerdrState::Working, None, None).await;
         anyhow::Ok(runtime)
     };
@@ -345,6 +357,8 @@ async fn run_session(
         },
     )
     .await;
+    // What its subagents missed since.
+    crate::hooks::warn_on_stderr(&watch, said.load(Ordering::Relaxed));
     let _ = herdr.report_state(HerdrState::Idle, None, None).await;
     let _ = herdr.release().await;
     // A JSONL write that failed already failed the turn; the stream is gone.
@@ -352,9 +366,8 @@ async fn run_session(
         Some(message) => PromptEnd::Failed(output_error(&message).into()),
         None => end,
     };
-    // The bound agent may pin its own provider and auth; that is what runs.
-    let selection = startup.agent.rho_config().unwrap_or(startup.config);
-    let terminal = RunTerminal::of(end, selection);
+    // The settled config, on the auth that ran, which the agent's own lacks.
+    let terminal = RunTerminal::of(end, startup.config);
     view.end_turn(terminal.turn_outcome());
     terminal
 }
@@ -506,6 +519,9 @@ fn emit_and_exit_terminal(
         RunTerminal::Finished { answer, outcome } => {
             if jsonl.is_none() {
                 write_text_answer(&answer, has_reporter)?;
+            }
+            if answer.stop_reason() == rho_sdk::StopReason::MaxTokens {
+                eprintln!("rho: {CUT_OFF}");
             }
             match terminal::outcome_exit(&outcome) {
                 Ok(()) => (RunEnd::completed(), Ok(())),

@@ -1,0 +1,38 @@
+use pretty_assertions::assert_eq;
+use rho_protocol::{DaemonId, DaemonIdentity};
+
+use super::FolderThere;
+
+// Covers: a model that names a folder beside the allowed one, or a Windows
+// machine's in either way of writing it
+// Owner: pure unit
+#[test]
+fn a_path_is_in_the_folder_or_is_not_its() {
+    let folder = |path: &str| FolderThere {
+        machine: DaemonIdentity::new(
+            DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap(),
+            "workstation",
+        ),
+        path: path.to_owned(),
+        shown: "~/shop".to_owned(),
+        lead: None,
+    };
+    let (unix, windows) = ("/home/matt/shop", r"C:\code\shop");
+    for (folder_path, path, relative) in [
+        (unix, "/home/matt/shop", Some(None)),
+        (unix, "/home/matt/shop/", Some(None)),
+        (unix, "/home/matt/shop/src/a.rs", Some(Some("src/a.rs"))),
+        (unix, "/home/matt/shop-secret/a.rs", None),
+        (unix, "~/shop/src/a.rs", Some(Some("src/a.rs"))),
+        (unix, "~/shops", None),
+        (unix, "/home/matt", None),
+        (unix, r"/home/matt/shop\a.rs", None),
+        (windows, r"C:\code\shop\src\a.rs", Some(Some("src/a.rs"))),
+        (windows, "C:/code/shop/src/a.rs", Some(Some("src/a.rs"))),
+        (windows, r"c:\code\shop\src\a.rs", Some(Some("src/a.rs"))),
+        (windows, r"C:\code\shops", None),
+    ] {
+        let relative = relative.map(|path: Option<&str>| path.map(str::to_owned));
+        assert_eq!(folder(folder_path).relative(path), relative, "{path}");
+    }
+}

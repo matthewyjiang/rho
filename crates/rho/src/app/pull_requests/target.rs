@@ -84,34 +84,28 @@ async fn by_form(
 ) -> Result<Named, PullRequestError> {
     let invalid = |why: &str| PullRequestError::InvalidTarget(why.to_owned());
     if let Some((host, _)) = split_url(target) {
-        if forges.adapter(&host).await.is_some() {
-            return adapter_url(target).ok_or_else(|| invalid(ADAPTER_FORMS));
+        if let Some(forge) = forges.trusted_host(&host).await {
+            let named = forge.reference(target, None).map_err(invalid)?;
+            if named.pr.repo.host != host {
+                return Err(invalid("The pull request URL names a different host."));
+            }
+            return Ok(named);
         }
     }
-    let gh = |pr: PrId| Named { url: pr.url(), pr };
-    let pr = match PrId::parse(target, None) {
-        // `owner/name#12` is read as github.com's, unless the workspace is a
-        // repository of an adapter's.
-        Ok(pr) if target.contains("://") && forges.trusts(&pr.repo.host).await => {
-            return Ok(gh(pr))
-        }
-        Ok(pr) => Some(pr),
-        Err(_) => None,
-    };
-    let origin = origin(forges, workspace).await;
-    if let Some(origin) = &origin {
-        if !target.contains("://") && forges.adapter(&origin.host).await.is_some() {
-            return shorthand(target, origin).ok_or_else(|| invalid(SHORT_FORMS));
+    // An unconfigured Enterprise host may still serve its own origin. Without
+    // an origin, qualified shorthand defaults to github.com.
+    let origin = origin(forges, workspace).await.unwrap_or_default();
+    if let Some(origin) = origin.as_ref().filter(|_| !target.contains("://")) {
+        if let Some(forge) = forges.trusted_host(&origin.host).await {
+            return forge.reference(target, Some(origin)).map_err(invalid);
         }
     }
-    let Some(pr) = pr else {
-        return PrId::parse(target, origin.as_ref())
-            .map(gh)
-            .map_err(invalid);
-    };
+    let pr = PrId::parse(target, None)
+        .or_else(|_| PrId::parse(target, origin.as_ref()))
+        .map_err(invalid)?;
     let on_origin = origin.is_some_and(|origin| origin.host == pr.repo.host);
     if on_origin || forges.trusts(&pr.repo.host).await {
-        return Ok(gh(pr));
+        return Ok(Named { url: pr.url(), pr });
     }
     let trusted: Vec<String> = forges
         .trusted()
@@ -207,13 +201,23 @@ async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRe
     }
 }
 
+pub(super) fn adapter_reference(
+    text: &str,
+    origin: Option<&RepoId>,
+) -> Result<Named, &'static str> {
+    match origin {
+        Some(repo) => shorthand(text, repo).ok_or(SHORT_FORMS),
+        None => adapter_url(text).ok_or(ADAPTER_FORMS),
+    }
+}
+
 const ADAPTER_FORMS: &str = "That URL is not a pull request's; rho reads one that ends in \
                              /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12.";
 const SHORT_FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
 
 /// The host of a `scheme://` URL, less its user and port, and what follows
 /// it, less a query.
-fn split_url(url: &str) -> Option<(String, &str)> {
+pub(super) fn split_url(url: &str) -> Option<(String, &str)> {
     let (_, rest) = url.split_once("://")?;
     let (authority, path) = rest.split_once('/')?;
     let host = without_user(authority);
@@ -254,7 +258,7 @@ pub(crate) fn adapter_url(url: &str) -> Option<Named> {
 
 /// `url` without what may hold a secret or name a place in the page: its
 /// user, query and fragment.
-fn page(url: &str) -> Option<String> {
+pub(super) fn page(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let rest = rest.split(['?', '#']).next()?;
     let (authority, path) = rest.split_once('/')?;
@@ -333,7 +337,7 @@ pub(super) fn names_as_made_up(target: &str, pr: &PrId) -> bool {
     made_up(pr).as_deref() == Some(target.trim())
 }
 
-fn number_of(text: &str) -> Option<u32> {
+pub(super) fn number_of(text: &str) -> Option<u32> {
     text.parse().ok().filter(|&number| number > 0)
 }
 

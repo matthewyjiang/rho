@@ -1,0 +1,48 @@
+{
+  "catalogId": "https://matthewyjiang.github.io/rho/a2ui/v1/catalog.json",
+  "protocolVersion": "1.0",
+  "components": {
+    "Collapsible": {
+      "type": "object",
+      "description": "Expands in place. Use it for details the user may want beside the rest, such as the items of a list or a board. Put the buttons that answer it in actions. Use Modal for a separate step that needs the user's full attention; it opens a dialog.",
+      "properties": {
+        "component": { "const": "Collapsible" },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Give the title text itself (inline Markdown is allowed). Put buttons in actions.",
+          "x-express-text-only": true
+        },
+        "content": { "$ref": "common_types.json#/$defs/Child" },
+        "icon": {
+          "type": "string",
+          "description": "An Icon name to show before the title.",
+          "enum": [
+            "accountCircle", "add", "arrowBack", "arrowForward", "attachFile", "calendarToday",
+            "call", "camera", "check", "close", "delete", "download", "edit", "event", "error",
+            "fastForward", "favorite", "favoriteOff", "folder", "help", "home", "info", "locationOn",
+            "lock", "lockOpen", "mail", "menu", "moreVert", "moreHoriz", "notificationsOff",
+            "notifications", "pause", "payment", "person", "phone", "photo", "play", "print",
+            "refresh", "rewind", "search", "send", "settings", "share", "shoppingCart", "skipNext",
+            "skipPrevious", "star", "starHalf", "starOff", "stop", "upload", "visibility",
+            "visibilityOff", "volumeDown", "volumeMute", "volumeOff", "volumeUp", "warning"
+          ]
+        },
+        "actions": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "Buttons or short text beside the title. They never toggle the section."
+        },
+        "open": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start expanded. After that the reader decides."
+        },
+        "waits": {
+          "type": "boolean",
+          "default": false,
+          "description": "True while the user has to answer or do this. Not for finished work."
+        }
+      },
+      "required": ["component", "title", "content"]
+    }
+  }
+}

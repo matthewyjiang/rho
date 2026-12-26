@@ -595,9 +595,13 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
             || crate::update::is_copy(image, &copies)
     };
     // Never this process: a daemon sets the bridge up for `rho/mesh/listen`.
+    // Nor the daemon, which records itself where it listens on the network.
+    let daemon = crate::daemon::lock_holder(&paths)
+        .record()
+        .map(|daemon| daemon.pid);
     let failed: Vec<String> = running
         .listeners_on(listen)
-        .filter(|pid| *pid != std::process::id())
+        .filter(|pid| *pid != std::process::id() && Some(*pid) != daemon)
         .filter_map(|pid| {
             crate::daemon::end_process(pid, &runs_bridge)
                 .err()

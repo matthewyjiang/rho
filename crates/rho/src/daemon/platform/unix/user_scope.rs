@@ -12,14 +12,23 @@
 //! the manager cannot take a process from a unit of the system manager,
 //! such as a login's `session-<n>.scope`. Where `/proc/self/cgroup` does
 //! not exist, as on macOS, nothing is moved.
+//!
+//! A client can run in such a unit without the variables that name the
+//! manager's bus, as one started with a clean environment does. The request
+//! for the scope then looks for the bus where logind puts it
+//! ([`user_manager_request`]); the daemon's own environment, which places
+//! its socket, stays as the client gave it. The manager asked is that of
+//! the user the client runs as, also in a unit of another user's manager,
+//! as under `sudo -u`.
 
 use std::{
     io,
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
-use super::service::run_manager_command;
+use super::service::{run_manager_request, user_manager_request};
 use crate::daemon::paths::DaemonPaths;
 
 /// How long the user's manager may take to answer the request for the
@@ -59,8 +68,8 @@ pub(super) fn leave_caller_unit(pid: u32, paths: &DaemonPaths) {
         return;
     };
     let unit = format!("rho-daemon-{pid}.scope");
-    let moved =
-        start_scope(&unit, slice, pid, &paths.home).and_then(|()| wait_until_moved(pid, &unit));
+    let mut request = scope_request(&unit, slice, pid, &paths.home);
+    let moved = run_manager_request(&mut request).and_then(|()| wait_until_moved(pid, &unit));
     let Err(error) = moved else {
         tracing::debug!(%unit, slice, "moved the rho daemon into a scope of its own");
         return;
@@ -102,6 +111,7 @@ fn caller_slice(proc_self_cgroup: &str) -> Option<&str> {
     None
 }
 
+/// Whether a user's systemd manager runs in the control group `component`.
 fn is_user_manager(component: &str) -> bool {
     component
         .strip_prefix("user@")
@@ -109,42 +119,40 @@ fn is_user_manager(component: &str) -> bool {
         .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// Asks the user's manager to start `unit`, a scope in `slice` holding
-/// `pid`, which it removes once the daemon exits.
-fn start_scope(unit: &str, slice: &str, pid: u32, home: &Path) -> io::Result<()> {
+/// The request to the user's manager to start `unit`, a scope in `slice`
+/// holding `pid`, which it removes once the daemon exits.
+fn scope_request(unit: &str, slice: &str, pid: u32, home: &Path) -> Command {
     let timeout = format!("--timeout={}", SCOPE_CALL_TIMEOUT.as_secs());
     let pid = pid.to_string();
     let description = format!("rho daemon for {}", home.display());
-    run_manager_command(
-        "busctl",
-        &[
-            "--user",
-            &timeout,
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            unit,
-            "fail",
-            "4",
-            "PIDs",
-            "au",
-            "1",
-            &pid,
-            "Slice",
-            "s",
-            slice,
-            "CollectMode",
-            "s",
-            "inactive-or-failed",
-            "Description",
-            "s",
-            &description,
-            "0",
-        ],
-    )
+    let mut request = user_manager_request("busctl");
+    request.args([
+        &timeout,
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unit,
+        "fail",
+        "4",
+        "PIDs",
+        "au",
+        "1",
+        &pid,
+        "Slice",
+        "s",
+        slice,
+        "CollectMode",
+        "s",
+        "inactive-or-failed",
+        "Description",
+        "s",
+        &description,
+        "0",
+    ]);
+    request
 }
 
 /// Waits until `pid` runs in `unit`, up to [`MOVE_TIMEOUT`].

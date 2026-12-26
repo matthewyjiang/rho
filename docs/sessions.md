@@ -37,7 +37,7 @@ New sessions use one folder per session:
   seen-files.jsonl # which version of each file the agent last saw
 ```
 
-The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without the diffs and leave them in the file.
+The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. It also keeps the [surfaces](/tools-workspace#surfaces) a script showed, so they come back with the session. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs and those surfaces out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without them and leave them in the file.
 
 Rho still opens legacy flat transcripts directly:
 
@@ -69,8 +69,8 @@ Exiting or crashing loses the conversation; it won't appear in session history
 and cannot be resumed.
 
 `rho --no-save` is interactive-only and cannot be combined with `--resume`, `-R`, `--continue`, or `-c`. To run a scripted prompt without saving, pass [`rho run --no-save`](/automation-cli#sessions-commands-and-questions).
-Inside the TUI, `/resume`, `/tree`, `/title`, `/export`, and `/rewind`
-are unavailable.
+Inside the TUI, `/resume <id>`, `/tree`, `/title`, `/export`, and `/rewind`
+are unavailable, and the list of sessions opens none.
 Use `/copy` to copy an answer, or start Rho without the flag to resume saved work.
 
 This is not a privacy or sandbox mode. Providers still receive requests, and
@@ -170,11 +170,55 @@ available through another tool call. Tool failures stay visible when collapsed.
 {"action":"search","query":"cancellation session index"}
 ```
 
-Search defaults to the same Git repository, including linked worktrees. Matches
-from the current worktree come first, then BM25 relevance with stable tie breaks.
-Use `"scope":"worktree"` for just this worktree or `"scope":"all"` to search
-across projects. Outside Git, the default scope is the exact working directory.
+Search defaults to `"scope":"repo"`: the Git repository of the working directory
+and those of the session's [additional directories](/tools-workspace), including
+linked worktrees. A session with neither, such as an orchestrator in a folder of
+its own, searches the repositories of the session that started it, or of the
+nearest one further up that has any. Outside Git, the exact working directory is
+searched too. Matches from the current worktree come first, then BM25 relevance
+with stable tie breaks. Use `"scope":"worktree"` for just this worktree (outside
+Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
+
+A `repo` or `worktree` search that finds nothing lists the folders whose
+sessions it covered in `searched`. With dates, `hint` says that a search without
+them is wider. An empty result doesn't mean the topic never came up:
+`all` is wider.
+
+Limit a search to messages saved from a date on with `since`, up to one with
+`until`, or both:
+
+```json
+{"action":"search","query":"cancellation","since":"2026-12-14","until":"2026-12-20"}
+```
+
+A day such as `2026-12-20` means the whole day in the time zone of the machine
+Rho runs on, so `until` includes it. A time works too: `2026-12-20 17:22`, or
+RFC 3339 with a zone of its own. The limit goes by when each message was saved,
+not by the session's last change. Every excerpt shows that time as `saved`; a
+message saved without a readable time has none, and no date limit leaves it out.
+
+`machine` searches a [linked machine](/mesh) instead, by its name, and `"*"`
+searches this machine and every linked one at once, always in scope `all`:
+
+```json
+{"action":"search","query":"cancellation session index","machine":"*"}
+```
+
+A hit on another machine has the machine's name before its `session` and `id`,
+as `mac:<handle>`, and a read takes that `session` as it is. How well a hit
+matches can't be compared between machines, so the list takes each machine's
+own order in turn: the best hit of every machine, then every second best.
+`limit`, `offset` and the total count over that one list. If a machine comes or
+goes between two pages, the second may repeat a hit or miss one.
+
+Each machine decides what may be found on it: what a session of its own would
+find in scope `all`. Days in `since` and `until` are this machine's.
+`not_searched` names each machine that wasn't searched and why: it's off, its
+Rho is older than 3.35, or it didn't answer within 10 seconds. A machine that was
+too slow finishes its search anyway, so searching again is usually quick.
+`still_indexing` names each that hasn't read all its sessions yet, whose hits
+may be incomplete.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
@@ -197,7 +241,8 @@ Copy the returned `session`, `anchor`, and excerpt `start` into a focused read:
 {"action":"read","session":"<returned handle>","anchor":"<returned anchor>","start":0,"chars":4096}
 ```
 
-Use the same explicit scope when reading a cross-project result. Reads return
+A read needs no `scope`, whichever project or machine the result is from, except
+in [the current session](#searching-the-current-session). Reads return
 one evidence message, not the entire conversation. Follow `next_start` to page
 through a long message, or `previous_anchor` / `next_anchor` to inspect adjacent
 evidence. Anchors bind the evidence's position and contents: appending messages
@@ -226,7 +271,7 @@ Because there is only one session, current-scope search pages matching
 messages rather than session groups: it returns the session handle,
 `total_matches`, and up to `limit` excerpts in `matches`, with `next_offset`
 for the rest. A message repeated in a later turn is a separate match. Read a
-match with the same scope; reads default to `repo`, which excludes this session:
+match with the same scope; reads default to `all`, which excludes this session:
 
 ```json
 {"action":"read","session":"<returned handle>","anchor":"<returned anchor>","scope":"current"}
@@ -251,7 +296,10 @@ queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
 from an older Rho that does not update the catalog require `"refresh":true` to
 reconcile the filesystem. The response reports reconciliation, files checked,
-bytes read, skipped files and incomplete/malformed records.
+bytes read, skipped files and incomplete/malformed records. When another search
+or the clearing of deleted sessions keeps the index busy for more than 5
+seconds, the call answers from what the index holds and reports
+`may_miss_recent`.
 
 Older caches with position-only anchors rebuild automatically on first use.
 
@@ -273,10 +321,9 @@ into the current turn, use [subagents](/subagents) instead.
 
 | Action | What it does |
 | --- | --- |
-| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), and the `parent` session that started them. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
+| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
 | `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
-| `prompt` | Starts the session's next turn with `prompt`. |
-| `steer` | Adds `prompt` to the running turn's next model request. |
+| `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one: `turn` in the result says `started` or `joined`. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
 | `read` | Without an `anchor`, pages through a session's transcript, including the turn in progress. |
@@ -287,17 +334,64 @@ into the current turn, use [subagents](/subagents) instead.
 {"action":"wait","session":"<returned id>","timeout_secs":50}
 ```
 
+Every action answers in compact JSON. In a `list`, a session's `worktree`
+names its `path` only where that is not the session's `workspace`. A
+[`codemode` script](/tools-workspace/codemode) gets the whole result as `data`,
+so it can filter a long list and return only what matters:
+
+```python
+listed = call_tool("sessions", {"action": "list", "limit": 200})["data"]["sessions"]
+result = [entry["session"] for entry in listed if entry["state"] == "failed"]
+```
+
 In a daemon session whose client takes daemon turns, the agent need not
 `wait`: rho tells it when a turn it started with `new` or `prompt` ends or
 asks a question, in a turn of its own if it is idle (see
 [the daemon](/daemon#sessions-other-sessions-start)).
 
-Apart from `answer`, these are the same tools the [MCP server](/mcp-server)
-offers, with the same rules. Know these before you approve one:
+### Prompting a busy session
 
-- `new`, `prompt`, `steer`, `cancel`, and `answer` ask for approval, and
+A `prompt` never sends its message twice. What becomes of it depends on what the
+session is doing:
+
+| The session | What `prompt` does |
+| --- | --- |
+| Has no turn running | Starts its next turn. |
+| Runs a turn, or a tool in one | Joins that turn, which reads the message at its next model request. |
+| Waits for an answer or an approval | Joins the turn too, and says so with `waiting_for_input`. The message answers nothing: use `answer`, or leave it to the person. |
+| Has a turn that is queued, starting or ending, or runs `/compact` | Tries again for about 30 seconds, then fails with why. The message was not sent. |
+| Runs a turn, and the message is a command such as `/compact` | The same: a command starts a turn of its own and joins none. |
+| Runs a turn on a runtime that takes no message mid-turn | Fails at once with the runtime's reason. Send it once the turn ended. |
+
+A joined turn keeps the permissions of whoever started it. If it is cancelled,
+fails or is interrupted before its next model request, it never reads the
+message. Rho tells the agent once when a turn it joined ends, however many
+messages it sent, as for one it started, but a turn tells at most two sessions,
+and one on a [linked machine](#sessions-on-another-machine) tells only the
+session that started it. The result's last line says whether to call `wait`
+instead. A session that reports to its starter tells that starter only its
+reports, also of a turn the starter joined.
+
+If the connection breaks or the daemon stops before the answer comes, Rho can't
+know whether the message arrived. The error then says that it may have, so look with `read` or
+`wait` before sending it again.
+
+Some prompts are refused though a turn runs: one that would open the session
+in other [project trust](/daemon#environment) than it has, and one from an
+agent held to a permission mode while the turn runs in a more permissive one.
+
+Earlier releases had a `steer` action for joining a running turn. It is still
+accepted.
+
+The [MCP server](/mcp-server) offers the same actions as tools, with the same
+rules apart from `answer`'s, and keeps `steer`. Know these before you approve
+one:
+
+- `new`, `prompt`, `cancel`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
-  session storage.
+  session storage. The approval of `new` names what the call sets: a new
+  worktree and the repositories it lists for one, the agent, the runtime, its
+  options, and the model. "Allow for session" covers only the same start again.
 - A new session runs in its workspace's permission mode, which can be looser
   than the agent's, unless a person chose the permission mode and model of the
   sessions this agent's session starts. A Rho frontend sets that choice with
@@ -319,8 +413,10 @@ offers, with the same rules. Know these before you approve one:
   session it starts then opens in the workspace's permission mode.
 - A new session gets the agent session's environment, including its
   `RHO_TRUST_PROJECT_*` variables. The target workspace's project agents,
-  plugins, and hooks load only if those allow it. Starting a session there
-  grants it no trust. See [Environment](/daemon#environment).
+  plugins, and hooks load only if those allow it. Without
+  `RHO_TRUST_PROJECT_HOOKS`, hooks follow the
+  [setting](/hooks/protocol#trust), if the agent session trusts its own
+  project's. Starting a session there grants it no trust. See [Environment](/daemon#environment).
 - An agent can't answer another session's approvals or plan approvals. That
   session waits until a person answers from a Rho frontend.
 - An agent can answer the questions of a session it started, with `answer`.
@@ -350,9 +446,11 @@ Limits apply:
   session keeps its own depth when another session prompts it, so a prompt is
   never refused for depth.
 - Two sessions that did not start each other may prompt each other in reply,
-  each from a turn the other's prompt started or whose notice it took, at most
+  each from a turn the other's prompt started or joined, or whose notice it
+  took, at most
   [`behavior.max_peer_conversation_hops`](/configuration#behavior) times, 20
-  by default, until a person prompts either one. A session and one it
+  by default. The count starts over once a person writes to either one, or the
+  session that started one of them writes to that one. A session and one it
   started never count. See
   [peer conversations](/daemon#sessions-other-sessions-start).
 - A session can have at most 512 sessions it started or prompted running or
@@ -361,7 +459,7 @@ Limits apply:
 
 ### Starting a lead
 
-A `lead` keeps its goal and decisions in `brief.md` in its workspace, so each lead needs a folder of its own. Leave `workspace` out, and Rho makes one, `~/.rho/leads/<name>/`:
+A `lead` keeps its brief in `BRIEF.md` in its workspace, so each lead needs a folder of its own. Leave `workspace` out, and Rho makes one, `~/.rho/leads/<name>/`:
 
 ```json
 {"action":"new","agent":"lead","prompt":"Fix the flaky tests in /home/me/src/app"}
@@ -370,7 +468,7 @@ A `lead` keeps its goal and decisions in `brief.md` in its workspace, so each le
 - `<name>` comes from the prompt, here `fix-the-flaky-tests-in-home-me-src-app`, with `-2`, `-3` and so on after it when that is taken. The result's `workspace` names the folder.
 - The approval shows the folder. Rho makes it only once the start is approved, and removes it again if the session doesn't open.
 - Name the repositories the lead may work in in the prompt, by absolute path. It gets no other access to them, and asks before it works in any other.
-- A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `brief.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
+- A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `BRIEF.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
 - Rho makes the folder on this machine only: with `machine`, or with `worktree`, name a `workspace`. So must a session that runs outside the daemon, such as a foreground `rho run`. Rho doesn't check that folder, so a lead there must name one other than its own.
 - An agent limited to some folders gets a lead's folder only if it may reach `~/.rho/leads`.
 
@@ -387,11 +485,11 @@ The session id comes back qualified, `mac:<id>`, and every other action takes it
 
 What the other machine lets this one do there decides what the agent may do, as [What a linked machine may do here](/mesh#what-a-linked-machine-may-do-here) describes: its folders, and the most permissive mode a session it starts there runs in. Beyond that:
 
-- The session there runs with that machine's environment and credentials, in its permission mode up to the cap, and its approvals wait for a person on that machine.
+- The session opens with that machine's environment, credentials and settings, in at most the mode the link allows. A stricter mode chosen for the starter's child sessions, even an inherited one, lowers that cap. Later changes on the starter don't reach a child already on another machine. Approvals wait for a person there.
 - It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
-- The cap holds a prompt but not yet a steer: such a session may steer a turn running in a more permissive mode, which a person here set. Every call it makes waits for that person's approval first, as its own mode is below bypass.
+- The cap also holds what its messages start or join: a `prompt` or `steer` to a session that runs in a more permissive mode is refused and not sent. A message of an agent here that is itself held to a mode joins a turn there, by `steer` or `prompt`, only once that machine's rho checks this: an earlier one gets nothing, and the call asks you to update rho there. The agent's `prompt` still starts a turn in a session there that isn't busy. At its limit on running sessions, a `prompt` to a machine with such an earlier rho is refused for the limit instead.
 - A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.
-- The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
+- The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each message, whether it starts a turn or joins one. A message from a person, or from the session that started one of the two, starts over only the count kept on the machine it is written to.
 - `answer` answers the questions of a session the agent started there, which the agent is told of as they open.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
 - The agent is told how a turn it started or prompted there ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
@@ -421,14 +519,14 @@ rho --resume <session-uuid> --prompt "continue from the last change"
 
 Resuming by id first looks in the current workspace. If no session matches there, Rho resolves the id across every workspace, so you can resume a session by id from a different directory. A session resumed this way continues under **its own** workspace, not the current directory, because its history refers to that project's files and tools. If that workspace directory no longer exists, for example after a rename, move, or delete, Rho reports where the session belongs instead of continuing against an unrelated tree. The transcript remains under `~/.rho/sessions`.
 
-You can also omit the ID to open an interactive picker for saved sessions in the current workspace:
+Without the ID, Rho starts with the [list of sessions](/interactive-tui#all-sessions) of the current workspace, when a session was saved in it:
 
 ```bash
 rho --resume
 rho -R
 ```
 
-To pick up where you left off, continue the most recently updated session in the current workspace without a picker:
+To pick up where you left off, continue the most recently updated session in the current workspace without choosing it:
 
 ```bash
 rho --continue
@@ -438,11 +536,39 @@ rho -c --prompt "keep going"
 
 If the workspace has no saved sessions yet, `-c` starts a new session instead of failing, so it is safe to use as a default launch command.
 
-The picker and `-c` skip sessions with no messages, such as one whose process was killed before its first save. `/sessions` still lists them so you can delete them.
+The list and `-c` skip sessions with no messages, such as one whose process was killed before its first save.
 
-The picker and session list stay scoped to the current workspace. Inside the TUI, use `/resume` to open the saved-session picker or `/resume <id>` to switch directly. Both reject sessions owned by another workspace. In the picker, press `Delete` (`Fn+Delete` on a Mac laptop) to remove the selected session after a confirmation prompt; `escape` cancels.
+Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-To work across every directory, use `/sessions` inside the TUI. It opens a full-width session manager that groups saved sessions by directory, with the current directory first. Worktrees of the same Git repository share one section: the current worktree lists its sessions, and each other worktree shows as one row. Directories that no longer exist collect under a final `MISSING DIRECTORIES` section. Press Enter on a session in the current directory to resume it, or on a directory row to narrow the list to that directory. You can inspect and delete sessions from other directories, but Rho asks you to start it in that directory before resuming so tools and project context cannot stay bound to the wrong workspace. Press `Delete` on a session to delete it, or on a directory row to delete the reviewed saved sessions in that directory, along with the unlisted run, subagent, and workflow node sessions saved there; both ask for confirmation. When saved sessions refer to workspace directories that no longer exist, the picker adds a cleanup row that deletes the reviewed sessions after confirmation. The current session is never deleted.
+The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
+
+### Leave a session
+
+You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/sessions`, `/jobs`, `/attach`, or a click in the activity rail. A running turn goes on in the [daemon](/daemon), and an approval or question it waits on shows again when you return.
+
+Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
+
+What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
+
+Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
+
+Rho refuses to leave while that would lose something, and says why:
+
+- a `--no-save` session while a turn runs or a message waits; between turns only `/new` leaves it, and drops it
+- a `!` command that still runs
+- a sign-in under way, or an attachment that still loads
+- a question you started to answer
+- a workflow that waits to start
+- settings changes the daemon does not have yet: it takes one at a time, so a second one waits for the turn to end
+- a turn that is just ending, which may still read your message
+- a `--prompt` from the command line that has not been sent yet
+
+Lost on leaving:
+
+- `!!` commands and their output
+- `!` output in a new session, before its first message
+
+A side chat stays until you quit.
 
 ### One process per session
 
@@ -500,10 +626,23 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
 
+The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
+
+The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
+
+Rho overwrites the text in its files. It can't reach copies your disk, file system or backups keep. A delete also leaves:
+
+- the prompts you sent, in the terminal's prompt history
+- the name of its file, with its project's folder and the time it was created, in the session index
+- files you exported
+- workflow runs the session started
+- what other sessions or linked machines got from it
+- what the model's provider keeps of what it was sent
+
 Delete refuses:
 
 - the current interactive session (switch or start a new session first)
-- a session open in this or another Rho process (close it first), or an open child session it would delete
+- a session open in this or another Rho process, such as one the daemon still has loaded (close it first, or delete it from the list), or an open child session it would delete
 - a session with a still-running or starting related run, unless you pass `--force` (intended only for stale artifacts left after a crash)
 - an ambiguous UUID prefix (the error lists matching ids and workspaces)
 
@@ -528,7 +667,7 @@ flowchart LR
 
 Use `/tree` to select any valid turn or compaction state in the current session. The current conversation runs down the left, oldest first, and each branch indents under the turn it split from. Press `up` or `down` to move, type to filter, press `enter` to restore, or press `escape` to cancel. Continuing after you restore an earlier state creates a branch without deleting the path you left. `/info` shows the active leaf ID, node count, and branch count.
 
-Navigation restores conversation and model state only. It does not undo file edits, shell commands, network requests, or any other tool side effects. `/export` renders the active path. The resume picker still shows one row for the whole session, and deleting a session deletes all its branches.
+Navigation restores conversation and model state only. It does not undo file edits, shell commands, network requests, or any other tool side effects. `/export` renders the active path. The list of sessions still shows one row for the whole session, and deleting a session deletes all its branches.
 
 ## Compaction and transcript history
 
@@ -546,7 +685,7 @@ Rho 3 doesn't open format 1, 2, or 3 files. Rho 0.4.0 through 1.10.x wrote them,
 this session was created by rho before 1.11 (session format v2) and can't be opened in rho 3; open it with rho 2.x
 ```
 
-Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the resume picker and session hub hide them, and session search skips them.
+Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the list of sessions in the TUI hides them, and session search skips them.
 
 Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions. Releases that predate format 6 refuse format 6 files the same way, with `unsupported session version 6`, rather than reopen the session on the runtime it was created on.
 

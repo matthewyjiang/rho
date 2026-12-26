@@ -14,15 +14,19 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
+        GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
+        RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
-    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
+    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
+    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
+    WorktreeListResponse,
 };
 
 use super::{
@@ -34,18 +38,15 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    sessions::session_environment,
+    sessions::{session_environment, GuestInstalls},
 };
 use crate::{
-    app::{
-        mesh::identity::ThisMachine,
-        pull_requests::ForgeRegistry,
-        user_login::{Login, UserLogin},
-    },
+    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
     claude_runtime::install::has_npm,
+    daemon::user_login::{Login, UserLogin},
 };
 
-pub(super) use crate::app::user_login::{Origin, LOGIN_SHELL_DEADLINE};
+pub(super) use crate::daemon::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 #[cfg(unix)]
 pub(super) use crate::process_tree::{kill_group, signal_group};
 
@@ -62,6 +63,8 @@ pub(super) struct Machine {
     updates: Updates,
     /// Answers `rho/runtime/install`.
     runtime_installs: std::sync::Arc<RuntimeInstalls>,
+    /// Answers `rho/host/guest/install`.
+    guest_installs: std::sync::Arc<GuestInstalls>,
     /// Runs `rho/runtime/login`.
     logins: std::sync::Arc<Logins>,
     /// The shells `rho/host/shell/*` runs, by connection.
@@ -73,7 +76,12 @@ pub(super) struct Machine {
     sessions: std::sync::Weak<super::sessions::Sessions>,
     /// Shared with the sessions, which remove those of dropped ones.
     made_folders: std::sync::Arc<super::machine_fs::MadeFolders>,
+    /// The searches of folders for the repositories they hold, shared with
+    /// the sessions, so a folder has one at a time.
+    folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
+    /// Answers `rho/mcp/get`.
+    pub(super) mcp_status: super::mcp_status::McpStatus,
 }
 
 impl Machine {
@@ -92,6 +100,15 @@ impl Machine {
         }
     }
 
+    /// The machine, whose `rho/host/guest/install` runs `installs`, which
+    /// the daemon counts and waits for too.
+    pub(super) fn with_guest_installs(self, installs: std::sync::Arc<GuestInstalls>) -> Self {
+        Self {
+            guest_installs: installs,
+            ..self
+        }
+    }
+
     /// The machine, whose `rho/runtime/login` takes its place among
     /// `logins`, the daemon's.
     pub(super) fn with_logins(self, logins: std::sync::Arc<Logins>) -> Self {
@@ -99,13 +116,15 @@ impl Machine {
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
-    /// whose sessions a linked machine controls are `sessions`.
+    /// whose sessions a linked machine controls are `sessions`, and which
+    /// passes the settings `shared` holds on to linked machines.
     pub(super) fn with_mesh(
         mut self,
         this_machine: ThisMachine,
         sessions: std::sync::Arc<super::sessions::Sessions>,
+        shared: std::sync::Arc<super::shared_setup::SharedStore>,
     ) -> Self {
-        self.mesh = Mesh::of(this_machine, sessions);
+        self.mesh = Mesh::of(this_machine, sessions, shared);
         self.devices.reach_mesh(self.mesh.reach());
         self
     }
@@ -129,9 +148,11 @@ impl Machine {
     ) -> Self {
         Self {
             uploads,
+            mcp_status: super::mcp_status::McpStatus::default(),
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::with(rho_home, login, daemon)
         }
     }
@@ -162,6 +183,7 @@ impl Machine {
         Self {
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::without_login(rho_home)
         }
     }
@@ -178,9 +200,11 @@ impl Machine {
             // Its own; the daemon's machine asks the sessions'.
             forges: std::sync::Arc::new(ForgeRegistry::for_daemon(std::sync::Arc::clone(&login))),
             // Its own; the daemon's machine is handed the daemon's.
-            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
+            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(rho_home, &daemon.shutdown)),
+            guest_installs: std::sync::Arc::new(GuestInstalls::new(
                 rho_home,
-                daemon.shutdown.clone(),
+                std::sync::Arc::default(),
+                daemon.shutdown.token().clone(),
             )),
             // Its own too.
             logins: std::sync::Arc::new(Logins::new(daemon.shutdown.clone())),
@@ -192,7 +216,10 @@ impl Machine {
             mesh: Mesh::default(),
             sessions: Default::default(),
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
+            // Its own; the daemon's machine shares the sessions' searches.
+            folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
+            mcp_status: super::mcp_status::McpStatus::default(),
             login,
         }
     }
@@ -256,7 +283,13 @@ impl Machine {
         &self.made_folders
     }
 
-    fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
+    /// What the folder at `folder` holds, searched as the daemon's sessions
+    /// search it.
+    pub(super) async fn folder_repos(&self, folder: &Path) -> super::machine_git::Found {
+        self.folder_repos.look(&self.forges, folder).await
+    }
+
+    pub(super) fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()
             .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
@@ -277,6 +310,43 @@ impl rho_protocol::WorktreeService for Machine {
         let sessions = self.sessions()?;
         let results = sessions.delete_worktree_folders(params.worktrees).await?;
         Ok(WorktreeDeleteResponse::new(results))
+    }
+}
+
+impl rho_protocol::TriggerService for Machine {
+    async fn list(&self, _params: TriggersListParams) -> Result<TriggerWatch, RpcError> {
+        Ok(TriggerWatch::new(self.sessions()?.triggers().follow()?))
+    }
+
+    async fn save(&self, params: TriggersSaveParams) -> Result<TriggersSaveResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        let saved = sessions.triggers().save(params.trigger, by);
+        let printed = sessions.answer_on_trigger(saved).await?;
+        Ok(TriggersSaveResponse::new(printed))
+    }
+
+    async fn remove(
+        &self,
+        params: TriggersRemoveParams,
+    ) -> Result<TriggersRemoveResponse, RpcError> {
+        self.sessions()?.triggers().remove(&params.name)?;
+        Ok(TriggersRemoveResponse::default())
+    }
+
+    async fn pause(&self, params: TriggersPauseParams) -> Result<TriggersPauseResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        sessions.triggers().pause(&params.name, params.paused, by)?;
+        Ok(TriggersPauseResponse::default())
+    }
+
+    async fn run(&self, params: TriggersRunParams) -> Result<TriggerRunAnswer, RpcError> {
+        let sessions = self.sessions()?;
+        let run = sessions
+            .triggers()
+            .run(&params.name, params.text.as_deref(), By::Person);
+        sessions.answer_on_trigger(run).await
     }
 }
 
@@ -304,6 +374,19 @@ impl HostService for Machine {
         Ok(Default::default())
     }
 
+    async fn guest_install(
+        &self,
+        caller: Caller,
+        params: rho_protocol::GuestInstallParams,
+    ) -> Result<rho_protocol::GuestInstallResponse, RpcError> {
+        log_call(&caller, GUEST_INSTALL, []);
+        let version = self
+            .guest_installs
+            .install(params.version.as_deref())
+            .await?;
+        Ok(rho_protocol::GuestInstallResponse::new(version))
+    }
+
     async fn export_session(
         &self,
         caller: Caller,
@@ -320,6 +403,25 @@ impl HostService for Machine {
 
     fn uploads(&self) -> &impl rho_protocol::UploadService {
         &self.uploads
+    }
+
+    // By method alone, never a request's params.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let SlowClose {
+            abandoned, waiting, ..
+        } = slow;
+        if !abandoned.is_empty() {
+            tracing::warn!(
+                methods = ?abandoned,
+                "gave up on requests that only read, to stop serving"
+            );
+        }
+        if !waiting.is_empty() {
+            tracing::warn!(
+                methods = ?waiting,
+                "still waiting for requests that may change something, to stop serving"
+            );
+        }
     }
 
     fn restart_asked(&self, caller: &Caller) {
@@ -486,12 +588,21 @@ impl HostService for Machine {
         &crate::app::session_control::FrontEnds
     }
 
-    /// Answered from what this machine's `rho mcp serve` records.
+    /// Answered from what this machine's MCP servers record.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
-        &super::mcp_status::McpStatus
+        &self.mcp_status
     }
 
     fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
+    }
+
+    fn triggers(&self) -> &impl rho_protocol::TriggerService {
+        self
+    }
+
+    /// Answered in `machine_bot.rs`.
+    fn bot(&self) -> &impl rho_protocol::BotService {
         self
     }
 }

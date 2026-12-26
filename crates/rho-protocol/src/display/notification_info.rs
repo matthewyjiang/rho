@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::NotificationTone;
-use crate::methods::{PullRequestId, SessionId};
+use crate::methods::{DaemonId, PullRequestId, SessionId};
 
 /// Identifies one notification card within a session's conversation: the
 /// same on every replay of it, live, after a reattach, and after a daemon
@@ -155,6 +155,25 @@ pub enum NotificationSubject {
     Workflow { run: String },
     /// A background process, by its [`crate::SessionProcess::id`].
     Process { id: String },
+    /// A trigger, by its [`crate::Trigger::name`], whose prompt this is.
+    Trigger { name: String },
+    /// The project's hooks file, which the session did not load because
+    /// nobody chose whether Rho trusts projects' hooks: `rho/hooks/trust/set`
+    /// chooses. Such a card is for the person alone; no model reads it.
+    ProjectHooks,
+    /// How something the machine's bot asked its person ended
+    /// ([`crate::Operation::Bot`]). Such a card is for the person alone; no
+    /// model reads it.
+    BotApproval {
+        /// The session a yes started, by its id on the machine it is on;
+        /// absent when it started none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        /// The linked machine `session` is on; absent when it is on the
+        /// bot's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<DaemonId>,
+    },
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.
@@ -272,6 +291,8 @@ pub enum NotificationOutcome {
     /// Rho stopped watching a pull request that kept getting comment-only
     /// updates.
     WatchStopped,
+    /// The session did not load something that waits for a person's choice.
+    NotLoaded,
     /// Rho stopped watching a pull request it could not read.
     Unreadable,
     /// A value a newer daemon sends that this crate does not know; daemons

@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::{path_links::PathLinker, Entry};
+use crate::tui::{feed_image::RenderedImagePlacements, path_links::PathLinker, Entry};
 use ratatui::text::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub(in crate::tui) fn render_entry_with_options(
         image_sources,
         image_rows,
         links,
-        ..
+        image_placement,
     } = match entry {
         Entry::Assistant(assistant) => render_markdown_entry_with_summary(
             &assistant.text,
@@ -73,6 +73,7 @@ pub(in crate::tui) fn render_entry_with_options(
             assistant
                 .receipt
                 .map(crate::tui::turn_end::TurnReceipt::text),
+            Theme::dim(),
         ),
         Entry::Reasoning(reasoning) => render_markdown_entry_with_summary(
             &reasoning.text,
@@ -82,7 +83,28 @@ pub(in crate::tui) fn render_entry_with_options(
             reasoning
                 .thought_for
                 .map(crate::tui::elapsed::thought_summary),
+            Theme::dim().add_modifier(Modifier::DIM),
         ),
+        Entry::Surface(surface) => surface
+            .view
+            .as_ref()
+            .map(|view| {
+                let block =
+                    crate::tui::surface::surface_layout(view, inner_width, max_image_height);
+                let gutter = crate::tui::surface::leading_gutter(inner_width);
+                let pictures = block.pictures.into_iter();
+                RenderedEntry {
+                    lines: block.lines,
+                    image_placement: RenderedImagePlacements::new(
+                        pictures
+                            .map(|picture| picture.moved(/*rows*/ 0, gutter))
+                            .collect(),
+                    ),
+                    ..RenderedEntry::default()
+                }
+            })
+            .unwrap_or_default(),
+        Entry::Said(said) => render_said(said, width, linker),
         _ => {
             let mut lines = Vec::new();
             let mut links = Vec::new();
@@ -102,8 +124,8 @@ pub(in crate::tui) fn render_entry_with_options(
         }
     };
 
-    let image_placement =
-        reserve_entry_image_rows(&mut lines, entry, inner_width, max_image_height);
+    let image_placement = image_placement
+        .or_else(|| reserve_entry_image_rows(&mut lines, entry, inner_width, max_image_height));
     // Trailing spacer separates transcript blocks. User messages keep their
     // background on content rows only so the spacer does not grow an empty
     // highlighted band below the prompt. Strip underline so a lead-in link
@@ -112,9 +134,11 @@ pub(in crate::tui) fn render_entry_with_options(
         crate::tui::Entry::Tool(_) => Theme::tool_card_padding(),
         crate::tui::Entry::User(_) => Style::default(),
         crate::tui::Entry::Assistant(_)
+        | crate::tui::Entry::Said(_)
         | crate::tui::Entry::Reasoning(_)
         | crate::tui::Entry::Surface(_)
         | crate::tui::Entry::Notice(_)
+        | crate::tui::Entry::Alert(_)
         | crate::tui::Entry::Changelog(_)
         | crate::tui::Entry::Error(_) => lines
             .first()
@@ -127,10 +151,12 @@ pub(in crate::tui) fn render_entry_with_options(
         Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
         Entry::User(_)
         | Entry::Assistant(_)
+        | Entry::Said(_)
         | Entry::Reasoning(_)
         | Entry::Tool(_)
         | Entry::Notice(_)
         | Entry::Changelog(_)
+        | Entry::Alert(_)
         | Entry::Error(_) => TRANSCRIPT_LEADING_GUTTER,
     };
     padded.extend(
@@ -157,6 +183,7 @@ fn render_markdown_entry_with_summary(
     inner_width: usize,
     render_content: impl FnOnce(&str, usize) -> RenderedEntry,
     summary: Option<String>,
+    summary_style: Style,
 ) -> RenderedEntry {
     let mut rendered = if text.is_empty() {
         RenderedEntry::default()
@@ -165,8 +192,7 @@ fn render_markdown_entry_with_summary(
     };
     if let Some(summary) = summary {
         // Keep the dim receipt off the last content row so short replies
-        // do not sit flush against `Worked for` / `Thought for`.
-        let summary_style = Theme::dim().add_modifier(Modifier::DIM);
+        // do not sit flush against `Stopped after` / `Thought for`.
         if !rendered.lines.is_empty() {
             rendered
                 .lines

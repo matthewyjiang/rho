@@ -20,10 +20,13 @@ pub enum Key {
     Home,
     End,
     Delete,
+    CtrlHome,
     CtrlEnd,
     Ctrl(char),
     Alt(char),
     AltUp,
+    AltPageUp,
+    AltPageDown,
     AltLeft,
     AltRight,
     /// ESC DEL. Crossterm reports this as Alt+Backspace.
@@ -73,6 +76,7 @@ pub fn encode_key(key: &Key) -> Vec<u8> {
         Key::Home => b"\x1b[H".to_vec(),
         Key::End => b"\x1b[F".to_vec(),
         Key::Delete => b"\x1b[3~".to_vec(),
+        Key::CtrlHome => b"\x1b[1;5H".to_vec(),
         Key::CtrlEnd => b"\x1b[1;5F".to_vec(),
         Key::Ctrl(ch) => {
             let lower = ch.to_ascii_lowercase();
@@ -87,6 +91,8 @@ pub fn encode_key(key: &Key) -> Vec<u8> {
             out.extend(encode_key(&Key::Char(*ch)));
             out
         }
+        Key::AltPageUp => b"\x1b[5;3~".to_vec(),
+        Key::AltPageDown => b"\x1b[6;3~".to_vec(),
         Key::AltUp => b"\x1b[1;3A".to_vec(),
         Key::AltLeft => b"\x1b[1;3D".to_vec(),
         Key::AltRight => b"\x1b[1;3C".to_vec(),

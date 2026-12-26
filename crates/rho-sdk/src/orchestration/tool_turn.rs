@@ -1,19 +1,14 @@
 use std::sync::Arc;
 
-use tokio::sync::mpsc;
-
 use crate::{
-    event::RunOutcome,
     model::{ContentBlock, Message, ToolCall},
     session::{HostToolCalls, SessionCore},
     tool::{Tool, ToolInvocationSource},
-    Error, RunEvent, ToolCallId,
+    Error, ToolCallId,
 };
 
 use super::{
-    apply_staged_steering, stream_capture::StreamCapture, terminal::commit_terminal,
-    terminal::commit_terminal_history, terminal::TerminalKind, tool_batch,
-    tool_settlement::interrupted_result, Rho, RunControl,
+    apply_staged_steering, tool_batch, tool_settlement::interrupted_result, Rho, RunControl,
 };
 
 /// Pair calls already present in history when cancellation or failure prevents
@@ -125,25 +120,15 @@ impl StagedToolTurn {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ToolTurnStatus {
-    Completed,
-    Cancelled,
-}
-
-impl ToolTurnStatus {
-    pub(super) fn is_cancelled(self) -> bool {
-        matches!(self, Self::Cancelled)
-    }
-}
-
+/// Runs the staged calls, then applies staged steering for the next step. A
+/// cancelled batch is [`Error::Cancelled`], its results in `history`.
 pub(super) async fn run_staged_tool_turn(
     core: &Arc<SessionCore>,
     runtime: &Rho,
     tool_turn: &mut StagedToolTurn,
     history: &mut Vec<Message>,
     control: &mut RunControl<'_>,
-) -> Result<ToolTurnStatus, Error> {
+) -> Result<(), Error> {
     let cancelled = tool_batch::execute(
         core,
         runtime,
@@ -152,59 +137,16 @@ pub(super) async fn run_staged_tool_turn(
         control,
     )
     .await?;
-    let status = if cancelled {
-        ToolTurnStatus::Cancelled
-    } else {
-        ToolTurnStatus::Completed
-    };
-    if status.is_cancelled() {
-        return Ok(status);
+    if cancelled {
+        return Err(Error::Cancelled);
     }
-    match apply_staged_steering(
+    apply_staged_steering(
         control.steering,
         history,
         control.events,
         control.cancellation,
     )
     .await
-    {
-        Ok(()) => Ok(ToolTurnStatus::Completed),
-        Err(Error::Cancelled) => Ok(ToolTurnStatus::Cancelled),
-        Err(error) => Err(error),
-    }
-}
-
-/// Route a staged tool-turn result through the cooperative terminal commit policy.
-///
-/// `Ok(history)` means the turn completed and the loop should continue with that
-/// candidate history. Any `Err` is the terminal result for `execute_turn_loop`.
-pub(super) async fn resolve_tool_turn_result(
-    core: Arc<SessionCore>,
-    history: Vec<Message>,
-    result: Result<ToolTurnStatus, Error>,
-    events: &mpsc::Sender<RunEvent>,
-) -> Result<Vec<Message>, Box<Result<RunOutcome, Error>>> {
-    match result {
-        Ok(status) if status.is_cancelled() => Err(Box::new(
-            commit_terminal_history(core, history, TerminalKind::Cancelled, events).await,
-        )),
-        Ok(_) => Ok(history),
-        Err(Error::Cancelled) => Err(Box::new(
-            commit_terminal_history(core, history, TerminalKind::Cancelled, events).await,
-        )),
-        // Event-consumer interrupts leave candidate history uninstalled.
-        Err(error @ Error::Interrupted { .. }) => Err(Box::new(Err(error))),
-        Err(error) => Err(Box::new(
-            commit_terminal(
-                core,
-                history,
-                StreamCapture::default(),
-                TerminalKind::Failed(error),
-                events,
-            )
-            .await,
-        )),
-    }
 }
 
 /// Content of the newest completed assistant message, cloned once for the

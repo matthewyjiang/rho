@@ -1,7 +1,7 @@
 //! The `Target` domain: browser contexts, tabs and the sessions attached to
 //! them.
 
-use super::{BrowserContextId, Command, Empty, EventKind, SessionId, TargetId};
+use super::{BrowserContextId, Command, Empty, EventKind, FrameId, SessionId, TargetId};
 use serde::{Deserialize, Serialize};
 
 /// `Target.createBrowserContext`: a new isolated context, like an incognito
@@ -80,6 +80,16 @@ pub struct Attached {
 
 impl Command for AttachToTarget {
     const METHOD: &'static str = "Target.attachToTarget";
+    type Response = Attached;
+}
+
+/// `Target.attachToBrowserTarget`: another session of the browser itself, with
+/// settings and events of its own.
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachToBrowserTarget {}
+
+impl Command for AttachToBrowserTarget {
+    const METHOD: &'static str = "Target.attachToBrowserTarget";
     type Response = Attached;
 }
 
@@ -192,6 +202,8 @@ pub struct TargetInfo {
     pub title: String,
     pub url: String,
     pub browser_context_id: Option<BrowserContextId>,
+    /// The frame around an `iframe`, whose target id is its frame's id.
+    pub parent_frame_id: Option<FrameId>,
 }
 
 /// `Target.detachedFromTarget`: a session ended, for example because its tab
@@ -243,8 +255,9 @@ impl EventKind for TargetInfoChanged {
     const METHOD: &'static str = "Target.targetInfoChanged";
 }
 
-/// `Target.targetCrashed`: a tab's renderer crashed. The browser itself is
-/// still up. Sent only while `Target.setDiscoverTargets` is on.
+/// `Target.targetCrashed`: the renderer of a tab, or of a frame with one of its
+/// own, died. The browser itself is still up. Comes right after
+/// [`InspectorTargetCrashed`]. Sent only while `Target.setDiscoverTargets` is on.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetCrashed {
@@ -255,4 +268,22 @@ pub struct TargetCrashed {
 
 impl EventKind for TargetCrashed {
     const METHOD: &'static str = "Target.targetCrashed";
+}
+
+/// `Inspector.targetCrashed`: the renderer of the session's target died. The
+/// session stays, and the target gets another renderer once it loads a page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InspectorTargetCrashed {}
+
+impl EventKind for InspectorTargetCrashed {
+    const METHOD: &'static str = "Inspector.targetCrashed";
+}
+
+/// `Inspector.targetReloadedAfterCrash`: the session's target has a renderer
+/// again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InspectorTargetReloadedAfterCrash {}
+
+impl EventKind for InspectorTargetReloadedAfterCrash {
+    const METHOD: &'static str = "Inspector.targetReloadedAfterCrash";
 }

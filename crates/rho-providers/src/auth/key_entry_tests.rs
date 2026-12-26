@@ -120,8 +120,21 @@ async fn the_page_takes_one_key_from_its_own_origin() {
 // Owner: key entry page lifetime.
 #[tokio::test(start_paused = true)]
 async fn an_unused_page_expires_and_frees_its_port() {
-    let page = KeyEntryPage::bind(labels()).await.unwrap();
-    let port = url::Url::parse(page.url()).unwrap().port().unwrap();
+    let mut page = KeyEntryPage::bind(labels()).await.unwrap();
+    // On a port below those the system hands out, so that no other program
+    // gets it before the bind below. The UDP socket on the same number keeps
+    // another run of this test off it. rho's own tests use 28700 to 28899
+    // and 29000 to 31999.
+    let (_claim, listener) = (28_900..29_000)
+        .find_map(|port| {
+            let claim = std::net::UdpSocket::bind(("127.0.0.1", port)).ok()?;
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
+            Some((claim, listener))
+        })
+        .expect("a free loopback port from 28900 to 28999");
+    listener.set_nonblocking(true).unwrap();
+    page.listener = TcpListener::from_std(listener).unwrap();
+    let port = page.listener.local_addr().unwrap().port();
     let after = Duration::from_secs(15 * 60);
     let result = page
         .serve(after, |_key| async {

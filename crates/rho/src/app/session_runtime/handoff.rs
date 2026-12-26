@@ -30,7 +30,7 @@ use rho_sdk::{
 };
 
 use super::{
-    compact::{HandoffNode, NodeSettings, SavedCompaction},
+    compact::{CompactionKind, HandoffNode, NodeSettings, SavedCompaction},
     model_context_window, model_scoped_config,
     switch::{BuiltSelection, ModelSwitch, NextProvider},
     PromptScope, SessionRuntime, UnsavedCompaction,
@@ -42,7 +42,7 @@ use crate::{
         session_options::{available_auths, resolve_model, AuthPick},
     },
     compaction::CompactionScope,
-    config::Config,
+    config::{AuthOrigin, Config},
 };
 
 /// A handoff the session needs, planned by
@@ -56,6 +56,9 @@ pub(crate) struct PlannedHandoff {
     settings: NodeSettings,
     /// What the summary should focus on, as `/handoff <focus>` says.
     instructions: Option<String>,
+    /// Whether it is a quiet session's compaction and no handoff to
+    /// clients and in the saved session.
+    quiet: bool,
 }
 
 /// Who writes a handoff's summary first, on the session's history.
@@ -88,6 +91,20 @@ impl PlannedHandoff {
     /// What it moves the session between, as clients see it.
     pub(crate) fn handoff(&self) -> &ContextHandoff {
         &self.handoff
+    }
+
+    /// It, as the compaction of a quiet session: nobody asked for a handoff,
+    /// and it keeps the session on its model.
+    pub(crate) fn into_quiet_compaction(self) -> Self {
+        Self {
+            quiet: true,
+            ..self
+        }
+    }
+
+    /// Whether it is a quiet session's compaction.
+    pub(crate) fn is_quiet_compaction(&self) -> bool {
+        self.quiet
     }
 
     /// It, moving the session from one permission mode to another as
@@ -279,6 +296,7 @@ impl SessionRuntime {
             handoff: ContextHandoff::new(rho_side(&current.provider, &current.model), to),
             settings,
             instructions: None,
+            quiet: false,
         }
     }
 
@@ -304,8 +322,11 @@ impl SessionRuntime {
         process_config: &Config,
     ) -> PlannedHandoff {
         let auths = available_auths(self.credentials()).await;
-        let outgoing = match self.writer_selection(&writer, &auths) {
-            Some(selection) => match self.build_selection(&selection, process_config).await {
+        let outgoing = match self.writer_selection(&writer, process_config, &auths) {
+            Some((selection, origin)) => match self
+                .build_selection(&selection, origin, process_config)
+                .await
+            {
                 Ok(BuiltSelection {
                     provider, config, ..
                 }) => OutgoingWriter::Writer {
@@ -331,6 +352,7 @@ impl SessionRuntime {
             handoff: ContextHandoff::new(rho_side(&writer.provider, &writer.model), to),
             settings,
             instructions: None,
+            quiet: false,
         }
     }
 
@@ -352,23 +374,29 @@ impl SessionRuntime {
             .map(|block| block.identity.clone())
     }
 
-    /// The selection the session would switch to `writer` with: one of
-    /// `auths`, which have credentials.
+    /// The selection the session would switch to `writer` with, on one of
+    /// `auths`, which have credentials, the one `config` names first; and
+    /// whether someone chose that auth.
     pub(super) fn writer_selection(
         &self,
         writer: &ModelIdentity,
+        config: &Config,
         auths: &[String],
-    ) -> Option<ModelSelection> {
-        resolve_model(
+    ) -> Option<(ModelSelection, AuthOrigin)> {
+        let current = self.current_model();
+        let pick = AuthPick::for_switch(
+            /*asked*/ None,
             &writer.provider,
-            &writer.model,
-            Some(&self.current_model()),
-            AuthPick::AnyOf(auths),
-        )
-        .ok()
-        // The resolver falls back to the provider's default auth, which has
-        // no credentials unless `auths` lists it.
-        .filter(|selection| auths.contains(&selection.auth))
+            Some(&current),
+            config,
+            auths,
+        );
+        resolve_model(&writer.provider, &writer.model, Some(&current), pick)
+            .ok()
+            // The resolver falls back to the provider's default auth, which has
+            // no credentials unless `auths` lists it.
+            .filter(|selection| auths.contains(&selection.auth))
+            .map(|selection| (selection, pick.origin()))
     }
 
     /// Whether a model reply follows what a handoff keeps.
@@ -380,7 +408,8 @@ impl SessionRuntime {
 
     /// Hands the conversation off as `planned` says, within `prompt`, and
     /// saves the result as a handoff node, with the settings the session
-    /// runs with once it is over; `None` when it was cancelled first. The
+    /// runs with once it is over, or as a quiet compaction's when it is one;
+    /// `None` when it was cancelled first. The
     /// outgoing model writes the summary unless it is unavailable, then the
     /// configured compaction model, then the incoming one (see
     /// [`HandoffCompactor`]).
@@ -399,8 +428,19 @@ impl SessionRuntime {
             handoff,
             settings,
             instructions,
+            quiet,
         } = planned;
-        let node = HandoffNode { handoff, settings };
+        self.saved_start()?;
+        let next = match handoff.to.runtime {
+            AgentRuntime::Rho => self.prepare_instructions().await,
+            // Another runtime's agent goes on with the conversation.
+            _ => self.keep_instructions(),
+        };
+        let kind = if quiet {
+            CompactionKind::Quiet
+        } else {
+            CompactionKind::Handoff(Box::new(HandoffNode { handoff, settings }))
+        };
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();
         let (own, policy) =
@@ -429,7 +469,7 @@ impl SessionRuntime {
             policy.clone(),
         )?;
         let result = self
-            .compact_and_save(prompt, instructions, Some(node))
+            .compact_and_save(prompt, instructions, kind, next)
             .await;
         self.note_credential_failure(&result);
         // The session's own compactor again; a switch replaces it with the

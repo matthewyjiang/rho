@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::{server_effect::Effect, server_in_flight::InFlight};
 
 // Covers: only known names and full-width counts survive a remote rejection.
 // Owner: typed protocol client.
@@ -126,7 +127,7 @@ async fn upload_admission_across_connections() {
 #[tokio::test]
 async fn upload_refuses_before_spawn_and_decode() {
     use crate::{
-        server_outbox::{Outgoing, Responder},
+        server_outbox::{Outbox, Outgoing, Responder},
         server_upload::{UploadCall, Uploads},
     };
     let slots = Arc::new(tokio::sync::Semaphore::new(1));
@@ -142,7 +143,7 @@ async fn upload_refuses_before_spawn_and_decode() {
             version: "0".into(),
         },
     );
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = Outbox::new();
     let mut calls = tokio::task::JoinSet::new();
     let uploads = Uploads::default();
     let dispatch = |calls: &mut _| {
@@ -154,6 +155,7 @@ async fn upload_refuses_before_spawn_and_decode() {
                 RequestId::Number(1),
                 &tx,
                 jsonrpc::CompressionContext::Shared,
+                Arc::<InFlight>::default().track("upload".into(), Effect::Changes),
             ),
             host.clone(),
             calls,
@@ -162,8 +164,11 @@ async fn upload_refuses_before_spawn_and_decode() {
     dispatch(&mut calls);
     assert!(calls.is_empty());
     let mut refusal = || {
-        let Outgoing::Response(reply, _) = rx.try_recv().unwrap() else {
+        let Outgoing::Response(answer) = rx.try_recv().unwrap() else {
             panic!("missing refusal")
+        };
+        let Ok(Message::Response(reply)) = Message::parse(&answer.line) else {
+            panic!("not a response")
         };
         let error = reply.outcome.unwrap_err();
         assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));

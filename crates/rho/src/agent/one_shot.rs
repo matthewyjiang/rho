@@ -36,8 +36,8 @@ impl OneShotPhase {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::WaitingForProvider => "waiting for provider",
-            Self::Thinking => "thinking",
-            Self::Responding => "responding",
+            Self::Thinking => crate::title::THINKING,
+            Self::Responding => crate::title::WRITING,
             Self::RetryingProvider => "retrying provider",
         }
     }

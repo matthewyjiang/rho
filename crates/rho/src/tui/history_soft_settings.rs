@@ -38,8 +38,10 @@ impl SoftSettingsDelta {
             Entry::Reasoning(_) => self.zen || self.reasoning_output,
             Entry::User(_)
             | Entry::Assistant(_)
+            | Entry::Said(_)
             | Entry::Surface(_)
             | Entry::Notice(_)
+            | Entry::Alert(_)
             | Entry::Changelog(_)
             | Entry::Error(_) => false,
         }

@@ -6,18 +6,18 @@
 //! [`LIVE_TICK`] while a turn is under way or a session is loaded, for what
 //! changes without the registry hearing of it: a job's `live` state, such
 //! as a title written after its turn, its place in a queue, a workflow
-//! result delivered. It publishes the list when it differs; each
-//! connection's forwarder sends what changed of it (`rho_protocol`'s
-//! `watch_forward.rs`). With no connection following, nothing runs; with
-//! nothing loaded or under way, only registry changes do, and a worktree
-//! gone stale shows at the next one.
+//! result delivered. It publishes the list, with when it was built, when it
+//! differs; each connection's forwarder sends what changed of it
+//! (`rho_protocol`'s `job_forward.rs`). With no connection following,
+//! nothing runs; with nothing loaded or under way, only registry changes
+//! do, and a worktree gone stale shows at the next one.
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
-use rho_protocol::{JobListResponse, JobWatch};
+use rho_protocol::{BuiltJobs, JobListResponse, JobWatch};
 use tokio::sync::watch;
 
 use super::{
@@ -37,11 +37,11 @@ use super::{
 // `tui/daemon_jobs.rs`).
 const LIVE_TICK: Duration = Duration::from_millis(500);
 
-/// Every job, as `rho/job/list` reports them, oldest first.
+/// Every job clients are shown, as `rho/job/list` reports them, oldest first.
 pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListResponse {
     // A drive marks its run finished before its job ends, so a job read
     // first that has ended is already in the tracker read second.
-    let records = registry.list();
+    let records = registry.listed();
     let parents = wire::ParentJob::of(&records);
     let undelivered = sessions.undelivered_workflow_runs();
     let in_use = sessions.worktrees_in_use(&records);
@@ -86,7 +86,7 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
 pub(super) struct JobFeed {
     registry: Arc<JobRegistry>,
     sessions: Arc<Sessions>,
-    sender: watch::Sender<Arc<JobListResponse>>,
+    sender: watch::Sender<Arc<BuiltJobs>>,
     /// Whether the task that builds the list runs. Checked with the
     /// receiver count under this lock, so a follower that subscribes as the
     /// last one leaves never finds a task that is about to stop.
@@ -95,7 +95,8 @@ pub(super) struct JobFeed {
 
 impl JobFeed {
     pub(super) fn new(registry: Arc<JobRegistry>, sessions: Arc<Sessions>) -> Arc<Self> {
-        let (sender, _) = watch::channel(Arc::new(JobListResponse { jobs: Vec::new() }));
+        let none = JobListResponse { jobs: Vec::new() };
+        let (sender, _) = watch::channel(Arc::new(BuiltJobs::new(none, SystemTime::now())));
         Arc::new(Self {
             registry,
             sessions,
@@ -107,10 +108,10 @@ impl JobFeed {
     /// A follower's watch of the list, built afresh for its answer, and the
     /// task that keeps it current, started if none runs.
     pub(super) fn follow(self: &Arc<Self>) -> JobWatch {
-        JobWatch::new(self.subscribe())
+        JobWatch::built(self.subscribe())
     }
 
-    fn subscribe(self: &Arc<Self>) -> watch::Receiver<Arc<JobListResponse>> {
+    fn subscribe(self: &Arc<Self>) -> watch::Receiver<Arc<BuiltJobs>> {
         let mut building = self.building();
         let receiver = self.sender.subscribe();
         self.publish();
@@ -155,9 +156,10 @@ impl JobFeed {
     fn publish(&self) {
         self.sender.send_if_modified(|current| {
             let next = list(&self.registry, &self.sessions);
-            let differs = **current != next;
+            let at = SystemTime::now();
+            let differs = current.list != next;
             if differs {
-                *current = Arc::new(next);
+                *current = Arc::new(BuiltJobs::new(next, at));
             }
             differs
         });

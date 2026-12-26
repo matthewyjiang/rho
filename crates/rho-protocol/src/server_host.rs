@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     login_relay::LoginStream,
+    server_bot::BotService,
     server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
@@ -22,9 +23,11 @@ use crate::{
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
+    server_in_flight::SlowClose,
     server_linked::LinkedService,
     server_mcp_status::McpStatusService,
     server_mesh::MeshService,
+    server_triggers::TriggerService,
     server_worktrees::WorktreeService,
     ConnectionId, DaemonIdentity, ErrorCode, RpcError,
 };
@@ -305,6 +308,15 @@ pub trait HostService: Send + Sync {
         let _ = caller;
     }
 
+    /// Hears that a connection the daemon's shutdown closes had requests
+    /// unanswered a second later: those it gave up on, as they only read,
+    /// and those it still waits for. Called at most once per connection, so
+    /// the daemon can log what holds its stop. It must return without
+    /// waiting.
+    fn closing_slowly(&self, slow: SlowClose) {
+        let _ = slow;
+    }
+
     /// Answers `rho/host/info`: what the machine is. A hello that asks for
     /// it ([`crate::methods::HelloQuery::host_info`]) waits for it in the
     /// connection's read loop, so it should answer as fast as that call
@@ -490,6 +502,19 @@ pub trait HostService: Send + Sync {
         unsupported(GUEST_REVOKE)
     }
 
+    /// Answers [`GUEST_INSTALL`] for a person's frontend, once the pack is
+    /// there and readable, or could not be installed
+    /// ([`ErrorCode::HostCallFailed`]). Requires
+    /// [`DaemonFeature::GuestPackInstall`].
+    fn guest_install(
+        &self,
+        caller: Caller,
+        params: GuestInstallParams,
+    ) -> impl Future<Output = Result<GuestInstallResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_INSTALL)
+    }
+
     /// What answers `rho/mcp/get`: see [`crate::McpStatusService`]. A host
     /// that keeps this answers it with [`ErrorCode::MethodNotFound`].
     fn mcp_status(&self) -> &impl McpStatusService {
@@ -500,6 +525,18 @@ pub trait HostService: Send + Sync {
     /// [`crate::WorktreeService`]. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn worktrees(&self) -> &impl WorktreeService {
+        &NoHost
+    }
+
+    /// What answers `rho/triggers/*`: see [`crate::TriggerService`]. A host
+    /// that keeps this answers each with [`ErrorCode::MethodNotFound`].
+    fn triggers(&self) -> &impl TriggerService {
+        &NoHost
+    }
+
+    /// What answers `rho/bot/*`: see [`crate::BotService`]. A host that
+    /// keeps this answers each with [`ErrorCode::MethodNotFound`].
+    fn bot(&self) -> &impl BotService {
         &NoHost
     }
 }
@@ -532,11 +569,16 @@ impl McpStatusService for NoHost {}
 
 impl WorktreeService for NoHost {}
 
+impl TriggerService for NoHost {}
+
+impl BotService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     GuestCreate(GuestCreateParams),
     GuestStatus(GuestStatusParams),
     GuestRevoke(GuestRevokeParams),
+    GuestInstall(GuestInstallParams),
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
@@ -596,6 +638,7 @@ impl HostCall {
             | Self::GuestCreate(_)
             | Self::GuestStatus(_)
             | Self::GuestRevoke(_)
+            | Self::GuestInstall(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
@@ -615,6 +658,7 @@ impl HostCall {
             GUEST_CREATE => decode_params::<GuestCreate>(params).map(Self::GuestCreate),
             GUEST_STATUS => decode_params::<GuestStatus>(params).map(Self::GuestStatus),
             GUEST_REVOKE => decode_params::<GuestRevoke>(params).map(Self::GuestRevoke),
+            GUEST_INSTALL => decode_params::<GuestInstall>(params).map(Self::GuestInstall),
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
@@ -689,6 +733,9 @@ impl HostCall {
             }
             Self::GuestRevoke(params) => {
                 encode_result::<GuestRevoke>(&host.guest_revoke(caller, params).await?)
+            }
+            Self::GuestInstall(params) => {
+                encode_result::<GuestInstall>(&host.guest_install(caller, params).await?)
             }
             Self::Info(params) => {
                 let call = caller.clone();

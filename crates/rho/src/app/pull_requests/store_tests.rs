@@ -38,6 +38,7 @@ fn news(seq: u64, end: Option<End>) -> News {
         end,
         at: 1_000 + seq,
         pushed: false,
+        pushed_elsewhere: false,
         checks: None,
     }
 }
@@ -347,6 +348,7 @@ fn links_are_idempotent_and_unlinking_ends_the_watch() {
         linked_at: 1,
         watch: None,
         told_head: None,
+        told_seen: None,
         stood: None,
     };
     let watched = Link {
@@ -356,6 +358,7 @@ fn links_are_idempotent_and_unlinking_ends_the_watch() {
         linked_at: 3,
         watch: Some(WatchState::new(3)),
         told_head: None,
+        told_seen: None,
         stood: None,
     };
     assert_eq!(linked, [true, false, true]);

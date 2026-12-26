@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use super::{
     matching_sessions_any_workspace, migrate_index, migrate_index_with_hook, open_index,
-    schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION,
+    schema_parts, validate_index_columns, ID_PREFIX_MATCH, INDEX_SCHEMA_VERSION,
 };
 
 /// Commits one minimal session row, to force a WAL write or seed a migration.
@@ -23,6 +23,45 @@ pub(super) fn insert_placeholder_session(connection: &Connection, id: &str) {
 const INDEX_V0: &str = include_str!("fixtures/index-v0.sql");
 const INDEX_V1: &str = include_str!("fixtures/index-v1.sql");
 const INDEX_V2: &str = include_str!("fixtures/index-v2.sql");
+
+// Covers: a lookup by id read every row of the index, titles and messages
+// too, as SQLite can use no index for a `substr` match; the daemon does one
+// for each unloaded session a request names, as each row of a client's pull
+// request list, so a page of them reread the whole index once per row.
+// Owner: session index
+#[test]
+fn an_id_lookup_searches_the_id_index_and_matches_prefixes_only() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate_index(&mut connection).unwrap();
+    for id in ["a", "ab", "abc", "abd", "b"] {
+        insert_placeholder_session(&connection, id);
+    }
+    let plan = connection
+        .prepare(&format!(
+            "explain query plan select path from sessions where {ID_PREFIX_MATCH}"
+        ))
+        .unwrap()
+        .query_map(["ab"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH sessions USING")
+                && step.contains("sessions_id_idx")),
+        "{plan:?}"
+    );
+    let matched = connection
+        .prepare(&format!(
+            "select id from sessions where {ID_PREFIX_MATCH} order by id"
+        ))
+        .unwrap()
+        .query_map(["ab"], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(matched, ["ab", "abc", "abd"]);
+}
 
 // Covers: every older index migrates, keeps titles (which transcripts cannot
 // rebuild), and drops its rows' file stamps so the next sync re-summarizes

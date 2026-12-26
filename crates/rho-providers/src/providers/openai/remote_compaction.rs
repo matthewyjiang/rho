@@ -11,7 +11,7 @@
 use crate::model::ModelRequest;
 use crate::protocol::openai_responses::{
     retained_system_and_recent_user_messages, retained_system_messages, CompactUserRetention,
-    RETAINED_USER_MESSAGE_TOKEN_BUDGET,
+    ResponsesBody, RETAINED_USER_MESSAGE_TOKEN_BUDGET,
 };
 use crate::providers::native_compaction::{
     native_compact_failure, native_compact_from_http, CompactBodyFormat, CompactParsePolicy,
@@ -49,9 +49,10 @@ pub(super) struct CompactHttp<'a> {
 
 fn compact_assistant_context(
     identity: &crate::model::ModelIdentity,
-    body: &serde_json::Value,
+    body: &ResponsesBody,
 ) -> Vec<crate::model::ProviderContextBlock> {
-    body.pointer("/reasoning/effort")
+    body.get("reasoning")
+        .and_then(|reasoning| reasoning.get("effort"))
         .and_then(serde_json::Value::as_str)
         .and_then(|effort| reasoning_effort_context(identity, effort))
         .into_iter()
@@ -112,6 +113,7 @@ pub(super) async fn compact_with_http(
         Some(&cancellation),
     )
     .await;
+    drop(body);
     let response = native_compact_from_http(
         http_result,
         &cancellation,

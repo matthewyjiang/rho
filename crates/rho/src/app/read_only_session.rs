@@ -86,6 +86,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         mcp_elicitation: McpElicitationSupport::Unavailable,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
@@ -110,6 +111,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         // A read-only session starts no process it would idle on.
         process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
         model_requests: None,
+        channel: None,
         extend_tools: std::convert::identity,
         system_prompt_suffix: None,
         host_prompt: None,

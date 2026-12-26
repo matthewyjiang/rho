@@ -13,6 +13,8 @@ mod antigravity_runtime;
 mod attach_previews;
 #[path = "support/tui_pty_attach_view.rs"]
 mod attach_view;
+#[path = "support/tui_pty_bedrock_login.rs"]
+mod bedrock_login;
 #[path = "support/claude_e2e.rs"]
 mod claude_e2e;
 #[path = "support/tui_pty_claude_runtime.rs"]
@@ -27,8 +29,12 @@ mod key_checking_provider;
 mod login;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
+#[path = "support/seen_state.rs"]
+mod seen_state;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
+#[path = "support/tui_pty_session_engine.rs"]
+mod session_engine;
 #[path = "support/tui_pty_setup_failed_login.rs"]
 mod setup_failed_login;
 #[path = "support/tui_pty_setup_resume.rs"]
@@ -135,19 +141,15 @@ fn plan_exit_queued_cycle() {
 fn smoke_startup_stream_exit() {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let wrapper = directory.path().join("rho-windows-stack");
         let binary = env!("CARGO_BIN_EXE_rho").replace('\'', "'\\''");
         // Linux normally gives main 8 MiB, hiding overflows of Windows' default
         // 1 MiB reserve. Limit only the exec'd Rho process, not the test runner.
-        fs::write(
+        rho_tui_pty::write_program(
             &wrapper,
-            format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+            &format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
+        );
         let runner = ScenarioRunner::new(wrapper)
             .with_artifacts(std::env::temp_dir().join("rho-pty-test-artifacts"));
         let outcome = run_named(&runner, "startup_stream_exit").expect("scenario runner error");
@@ -341,6 +343,16 @@ fn remember_appends_instructions_without_model_turn() {
     assert_pass("remember_instruction");
 }
 
+// Covers: in a folder of worktrees made for another folder, whose AGENTS.md
+// applies there, `/remember` says so and writes none; `/remember global`
+// still works. Otherwise it reports an instruction as saved that no later
+// session reads, in a file that keeps the folder from cleanup.
+// Owner: interactive TUI command lifecycle and filesystem effects.
+#[test]
+fn remember_refuses_where_another_folders_instructions_apply() {
+    assert_pass("remember_refused");
+}
+
 // Covers: model-scoped prompt switches are visible and invalid files do not
 // interrupt the interactive session. Owner: interactive TUI lifecycle.
 #[test]
@@ -451,6 +463,14 @@ fn mcp_connect_release_starts_the_held_turn() {
     assert_pass("mcp_connect_release");
 }
 
+// Covers: a first turn held during MCP connect is not lost with its session,
+// which was never saved: the next new session has it in the message box.
+// Owner: interactive TUI
+#[test]
+fn mcp_hold_leave_gives_the_prompt_to_the_next_session() {
+    assert_pass("mcp_hold_leave");
+}
+
 // Covers: esc must return a turn held during MCP connect to the composer.
 // Owner: interactive TUI
 #[test]
@@ -537,6 +557,14 @@ fn cancelled_steer_keeps_attachments() {
     assert_pass("cancelled_steer_keeps_attachments");
 }
 
+// Covers: Esc put a steer the model already took back in the composer, though
+// it stays in the conversation, so it was easily sent twice
+// Owner: interactive TUI
+#[test]
+fn cancel_keeps_delivered_steer() {
+    assert_pass("cancel_keeps_delivered_steer");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
@@ -565,6 +593,15 @@ fn submit_during_compact() {
 #[test]
 fn compact_completes() {
     assert_pass("compact_completes");
+}
+
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
 }
 
 // Covers: idle usage calibration must survive into the next prompt's visible
@@ -829,6 +866,27 @@ fn hooks_overlay_shows_contract_and_dismisses() {
 #[test]
 fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
+}
+
+// Covers: a wrong entry that blocks tools is said before the first prompt,
+// with a warning that stays after a turn and goes once `/hooks` loads the
+// corrected file.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn a_missing_hook_is_warned_of_until_it_loads() {
+    assert_pass("missing_hook");
+}
+
+// Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
+// runs their commands outside the sandbox, only with the answer that says
+// so: no paste and no number of Enters gives it. A session opened after that
+// loads the project's hooks, and stopping asks nothing.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn projects_hooks_are_trusted_only_by_the_answer_that_says_so() {
+    assert_pass("hooks_trust");
 }
 
 // Covers: an agent file that cannot load is listed in /agents with its reason
@@ -1244,6 +1302,13 @@ fn background_work_is_reached_from_the_keyboard() {
     assert_pass("background_work");
 }
 
+// Covers: a trigger an agent adds shows in the transcript, and is paused and
+// deleted, once confirmed, from the keyboard. Owner: interactive TUI
+#[test]
+fn triggers_are_paused_and_deleted_from_their_list() {
+    assert_pass("triggers");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]
@@ -1262,11 +1327,20 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 
 // Covers: Esc on a surface during a turn returns the keyboard to the
 // composer instead of aborting the turn, typing then goes to the composer,
-// and Alt+U returns to the surface.
+// and Alt+U returns to the surface. Under NO_COLOR the button the keyboard
+// is on still shows.
 // Owner: interactive TUI
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {
     assert_pass("surface_escape");
+}
+
+// Covers: Enter is ignored once its control went away, until another key. Esc
+// that aborts the turn is one, so the next Enter must send the draft.
+// Owner: interactive TUI
+#[test]
+fn enter_sends_the_draft_after_a_control_went_away_and_an_abort() {
+    assert_pass("surface_abort");
 }
 
 // Covers: a surface whose call returned leaves the keyboard alone, stays
@@ -1301,6 +1375,42 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
+// Covers: when the agent removes one item of a board, the item the user
+// opened must stay open and the keyboard on its button, or the next Enter
+// answers something else. The result names what the update removed.
+// Owner: interactive TUI
+#[test]
+fn surface_board_keeps_the_users_place_when_an_item_goes() {
+    assert_pass("surface_board");
+}
+
+// Covers: what the user entered on a surface and has not sent is there again
+// after another session, a daemon restart and a quit; a password never
+// reaches the disk, and what was sent does not come back.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn surface_keeps_what_was_entered_and_not_sent() {
+    assert_pass("surface_unsent");
+}
+
+// Covers: a choice the user sent must not change or be taken back while the
+// turn that took it runs, or the board shows an answer the agent never got. A
+// question left open can still be answered, and the sent one again once the
+// turn ends.
+// Owner: interactive TUI
+#[test]
+fn surface_choice_is_locked_from_send_until_the_turn_ends() {
+    assert_pass("surface_sent_choice");
+}
+
+// Covers: typing on a long list's search hides other items, Esc brings them
+// back without leaving, and a found item's button must answer for that item.
+// Owner: interactive TUI (PTY)
+#[test]
+fn surface_search_finds_an_item_and_answers_it() {
+    assert_pass("surface_search");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
@@ -1308,6 +1418,30 @@ fn surface_stays_in_zen_mode() {
 #[test]
 fn questionnaire_choice_hover_click_and_double_click_submit() {
     assert_pass("questionnaire_click");
+}
+
+// Covers: the message and top keys, and that the view holds while a reply
+// grows.
+// Owner: interactive UX (PTY).
+#[test]
+fn message_keys_go_from_message_to_message() {
+    assert_pass("message_jumps");
+}
+
+// Covers: any card opens and copies from the keyboard, and no key pressed for
+// one answers a question that opens meanwhile.
+// Owner: interactive UX (PTY).
+#[test]
+fn cards_open_and_copy_from_the_keyboard() {
+    assert_pass("select_cards");
+}
+
+// Covers: a subagent's question that opens between turns shows beside the
+// cards.
+// Owner: interactive UX (PTY).
+#[test]
+fn a_question_between_turns_shows_beside_the_cards() {
+    assert_pass("idle_question_beside_cards");
 }
 
 // Covers: a question that opens over a draft leaves it, its cursor and undo,
@@ -1344,8 +1478,7 @@ fn approval_double_click_allows_and_resumes_turn() {
 }
 
 // Covers: a click focuses an inline choice option without resolving it, and a
-// double click confirms it like Enter, deleting a session the TUI just left,
-// which the daemon still holds open.
+// double click confirms it like Enter.
 // Owner: interactive TUI
 #[test]
 fn inline_choice_click_focuses_and_double_click_confirms() {
@@ -1426,6 +1559,35 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: scrolling a resumed session reaches its first rows and the header,
+// and find reaches the header and returns to the same rows.
+// Owner: interactive TUI
+#[test]
+fn resume_scrollback() {
+    assert_pass("resume_scrollback");
+}
+
+// Covers: find steps through matches, and Esc and Enter leave it as they say.
+// Owner: interactive TUI
+#[test]
+fn transcript_search() {
+    assert_pass("transcript_search");
+}
+
+// Covers: find reaches text that folded cards hide, also from a paste.
+// Owner: interactive TUI
+#[test]
+fn transcript_search_folded() {
+    assert_pass("transcript_search_folded");
+}
+
+// Covers: tool cards show stderr, plain text and true search counts.
+// Owner: interactive TUI
+#[test]
+fn tool_card_output() {
+    assert_pass("tool_card_output");
 }
 
 // Covers: hovering a collapsed tool card lifts its text and reverts on exit,
@@ -1549,6 +1711,37 @@ fn pull_request_at_launch() {
     assert_pass("pull_request_at_launch");
 }
 
+// Covers: `/pr` merges only what it showed, once, after a pause; keeps and
+// sends a comment; links and unlinks.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_view() {
+    assert_pass("pull_request_view");
+}
+
+// Covers: `/pr` lists the pull requests of the sessions a session started,
+// and unlinks one from the session its question names.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_list() {
+    assert_pass("pull_request_list");
+}
+
+// Covers: `/pr` shows and merges the pull requests of the repositories a
+// folder holds, with nothing linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder() {
+    assert_pass("pull_request_folder");
+}
+
+// Covers: `/pr` opens on a list for a session alone whose folder's
+// repositories have many pull requests. Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder_list() {
+    assert_pass("pull_request_folder_list");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]
@@ -1568,6 +1761,13 @@ fn sessions_tool_cards_show_real_evidence() {
 #[test]
 fn sessions_control_cards_name_the_session() {
     assert_pass("sessions_control_cards");
+}
+
+// Covers: a mid-turn change reaches an open follower and its next worker
+// after removing a local override. Owner: interactive TUI as a daemon client.
+#[test]
+fn child_sessions_follow_live() {
+    assert_pass("child_sessions_follow_live");
 }
 
 // Covers: reasoning levels survive compatible pinned-model cycles and normalize
@@ -1656,27 +1856,17 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
-// Covers: `/resume` lists a session by its Markdown prompt as plain text;
-// typing `d` and a space into its filter deletes nothing; and Delete removes
-// the filtered session after a cancelled confirm.
-// Owner: interactive TUI resume picker
+// Covers: `/resume` lists this folder's sessions, by their Markdown prompts as
+// plain text, and deletes one once confirmed; `/sessions` lists every
+// folder's.
+// Owner: interactive TUI
 #[test]
-fn resume_picker_shows_plain_prompts_and_deletes() {
-    assert_pass("resume_picker_delete");
-}
-
-// Covers: the sessions hub names an untitled session by its Markdown first
-// message's first line as plain text; refuses to resume a foreign session;
-// browses, resumes and deletes locally, keeping the current session; and
-// cleans up sessions whose workspace is gone.
-// Owner: interactive TUI sessions hub
-#[test]
-fn sessions_hub_browses_resumes_and_deletes() {
-    assert_pass("sessions_hub");
+fn session_commands_list_one_folder_or_all() {
+    assert_pass("session_commands");
 }
 
 // Covers: a pre-1.11 session file is refused naming rho 2.x when resumed, and
-// leaves the resume picker working.
+// leaves the list of sessions working.
 // Owner: session persistence, through the TUI
 #[test]
 fn pre_tree_session_is_refused_naming_the_release_that_opens_it() {
@@ -1700,6 +1890,14 @@ fn daemon_restart_keeps_the_tui_following_its_session() {
     assert_pass("daemon_restart");
 }
 
+// Covers: after `rho daemon stop` the TUI leaves the daemon stopped, follows
+// its session again once one runs, and its next message starts one (#2718).
+// Owner: interactive daemon session lifecycle
+#[test]
+fn daemon_stop_lets_the_tui_go_on_with_its_session() {
+    assert_pass("daemon_stop");
+}
+
 // Covers: a steer another session sends shows as a one-line card naming
 // its sender, expandable, live and on replay, and rho's restart turn as the
 // notice live clients see, also when the session is resumed.
@@ -1717,52 +1915,59 @@ fn daemon_build_skew_shows_at_launch() {
     assert_pass("daemon_build_skew");
 }
 
-// Covers: `/jobs` lists jobs running in two projects, and a permission
-// prompt the other project's job waits on is answered from the view (#1668).
+// Covers: Ctrl+T lists every session beside a turn, answers another
+// project's ask only once Tab was pressed, and opens that session.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
-    assert_pass("daemon_jobs_view");
+fn daemon_sessions_list_answers_and_opens_another_project() {
+    assert_pass("daemon_sessions_list");
 }
 
-// Covers: `/jobs` starts a session, cancels its turn, messages it, filters
-// the list, and attaches to it (#1668).
+// Covers: the sessions list starts, stops, renames, messages, opens and
+// deletes a session.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_cancels_messages_and_attaches() {
-    assert_pass("daemon_jobs_view_actions");
+fn daemon_sessions_list_acts_on_a_session() {
+    assert_pass("daemon_sessions_list_actions");
 }
 
-// Covers: `/jobs` starts a session in its own git worktree, and its row
-// shows the worktree's branch (#1673).
+// Covers: the list opens no saved session in a TUI under `--no-save`.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_a_session_in_a_worktree() {
-    assert_pass("daemon_jobs_view_worktree");
+fn daemon_sessions_list_opens_nothing_under_no_save() {
+    assert_pass("daemon_sessions_list_no_save");
 }
 
-// Covers: `/jobs` lists a session's subagent by its agent and title, and
-// Enter on it opens its run read-only.
+// Covers: the list starts a session in its own git worktree, and finds it by
+// the worktree's branch (#1673).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
-    assert_pass("daemon_jobs_view_child");
+fn daemon_sessions_list_starts_a_session_in_a_worktree() {
+    assert_pass("daemon_sessions_list_worktree");
 }
 
-// Covers: `/jobs` says a session failed and why, keeps what was typed for a
-// start the daemon refused, and never cuts a key hint (#2710).
+// Covers: the list unfolds the subagent a session started, and Enter on it
+// opens its run read-only.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
-    assert_pass("daemon_jobs_view_failures");
+fn daemon_sessions_list_opens_a_subagents_run() {
+    assert_pass("daemon_sessions_list_child");
 }
 
-// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
-// runs (#2710).
+// Covers: the list says a session failed and why, and keeps what was typed for
+// a start the daemon refused (#2710).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_says_when_the_daemon_stopped() {
-    assert_pass("daemon_jobs_view_stopped");
+fn daemon_sessions_list_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_sessions_list_failures");
+}
+
+// Covers: the list says that the daemon stopped, and lists sessions again once
+// one runs (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_says_when_the_daemon_stopped() {
+    assert_pass("daemon_sessions_list_stopped");
 }
 
 // Covers: a prompt sent while a restarted daemon connects the session's MCP
@@ -1997,12 +2202,20 @@ fn daemon_restores_an_earlier_turn_from_the_tree() {
     assert_pass("daemon_tree");
 }
 
-// Covers: `/new`, `/resume`, and the `--resume` picker switch the daemon
+// Covers: `/new`, `/resume`, and the `--resume` list switch the daemon
 // session the TUI follows; a launch flag's setting carries into `/new`.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]
 fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
+}
+
+// Covers: a session is left while its turn runs, and its queued messages and
+// unsent text come back on return, after a kill and after a quit.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {
+    assert_pass("daemon_leave");
 }
 
 // Covers: the TUI opens its daemon session with the first prompt, so an
@@ -2038,4 +2251,12 @@ fn daemon_mcp_inventory_uses_the_session_without_waiting_for_the_turn() {
 #[test]
 fn daemon_mcp_servers_start_only_in_the_daemon() {
     assert_pass("daemon_mcp_owner");
+}
+
+// Covers: the suggested next message shows in the empty message box, Tab
+// types it, and only Enter after that sends it.
+// Owner: interactive TUI (PTY).
+#[test]
+fn suggested_next_message() {
+    assert_pass("suggested_next_message");
 }

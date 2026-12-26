@@ -13,15 +13,64 @@ auto_compact = false
 
 Models without a known context window get no automatic compaction or overflow recovery, whatever this setting says. Use `/compact` for them.
 
-`compact_threshold_percent` is the trigger. `compact_target_percent` is the post-compaction target as a percent of the effective window. The target must stay below the threshold. A value at or above it is a load error, and `/config` refuses to save one. Rho keeps the recent verbatim tail by token budget and safe tool-call boundaries, not by message count.
+## Threshold and target
+
+A compaction starts at the threshold and aims for the target. By default Rho chooses both from the model's effective context window, and `/config` shows them as `Automatic`:
+
+| Context window | Compacts at | Down to |
+| --- | --- | --- |
+| 450,000 tokens and more | 40% | 6% |
+| 100,000 to 449,999 | 60% | 15% |
+| under 100,000 | 85% | 50% |
+
+Switching models uses the new window's row at once.
+
+To use numbers of your own for every model, set them in percent of the window:
+
+```toml
+[compaction]
+compact_threshold_percent = 70
+compact_target_percent = 30
+```
+
+The target must stay below the threshold. A value at or above it is a load error, and `/config` refuses to save one.
+
+If you set only one, the other is no longer automatic, and `/config` shows the number in use:
+
+| You set only | The other is |
+| --- | --- |
+| a threshold above 50 | a target of 50 |
+| a threshold of 50 or less | a target of half the threshold |
+| a target below 85 | a threshold of 85 |
+| a target of 85 or more | a threshold halfway between the target and 100 |
+
+To go back to automatic, clear both in `/config` or remove both lines.
+
+`/compact` and overflow recovery aim for the target too, or for half the current context when that is smaller. Rho keeps the recent verbatim tail by token budget and safe tool-call boundaries, not by message count.
 
 If the provider rejects a request as larger than the model's context window, Rho compacts and retries that request once. This only happens when `auto_compact` is on. Recovery uses the same half-current retention cap as `/compact`, so it still shrinks history when the configured window is larger than the provider's real limit. If compaction does not shrink the context, or the retry overflows again, the turn fails with the provider error.
 
 When the model provider can't be reached, an automatic compaction, overflow recovery included, waits and asks again as any model request does, up to [`provider_max_retries`](/configuration#behavior) times. `/compact` and `/handoff` ask once.
 
+When the provider's content filter stops a compaction, Rho does not send the conversation again, to that model or to another summary source, and the session stays as it was. If it is too full to go on, switch to another model, go back to an earlier point with `/tree`, or start a new session. A switch asks the model you leave for the summary first; if its filter stops that one too, the [summarizer model](#summarizer-model), if set, or the model you switch to, if Rho runs it, writes it.
+
 While background tool jobs run, automatic compaction and overflow recovery summarize only the history before the earliest running tool call. That call and everything after it stay as they are, so the job's result still lines up with its call when it arrives. Compaction is skipped when nothing new sits before that call: the job started in the conversation's first reply, or that history was already compacted while the same jobs ran.
 
 Changes saved through the daemon, from `/config` or a hand edit of `config.toml`, reach every loaded session before its next model turn. Edits during a model turn or compaction wait for that operation to finish. Applying settings keeps the current provider-calibrated context estimate.
+
+## Updated instructions
+
+A session keeps its agent's instructions while its conversation goes on, which keeps the provider's prompt cache. When you edit the agent, or a Rho release ships a new text of a built-in one, the session moves to the current text the next time its conversation is compacted: by a compaction of any kind, `/handoff`, or a handoff to another model. `/compact` does it right away. The transcript then shows `Instructions updated`.
+
+Only the agent's instructions change. The rest of the system prompt, the tools, the model and the permission mode stay as they are. An earlier point of the session's tree still runs on the instructions it had.
+
+A compaction does not update the instructions of:
+
+- Subagents, workflow agents, a foreground `rho run`, and a session you switched with `/agent:`.
+- A session a client opened without Rho's system prompt.
+- Sessions on Claude Code, Antigravity, Devin or Kiro, whose agents compact their conversations themselves. A lead on Claude Code keeps the text it started with: start a new session for a new one.
+- A session whose agent is gone, invalid, in a project you have not trusted, or now set to another runtime.
+- A session whose agent went from `prompt: replace` to `extend`, since it runs without Rho's own prompt. Start a new session.
 
 ## What the status line counts
 
@@ -94,6 +143,22 @@ That request resends old tool results in full, even when [elision](#tool-result-
 - the reply has no summary text
 
 Whether the cache hits depends on the provider's caching rules, such as minimum prefix size, cache lifetime, and whether it caches at all.
+
+### Quiet sessions
+
+A lead or orchestrator often waits longer than its provider keeps the prompt cache, and then the whole conversation is written to the cache again. Rho compacts such a session about 30 seconds before the cache runs out, while the summary can still read the conversation from it. An agent asks for this with `compact_when_quiet: true` in [its file](/subagents/definition-schema), as the built-in `lead` and `orchestrator` do.
+
+It happens only when:
+
+- `auto_compact` is on
+- the daemon runs turns of its own in the session, as for one opened in the TUI or started by another session as an orchestrator
+- Rho knows the provider's cache lifetime, and it is 30 minutes or more: `openai`, `cliproxyapi`, or a custom host that [declares it](/providers/openai-compatible#prompt-cache-lifetime)
+- the model's prices are known, and the summary costs less than writing the conversation to the cache again
+- no turn runs, no result waits for one, and no process keeps the cache warm
+
+Work the session waits for, such as a session it started or an answer to its question, doesn't hold it back: the result reaches the session after the compaction. A prompt you send while the summary is written waits for it. The session starts over from a full summary, as after `/handoff`, and moves to its agent's [current instructions](#updated-instructions).
+
+This is no activity of the session: it keeps its place in session lists, and `rho -c` still opens the one you used last. Time the machine is asleep counts, so a laptop that wakes after the cache ran out compacts nothing.
 
 ### Summarizer model
 

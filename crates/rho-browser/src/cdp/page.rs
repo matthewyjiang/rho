@@ -2,7 +2,9 @@
 
 use super::runtime::ExecutionContextId;
 use super::{Command, Empty, EventKind, FrameId};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 
 /// `Page.enable`: start sending `Page.*` events for this target.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -150,6 +152,59 @@ impl EventKind for FrameStoppedLoading {
     const METHOD: &'static str = "Page.frameStoppedLoading";
 }
 
+/// `Page.frameStartedNavigating`: the frame began a navigation, before its
+/// request is sent or checked.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameStartedNavigating {
+    pub frame_id: FrameId,
+    pub url: String,
+    /// The loader of the document it is to bring.
+    pub loader_id: String,
+    /// Such as `differentDocument`, `reload` or `sameDocument`.
+    pub navigation_type: String,
+}
+
+impl FrameStartedNavigating {
+    pub(crate) fn is_within_document(&self) -> bool {
+        matches!(
+            self.navigation_type.as_str(),
+            "sameDocument" | "historySameDocument"
+        )
+    }
+}
+
+impl EventKind for FrameStartedNavigating {
+    const METHOD: &'static str = "Page.frameStartedNavigating";
+}
+
+/// `Page.frameScheduledNavigation`: the frame is to navigate in `delay`
+/// seconds, as a page that refreshes says, or at once, as a script or a link
+/// has it. For a `<meta>` refresh it comes just after the `load` event.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameScheduledNavigation {
+    pub frame_id: FrameId,
+    pub delay: f64,
+    pub url: String,
+}
+
+impl EventKind for FrameScheduledNavigation {
+    const METHOD: &'static str = "Page.frameScheduledNavigation";
+}
+
+/// `Page.frameClearedScheduledNavigation`: a [`FrameScheduledNavigation`]
+/// began, or will not.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameClearedScheduledNavigation {
+    pub frame_id: FrameId,
+}
+
+impl EventKind for FrameClearedScheduledNavigation {
+    const METHOD: &'static str = "Page.frameClearedScheduledNavigation";
+}
+
 /// `Page.navigatedWithinDocument`: the frame moved within its document,
 /// such as to an anchor or through the History API, loading nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -263,20 +318,31 @@ pub struct FrameTreeResult {
     pub frame_tree: FrameTree,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FrameTree {
-    pub frame: Frame,
-    #[serde(default)]
-    pub child_frames: Vec<FrameTree>,
-}
+/// The browser's tree of frames as a list: the outermost first, and each frame
+/// after the one it is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameTree(pub Vec<Frame>);
 
-impl FrameTree {
-    /// The ids of the frame and every one inside it.
-    pub fn ids(&self) -> Vec<FrameId> {
-        let mut ids = vec![self.frame.id.clone()];
-        ids.extend(self.child_frames.iter().flat_map(Self::ids));
-        ids
+impl<'de> Deserialize<'de> for FrameTree {
+    /// Reads one level at a time, since a page may nest its frames deeper than
+    /// `serde_json` reads JSON.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Level {
+            frame: Frame,
+            #[serde(default)]
+            child_frames: Vec<Box<RawValue>>,
+        }
+        let mut frames = Vec::new();
+        let mut next = vec![Level::deserialize(deserializer)?];
+        while let Some(level) = next.pop() {
+            frames.push(level.frame);
+            for child in level.child_frames.iter().rev() {
+                next.push(serde_json::from_str(child.get()).map_err(D::Error::custom)?);
+            }
+        }
+        Ok(Self(frames))
     }
 }
 
@@ -291,6 +357,10 @@ pub struct Frame {
     /// The frame it is in; `None` for a tab's main frame.
     #[serde(default)]
     pub parent_id: Option<FrameId>,
+    /// The address that did not load, when the frame shows an error page for
+    /// it.
+    #[serde(default)]
+    pub unreachable_url: Option<String>,
 }
 
 /// `Page.frameNavigated`: a frame shows a new document. It comes before
@@ -388,6 +458,11 @@ pub struct StartScreencast {
     pub quality: u8,
     pub max_width: u32,
     pub max_height: u32,
+    /// Whether the browser keeps the newest frame it draws while out of
+    /// credit, unencoded, and sends it on the next ack. Otherwise it drops
+    /// what it draws meanwhile, as an older browser always does: this was
+    /// added to the DevTools protocol in August 2026.
+    pub send_last_frame: bool,
 }
 
 impl Command for StartScreencast {
@@ -421,6 +496,9 @@ pub struct ScreencastFrameMetadata {
     pub device_height: Option<f64>,
     /// When the frame was drawn, in seconds since the Unix epoch.
     pub timestamp: Option<f64>,
+    /// The same in seconds on a clock that never steps back. Older browsers
+    /// leave it out.
+    pub monotonic_timestamp: Option<f64>,
 }
 
 /// `Page.screencastFrameAck`: lets the browser send one more frame.
@@ -434,3 +512,7 @@ impl Command for ScreencastFrameAck {
     const METHOD: &'static str = "Page.screencastFrameAck";
     type Response = Empty;
 }
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod tests;

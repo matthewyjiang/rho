@@ -25,9 +25,9 @@ use crate::{
 ///
 /// Calls overlap within and across connections, save those
 /// [`Self::session_order`] lines up, so implementors synchronize their own
-/// state. A call should resolve once its answer is known: a connection waits
-/// for its calls before it closes, even at shutdown, so work that outlives a
-/// request belongs in a task the implementor owns.
+/// state. A call should resolve once its answer is known: a closing connection
+/// waits for it, though at shutdown only [`crate::serve_connection`]'s second
+/// if it only reads, so work that outlives a request belongs in its own task.
 ///
 /// A fallible method's error is sent to the client as is; use the
 /// [`crate::ErrorCode`] that names the failure.
@@ -90,8 +90,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier protocol minor
-    /// may not, which every hello's answer names
+    /// What the service does that a daemon of an earlier release may not,
+    /// which every hello's answer names
     /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
@@ -130,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -245,7 +245,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
     fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
@@ -287,16 +287,17 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/steer` with the full query. By default, refuses
-    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// attachments, [`SessionSteerQuery::expected_turn`] and
+    /// [`SessionSteerQuery::max_permission_mode`] with
     /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
-    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// them. Otherwise calls [`Self::steer_session`], ignoring
     /// [`SessionSteerQuery::from`] and
     /// [`SessionSteerQuery::idempotency_key`]. A service that takes
     /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,
@@ -384,9 +385,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOLD)
     }
 
-    /// Handles `rho/session/configure`: apply one change to the session's
-    /// settings between its turns, once the turn under way ends, and answer
-    /// with its options then.
+    /// Handles `rho/session/configure`: apply one change, immediately
+    /// for child defaults, otherwise between turns. Return current options.
     fn configure_session(
         &self,
         params: SessionConfigureParams,
@@ -687,7 +687,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn attach_session_query(
         &self,
         query: SessionAttachQuery,
@@ -703,7 +703,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn observe_session_query(
         &self,
         query: SessionObserveQuery,

@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use ratatui::text::Line;
+use ratatui::{style::Style, text::Line};
 use rho_sdk::CapabilityKind;
 
-use super::{ApprovalChoice, ApprovalComposer};
+use super::{seen::Page, ApprovalChoice, ApprovalComposer, Offer};
 use crate::{
     control_chars::{escape_controls, LineBreaks},
     tui::{
@@ -20,24 +20,32 @@ const APPROVAL_FIXED_COMPOSER_ROWS: usize = 1 + ApprovalChoice::ALL.len() + 2;
 const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + REQUEST_FRAME_ROWS;
 const MIN_DETAIL_PAGE_LINES: usize = 3;
 
-/// Body rows for an approval prompt: the thing being approved, then dim context.
+/// Body rows for an approval prompt: the thing being approved, dim context,
+/// then what it sends to a session. That comes after all rho says, the reason
+/// too, as an agent writes it at any length.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ApprovalDetails {
     pub(super) primary: Vec<String>,
     pub(super) meta: Vec<String>,
+    pub(super) sent: Option<String>,
 }
 
 /// What an approval prompt shows: its title, the details of what it would
-/// allow, and the policy's reason. Built once when the prompt opens, from a
+/// allow, and why it asks. Its text is safe to draw. Built once when the prompt opens, from a
 /// daemon session's ask (`daemon_ask`).
 #[derive(Clone, Debug)]
 pub(in crate::tui) struct ApprovalPrompt {
     pub(super) title: String,
     pub(super) details: ApprovalDetails,
     pub(super) reason: String,
+    pub(super) offer: Offer,
 }
 
 impl ApprovalPrompt {
+    pub(in crate::tui) fn offer(&self) -> Offer {
+        self.offer
+    }
+
     /// The prompt as plain lines, for a view that lists it rather than
     /// opens it: its title, what it would allow with the context the full
     /// prompt shows, such as a command's directory, and the policy's
@@ -47,6 +55,7 @@ impl ApprovalPrompt {
             .chain(self.details.primary.iter().cloned())
             .chain(self.details.meta.iter().cloned())
             .chain((!self.reason.is_empty()).then(|| self.reason.clone()))
+            .chain(self.details.sent.clone())
             .collect()
     }
 }
@@ -55,6 +64,7 @@ impl ApprovalPrompt {
 pub(in crate::tui) struct ApprovalFrame {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(in crate::tui) hits: Vec<ComposerHit<ApprovalChoice>>,
+    pub(in crate::tui) page: Page,
 }
 
 pub(in crate::tui) fn approval_frame(
@@ -63,19 +73,29 @@ pub(in crate::tui) fn approval_frame(
     viewport_height: usize,
     keys: RequestKeys,
 ) -> ApprovalFrame {
-    approval_frame_for_position(
+    let mut frame = approval_frame_for_position(
         approval.prompt(),
         approval.active(),
         approval.detail_offset(),
         width,
         viewport_height,
         keys,
-    )
+    );
+    if !approval.seen.all_with(frame.page) {
+        for hit in &frame.hits {
+            if approval.is_locked(hit.target) {
+                let line = &mut frame.lines[hit.lines.start];
+                let label = format!("{line} (read to the end first: PgDn)");
+                *line = Line::styled(truncate_one_line(&label, width.max(1)), Theme::warning());
+            }
+        }
+    }
+    frame
 }
 
 pub(super) fn approval_frame_for_position(
     prompt: &ApprovalPrompt,
-    active: ApprovalChoice,
+    active: Option<ApprovalChoice>,
     detail_offset: usize,
     width: usize,
     viewport_height: usize,
@@ -89,14 +109,13 @@ pub(super) fn approval_frame_for_position(
     )];
 
     let details = wrapped_detail_lines(prompt, width);
-    let max_offset = details.len().saturating_sub(page_lines);
-    let detail_offset = detail_offset.min(max_offset);
+    let detail_offset = detail_offset.min(details.len().saturating_sub(page_lines));
     let detail_end = (detail_offset + page_lines).min(details.len());
     lines.extend(details[detail_offset..detail_end].iter().cloned());
 
     let mut hits = Vec::with_capacity(ApprovalChoice::ALL.len());
-    for choice in ApprovalChoice::ALL {
-        let selected = choice == active;
+    for &choice in prompt.offer.choices() {
+        let selected = Some(choice) == active;
         let hit = ComposerHit::rows(lines.len()..lines.len() + 1, choice);
         hits.push(hit.with_active(selected));
         lines.push(Line::styled(
@@ -108,7 +127,7 @@ pub(super) fn approval_frame_for_position(
                     } else {
                         crate::tui::composer_chrome::SELECTION_MARKER_INACTIVE
                     },
-                    choice.label()
+                    prompt.offer.label(choice)
                 ),
                 width,
             ),
@@ -160,7 +179,13 @@ pub(super) fn approval_frame_for_position(
         ),
         Theme::dim(),
     ));
-    ApprovalFrame { lines, hits }
+    let page = Page {
+        width,
+        first: detail_offset,
+        past_last: detail_end,
+        of: details.len(),
+    };
+    ApprovalFrame { lines, hits, page }
 }
 
 pub(super) fn approval_detail_line_count(prompt: &ApprovalPrompt, width: usize) -> usize {
@@ -176,22 +201,41 @@ pub(super) fn approval_detail_page_lines(viewport_height: usize) -> usize {
 fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for text in &prompt.details.primary {
-        push_wrapped_text(&mut lines, text, width, Theme::text(), LineFill::Natural);
+        push_indented(&mut lines, text, width, Theme::text());
     }
     for text in &prompt.details.meta {
         push_wrapped_text(&mut lines, text, width, Theme::dim(), LineFill::Natural);
     }
-    let reason = prompt.reason.trim();
-    if !reason.is_empty() {
+    if !prompt.reason.is_empty() {
         push_wrapped_text(
             &mut lines,
-            &format!("reason {}", sanitize_controls(reason)),
+            &format!("reason {}", prompt.reason),
             width,
             Theme::dim(),
             LineFill::Natural,
         );
     }
+    if let Some(text) = &prompt.details.sent {
+        push_indented(&mut lines, text, width, Theme::text());
+    }
     lines
+}
+
+/// Adds `text`, wrapped to `width`. The rows it goes on in keep its indent,
+/// which sets another's words apart from Rho's.
+pub(in crate::tui) fn push_indented(
+    lines: &mut Vec<Line<'static>>,
+    text: &str,
+    width: usize,
+    style: Style,
+) {
+    let text_only = text.trim_start_matches(' ');
+    let indent = (text.len() - text_only.len()).min(width / 2);
+    let first = lines.len();
+    push_wrapped_text(lines, text_only, width - indent, style, LineFill::Natural);
+    for line in &mut lines[first..] {
+        line.spans.insert(0, " ".repeat(indent).into());
+    }
 }
 
 /// Who asks for a capability, as an approval title names it.
@@ -199,7 +243,7 @@ pub(super) enum Actor<'a> {
     BuiltInTool(&'a str),
     HostTool(&'a str),
     Rho,
-    /// An agent on another runtime, by its runtime's name.
+    /// An agent on another runtime, by its program's name.
     ExternalAgent(&'a str),
 }
 
@@ -227,33 +271,25 @@ pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
         Actor::BuiltInTool(name) => sanitize_controls(name),
         Actor::HostTool(name) => format!("host {}", sanitize_controls(name)),
         Actor::Rho => "rho".into(),
-        Actor::ExternalAgent(runtime) => format!("agent {}", sanitize_controls(runtime)),
+        Actor::ExternalAgent(name) => sanitize_controls(name),
     };
     format!("{actor} wants to {verb}")
 }
 
-/// What a session-control request does, `<action> session <id>` or, for a
-/// session it starts, `<action> session`, then the text it sends, and the
-/// session's workspace.
+/// What a session-control request does, as `act` words it, the session's
+/// workspace, and the text it sends.
 pub(super) fn session_control_details(
-    action: &str,
-    session: Option<&str>,
+    act: &str,
     workspace: &std::path::Path,
     text: Option<&str>,
 ) -> ApprovalDetails {
-    let action = match session {
-        Some(session) => format!("{action} session {session}"),
-        None => format!("{action} session"),
-    };
     ApprovalDetails {
-        primary: std::iter::once(action.as_str())
-            .chain(text)
-            .map(sanitize_controls)
-            .collect(),
+        primary: vec![sanitize_controls(act)],
         meta: vec![format!(
             "workspace {}",
             sanitize_controls(&workspace.to_string_lossy())
         )],
+        sent: text.map(sanitize_controls),
     }
 }
 

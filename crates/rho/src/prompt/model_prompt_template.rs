@@ -24,6 +24,9 @@ enum PromptPart {
         sources: Vec<PromptSource>,
     },
     ProjectInstructions(ProjectInstructions),
+    /// The section of the agent's instructions
+    /// ([`super::agent_instructions::section`]).
+    Agent(String),
 }
 
 /// Snapshot of tool, skill and host context. Model switches reload only
@@ -105,7 +108,9 @@ impl ModelPromptTemplate {
             .iter_mut()
             .filter_map(|part| match part {
                 PromptPart::ProjectInstructions(instructions) => Some(instructions),
-                PromptPart::Guidance { .. } | PromptPart::Retained { .. } => None,
+                PromptPart::Guidance { .. }
+                | PromptPart::Retained { .. }
+                | PromptPart::Agent(_) => None,
             })
             .flat_map(|instructions| {
                 instructions.set_added_dirs(added_dirs.as_slice(), home.as_deref())
@@ -129,6 +134,22 @@ impl ModelPromptTemplate {
         );
     }
 
+    /// Adds the section of the agent's `instructions`, which
+    /// [`Self::set_agent_instructions`] replaces.
+    pub(crate) fn append_agent_instructions(&mut self, instructions: &str) {
+        let section = super::agent_instructions::section(instructions);
+        self.parts.push(PromptPart::Agent(section));
+    }
+
+    /// Replaces the agent's instructions, which every later render applies.
+    pub(crate) fn set_agent_instructions(&mut self, instructions: &str) {
+        for part in &mut self.parts {
+            if let PromptPart::Agent(section) = part {
+                *section = super::agent_instructions::section(instructions);
+            }
+        }
+    }
+
     /// Sets the host's instructions, which every later render applies.
     pub(crate) fn set_host_prompt(&mut self, host: Option<HostPrompt>) {
         self.host = host;
@@ -150,15 +171,29 @@ impl ModelPromptTemplate {
     /// Fails with a [`model_prompts::ModelPromptProblem`] when the running
     /// model's own file is broken.
     pub(crate) fn build(&self, running: &PromptModel) -> anyhow::Result<SystemPrompt> {
-        let SelectedModelPrompt { prompt, ignored } =
-            match self.host.as_ref().and_then(HostPrompt::override_text) {
-                Some(_) => SelectedModelPrompt::default(),
-                None => model_prompts::load(self.home.as_deref(), running)?,
-            };
-        Ok(SystemPrompt {
+        Ok(self.render_selected(running, self.select(running)?))
+    }
+
+    /// The reading half of [`Self::build`]: the prompt files `running` runs
+    /// on, for [`Self::render_selected`] to render once nothing can fail.
+    pub(crate) fn select(&self, running: &PromptModel) -> anyhow::Result<SelectedModelPrompt> {
+        match self.host.as_ref().and_then(HostPrompt::override_text) {
+            Some(_) => Ok(SelectedModelPrompt::default()),
+            None => model_prompts::load(self.home.as_deref(), running),
+        }
+    }
+
+    /// Renders what [`Self::select`] read for `running`.
+    pub(crate) fn render_selected(
+        &self,
+        running: &PromptModel,
+        selected: SelectedModelPrompt,
+    ) -> SystemPrompt {
+        let SelectedModelPrompt { prompt, ignored } = selected;
+        SystemPrompt {
             ignored_model_prompts: ignored,
             ..self.render(running, prompt.as_ref())
-        })
+        }
     }
 
     /// Refresh runtime labels using the already-loaded model prompt. Catalog or
@@ -214,6 +249,7 @@ impl ModelPromptTemplate {
         ));
         text.push_str(&self.tool_sources);
         sources[0].bytes += text.len() - start;
+        let mut agent_section = None;
         for part in &self.parts {
             match part {
                 PromptPart::Guidance { .. } if host_override.is_some() => {}
@@ -237,6 +273,12 @@ impl ModelPromptTemplate {
                 PromptPart::ProjectInstructions(instructions) => {
                     instructions.append_to(&mut text, &mut sources);
                 }
+                PromptPart::Agent(section) => {
+                    let start = text.len();
+                    text.push_str(section);
+                    sources[0].bytes += section.len();
+                    agent_section = Some(start..text.len());
+                }
             }
         }
         if let Some(section) = self.host.as_ref().and_then(HostPrompt::appended_section) {
@@ -252,6 +294,7 @@ impl ModelPromptTemplate {
             sources,
             model_prompt: selected.cloned(),
             ignored_model_prompts: Vec::new(),
+            agent_section,
         }
     }
 }

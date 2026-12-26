@@ -121,6 +121,18 @@ pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
     !device && !name.ends_with(['.', ' '])
 }
 
+/// Whether `path` names another computer, as a Windows share does: it starts
+/// with two separators, `\\server\share`, or with `\??\`, Windows' own prefix
+/// that can lead to one, `/` and `\` counting alike. It goes by how `path` is
+/// written, the same on every platform, so it also holds for a local path
+/// written that way, such as `\\?\C:\dir`.
+pub(crate) fn names_another_computer(path: &Path) -> bool {
+    matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [b'/' | b'\\', b'/' | b'\\', ..] | [b'/' | b'\\', b'?', b'?', b'/' | b'\\', ..]
+    )
+}
+
 /// Whether `path` is absolute and names no `..`, so it reads as the one
 /// folder it names on another machine, which this one cannot resolve: one
 /// stepping up would read as under a folder it leaves. (A `.` is no step:
@@ -283,6 +295,63 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
         home.join(".agents").join("agents"),
         home.join(".rho").join("agents"),
     ]
+}
+
+/// The rho home's folder that holds a folder for each lead.
+pub(crate) const LEADS: &str = "leads";
+
+/// The rho home's folder where the machine's bot works in its private chat.
+/// It holds one for each of its channels, named by the channel's id.
+pub(crate) const BOT: &str = "bot";
+
+/// Where a session of the machine's bot talks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BotPlace {
+    /// Its private chat with the machine's person.
+    Chat,
+    /// The Discord channel of this id.
+    Channel(u64),
+}
+
+/// The place of the bot whose folder in `rho_home` `cwd` is. A session that
+/// works there talks in that place, and nothing else opens one there: the
+/// folder is all that marks it. `cwd` is resolved.
+pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
+    let (bot, place) = match cwd.file_name()? == BOT {
+        true => (cwd, BotPlace::Chat),
+        false => {
+            let channel = cwd.file_name()?.to_str()?.parse().ok()?;
+            (cwd.parent()?, BotPlace::Channel(channel))
+        }
+    };
+    if bot.file_name()? != BOT {
+        return None;
+    }
+    // Both as they lead now: a saved session names the home it began in,
+    // which may have moved and left a link.
+    same(
+        &home_as_it_leads(bot.parent()?),
+        &home_as_it_leads(rho_home),
+    )
+    .then_some(place)
+}
+
+fn home_as_it_leads(home: &Path) -> PathBuf {
+    canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
+}
+
+/// Whether `cwd` is below the bot's folder in `rho_home`. `cwd` is resolved.
+pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
+    let bot = home_as_it_leads(rho_home).join(BOT);
+    is_within(cwd, &bot) && !same(cwd, &bot)
+}
+
+/// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
+pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
+    match bot_place(cwd, rho_home)? {
+        BotPlace::Channel(channel) => Some(channel),
+        BotPlace::Chat => None,
+    }
 }
 
 /// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
@@ -490,6 +559,11 @@ pub(crate) fn prompt_history_database_path() -> anyhow::Result<PathBuf> {
     Ok(rho_dir()?.join("prompt-history.sqlite3"))
 }
 
+/// The unsent composer text of each session, in `rho_dir`.
+pub(crate) fn drafts_database_path(rho_dir: &Path) -> PathBuf {
+    rho_dir.join("tui-drafts.sqlite3")
+}
+
 /// Process-wide lock for tests that read or mutate `RHO_HOME` / related env.
 ///
 /// Hold this for the entire critical section. Concurrent tests that only set the
@@ -510,6 +584,25 @@ mod tests {
     fn env(vars: &[(&str, &str)], name: &str) -> Option<OsString> {
         vars.iter()
             .find_map(|(key, value)| (*key == name).then(|| OsString::from(value)))
+    }
+
+    // Covers: a channel's session opened as any other, with the owner's hooks,
+    // once the rho home moved and left a link where the session began
+    // Owner: path rules
+    #[cfg(unix)]
+    #[test]
+    fn a_channels_folder_is_known_by_the_homes_old_path_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let (old, new) = (folder.path().join("old"), folder.path().join("new"));
+        std::fs::create_dir_all(new.join(BOT)).unwrap();
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        for (cwd, channel) in [
+            (old.join(BOT).join("7"), Some(7)),
+            (new.join(BOT).join("7"), Some(7)),
+            (folder.path().join(BOT).join("7"), None),
+        ] {
+            assert_eq!(bot_channel(&cwd, &new), channel, "{}", cwd.display());
+        }
     }
 
     #[test]

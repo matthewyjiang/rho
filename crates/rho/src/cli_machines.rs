@@ -21,6 +21,45 @@ pub enum VouchSetting {
     Off,
 }
 
+/// `rho machines sync`'s subcommands.
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum SyncCommand {
+    /// Start syncing with this machine's settings, on the first machine.
+    /// The others then run `rho machines sync join`. If another machine
+    /// turns out to sync already, this one joins it instead.
+    Start {
+        /// Don't ask first.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Join the linked machines that sync, then choose for each setting that
+    /// differs. It stays as it is until you do.
+    Join {
+        /// Ask nothing: each setting that differs stays as it is, as this
+        /// machine's override.
+        #[arg(long)]
+        keep_separate: bool,
+    },
+    /// Settle what waits on this machine, one question each: settings left
+    /// to choose, approvals, conflicts and overrides.
+    Review,
+    /// Stop syncing on this machine. It stays linked and keeps its current
+    /// settings.
+    Stop {
+        /// Have every other machine that syncs stop too, each as soon as it
+        /// is connected.
+        #[arg(long)]
+        everywhere: bool,
+        /// Put back the values that syncing replaced here. Values given to
+        /// other machines stay there. Possible for 7 days.
+        #[arg(long)]
+        restore: bool,
+        /// Don't ask first.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum MachinesCommand {
     /// List this machine, the machines linked with it and what each may do,
@@ -59,7 +98,8 @@ pub enum MachinesCommand {
         target: Option<String>,
         /// Print one JSON document instead of text. Without HOST or STRING,
         /// prints the link string and when it expires, and does not wait.
-        #[arg(long, conflicts_with = "all")]
+        /// With --all, says what came of each machine.
+        #[arg(long)]
         json: bool,
         /// Then link with the other machine's direct links only. Exits
         /// with an error unless every one of them is linked with this one.
@@ -159,6 +199,19 @@ pub enum MachinesCommand {
         /// id.
         #[arg(value_name = "MACHINE")]
         machine: String,
+    },
+    /// Keep settings the same on your machines (experimental).
+    ///
+    /// Without a subcommand, says which machines sync and what waits for
+    /// you here. A setting you change for all machines reaches each one
+    /// that syncs; a machine can keep a value of its own as an override.
+    #[command(args_conflicts_with_subcommands = true)]
+    Sync {
+        #[command(subcommand)]
+        command: Option<SyncCommand>,
+        /// Print one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Rename this machine. Pairing strings, push alerts and machines it
     /// links with from now on call it by this name.

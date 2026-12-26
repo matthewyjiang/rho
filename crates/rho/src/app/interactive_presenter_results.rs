@@ -1,8 +1,11 @@
 //! Result-side ToolCard builders for interactive tool presentation.
 
-use crate::presentation::diff::{
-    compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
-    DiffCardFile,
+use crate::presentation::{
+    diff::{
+        compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
+        DiffCardFile,
+    },
+    tool_output::{stream_lines, strip_escapes},
 };
 use rho_protocol::display::{
     DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
@@ -12,7 +15,7 @@ use rho_tools::parse_shell_content;
 use super::super::{ToolKind, ToolView};
 use super::{
     display_path, draft_card, edit_paths, first_url, metadata_paths, quoted, search_terms,
-    start_card, string_arg, truncate,
+    string_arg, truncate,
 };
 use crate::tools::mcp::exported_name::McpToolIdentity;
 
@@ -52,20 +55,29 @@ pub(super) fn shell_result_card(
     push_shell_timeout_fact(&mut card, arguments);
 
     let parsed = parse_shell_content(content);
-    let notice = parsed
-        .notice
-        .as_deref()
-        .map(str::trim)
-        .filter(|notice| !notice.is_empty())
-        .map(str::to_string);
-    if let Some(notice) = notice.clone() {
+    let notice = parsed.notice.as_deref().map(str::trim);
+    if let Some(notice) = notice.filter(|notice| !notice.is_empty()) {
         if status == ToolCardStatus::Error || notice.contains("timed out") {
-            push_error_output(&mut card, &notice);
+            push_error_output(&mut card, notice);
         } else {
-            card.push_fact(ToolFact::Meta { text: notice });
+            card.push_fact(ToolFact::Meta {
+                text: notice.to_owned(),
+            });
         }
     }
-    if let Some(code) = parsed.exit_code {
+    if parsed.running && status == ToolCardStatus::Ok {
+        // Words that stay true once the command ended too.
+        let seconds = parsed.duration_ms.unwrap_or_default() / 1000;
+        let (value, label) = match seconds {
+            seconds if seconds > 0 && seconds % 60 == 0 => (seconds / 60, "min"),
+            seconds => (seconds, "s"),
+        };
+        card.push_fact(ToolFact::Count {
+            value,
+            label: label.into(),
+            detail: Some("then in background".into()),
+        });
+    } else if let Some(code) = parsed.exit_code {
         card.push_fact(ToolFact::Exit {
             code,
             duration_ms: parsed.duration_ms,
@@ -76,10 +88,6 @@ pub(super) fn shell_result_card(
             None => format!("exit {status}"),
         };
         card.push_fact(ToolFact::Meta { text });
-    } else if parsed.running {
-        card.push_fact(ToolFact::Meta {
-            text: "running".into(),
-        });
     } else if let Some(ms) = parsed.duration_ms {
         // Success omits `exit code: 0` on the wire; the card still shows timing.
         card.push_fact(ToolFact::Exit {
@@ -87,14 +95,9 @@ pub(super) fn shell_result_card(
             duration_ms: Some(ms),
         });
     }
-    if !parsed.stdout.trim().is_empty() {
-        card.body = ToolBody::Lines(split_body_lines(&parsed.stdout));
-    } else if !content.trim().is_empty()
-        && notice.is_none()
-        && parsed.exit_code.is_none()
-        && !parsed.running
-    {
-        card.body = ToolBody::Lines(split_body_lines(content));
+    let lines = stream_lines(&parsed.stdout, &parsed.stderr);
+    if !lines.is_empty() {
+        card.body = ToolBody::Lines(lines);
     }
     card
 }
@@ -213,9 +216,10 @@ pub(super) fn diff_card(
         return card;
     }
 
-    // Path appears once: multi-file File section headers own path + counts;
-    // single-file headers already name the path, so DiffStat is counts only.
-    let include_file_headers = files.len() > 1;
+    // Path appears once: a header that only counts the files leaves path and
+    // counts to File section rows, even when one file alone has lines to show;
+    // a header that names its file needs only a DiffStat of counts.
+    let include_file_headers = header_paths.len() > 1;
     for file in &files {
         match file.change {
             DiffCardChange::Delete => {
@@ -248,92 +252,6 @@ pub(super) fn diff_card(
     if !rows.is_empty() {
         card.body = ToolBody::Diff(rows);
     }
-    card
-}
-
-pub(super) fn search_result_card(
-    view: &ToolView,
-    content: &str,
-    ok: bool,
-    cwd: &std::path::Path,
-) -> ToolCard {
-    let status = ToolCardStatus::from_finished(ok);
-    let mut card = start_card(view, cwd);
-    card.status = status;
-    if !ok {
-        if !content.trim().is_empty() {
-            push_error_output(&mut card, content);
-        }
-        return card;
-    }
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        card.push_fact(ToolFact::Count {
-            label: "matches".into(),
-            value: 0,
-            detail: None,
-        });
-        return card;
-    }
-    let match_lines = trimmed
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count() as u64;
-    let file_count = trimmed
-        .lines()
-        .filter_map(|line| line.split_once(':').map(|(path, _)| path))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len() as u64;
-    if view.kind == ToolKind::Grep && file_count > 0 {
-        card.push_fact(ToolFact::Count {
-            label: if match_lines == 1 {
-                "match".into()
-            } else {
-                "matches".into()
-            },
-            value: match_lines,
-            detail: Some(format!(
-                "in {} {}",
-                file_count,
-                if file_count == 1 { "file" } else { "files" }
-            )),
-        });
-    } else {
-        card.push_fact(ToolFact::Count {
-            label: if match_lines == 1 {
-                "match".into()
-            } else {
-                "matches".into()
-            },
-            value: match_lines,
-            detail: None,
-        });
-    }
-    let lines = split_body_lines(content);
-    // Grep content bodies paint language + match overlay from this pattern,
-    // using the same literal/case semantics as the grep tool request.
-    let pattern = if view.kind == ToolKind::Grep {
-        string_arg(&view.arguments, "pattern").filter(|pattern| !pattern.is_empty())
-    } else {
-        None
-    };
-    card.body = match pattern {
-        Some(pattern) => ToolBody::Search {
-            pattern,
-            literal: view
-                .arguments
-                .get("literal")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false),
-            case_sensitive: view
-                .arguments
-                .get("case_sensitive")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true),
-            lines,
-        },
-        None => ToolBody::Lines(lines),
-    };
     card
 }
 
@@ -391,7 +309,7 @@ pub(super) fn process_result_card(content: &str, status: ToolCardStatus) -> Tool
             crate::tools::process::Stream::Stderr => "stderr",
         };
         body.push(format!("{stream}:"));
-        body.push(chunk.text);
+        body.push(strip_escapes(&chunk.text).into_owned());
     }
     if snapshot.output_pending {
         card.push_fact(ToolFact::Meta {
@@ -423,6 +341,11 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
             card.push_fact(ToolFact::Meta {
                 text: format!("stop requested: {process_id}"),
             });
+            if let Some(still_running) = header_value(header, "still running") {
+                card.push_fact(ToolFact::Meta {
+                    text: format!("still running {still_running}"),
+                });
+            }
             return card;
         }
         let state = header_value(header, "state");
@@ -437,10 +360,31 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
         {
             card.push_fact(ToolFact::Text { text: command });
         }
-        // Humans only need the command, exit code, and pending marker here.
+        // Humans need the command, how it ended, and what is left out.
         if let Some(code) = header_value(header, "exit") {
             card.push_fact(ToolFact::Meta {
                 text: format!("exit {code}"),
+            });
+        }
+        if let Some(signal) = header_value(header, "signal") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("signal {signal}"),
+            });
+        }
+        // Only a stop's answer has it.
+        if let Some(elapsed) = header_value(header, "ran") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("ran {elapsed}"),
+            });
+        }
+        if header_value(header, "start left out").is_some() {
+            card.push_fact(ToolFact::Meta {
+                text: "start of the output left out".into(),
+            });
+        }
+        if let Some(detail) = header_value(header, "detail") {
+            card.push_fact(ToolFact::Meta {
+                text: format!("detail: {detail}"),
             });
         }
         if header.lines().any(|line| line == "pending") {
@@ -448,7 +392,7 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
                 text: "more output available".into(),
             });
         }
-        let body = stream_body_lines(content);
+        let body = stream_body_lines(&strip_escapes(content));
         if !body.is_empty() {
             card.body = ToolBody::Lines(body);
         }
@@ -460,7 +404,7 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
         ToolHeader::call("process", None),
     );
     if !content.trim().is_empty() {
-        card.body = ToolBody::Lines(split_body_lines(content));
+        card.body = ToolBody::Lines(split_body_lines(&strip_escapes(content)));
     }
     card
 }
@@ -829,13 +773,16 @@ pub(super) fn count_nonempty_lines(content: &str) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
-/// Timeout budget fact for shell cards. The TUI decorates it with a live
-/// elapsed clock while the call runs (`timeout none · 1.2s`).
+/// Timeout budget fact for shell cards. While the call runs, the TUI adds a
+/// live clock to it (`timeout none · 1.2s`); after that, a timeout that isn't
+/// set says nothing.
 fn push_shell_timeout_fact(card: &mut ToolCard, arguments: &serde_json::Value) {
     let seconds = arguments
         .get("timeout_seconds")
         .and_then(|value| value.as_u64());
-    card.push_fact(ToolFact::Timeout { seconds });
+    if seconds.is_some() || card.status == ToolCardStatus::Running {
+        card.push_fact(ToolFact::Timeout { seconds });
+    }
 }
 
 #[cfg(test)]
@@ -927,6 +874,37 @@ mod tests {
                     },
                     ToolFact::Meta {
                         text: "more output available".into(),
+                    },
+                ],
+            ),
+            (
+                "process_id: proc-1\nstop requested\nstill running: after 7s",
+                vec![
+                    ToolFact::Meta {
+                        text: "stop requested: proc-1".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "still running after 7s".into(),
+                    },
+                ],
+            ),
+            (
+                "process_id: proc-1\ncommand: npm start\nstate: terminated\nnext: 2\ndetail: left open\nran: 1m 05s\nsignal: 15\nstart left out: poll",
+                vec![
+                    ToolFact::Text {
+                        text: "npm start".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "signal 15".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "ran 1m 05s".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "start of the output left out".into(),
+                    },
+                    ToolFact::Meta {
+                        text: "detail: left open".into(),
                     },
                 ],
             ),

@@ -58,11 +58,14 @@ jobs:
         with:
           ref: ${{ needs.candidate.outputs.sha }}
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: matthewyjiang/rho/.github/actions/rust@main
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
           shared-key: sdk-release-evidence
+      - uses: ./.github/actions/keep-packages
+        if: hashFiles('.github/actions/keep-packages/action.yml') != ''
+        continue-on-error: true
       - name: Run redaction audit
         run: RHO_AUDIT_OUTPUT="$RUNNER_TEMP/sdk-redaction.json" ./scripts/run_sdk_redaction_audit.sh
       - name: Upload redaction evidence

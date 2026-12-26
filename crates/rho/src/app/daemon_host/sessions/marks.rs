@@ -66,21 +66,25 @@
 //! the report across a daemon restart.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
-use rho_sdk::SessionId;
+use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
     acp_tools::ServedTools,
     engine::Engine,
+    pull_request_wake::AtTurnEnd,
     pull_requests::worktree_of,
     reopen::{not_found, parse_session},
     store::store_blocking,
-    LoadedSession, Sessions,
+    LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
     app::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
-        pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
+        pull_requests::{
+            checkout::{Checkout, Worktree},
+            unix_ms, AllMerged, PullRequestInbox,
+        },
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -120,7 +124,8 @@ impl Sessions {
                 () = self.stopping.cancelled() => return,
                 else => return,
             };
-            if self.jobs.session_started_in_progress(&session) {
+            // The bot's chat lasts, whatever work it did.
+            if self.jobs.session_started_in_progress(&session) || self.bot.is_chat(&session) {
                 continue;
             }
             let merged_at = at / 1000;
@@ -325,8 +330,8 @@ enum Said {
     /// it began, or the daemon's stop cut it short.
     Nothing,
     /// Anything else: another kind of report, one left blank, or an end it
-    /// could not report from, as a failure, which leaves its starter to
-    /// decide.
+    /// could not report from, as a failure or a content filter's stop, which
+    /// leaves its starter to decide.
     Other,
 }
 
@@ -338,8 +343,9 @@ impl Said {
             return Self::Nothing;
         }
         match super::peer_wake::turn_end(close.end, close.outcome, report) {
-            PeerTurnEnd::Answered { report, .. } => match report {
+            PeerTurnEnd::Answered { report, stop, .. } => match report {
                 Some(ReportKind::Done) => Self::Done { at },
+                None if stop == wire::AnswerStop::Refusal => Self::Other,
                 None => Self::Nothing,
                 Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
             },
@@ -371,6 +377,8 @@ impl Said {
 /// started still in progress, as one the turn started on hearing of the
 /// merge; nothing marks the session once that job ends.
 ///
+/// Nothing settles a session of the machine's bot, which lasts.
+///
 /// A session that reports to its starter settles on what the turn told it
 /// first, as the module says: a `done` report returns a [`Settle`], and
 /// anything else told clears a done mark now.
@@ -380,6 +388,17 @@ pub(super) fn turn_ended(
     origin: TurnOrigin,
     close: &TurnClose<'_>,
 ) -> Option<Settle> {
+    if session.bot.is_some() {
+        return None;
+    }
+    // What this turn cut short as it started. A person's prompt drops it,
+    // and any other turn that settles nothing itself takes it over, unless
+    // it leaves work of the session's in progress.
+    let unsettled = cut_short(session);
+    if !close.began && unsettled.is_some() {
+        return unsettled;
+    }
+    let unsettled = unsettled.filter(|_| !session.jobs.session_started_in_progress(&session.id));
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
@@ -396,7 +415,13 @@ pub(super) fn turn_ended(
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,
     };
-    match origin.remark(told, said)? {
+    let Some(remark) = origin.remark(told, said) else {
+        return match origin {
+            TurnOrigin::Person { .. } => None,
+            TurnOrigin::Daemon { .. } | TurnOrigin::SessionControl { .. } => unsettled,
+        };
+    };
+    match remark {
         remark @ Remark::Reopened => {
             remark_saved(session, marked, remark);
             None
@@ -422,14 +447,21 @@ pub(super) fn turn_ended(
                 Some(SessionMark::Done { at }) if at >= done_since => {
                     Some(Settle::StillDone { done_since, over })
                 }
-                _ => None,
+                _ => unsettled,
             }
         }
     }
 }
 
+/// Takes what `session`'s current turn cut short as it started: the end of
+/// the turn before, not settled yet.
+pub(super) fn cut_short(session: &LoadedSession) -> Option<Settle> {
+    session.turn().settling.take().map(|cut| cut.settle)
+}
+
 /// A turn's end that leaves the session done while its work is over, which
-/// [`Settle::settle`] marks once that end is told.
+/// [`Settling::run`] marks once that end is told.
+#[derive(Clone, Copy)]
 pub(super) enum Settle {
     /// [`Remark::StillDone`], while its work is over as `over` says.
     StillDone { done_since: u64, over: WorkOver },
@@ -449,24 +481,80 @@ pub(super) enum WorkOver {
 }
 
 impl Settle {
-    /// Marks `session`, `marked`, as it says while its work is still over
+    /// Begins settling a turn's end on `session`. Call before that end is
+    /// told, which lets the next turn start and end this.
+    pub(super) fn begin(self, session: &LoadedSession) -> Settling {
+        let settling = Settling {
+            settle: self,
+            ended: CancellationToken::new(),
+        };
+        session.turn().settling = Some(settling.clone());
+        settling
+    }
+}
+
+/// A [`Settle`] under way, which keeps the session loaded. One in the turn
+/// slot that has `ended` was cut short by the turn that started since.
+#[derive(Clone)]
+pub(super) struct Settling {
+    settle: Settle,
+    pub(super) ended: CancellationToken,
+}
+
+impl Settling {
+    /// Marks `session` as [`Settle`] says while its work is still over
     /// ([`work_over`]): a lead that gives a finished worker new work that
     /// opens a pull request leaves it active until that one merges. Call
-    /// after the turn's end is told, so the lookup that takes delays no
-    /// client, and before the session's next turn can start, so no prompt
-    /// sent meanwhile is marked done.
-    pub(super) async fn settle(
+    /// without the runtime's lock, since the lookup that takes waits for the
+    /// forge. The session's next turn ends it, so no prompt sent meanwhile
+    /// is marked done, and so do its unload and the daemon's stop.
+    pub(super) async fn run(
         self,
         session: &LoadedSession,
-        marked: Marked<'_>,
-        pull_requests: &PullRequests,
+        pull_requests: &AtTurnEnd,
+        stopping: &CancellationToken,
     ) {
-        let (remark, over) = match self {
-            Self::StillDone { done_since, over } => (Remark::StillDone { done_since }, over),
-            Self::ReportedDone { at } => (Remark::ReportedDone { at }, WorkOver::Reported),
+        let (remark, over) = match self.settle {
+            Settle::StillDone { done_since, over } => (Remark::StillDone { done_since }, over),
+            Settle::ReportedDone { at } => (Remark::ReportedDone { at }, WorkOver::Reported),
         };
-        if work_over(session, pull_requests, over).await {
-            remark_saved(session, marked, remark);
+        let marking = async {
+            if !work_over(session, pull_requests, over).await {
+                return;
+            }
+            let engine = session.engine.lock().await;
+            // Held until the mark is saved: a turn starts under it, so none
+            // starts between the look and the mark.
+            let _turn = session.turn();
+            if let (false, Some(engine)) = (self.ended.is_cancelled(), &*engine) {
+                remark_saved(session, Marked::of(engine), remark);
+            }
+        };
+        tokio::select! {
+            biased;
+            () = self.ended.cancelled() => {}
+            () = stopping.cancelled() => {}
+            () = marking => {}
+        }
+        let mut turn = session.turn();
+        // One cut short stays for the end of the turn that did it.
+        if !self.ended.is_cancelled() {
+            turn.settling = None;
+            self.ended.cancel();
+        }
+    }
+}
+
+impl TurnSlot {
+    /// Whether the last turn's end is still being settled.
+    pub(super) fn is_settling(&self) -> bool {
+        (self.settling.as_ref()).is_some_and(|settling| !settling.ended.is_cancelled())
+    }
+
+    /// Cuts the settling of the last turn's end short, if it is under way.
+    pub(super) fn end_settling(&self) {
+        if let Some(settling) = &self.settling {
+            settling.ended.cancel();
         }
     }
 }
@@ -491,20 +579,34 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
 
 /// Whether `session`'s work is over as `over` says, by its linked pull
 /// requests as the daemon's `pull_requests` keep them as a turn ends:
-/// first, for a session in a worktree of its own, a lookup of its branch
-/// now links a pull request the turn opened there, as a worker's `gh pr
-/// create` does, which no client may have listed it for. Read from the
-/// service, not the session's tools: a session a lead opens through session
-/// control has no inbox there, as its client asked for no idle wake.
-async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: WorkOver) -> bool {
-    let inbox = pull_requests.inbox(&session.id, &session.workspace);
+/// first, for a session in a worktree of its own, or a folder of them, a
+/// lookup of its branch now links a pull request the turn opened there, as a
+/// worker's `gh pr create` does, which no client may have listed it for. Read
+/// from the service, not the session's tools: a session a lead opens through
+/// session control has no inbox there, as its client asked for no idle wake.
+/// When not every branch could be read, or the forge didn't answer for one, a
+/// pull request may be missing, so the work is not known to be over.
+async fn work_over(session: &LoadedSession, pull_requests: &AtTurnEnd, over: WorkOver) -> bool {
+    let service = &pull_requests.service;
+    let inbox = service.inbox(&session.id, &session.workspace);
     let own = session
         .jobs
         .session_worktrees(std::slice::from_ref(&session.id))
         .pop()
         .flatten();
     let worktree = worktree_of(&session.workspace, own.as_ref());
-    inbox.look_up_own_branch(worktree, unix_ms()).await;
+    if let Worktree::Own { .. } = worktree {
+        let (forges, workspace) = (service.forges(), &session.workspace);
+        let found = pull_requests.folder_repos.look(forges, workspace).await;
+        let looked = found.checkout(forges, workspace, worktree).await;
+        let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
+        let now = unix_ms();
+        let answered = inbox.look_up_own_branches(looked.checkout, now).await;
+        if looked.cut_short.is_some() || left_out || !answered {
+            tracing::info!(session = %session.id, "left a session's mark as its turn ended: not every branch it is on could be read");
+            return false;
+        }
+    }
     match over {
         WorkOver::Merged => inbox.all_merged(),
         WorkOver::Reported => inbox.none_unmerged(),

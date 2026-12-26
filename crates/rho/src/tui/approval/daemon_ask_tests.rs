@@ -3,16 +3,19 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, SessionControlAction, SessionId};
 
-use super::super::render::ApprovalPrompt;
+use crate::tui::request_focus::RequestKeys;
+
+use super::super::render::{approval_frame_for_position, ApprovalPrompt};
 
 // Covers: a daemon session's session-control approval names the action, the
-// session it acts on (none for one it starts), the text it would send, and
-// the session's workspace, with control characters from the request made
-// harmless (#1714).
+// session it acts on (none for one it starts), the session's workspace, how one
+// it starts runs, and the text it would send, with control characters from the
+// request made harmless (#1714). The text comes last: an agent writes it at any
+// length, so anything below could be off the screen.
 // Owner: TUI approval prompt for daemon asks.
 #[test]
 fn a_session_control_ask_names_its_target() {
-    let ask = |action, session: Option<&str>, text: Option<&str>| ApprovalAsk {
+    let ask = |action, session: Option<&str>, text: Option<&str>, reason: &str| ApprovalAsk {
         source: ApprovalSource::BuiltInTool {
             name: "sessions".into(),
         },
@@ -22,55 +25,85 @@ fn a_session_control_ask_names_its_target() {
             workspace: PathBuf::from("/work/other\u{1b}[2J"),
             text: text.map(str::to_owned),
         },
-        reason: String::new(),
+        reason: reason.to_owned(),
     };
-    let shown = |ask: ApprovalAsk| {
-        let prompt = ApprovalPrompt::of_daemon_ask(&ask);
-        (prompt.title, prompt.details.primary, prompt.details.meta)
-    };
-    let workspace = || vec![r"workspace /work/other\u{1b}[2J".to_owned()];
+    let start = Some("run the\ntests");
+    let title = "sessions wants to control another session";
+    let workspace = r"workspace /work/other\u{1b}[2J";
 
-    assert_eq!(
-        [
-            shown(ask(SessionControlAction::New, None, Some("run the tests"))),
-            shown(ask(SessionControlAction::Cancel, Some("s-1"), None)),
-        ],
-        [
-            (
-                "sessions wants to control another session".to_owned(),
-                vec!["new session".to_owned(), "run the tests".to_owned()],
-                workspace(),
+    for (ask, expected) in [
+        (
+            ask(
+                SessionControlAction::New,
+                None,
+                start,
+                "In a new git worktree",
             ),
-            (
-                "sessions wants to control another session".to_owned(),
-                vec!["cancel session s-1".to_owned()],
-                workspace(),
-            ),
-        ]
-    );
+            vec![
+                title,
+                "new session",
+                workspace,
+                "In a new git worktree",
+                r"run the\ntests",
+            ],
+        ),
+        (
+            ask(SessionControlAction::Cancel, Some("s-1"), None, ""),
+            vec![title, "cancel session s-1", workspace],
+        ),
+        // Pausing another session's trigger sends nothing.
+        (
+            ask(SessionControlAction::New, None, None, "Pause it"),
+            vec![title, "act on sessions", workspace, "Pause it"],
+        ),
+        (
+            ask(SessionControlAction::Prompt, Some("s-1"), None, "Pause it"),
+            vec![title, "act on session s-1", workspace, "Pause it"],
+        ),
+    ] {
+        let prompt = ApprovalPrompt::of_daemon_ask(&ask);
+        let frame = approval_frame_for_position(
+            &prompt,
+            /*active*/ None,
+            /*detail_offset*/ 0,
+            /*width*/ 80,
+            /*viewport_height*/ 40,
+            RequestKeys::Active,
+        );
+        let drawn: Vec<String> = frame.lines[..expected.len()]
+            .iter()
+            .map(|line| line.to_string().replace("reason ", ""))
+            .collect();
+        assert_eq!(drawn, expected);
+        assert_eq!(prompt.summary(), expected);
+    }
 }
 
-// Covers: an agent of another runtime's ask names the agent by its runtime
-// and shows the tool call's title, with control characters made harmless.
+// Covers: an agent of another runtime's ask names its program as people know
+// it, or by its id when this rho does not know it, and shows the tool call's
+// title, with control characters made harmless.
 // Owner: TUI approval prompt for daemon asks.
 #[test]
-fn an_external_agents_ask_names_the_agent_and_its_tool_call() {
-    let prompt = ApprovalPrompt::of_daemon_ask(&ApprovalAsk {
-        source: ApprovalSource::ExternalAgent {
-            runtime: "claude-cli".into(),
-        },
-        operation: Operation::AgentTool {
-            title: "rm -rf build\u{1b}[2J".into(),
-        },
-        reason: "the agent asks before this tool call".into(),
-    });
+fn an_external_agents_ask_names_its_program_and_its_tool_call() {
+    for (runtime, title) in [
+        ("claude-cli", "Claude Code wants to use a tool"),
+        ("antigravity", "Antigravity wants to use a tool"),
+        ("later\u{1b}[2J", r"later\u{1b}[2J wants to use a tool"),
+    ] {
+        let prompt = ApprovalPrompt::of_daemon_ask(&ApprovalAsk {
+            source: ApprovalSource::ExternalAgent {
+                runtime: runtime.into(),
+            },
+            operation: Operation::AgentTool {
+                title: "rm -rf build\u{1b}[2J".into(),
+            },
+            reason: String::new(),
+        });
 
-    assert_eq!(
-        (prompt.title, prompt.details.primary, prompt.details.meta),
-        (
-            "agent claude-cli wants to use its tool".to_owned(),
-            vec![r"rm -rf build\u{1b}[2J".to_owned()],
-            Vec::<String>::new(),
-        )
-    );
+        assert_eq!(
+            prompt.summary(),
+            [title, r"rm -rf build\u{1b}[2J"],
+            "{runtime:?}"
+        );
+    }
 }

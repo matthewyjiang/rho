@@ -36,7 +36,8 @@ pub(super) enum ApiKeySubmission {
     /// No new key. Keep a reachable key, or run keyless when none exists.
     LeaveUnset { login: KeyLogin },
     /// Store the key already saved for `source`, an auth profile sharing keys
-    /// with the target.
+    /// with the target. `login` no longer offers it, so a refusal asks for
+    /// a key of the target's own.
     Reuse { login: KeyLogin, source: AuthMode },
     /// Blank, but this target requires a key.
     Rejected { login: KeyLogin },
@@ -89,6 +90,22 @@ impl SecretInput {
         Self::for_login(login, "")
     }
 
+    /// The key step of Bedrock's API key, whose region was just collected:
+    /// blank keeps a saved key, and is refused when `required` (none is
+    /// saved), since Bedrock takes no keyless requests.
+    pub(super) fn host_requiring_key(target: LoginTarget, host: HostLogin, required: bool) -> Self {
+        let login = KeyLogin {
+            target,
+            blank: if required {
+                BlankKey::Reject
+            } else {
+                BlankKey::LeaveUnset
+            },
+            host: Some(Box::new(host)),
+        };
+        Self::for_login(login, "")
+    }
+
     pub(super) fn with_blank(target: LoginTarget, blank: BlankKey) -> Self {
         let login = KeyLogin {
             target,
@@ -122,7 +139,7 @@ impl SecretInput {
 
     pub(super) fn submission(&self) -> ApiKeySubmission {
         let key = self.editor.value.trim().to_string();
-        let login = match &self.purpose {
+        let mut login = match &self.purpose {
             KeyPurpose::Proxy(login) => {
                 return ApiKeySubmission::Proxy {
                     login: login.clone(),
@@ -137,7 +154,10 @@ impl SecretInput {
         match login.blank {
             BlankKey::Reject => ApiKeySubmission::Rejected { login },
             BlankKey::LeaveUnset => ApiKeySubmission::LeaveUnset { login },
-            BlankKey::Reuse(source) => ApiKeySubmission::Reuse { login, source },
+            BlankKey::Reuse(source) => {
+                login.blank = BlankKey::Reject;
+                ApiKeySubmission::Reuse { login, source }
+            }
         }
     }
 }

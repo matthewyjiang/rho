@@ -89,12 +89,7 @@ fn delegated_argument_previews_live_and_replay() {
     // The result's delivery turn takes the terminal as it starts and ends,
     // which closes a picker opened meanwhile.
     parent
-        .wait_for_screen("the result's delivery turn ended", wait, |screen| {
-            screen
-                .contents()
-                .rsplit_once("streamed write completed successfully")
-                .is_some_and(|(_, after)| after.contains("Worked for"))
-        })
+        .wait_for_turn_end("delegated write result received", wait)
         .unwrap();
     attach_view::open(&mut parent, wait);
     parent

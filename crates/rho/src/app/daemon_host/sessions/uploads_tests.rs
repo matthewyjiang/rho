@@ -18,6 +18,7 @@ use crate::app::{
     },
     pull_requests::ScriptedForge,
 };
+use crate::daemon::Ending;
 
 struct Receiver(Service);
 impl wire::SettingsService for Receiver {}
@@ -768,7 +769,11 @@ async fn retirement_failure_does_not_veto_restart_or_remove_saved_files() {
         if denied {
             fs::create_dir(marker(&sessions, &unsaved)).unwrap();
         }
-        assert!(sessions.stop(tokio::time::Instant::now()).await);
+        assert!(
+            sessions
+                .stop(Ending::Restart, tokio::time::Instant::now())
+                .await
+        );
         if defer {
             assert!(marker(&sessions, &unsaved).is_file());
             fs::remove_dir(obstacle).unwrap();
@@ -811,7 +816,11 @@ async fn shutdown_retries_pending_discards_while_other_engines_drain() {
     let stalled = load(&sessions, &workspace, Load::Unsaved).await;
     let _engine = stalled.engine.lock().await;
     let _other_unload = sessions.unloading.read().await;
-    assert!(!sessions.stop(tokio::time::Instant::now()).await);
+    assert!(
+        !sessions
+            .stop(Ending::Stop, tokio::time::Instant::now())
+            .await
+    );
     assert!(!path.exists());
 }
 

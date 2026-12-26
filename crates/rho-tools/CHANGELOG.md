@@ -1,5 +1,67 @@
 # Changelog
 
+## [2.34.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.33.0...rho-agent-tools-v2.34.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** say when something on a session's surfaces waits for the person ([#2828](https://github.com/matthewyjiang/rho/issues/2828)) ([3014cf4](https://github.com/matthewyjiang/rho/commit/3014cf4860d52567919ac9ded64931b1f9a598c3))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+
+
+### Bug Fixes
+
+* **tools:** keep the end and exit code of long command output ([#2953](https://github.com/matthewyjiang/rho/issues/2953)) ([08edcc1](https://github.com/matthewyjiang/rho/commit/08edcc1d86fb0feb307835bf4fc42d8ef55eb4cf))
+* **tools:** say when rtk shortened a command's output ([#3013](https://github.com/matthewyjiang/rho/issues/3013)) ([0f82d4e](https://github.com/matthewyjiang/rho/commit/0f82d4e28b129764cc606587d44f7bc0f784d362))
+
+
+### Performance Improvements
+
+* **process:** start no fork for a program that is not installed ([#2955](https://github.com/matthewyjiang/rho/issues/2955)) ([869dfb6](https://github.com/matthewyjiang/rho/commit/869dfb6ec8ba02cdf588cbe0f623e3697254eb77))
+* **tools:** show only the changed lines after a file edit ([#2952](https://github.com/matthewyjiang/rho/issues/2952)) ([e08eed5](https://github.com/matthewyjiang/rho/commit/e08eed507d1fa974094dd7f009d7114c4631aed6))
+
+## [2.33.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.32.0...rho-agent-tools-v2.33.0) (2026-12-25)
+
+
+### Features
+
+* **compaction:** choose when to compact from the model's context window ([#2918](https://github.com/matthewyjiang/rho/issues/2918)) ([14b7324](https://github.com/matthewyjiang/rho/commit/14b7324188d837290f8c01d2259b9b254230e04f))
+
+## [2.32.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.31.0...rho-agent-tools-v2.32.0) (2026-12-24)
+
+
+### Features
+
+* **sessions:** apply child settings to the next start across the session tree ([#2727](https://github.com/matthewyjiang/rho/issues/2727)) ([8e7d924](https://github.com/matthewyjiang/rho/commit/8e7d924c961b1ae174fa64b854efc0fa655d5dd8))
+
+
+### Bug Fixes
+
+* **tools:** keep recording what an agent saw after a failed write ([#2823](https://github.com/matthewyjiang/rho/issues/2823)) ([35e1a19](https://github.com/matthewyjiang/rho/commit/35e1a1938f262830d7e1a2757348bf86889981f9))
+* **tui:** make tool cards say what happened ([#2728](https://github.com/matthewyjiang/rho/issues/2728)) ([f67fcc9](https://github.com/matthewyjiang/rho/commit/f67fcc93166116cef31a43f595b9b5da3f828827))
+
+
+### Performance Improvements
+
+* **process:** start children without forking a host that has no terminal ([#2796](https://github.com/matthewyjiang/rho/issues/2796)) ([3676372](https://github.com/matthewyjiang/rho/commit/367637242ae8fec0987d21634b7e394414bf2669))
+* **tools:** start rtk and process tool children without forking ([#2836](https://github.com/matthewyjiang/rho/issues/2836)) ([e23dd21](https://github.com/matthewyjiang/rho/commit/e23dd219ce65f9317b274639b3153ce03ae332d7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.10.0 to 6.10.1
+
+## [2.31.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.30.0...rho-agent-tools-v2.31.0) (2026-12-24)
+
+
+### Features
+
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **tools:** refuse to overwrite a file that changed since the agent read it ([#2779](https://github.com/matthewyjiang/rho/issues/2779)) ([57d5b5a](https://github.com/matthewyjiang/rho/commit/57d5b5ab282b41c6624d9f035a45f0549524f3ea))
+
 ## [2.30.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.29.0...rho-agent-tools-v2.30.0) (2026-12-23)
 
 

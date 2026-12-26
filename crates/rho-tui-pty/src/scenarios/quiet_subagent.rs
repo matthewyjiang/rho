@@ -91,7 +91,7 @@ fn resume_and_check_message(harness: &mut PtyHarness, message: &str) -> Result<(
     harness.submit_text("/new")?;
     harness.wait_for_text("new session", STREAM)?;
     harness.submit_text("/resume")?;
-    harness.wait_for_text("Resume session", STREAM)?;
+    harness.wait_for_text("Enter open", STREAM)?;
     harness.inject_key(&crate::keys::Key::Enter)?;
     harness.wait_for_text(message, STREAM)?;
     let rows = harness.screen().rows_text();
@@ -196,9 +196,8 @@ fn completion_after_new(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("new session", STREAM)?;
     // This first prompt attaches storage for the new session before spawning.
     harness.submit_text("fixture quiet completion subagent")?;
-    harness.wait_for_text("quiet completion child dispatched", STREAM)?;
-    // The completion footer proves the parent turn ended before child release.
-    harness.wait_for_text("Worked for", STREAM)?;
+    // The parent turn ends before the child is released.
+    harness.wait_for_turn_end("quiet completion child dispatched", STREAM)?;
     wait_signal(harness, &socket, &mut HashSet::new(), "completion")?;
     socket.send_to(b"!", cwd.join(".quiet-child-completion.sock"))?;
     harness.wait_for_text("quiet final delivery requests=1 occurrences=1", STREAM)?;

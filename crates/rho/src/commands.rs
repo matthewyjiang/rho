@@ -3,7 +3,7 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
-pub(crate) use availability::CommandContext;
+pub(crate) use availability::{CommandContext, SessionEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -19,7 +19,9 @@ pub enum CommandId {
     Rewind,
     Sessions,
     Tree,
+    Triggers,
     Config,
+    ChildSessions,
     Context,
     Permissions,
     Info,
@@ -40,7 +42,9 @@ pub enum CommandId {
     Diff,
     Doctor,
     Jobs,
+    PullRequest,
     Limits,
+    Machines,
     Export,
     Mcp,
     Title,
@@ -319,6 +323,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         description: "show release notes for this install, or the latest published release",
         argument_choices: CHANGELOG_ARGUMENT_CHOICES,
     },
+    CommandSpec {
+        id: CommandId::ChildSessions,
+        name: "child-sessions",
+        usage: "/child-sessions",
+        description: "settings for child sessions",
+        argument_choices: &[],
+    },
     CommandSpec::alias("clear", "/clear", "alias for /new", CommandId::New),
     CommandSpec {
         id: CommandId::Codemode,
@@ -435,7 +446,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Jobs,
         name: "jobs",
         usage: "/jobs",
-        description: "watch and control every job the daemon runs, across projects",
+        description: "list every session and what it is doing",
         argument_choices: &[],
     },
     CommandSpec {
@@ -443,6 +454,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "limits",
         usage: "/limits",
         description: "show connected usage limits in an overlay",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Machines,
+        name: "machines",
+        usage: "/machines",
+        description: "link machines and sync settings between them",
         argument_choices: &[],
     },
     CommandSpec {
@@ -495,6 +513,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         argument_choices: PERSISTENT_ARGUMENT_CHOICES,
     },
     CommandSpec {
+        id: CommandId::PullRequest,
+        name: "pr",
+        usage: "/pr [url or number]",
+        description: "read, comment on, and merge the session's pull requests, or link one",
+        argument_choices: &[],
+    },
+    CommandSpec {
         id: CommandId::RefreshModels,
         name: "refresh-models",
         usage: "/refresh-models",
@@ -512,7 +537,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Resume,
         name: "resume",
         usage: "/resume [id]",
-        description: "resume a saved session",
+        description: "list this folder's sessions, or resume one by its id",
         argument_choices: &[],
     },
     CommandSpec {
@@ -526,7 +551,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Sessions,
         name: "sessions",
         usage: "/sessions",
-        description: "browse, resume, and delete saved sessions in every directory",
+        description: "list every session, in every folder",
         argument_choices: &[],
     },
     CommandSpec {
@@ -576,6 +601,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "tree",
         usage: "/tree",
         description: "navigate this session's conversation tree",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Triggers,
+        name: "triggers",
+        usage: "/triggers",
+        description: "show, run, pause and delete what runs on a schedule, across projects",
         argument_choices: &[],
     },
     CommandSpec::alias("usage", "/usage", "alias for /limits", CommandId::Limits),

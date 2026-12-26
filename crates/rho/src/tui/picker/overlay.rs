@@ -14,7 +14,7 @@ use ratatui::{
 pub(in crate::tui) use super::overlay_layout::clamp_overlay_scroll as clamp_detail_scroll;
 use super::overlay_layout::{
     picker_overlay_layout, OverlayLayout, OverlayOrientation, OverlayPanes, OverlayScrollbarState,
-    BOTTOM_BORDER_ROWS, FOOTER_CHROME_ROWS, HEADER_CHROME_ROWS, SEPARATOR,
+    FOOTER_CHROME_ROWS, HEADER_CHROME_ROWS, SEPARATOR,
 };
 use super::{
     rows::{label_column_width, RowWidthMode},
@@ -42,7 +42,7 @@ pub(in crate::tui) struct OverlayChrome {
 pub(in crate::tui) struct OverlayFrame {
     pub(in crate::tui) outer: Rect,
     pub(in crate::tui) lines: Vec<Line<'static>>,
-    pub(in crate::tui) cursor: Position,
+    pub(in crate::tui) cursor: Option<Position>,
 }
 
 struct OverlayChromeView<'a> {
@@ -53,15 +53,18 @@ struct OverlayChromeView<'a> {
 
 struct OverlayContent<'a> {
     title: &'a str,
+    subtitle: Option<&'a str>,
+    footnote: Option<&'a str>,
     filter: &'a str,
     items: &'a [PickerItem],
     matching: &'a [usize],
     selected: usize,
-    selected_position: usize,
+    selected_place: usize,
     match_count: usize,
     detail: &'a [Line<'static>],
     detail_badge: Option<&'a PickerBadge>,
     show_nav_badges: bool,
+    aligned_values: bool,
     detail_focused: bool,
     detail_scroll: usize,
     /// First visible nav row, owned by the picker's scroll/follow state.
@@ -93,22 +96,25 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
     let footer = picker.action_footer();
     let empty_match_message = picker.empty_match_message();
     let matching = picker.matching_indices();
-    let selected_position = matching
-        .iter()
-        .position(|index| *index == picker.selected)
-        .unwrap_or(0);
-    let chrome = chrome_view(picker.overlay_chrome.as_deref());
+    let options = picker.overlay_options.as_deref();
+    let chrome = chrome_view(options.and_then(|o| o.chrome.as_ref()));
+    let subtitle = options
+        .and_then(|o| o.subtitle.as_deref())
+        .filter(|_| picker.filter.is_empty());
     let content = OverlayContent {
         title: &picker.title,
+        subtitle,
+        footnote: options.and_then(|o| o.footnote.as_deref()),
         filter: &picker.filter,
         items: &picker.items,
         matching: &matching,
         selected: picker.selected,
-        selected_position,
+        selected_place: picker.selected_place(),
         match_count: matching.len(),
         detail,
         detail_badge: picker.selected_detail_badge(),
-        show_nav_badges: picker.badge_placement == PickerBadgePlacement::Navigation,
+        show_nav_badges: picker.badge_placement != PickerBadgePlacement::Detail,
+        aligned_values: picker.badge_placement == PickerBadgePlacement::Column,
         detail_focused: picker.detail_pane_focused(),
         detail_scroll: picker.detail_scroll,
         nav_window_start: picker.nav_window_start(layout.nav_viewport_rows()),
@@ -119,14 +125,14 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
         chrome,
     };
     let lines = overlay_lines(layout, content);
-    let cursor = Position {
+    let cursor = subtitle.is_none().then(|| Position {
         x: layout
             .outer
             .x
             .saturating_add(1)
             .saturating_add(filter_cursor_x(picker.filter.as_str(), layout.inner_width)),
         y: layout.outer.y.saturating_add(1),
-    };
+    });
     OverlayFrame {
         outer: layout.outer,
         lines,
@@ -183,7 +189,10 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
     let header_chrome: [Line<'static>; HEADER_CHROME_ROWS] = [
         content_row(
             layout.inner_width,
-            filter_line(content.filter, layout.inner_width),
+            match content.subtitle {
+                Some(text) => note_line(text, layout.inner_width),
+                None => filter_line(content.filter, layout.inner_width),
+            },
         ),
         horizontal_rule(layout.outer.width as usize, divider_col, '┬'),
         content_row(
@@ -192,6 +201,7 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
         ),
     ];
     lines.extend(header_chrome);
+    let body_end = lines.len() + layout.body_rows;
 
     let body_sections = match layout.panes {
         OverlayPanes::NavOnly { .. } => vec![nav_only_body(layout, &content)],
@@ -241,12 +251,19 @@ fn overlay_lines(layout: OverlayLayout, content: OverlayContent<'_>) -> Vec<Line
         }
     }
 
-    while lines.len() + FOOTER_CHROME_ROWS + BOTTOM_BORDER_ROWS < layout.outer.height as usize {
+    while lines.len() < body_end {
         // Keep the column rule continuous through spare body rows so it meets
         // the footer junction instead of leaving a gap.
         lines.push(content_row(layout.inner_width, pane_filler_row(layout)));
     }
 
+    if let Some(text) = content.footnote.filter(|_| layout.show_footnote) {
+        lines.push(content_row(layout.inner_width, Line::raw("")));
+        lines.push(content_row(
+            layout.inner_width,
+            note_line(text, layout.inner_width),
+        ));
+    }
     let footer_chrome: [Line<'static>; FOOTER_CHROME_ROWS] = [
         horizontal_rule(layout.outer.width as usize, divider_col, '┴'),
         content_row(layout.inner_width, footer_line(layout, &content)),
@@ -303,11 +320,12 @@ fn nav_only_body(layout: OverlayLayout, content: &OverlayContent<'_>) -> Vec<Lin
     let width = layout.nav_width();
     // With the whole width to itself, the nav list shows item previews on each
     // row behind an aligned label column, like the inline list does.
-    let width_mode = if content.items.iter().any(|item| item.preview.is_some()) {
-        RowWidthMode::AlignedColumn(label_column_width(content.items, width))
-    } else {
-        RowWidthMode::FillPane
-    };
+    let width_mode =
+        if content.aligned_values || content.items.iter().any(|item| item.preview.is_some()) {
+            RowWidthMode::AlignedColumn(label_column_width(content.items, width))
+        } else {
+            RowWidthMode::FillPane
+        };
     let mut rows = nav_item_rows(content, width, layout.nav_viewport_rows(), width_mode);
     rows.truncate(layout.body_rows);
     while rows.len() < layout.body_rows {
@@ -455,15 +473,7 @@ fn detail_viewport_rows(
 fn footer_line(layout: OverlayLayout, content: &OverlayContent<'_>) -> Line<'static> {
     // Priority when width is tight: keep nav/page/action/match count, then a
     // short overflow cue, and only then the full detail line-range.
-    let position = if content.match_count == 0 {
-        "0/0".to_string()
-    } else {
-        format!(
-            "{}/{}",
-            content.selected_position.saturating_add(1),
-            content.match_count
-        )
-    };
+    let position = format!("{}/{}", content.selected_place, content.match_count);
     let pane_hint = match layout.panes {
         OverlayPanes::NavOnly { .. } => None,
         OverlayPanes::NavAndDetail { .. } => Some("←/→ pane"),
@@ -690,6 +700,13 @@ fn horizontal_rule(width: usize, divider_col: Option<usize>, junction: char) -> 
         text = truncate_one_line(&text, width);
     }
     Line::from(Span::styled(text, Theme::dim()))
+}
+
+fn note_line(text: &str, width: usize) -> Line<'static> {
+    Line::from(Span::styled(
+        truncate_one_line(&format!(" {text}"), width),
+        Theme::dim(),
+    ))
 }
 
 fn filter_line(filter: &str, width: usize) -> Line<'static> {

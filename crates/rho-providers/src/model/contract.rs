@@ -16,6 +16,14 @@ pub enum ProviderReportedErrorKind {
     InvalidResponse,
 }
 
+/// Why a model request failed.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark ModelError #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[derive(Debug, Error)]
 pub enum ModelError {
     /// Missing API key, OAuth token, or other provider credentials.
@@ -26,6 +34,18 @@ pub enum ModelError {
     MissingCredentials(&'static str),
     #[error("credential store error: {0}")]
     Credentials(String),
+    /// A provider's own sign-in step could not give credentials, as when
+    /// the AWS CLI is missing or its export fails, or Bedrock has no
+    /// region. The message is Rho's, naming the step and how it ended but
+    /// never what it printed, and says how to fix it, so a failed turn
+    /// shows it.
+    #[error("{0}")]
+    SignIn(String),
+    /// A custom host's credential command gave no credential. The text is
+    /// rho's own, naming the program and how it ended, never what the
+    /// program printed, so it is shown to the user.
+    #[error("{0}")]
+    CredentialCommand(String),
     /// Transport failed before a usable HTTP status arrived.
     #[error("request failed: {0}")]
     Request(#[source] super::TransportError),
@@ -66,6 +86,8 @@ pub enum ModelError {
     UnsupportedProvider(String),
 }
 
+const EMPTY_ASSISTANT: &str = "empty_assistant";
+
 impl ModelError {
     pub fn credentials(error: impl std::fmt::Display) -> Self {
         Self::Credentials(error.to_string())
@@ -82,6 +104,9 @@ impl ModelError {
     /// Empty assistant turns are transient: a later attempt often produces
     /// text or tool calls. Permanent classification kills the run on the
     /// first thinking-only or blank completion.
+    ///
+    /// Every protocol reports one with this, so that the SDK can tell it from
+    /// other temporary failures ([`Self::is_empty_assistant`]).
     pub(crate) fn empty_assistant() -> Self {
         Self::empty_assistant_because("assistant message had no content or tool calls".into())
     }
@@ -90,8 +115,12 @@ impl ModelError {
     /// as a structural stream summary, for the user-facing diagnostic.
     pub(crate) fn empty_assistant_because(message: String) -> Self {
         Self::RetryableInvalidResponse {
-            error_type: "empty_assistant".into(),
+            error_type: EMPTY_ASSISTANT.into(),
             message,
         }
+    }
+
+    pub(crate) fn is_empty_assistant(&self) -> bool {
+        matches!(self, Self::RetryableInvalidResponse { error_type, .. } if error_type == EMPTY_ASSISTANT)
     }
 }

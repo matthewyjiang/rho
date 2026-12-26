@@ -8,18 +8,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::session_temp_dir::{self, SessionTempDir};
 #[cfg(test)]
 use crate::subagent::RunStatus;
-use crate::subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME};
+use crate::{
+    drafts::{DraftError, DraftOwner, DraftStore},
+    paths::drafts_database_path,
+    presentation::label::short_id,
+    session_temp_dir::{self, SessionTempDir},
+    subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME},
+};
 
 use super::{
-    id_match::short_id,
     index,
     lease::{self, LeasePurpose},
     persistence::{workspace_key, ResolvedSession, SessionStore, SessionUnit},
-    SessionSummary, SessionTarget,
+    SessionOrigin, SessionSummary, SessionTarget,
 };
+
+#[path = "delete_choices.rs"]
+mod choices;
 
 /// Controls for [`super::Session::delete_target`] and batch deletion.
 #[derive(Clone, Debug, Default)]
@@ -27,10 +34,9 @@ pub struct DeleteOptions {
     /// When true, delete even if a parent-linked run is still non-terminal.
     ///
     /// Only intended for stale `Running`/`Starting` artifacts left behind after a
-    /// crash. Live runs may still be writing; prefer waiting for completion.
+    /// crash, or once the caller stopped the runs. Live runs may still be
+    /// writing; prefer waiting for completion.
     pub force: bool,
-    /// Refuse delete when the resolved session has this exact workspace identity.
-    pub protected_session: Option<SessionTarget>,
 }
 
 /// Result of a successful session delete.
@@ -45,9 +51,9 @@ pub struct DeleteOutcome {
     /// Run ids force-deleted while still non-terminal, child sessions'
     /// included.
     pub forced_run_ids: Vec<String>,
-    /// Number of child sessions deleted with this one, such as its
-    /// subagents', grandchildren included.
-    pub deleted_child_session_count: usize,
+    /// The child sessions deleted with this one, such as its subagents',
+    /// grandchildren included.
+    pub deleted_child_sessions: Vec<String>,
 }
 
 /// One session that cleanup could not remove.
@@ -56,9 +62,6 @@ pub(crate) struct CleanupFailure {
     pub(crate) id: String,
     pub(crate) cwd: PathBuf,
     pub(crate) error: String,
-    /// Refused because the session, or one it started, is open elsewhere:
-    /// whoever holds it, such as the daemon, can still delete it.
-    pub(crate) in_use: bool,
 }
 
 impl CleanupFailure {
@@ -67,14 +70,13 @@ impl CleanupFailure {
             id: target.id.clone(),
             cwd: target.cwd.clone(),
             error: format!("{error:#}"),
-            in_use: is_in_use(error),
         }
     }
 }
 
 /// Whether a delete was refused because something holds the session or a
 /// session it started.
-pub(crate) fn is_in_use(error: &anyhow::Error) -> bool {
+fn is_in_use(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<super::SessionInUse>())
 }
 
@@ -87,12 +89,11 @@ pub(crate) struct CleanupOutcome {
     pub(crate) restored_workspaces: usize,
 }
 
-/// Result of deleting every deletable session owned by one workspace.
+/// Result of deleting several sessions, of any workspaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WorkspaceDeleteOutcome {
+pub(crate) struct BatchDeleteOutcome {
     pub(crate) deleted: Vec<DeleteOutcome>,
     pub(crate) failures: Vec<CleanupFailure>,
-    pub(crate) kept_protected: Vec<SessionTarget>,
 }
 
 /// What [`super::Session::delete_exact`] found saved under the id.
@@ -235,7 +236,7 @@ pub(super) fn cleanup_missing_targets_in_roots(
 ) -> anyhow::Result<CleanupOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
     let mut outcome = CleanupOutcome::default();
-    for target in targets {
+    for target in batch.prepare_choices(targets)? {
         // Confirmation and deletion are separate operations. Re-check only the
         // reviewed target so restored workspaces are kept and new sessions are
         // never swept into an old confirmation.
@@ -263,7 +264,7 @@ pub(super) fn cleanup_missing_targets_in_roots(
     Ok(outcome)
 }
 
-pub(super) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
+fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
     match fs::metadata(cwd) {
         Ok(metadata) => Ok(!metadata.is_dir()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
@@ -284,6 +285,7 @@ pub(super) fn delete_in_roots(
 ) -> anyhow::Result<DeleteOutcome> {
     let resolved = SessionStore::new(session_root, cwd).resolve(id_prefix)?;
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(&[SessionTarget::new(&resolved.id, &resolved.cwd)])?;
     let outcome = batch.delete_resolved(resolved);
     batch.finish();
     outcome
@@ -294,7 +296,8 @@ pub(super) fn delete_in_roots(
 /// it started that something holds. The leases of the sessions `open` names,
 /// `target` or sessions it started, are not checked, since the caller holds
 /// them open; it checks before it lets them go to delete them, as the
-/// daemon does (#1670).
+/// daemon does (#1670). With `options.force`, neither are those this process
+/// has open for the runs of such a session, which the caller stops.
 fn check_target_in_roots(
     session_root: &Path,
     subagents_root: &Path,
@@ -304,6 +307,7 @@ fn check_target_in_roots(
 ) -> anyhow::Result<()> {
     let resolved = SessionStore::new(session_root, &target.cwd).resolve_in_workspace(&target.id)?;
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(std::slice::from_ref(target))?;
     let lease = match open.contains(&resolved.id) {
         true => OwnLease::Skip,
         false => OwnLease::Take,
@@ -318,6 +322,7 @@ pub(super) fn delete_target_in_roots(
     options: &DeleteOptions,
 ) -> anyhow::Result<DeleteOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(std::slice::from_ref(target))?;
     let outcome = batch.delete_target(target);
     // Even after a failure: child sessions deleted before it leave the index.
     batch.finish();
@@ -329,14 +334,10 @@ pub(super) fn delete_targets_in_roots(
     subagents_root: &Path,
     targets: &[SessionTarget],
     options: &DeleteOptions,
-) -> anyhow::Result<WorkspaceDeleteOutcome> {
+) -> anyhow::Result<BatchDeleteOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
-    let mut outcome = WorkspaceDeleteOutcome::default();
-    for target in targets {
-        if options.protected_session.as_ref() == Some(target) {
-            outcome.kept_protected.push(target.clone());
-            continue;
-        }
+    let mut outcome = BatchDeleteOutcome::default();
+    for target in batch.prepare_choices(targets)? {
         // Gone with a parent deleted earlier in the batch.
         if batch.has_deleted(target) {
             continue;
@@ -374,6 +375,7 @@ struct BatchDelete<'a> {
     /// own session or one of these as its parent makes a cycle, which must
     /// neither recurse forever nor block the delete.
     deleting: HashSet<index::IndexKey>,
+    choices: choices::Settlements,
 }
 
 impl<'a> BatchDelete<'a> {
@@ -390,6 +392,7 @@ impl<'a> BatchDelete<'a> {
             removed: Vec::new(),
             synced_workspaces: HashSet::new(),
             deleting: HashSet::new(),
+            choices: choices::Settlements::default(),
         })
     }
 
@@ -410,16 +413,19 @@ impl<'a> BatchDelete<'a> {
     /// deleted and is not deleting. Its workspace's index rows are synced
     /// first, once a batch, so a child the index has not seen yet is still
     /// found; a child saved in another workspace is found by the row its
-    /// creation recorded.
-    fn child_sessions(&mut self, resolved: &ResolvedSession) -> anyhow::Result<Vec<SessionTarget>> {
+    /// creation recorded. With what started each.
+    fn child_sessions(
+        &mut self,
+        resolved: &ResolvedSession,
+    ) -> anyhow::Result<Vec<(SessionTarget, Option<SessionOrigin>)>> {
         if self.synced_workspaces.insert(workspace_key(&resolved.cwd)) {
             index::sync_workspace(self.session_root, &resolved.cwd)?;
         }
         let parent = SessionTarget::new(resolved.id.clone(), resolved.cwd.clone());
         Ok(index::child_summaries(self.session_root, &parent)?
             .into_iter()
-            .map(|child| SessionTarget::new(child.id, child.cwd))
-            .filter(|child| {
+            .map(|child| (SessionTarget::new(child.id, child.cwd), child.origin))
+            .filter(|(child, _)| {
                 let key = (workspace_key(&child.cwd), child.id.clone());
                 !self.deleting.contains(&key) && !self.removed.contains(&key)
             })
@@ -504,18 +510,22 @@ impl<'a> BatchDelete<'a> {
         own_lease: OwnLease,
         open: &[String],
     ) -> anyhow::Result<()> {
-        self.refuse_protected(resolved)?;
         let unit = session_unit(resolved)?;
         let _session_lease = match own_lease {
             OwnLease::Take => Some(self.lease_for_delete(resolved)?),
             OwnLease::Skip => None,
         };
         self.linked_runs(&unit, &resolved.id)?;
-        for child in self.child_sessions(resolved)? {
+        self.choices
+            .settle(self.session_root, resolved, choices::Phase::Check)?;
+        for (child, origin) in self.child_sessions(resolved)? {
             let checked =
                 match SessionStore::new(self.session_root, &child.cwd).resolve_local(&child.id) {
                     Ok(Some(found)) => {
-                        let lease = match open.contains(&found.id) {
+                        let is_let_go = open.contains(&found.id)
+                            || (own_lease == OwnLease::Skip
+                                && self.ends_with_its_parent(&child, origin));
+                        let lease = match is_let_go {
                             true => OwnLease::Skip,
                             false => OwnLease::Take,
                         };
@@ -530,21 +540,13 @@ impl<'a> BatchDelete<'a> {
         Ok(())
     }
 
-    /// Refuses the delete of the session [`DeleteOptions::protected_session`]
-    /// names.
-    fn refuse_protected(&self, resolved: &ResolvedSession) -> anyhow::Result<()> {
-        if self
-            .options
-            .protected_session
-            .as_ref()
-            .is_some_and(|protected| protected.id == resolved.id && protected.cwd == resolved.cwd)
-        {
-            anyhow::bail!(
-                "refusing to delete the current session '{}'; start a new session or resume another first",
-                short_id(&resolved.id)
-            );
-        }
-        Ok(())
+    /// Whether this process holds `child` open for a run that the caller stops
+    /// as it lets go of the session that started it. The delete itself still
+    /// takes its lease.
+    fn ends_with_its_parent(&self, child: &SessionTarget, origin: Option<SessionOrigin>) -> bool {
+        self.options.force
+            && origin == Some(SessionOrigin::Subagent)
+            && lease::is_held_shared(self.session_root, &child.cwd, &child.id)
     }
 
     /// The lease that deletes `resolved`, refused with
@@ -559,7 +561,6 @@ impl<'a> BatchDelete<'a> {
     }
 
     fn delete_marked(&mut self, resolved: ResolvedSession) -> anyhow::Result<DeleteOutcome> {
-        self.refuse_protected(&resolved)?;
         let unit = session_unit(&resolved)?;
         let _session_lease = self.lease_for_delete(&resolved)?;
 
@@ -571,11 +572,15 @@ impl<'a> BatchDelete<'a> {
         let children = self.child_sessions(&resolved)?;
         let mut child_runs = 0;
         let mut child_forced_run_ids = Vec::new();
-        let mut deleted_child_session_count = 0;
+        let mut deleted_child_sessions = Vec::new();
         if !children.is_empty() {
             self.linked_runs(&unit, &resolved.id)?;
         }
-        for child in &children {
+        // Staging leaves the following mark intact: if an owned child or
+        // run later blocks the delete, the starter is still authoritative.
+        self.choices
+            .settle(self.session_root, &resolved, choices::Phase::Stage)?;
+        for (child, _) in &children {
             let deleted = self
                 .delete_child(child)
                 .map_err(|error| child_not_deleted(child, &resolved, error))?;
@@ -584,7 +589,8 @@ impl<'a> BatchDelete<'a> {
             };
             child_runs += deleted.deleted_run_count;
             child_forced_run_ids.extend(deleted.forced_run_ids);
-            deleted_child_session_count += 1 + deleted.deleted_child_session_count;
+            deleted_child_sessions.push(deleted.id);
+            deleted_child_sessions.extend(deleted.deleted_child_sessions);
         }
 
         let cleanup_guard = self.runs.lock_parent(&resolved.id)?;
@@ -609,6 +615,7 @@ impl<'a> BatchDelete<'a> {
             }
         }
         cleanup_guard.clear_index()?;
+        super::clearing::record_delete(self.session_root, &resolved)?;
         let retirement = super::uploads::prepare_delete(self.session_root, &resolved)?;
         if let Err(error) = unit.delete_from_disk() {
             if let Some(retirement) = retirement {
@@ -640,7 +647,7 @@ impl<'a> BatchDelete<'a> {
             cwd: resolved.cwd,
             path: resolved.path,
             forced_run_ids,
-            deleted_child_session_count,
+            deleted_child_sessions,
         })
     }
 
@@ -648,11 +655,32 @@ impl<'a> BatchDelete<'a> {
     ///
     /// Best effort: the sessions are already gone from disk, and a leftover
     /// row is ignored by readers and dropped by the next reconcile, so an
-    /// index failure must not report a finished delete as failed.
+    /// index failure must not report a finished delete as failed. The same
+    /// holds for their drafts, which nothing shows again.
     fn finish(self) {
+        let ids = self.removed.iter().map(|(_, id)| id.as_str());
+        if let Err(error) = remove_drafts(self.session_root, ids) {
+            tracing::warn!(%error, "could not drop the drafts of deleted sessions");
+        }
         if let Err(error) = index::remove_sessions(self.session_root, &self.removed) {
             tracing::warn!(%error, "could not drop deleted sessions from the session index");
         }
+    }
+}
+
+/// Drops what the TUI kept unsent for the sessions `ids`, in the rho home
+/// session root `root` is in.
+pub(super) fn remove_drafts<'a>(
+    root: &Path,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<(), DraftError> {
+    let owners: Vec<_> = ids.map(DraftOwner::session).collect();
+    let Some(rho_dir) = root.parent().filter(|_| !owners.is_empty()) else {
+        return Ok(());
+    };
+    match DraftStore::open_existing(drafts_database_path(rho_dir))? {
+        Some(store) => store.remove(&owners),
+        None => Ok(()),
     }
 }
 
@@ -770,18 +798,22 @@ impl super::Session {
     /// name whole ids, and ids need not be UUIDs, so `id` is never read as a
     /// prefix; one id saved in two workspaces is refused as
     /// [`super::SavedInManyWorkspaces`].
-    pub(crate) fn delete_exact(id: &str) -> anyhow::Result<ExactDelete> {
+    pub(crate) fn delete_exact(id: &str, options: DeleteOptions) -> anyhow::Result<ExactDelete> {
         let Some(target) = saved_target(id)? else {
             return Ok(ExactDelete::NothingSaved);
         };
-        Self::delete_target(&target, DeleteOptions::default()).map(ExactDelete::Deleted)
+        Self::delete_target(&target, options).map(ExactDelete::Deleted)
     }
 
     /// Refuses as [`Self::delete_exact`] would, but deletes nothing and
     /// skips the leases of the sessions `open` names, the session or ones it
     /// started, which the caller holds open: see [`check_target_in_roots`].
     /// Nothing saved under `id` passes.
-    pub(crate) fn check_delete_exact(id: &str, open: &[String]) -> anyhow::Result<()> {
+    pub(crate) fn check_delete_exact(
+        id: &str,
+        options: &DeleteOptions,
+        open: &[String],
+    ) -> anyhow::Result<()> {
         let Some(target) = saved_target(id)? else {
             return Ok(());
         };
@@ -789,7 +821,7 @@ impl super::Session {
             &super::session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),
             &target,
-            &DeleteOptions::default(),
+            options,
             open,
         )
     }

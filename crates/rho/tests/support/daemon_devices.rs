@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     auth::rpc_error,
-    serve_http::spawn_bridge,
+    serve_http::{spawn_bridge, HeldAddress},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -599,6 +599,16 @@ struct Bridge {
 /// and binding.
 pub(super) async fn serve_bridge(sandbox: &Sandbox) -> (tokio::process::Child, String) {
     serve_bridge_at(sandbox, "127.0.0.1:0").await
+}
+
+/// [`serve_bridge`] for a test that stops the bridge and starts it again
+/// ([`serve_bridge_at`]): its address stays the test's in between.
+pub(super) async fn serve_restartable_bridge(
+    sandbox: &Sandbox,
+) -> (tokio::process::Child, HeldAddress) {
+    let address = HeldAddress::claim();
+    let (bridge, _) = serve_bridge_at(sandbox, &address).await;
+    (bridge, address)
 }
 
 /// [`serve_bridge`] on `address`, as to start a stopped bridge again where

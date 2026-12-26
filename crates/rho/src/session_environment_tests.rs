@@ -1,9 +1,10 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::ClientEnvironment;
 use rho_sdk::ProcessEnvironment;
 
 use super::{Ambient, SessionEnvironment, TrustMismatch};
 use crate::workspace::{
-    ProjectTrust, ProjectTrusts, TRUST_PROJECT_AGENTS_ENV, TRUST_PROJECT_HOOKS_ENV,
+    HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_AGENTS_ENV, TRUST_PROJECT_HOOKS_ENV,
     TRUST_PROJECT_OPENAPI_ENV, TRUST_PROJECT_PLUGINS_ENV,
 };
 
@@ -14,6 +15,119 @@ fn explicit(variables: &[(&str, &str)]) -> ProcessEnvironment {
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect(),
     }
+}
+
+fn client(variables: &[(&str, &str)]) -> ClientEnvironment {
+    variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+// Covers: what a client says of a project's hooks, for each value it may
+// send, and whether it knows Rho's setting: the setting (or an open
+// session's own trust) decides only for one that knows it and sends
+// nothing. A miss runs hooks for an app whose own switch is off.
+// Owner: unit (session environment)
+#[test]
+fn only_a_client_that_knows_the_setting_leaves_hooks_to_it() {
+    use ProjectTrust::{Trusted, Untrusted};
+    let cases = [
+        (None, /*knows*/ true, HooksSaid::Nothing),
+        (Some(""), true, HooksSaid::Nothing),
+        (Some("1"), true, HooksSaid::Trust(Trusted)),
+        (Some("0"), true, HooksSaid::Trust(Untrusted)),
+        (Some("yes"), true, HooksSaid::Trust(Untrusted)),
+        (None, false, HooksSaid::Trust(Untrusted)),
+        (Some("1"), false, HooksSaid::Trust(Trusted)),
+    ];
+    for (value, knows, expected) in cases {
+        let sent = value.map(|value| (TRUST_PROJECT_HOOKS_ENV, value));
+        let mut environment = client(sent.as_slice());
+        if knows {
+            environment = environment.knowing_hooks_setting();
+        }
+        assert_eq!(
+            HooksSaid::of(&environment),
+            expected,
+            "{value:?}, knows the setting: {knows}"
+        );
+    }
+}
+
+// Covers: a prompt that says nothing of the project's hooks leaves the
+// session's children what its client said when it opened, and nothing where
+// the setting trusted them. A miss has a child run the hooks its session
+// refuses, or go on running them once the setting is off.
+// Owner: unit (session environment)
+#[test]
+fn a_silent_prompt_keeps_what_the_opening_client_said_of_hooks() {
+    for opened_with in [None, Some("0"), Some("1")] {
+        let sent = opened_with.map(|value| (TRUST_PROJECT_HOOKS_ENV, value));
+        let session = SessionEnvironment::new(Ambient::client(sent.as_slice()))
+            .with_hooks(HooksSaid::Nothing, ProjectTrust::Trusted);
+        session.replace(Ambient::client(&[("PATH", "/prompt")]));
+        assert_eq!(
+            session.current(),
+            Ambient::client(&[&[("PATH", "/prompt")], sent.as_slice()].concat()),
+            "opened with {opened_with:?}"
+        );
+    }
+}
+
+// Covers: a session whose hooks trust Rho withheld takes a prompt whose
+// client still grants it, without trusting the hooks or telling its children
+// that they are trusted, and refuses every other difference; one that never
+// had the trust refuses the prompt. A miss locks the person out of a session
+// Rho opened by itself, or gives back the trust they took.
+// Owner: unit (session environment)
+#[test]
+fn a_session_goes_on_without_hooks_trust_that_rho_withheld() {
+    const HOOKS: (&str, &str) = (TRUST_PROJECT_HOOKS_ENV, "1");
+    const AGENTS: (&str, &str) = (TRUST_PROJECT_AGENTS_ENV, "1");
+    const UNTRUSTED: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
+    let refused = |variables: &[&'static str]| {
+        Some(TrustMismatch {
+            session_only: Vec::new(),
+            other_only: variables.to_vec(),
+        })
+    };
+    let cases = [
+        (HooksSaid::Withheld, &[HOOKS][..], None),
+        (HooksSaid::Withheld, &[][..], None),
+        (
+            HooksSaid::Withheld,
+            &[HOOKS, AGENTS][..],
+            refused(&[AGENTS.0]),
+        ),
+        (UNTRUSTED, &[HOOKS][..], refused(&[HOOKS.0])),
+    ];
+    for (opened, prompting, expected) in cases {
+        let session =
+            SessionEnvironment::new(Ambient::client(&[])).with_hooks(opened, ProjectTrust::Trusted);
+        let said = HooksSaid::of(&client(prompting));
+        assert_eq!(
+            session.trust_mismatch(&Ambient::client(prompting), said),
+            expected,
+            "opened {opened:?}, prompted with {prompting:?}"
+        );
+    }
+
+    let session = SessionEnvironment::new(Ambient::client(&[]))
+        .with_hooks(HooksSaid::Withheld, ProjectTrust::Trusted);
+    session.replace(Ambient::client(&[HOOKS, ("PATH", "/prompt")]));
+    assert_eq!(
+        (
+            session.current(),
+            session.project_trust(),
+            session.hooks_said()
+        ),
+        (
+            Ambient::client(&[("PATH", "/prompt")]),
+            ProjectTrusts::UNTRUSTED,
+            HooksSaid::Withheld,
+        )
+    );
 }
 
 // Covers: a client's environment reaches a session's processes without its
@@ -181,7 +295,10 @@ fn a_trust_mismatch_names_the_variables_only_one_side_grants() {
         let session = SessionEnvironment::new(Ambient::client(opening));
 
         assert_eq!(
-            session.trust_mismatch(&Ambient::client(prompting)),
+            session.trust_mismatch(
+                &Ambient::client(prompting),
+                HooksSaid::of(&client(prompting))
+            ),
             expected,
             "{name}"
         );

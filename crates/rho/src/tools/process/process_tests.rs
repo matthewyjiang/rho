@@ -98,12 +98,9 @@ async fn process_tool_dispatches_start_poll_and_stop() {
         )
         .await
         .unwrap();
-    assert!(
-        stopped.content.lines().any(|line| line == "stop requested"),
-        "{}",
-        stopped.content
-    );
-    eventually(&manager, &process_id).await;
+    // The stop answers with the end, which then starts no turn.
+    assert_eq!(header_field(&stopped.content, "state"), "terminated");
+    assert!(!manager.has_pending_notification());
 }
 
 #[tokio::test]
@@ -801,7 +798,9 @@ async fn finished_process_is_delivered_once_until_restored() {
     assert_eq!(again[0].process_id, started.process_id);
 }
 
-// Covers: a terminal poll counts as delivery so idle wake does not repeat it
+// Covers: a terminal poll counts as delivery so idle wake does not repeat it;
+// the end counts as told only once the conversation is saved, since a daemon
+// that dies before then leaves a conversation without the poll's answer
 // Owner: process manager
 #[tokio::test]
 async fn terminal_poll_observes_and_suppresses_notification() {
@@ -816,6 +815,40 @@ async fn terminal_poll_observes_and_suppresses_notification() {
         manager.take_notifications().is_empty(),
         "poll of a finished process must consume the automatic delivery"
     );
+    let told = || manager.kept_summaries()[0].told;
+    let answered = told();
+    // A cut-off turn may be saved without the answer.
+    manager.notices_saved();
+    let cut_off = told();
+    manager.conversation_saved();
+    assert_eq!((answered, cut_off, told()), (false, false, true));
+}
+
+// Covers: a process someone asked to stop is told from one its session's
+// shutdown ended, so the next daemon doesn't tell the agent to start again
+// what it stopped, even when the shutdown comes before the process ended
+// Owner: process manager
+#[tokio::test]
+async fn a_stop_asked_for_is_told_from_the_shutdown() {
+    for asked in [true, false] {
+        let manager = ProcessManager::new(ProcessLimits::default());
+        let started = manager
+            .start(LONG_RUNNING_COMMAND.into(), std::path::Path::new("."), None)
+            .await
+            .unwrap();
+        if asked {
+            manager
+                .stop(&started.process_id, Duration::ZERO)
+                .await
+                .unwrap();
+        }
+        manager.shutdown().await;
+        let kept = &manager.kept_summaries()[0];
+        assert_eq!(
+            (kept.summary.state, kept.stop_asked),
+            (State::Terminated, asked)
+        );
+    }
 }
 
 // Covers: a live background process must not pin the idle loop
@@ -908,6 +941,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
     struct Case {
         name: &'static str,
         offer: KeepWarmOffer,
+        advertised: bool,
         requested: bool,
         holds: bool,
         result_line: Option<&'static str>,
@@ -921,6 +955,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "offered and requested",
             offer: offered(true),
+            advertised: true,
             requested: true,
             holds: true,
             result_line: Some("keep_warm: on"),
@@ -928,6 +963,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "route cannot send a capped ping",
             offer: offered(false),
+            advertised: false,
             requested: true,
             holds: false,
             result_line: Some("keep_warm: unavailable"),
@@ -935,6 +971,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "offered but not requested",
             offer: offered(true),
+            advertised: true,
             requested: false,
             holds: false,
             result_line: None,
@@ -942,6 +979,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "hidden ignores a stray flag",
             offer: KeepWarmOffer::Hidden,
+            advertised: false,
             requested: true,
             holds: false,
             result_line: None,
@@ -949,13 +987,12 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
     ];
     for case in cases {
         let manager = ProcessManager::new(ProcessLimits::default());
-        let advertised = matches!(case.offer, KeepWarmOffer::Offered(_));
         let tool = Process::new(manager.clone()).with_keep_warm(case.offer);
         assert_eq!(
             tool.spec().input_schema["properties"]
                 .get("keep_warm")
                 .is_some(),
-            advertised,
+            case.advertised,
             "{}: schema",
             case.name
         );

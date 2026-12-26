@@ -1,0 +1,36 @@
+name: Install Rust
+description: Install the Rust that .github/rust-toolchain.toml names, as the default toolchain
+
+# CI workflows use ./.github/actions/rust, so a pull request that changes the
+# version is tested with it. Release workflows use
+# matthewyjiang/rho/.github/actions/rust@main: they check out release commits
+# that can predate this action, or nothing at all.
+
+inputs:
+  targets:
+    description: Comma-separated extra targets to install
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Read the Rust version
+      id: rust
+      shell: bash
+      # sed, because Python has no tomllib on ubuntu-22.04. Windows checks the
+      # file out with CRLF line ends, so match nothing after the closing quote.
+      run: |
+        file="$GITHUB_ACTION_PATH/../../rust-toolchain.toml"
+        echo "channel=$(sed -nE 's/^channel = "([^"]+)".*/\1/p' "$file")" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.rust.outputs.channel }}
+        targets: ${{ inputs.targets }}
+        # The runner's own stable has these, but a version named here installs
+        # without them.
+        components: clippy, rustfmt
+    # rust-cache's key takes in every installed toolchain, so a runner image
+    # with a new stable would send every job's cache cold.
+    - name: Remove the runner's own stable Rust
+      shell: bash
+      run: rustup toolchain uninstall stable

@@ -163,7 +163,8 @@ impl ProviderAuthentication {
     pub fn method(provider_or_auth: &str) -> Result<AuthenticationMethod, AuthenticationError> {
         let profile = resolve_login_profile(provider_or_auth)?;
         Ok(match profile.auth_kind() {
-            ProviderAuthKind::None => AuthenticationMethod::None,
+            // The user's own command signs in, so there is nothing to ask.
+            ProviderAuthKind::None | ProviderAuthKind::Command { .. } => AuthenticationMethod::None,
             ProviderAuthKind::ApiKey { entry_label, .. } => {
                 AuthenticationMethod::ApiKey { entry_label }
             }
@@ -184,6 +185,9 @@ impl ProviderAuthentication {
             },
             ProviderAuthKind::OllamaDeviceKey { .. } => AuthenticationMethod::Interactive {
                 provider_label: "Ollama Cloud",
+            },
+            ProviderAuthKind::AwsCli { .. } => AuthenticationMethod::Interactive {
+                provider_label: "AWS",
             },
             ProviderAuthKind::BearerCredential { acquisition, .. } => match acquisition {
                 BearerCredentialAcquisition::BrowserOAuth(flow) => {
@@ -244,7 +248,9 @@ impl ProviderAuthentication {
             return Ok(interactive_login(started?, availability));
         }
         let started = match profile.auth_kind() {
-            ProviderAuthKind::None | ProviderAuthKind::ApiKey { .. } => {
+            ProviderAuthKind::None
+            | ProviderAuthKind::ApiKey { .. }
+            | ProviderAuthKind::Command { .. } => {
                 return Err(AuthenticationError::NotInteractive(provider_or_auth.into()));
             }
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,
@@ -253,6 +259,14 @@ impl ProviderAuthentication {
             ProviderAuthKind::MetaOAuth { .. } => start_meta().await?,
             ProviderAuthKind::XaiOAuth { .. } => start_xai(mode).await?,
             ProviderAuthKind::OllamaDeviceKey { .. } => start_ollama_device(store).await?,
+            // It needs a profile and a region first, which only its own
+            // entry point takes.
+            ProviderAuthKind::AwsCli { .. } => {
+                return Err(AuthenticationError::Flow(
+                    "AWS login needs an AWS profile and region; sign in with /login aws-bedrock"
+                        .into(),
+                ));
+            }
             ProviderAuthKind::BearerCredential { acquisition, .. } => match acquisition {
                 BearerCredentialAcquisition::BrowserOAuth(BrowserOAuthFlow::OpenRouter) => {
                     // OpenRouter has no device-code grant. `--device-auth` still

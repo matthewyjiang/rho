@@ -77,11 +77,13 @@
 //! major, 0 included, the protocol only adds to what the last rho release
 //! shipped: optional fields, methods, notifications, error codes, and values
 //! of enums that read unknown values as `Unknown`; receivers ignore fields
-//! they do not know. While the major is 0, a client
-//! and daemon work together only when both numbers match, so an addition
-//! does not raise the minor. From major 1 on it does, and they work together
-//! when their majors match. [`schema::document`] is the protocol as JSON
-//! Schema, committed as `schema/protocol.json` in the layout
+//! they do not know. While the major is 0, a client and daemon work together
+//! only when both numbers match, so an addition does not raise the minor.
+//! From major 1 on it does, and they work together when their majors match.
+//! Where these docs say what a protocol minor may add, a rho release may add
+//! it at major 0 too, and a daemon of an earlier minor is there one of an
+//! earlier release. [`schema::document`] is the protocol as JSON Schema,
+//! committed as `schema/protocol.json` in the layout
 //! [`schema::document_text`] prints, and CI compares each change with the
 //! last release's.
 
@@ -113,6 +115,9 @@ mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
+mod server_answers;
+mod server_backlog;
+mod server_bot;
 mod server_browser;
 mod server_calls;
 mod server_codec;
@@ -120,6 +125,7 @@ mod server_compression;
 mod server_connection;
 mod server_control;
 mod server_device;
+mod server_effect;
 mod server_export;
 mod server_global_files;
 mod server_host;
@@ -127,6 +133,7 @@ mod server_host_forge;
 mod server_host_fs;
 mod server_host_git;
 mod server_host_shell;
+mod server_in_flight;
 mod server_linked;
 mod server_mcp_status;
 mod server_mesh;
@@ -138,6 +145,7 @@ mod server_settings;
 mod server_skills;
 mod server_streams;
 mod server_sync;
+mod server_triggers;
 mod server_upload;
 mod server_worktrees;
 mod subscription;
@@ -161,7 +169,7 @@ pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
-pub use forward::{ConfigWatch, JobWatch, ModelWatch};
+pub use forward::{BuiltJobs, ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
 pub use host_streams::{HostStreamClosed, HostStreamWriter, StreamPacing, TryWriteError};
 pub use jsonrpc::{
@@ -172,8 +180,9 @@ pub use jsonrpc::{
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use methods::{
-    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestRevokeParams,
-    GuestRevokeResponse, GuestStatusParams, GuestStatusResponse,
+    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestInstallParams,
+    GuestInstallResponse, GuestRevokeParams, GuestRevokeResponse, GuestStatusParams,
+    GuestStatusResponse,
 };
 pub use pairing::{
     AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
@@ -182,13 +191,17 @@ pub use pairing::{
 pub use pairing_redeem::{PairRequest, PairResponse};
 pub use push_payload::{
     check_push_key, check_push_token, AskFingerprint, PushContent, PushKeyError, PushTokenError,
-    SealedPush, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
+    SealedPush, SurfacePushContent, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
+    SURFACE_PUSH_CONTENT_VERSION,
 };
 #[cfg(feature = "push-seal")]
-pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
+pub use push_payload::{
+    open_push, open_surface_push, seal_push, seal_surface_push, PushOpenError, PushSealError,
+};
 pub use root_method_names::*;
 pub use root_methods::*;
 pub use server::Service;
+pub use server_bot::{BotService, BotWatch};
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
@@ -200,11 +213,13 @@ pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
 pub use server_host_shell::ShellService;
+pub use server_in_flight::SlowClose;
 pub use server_linked::LinkedService;
 pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_triggers::{TriggerService, TriggerWatch};
 pub use server_upload::UploadService;
 pub use server_worktrees::WorktreeService;
 pub use subscription::{

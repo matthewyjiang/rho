@@ -65,9 +65,10 @@ impl App {
     /// Keeps interactive Auto consistent with a configured classifier model.
     ///
     /// Call from idle transitions that land on a free composer (startup, resume,
-    /// setup finish, full picker dismiss). Drains a pending startup-dismiss
-    /// demote first, then opens the classifier picker when Auto is active
-    /// without a model. No-op while setup or another picker owns the composer.
+    /// setup finish, full picker dismiss, close of the list over a new
+    /// session). Drains a pending startup-dismiss demote first, then opens
+    /// the classifier picker when Auto is active without a model. No-op while
+    /// setup or another picker owns the composer.
     pub(super) fn reconcile_auto_classifier_gate(&mut self) -> anyhow::Result<()> {
         let Some(demote) = self.auto_classifier_gate() else {
             return Ok(());
@@ -86,6 +87,19 @@ impl App {
         self.configure_daemon(rho_protocol::SessionChange::PermissionMode { mode: mode.into() })?;
         self.set_status(demote.status());
         Ok(())
+    }
+
+    /// The list of sessions closed and the new session under it stays, so
+    /// the gate, which waits for a free composer, runs for it.
+    pub(super) fn gate_unstarted_session(&mut self) {
+        if self.info.session.daemon.id().is_some() {
+            return;
+        }
+        if let Err(error) = self.reconcile_auto_classifier_gate() {
+            self.insert_entry(&Entry::Error(format!(
+                "could not set the permission mode: {error:#}"
+            )));
+        }
     }
 
     /// Opens the classifier picker when the gate needs it, or says why

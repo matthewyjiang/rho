@@ -172,6 +172,40 @@ fn prices_requests_and_groups_models_across_routes() {
     );
 }
 
+// Covers: the price a route borrows depends on which lender the ledger
+// recorded first, not on the first in (provider, model) order.
+// Owner: usage report
+#[test]
+fn a_route_borrows_from_the_first_lender_in_name_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = write_ledger(
+        &directory,
+        &[
+            row("proxy", "x-ai/grok-4.6", NOW_MS),
+            row("lender-b", "grok-4.6", NOW_MS),
+            row("lender-a", "x/grok-4.6", NOW_MS),
+            row("lender-a", "grok-4.6", NOW_MS),
+        ],
+    );
+    let lenders = |provider: &str, model: &str| {
+        let times = match (provider, model) {
+            ("lender-a", "grok-4.6") => 3,
+            ("lender-a", _) => 5,
+            ("lender-b", _) => 7,
+            _ => return RoutePricing::Unknown,
+        };
+        let mut metadata = priced();
+        let cost = metadata.cost_default.as_mut().unwrap();
+        cost.input_micros_per_m = Some(times * 1_000_000);
+        cost.output_micros_per_m = Some(0);
+        RoutePricing::Catalog(Arc::new(metadata))
+    };
+    let reports = load_spend_reports(&path, &utc(), now(), lenders).unwrap();
+    let mut providers = reports.get(SpendRange::AllTime).providers.iter();
+    let proxy = providers.find(|group| group.name == "proxy").unwrap();
+    assert_eq!(proxy.totals.computed_usd_micros, 300_000);
+}
+
 // Covers: fixed windows start at local midnight, exclude older and
 // future-dated rows, and bucket by day (or by hour for today) with empty days
 // kept as zero.
@@ -329,7 +363,12 @@ fn session_spend_counts_the_session_and_its_children_once() {
         ],
     );
 
-    let spend = |session_id| load_session_spend(&path, session_id, pricing).unwrap();
+    let spend = |session_id| {
+        SessionSpends::default()
+            .read(&path, session_id, pricing)
+            .unwrap()
+            .spend
+    };
     assert_eq!(
         [spend("main"), spend("unpriced"), spend("none")]
             .map(|totals| (totals, totals.valuation())),
@@ -344,7 +383,10 @@ fn session_spend_counts_the_session_and_its_children_once() {
     );
     let missing = directory.path().join("missing.sqlite3");
     assert_eq!(
-        load_session_spend(&missing, "main", pricing).unwrap(),
+        SessionSpends::default()
+            .read(&missing, "main", pricing)
+            .unwrap()
+            .spend,
         SpendTotals::default()
     );
 }

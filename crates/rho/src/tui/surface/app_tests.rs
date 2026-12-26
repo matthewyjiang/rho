@@ -75,3 +75,49 @@ async fn esc_leaves_a_request_that_interrupted_a_surface() {
     assert!(!app.surfaces.has_keyboard());
     assert!(app.input_ui.request_or_composer().is_request());
 }
+
+// Covers: a held Enter must not send the draft once its button took the
+// answer or is gone, and a later press or the next message must get through.
+// Owner: keyboard focus policy
+#[tokio::test]
+async fn a_press_meant_for_a_lost_control_is_ignored_until_the_key_is_let_go() {
+    use crossterm::event::KeyCode::{Char, Enter};
+
+    let start = Instant::now();
+    let answered = SurfaceFocus::Disarmed {
+        pressed: Some(start),
+    };
+    // Each key, by its time in milliseconds, and whether it is ignored.
+    type Keys<'a> = &'a [(u64, KeyCode, bool)];
+    let cases: [(&str, SurfaceFocus, Keys); 4] = [
+        (
+            "held",
+            answered.clone(),
+            &[(660, Enter, true), (690, Enter, true), (1_689, Enter, true)],
+        ),
+        ("pressed again", answered.clone(), &[(1_000, Enter, false)]),
+        (
+            "gone",
+            SurfaceFocus::LOST,
+            &[(5_000, Enter, true), (6_000, Enter, false)],
+        ),
+        (
+            "gone, then typed a message",
+            SurfaceFocus::LOST,
+            &[(5_000, Char('h'), false), (5_100, Enter, false)],
+        ),
+    ];
+    let mut app = test_app();
+    for (name, focus, keys) in cases {
+        app.surfaces.focus = focus;
+        for &(millis, code, ignored) in keys {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let now = start + std::time::Duration::from_millis(millis);
+            assert_eq!(
+                app.ignores_stale_press(key, now),
+                ignored,
+                "{name} at {millis}"
+            );
+        }
+    }
+}

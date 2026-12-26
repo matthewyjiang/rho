@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{ContentBlock, ModelResponse};
+use crate::protocol::openai_responses::codex_input_items;
 use serde_json::json;
 
 fn body(input: Vec<Value>) -> Value {
@@ -16,7 +17,15 @@ fn body(input: Vec<Value>) -> Value {
 }
 
 fn candidate(input: Vec<Value>) -> CodexContinuationCandidate {
-    CodexContinuationCandidate::from_responses_body(&body(input)).unwrap()
+    CodexContinuationCandidate::from_responses_body(&body(input).into())
+}
+
+fn input_json(messages: &[Message]) -> Vec<Value> {
+    codex_input_items(messages, &mut Vec::new())
+        .unwrap()
+        .iter()
+        .map(InputItem::json)
+        .collect()
 }
 
 fn text_response(text: &str) -> ModelResponse {
@@ -45,7 +54,8 @@ fn continuation_uses_only_new_user_input_after_server_assistant_output() {
 
     let plan = state
         .continuation_delta(&next)
-        .expect("snapshot extends this turn");
+        .expect("snapshot extends this turn")
+        .json();
 
     assert_eq!(plan["previous_response_id"], "resp_1");
     assert_eq!(
@@ -79,7 +89,8 @@ fn continuation_retains_tool_result_after_server_function_call() {
 
     let plan = state
         .continuation_delta(&next)
-        .expect("snapshot extends this turn");
+        .expect("snapshot extends this turn")
+        .json();
 
     assert_eq!(plan["previous_response_id"], "resp_1");
     assert_eq!(
@@ -122,7 +133,8 @@ fn continuation_accepts_semantically_equivalent_function_call_arguments() {
 
     let plan = state
         .continuation_delta(&next)
-        .expect("snapshot extends this turn");
+        .expect("snapshot extends this turn")
+        .json();
 
     assert_eq!(plan["previous_response_id"], "resp_1");
     assert_eq!(
@@ -173,7 +185,7 @@ fn continuation_falls_back_to_full_request_when_request_properties_change() {
         "tool_choice": "auto",
         "reasoning": {"effort":"low","summary":"auto"},
     });
-    let next = CodexContinuationCandidate::from_responses_body(&next_body).unwrap();
+    let next = CodexContinuationCandidate::from_responses_body(&next_body.into());
     let mut state = CodexContinuationState::default();
     state.record_success(
         first,
@@ -276,16 +288,14 @@ fn gpt6_reasoning_change_keeps_request_properties_and_deltas_update_item() {
     .unwrap()
     .body;
 
-    let mut first_properties = first.clone();
-    first_properties.as_object_mut().unwrap().remove("input");
-    let mut next_properties = next.clone();
-    next_properties.as_object_mut().unwrap().remove("input");
-    assert_eq!(first_properties, next_properties);
-    assert_eq!(first["reasoning"]["effort"], "low");
-    assert_eq!(next["reasoning"]["effort"], "low");
+    assert_eq!(
+        first.members_without(&["input"]),
+        next.members_without(&["input"])
+    );
+    assert_eq!(first.get("reasoning").unwrap()["effort"], "low");
 
-    let first_candidate = CodexContinuationCandidate::from_responses_body(&first).unwrap();
-    let next_candidate = CodexContinuationCandidate::from_responses_body(&next).unwrap();
+    let first_candidate = CodexContinuationCandidate::from_responses_body(&first);
+    let next_candidate = CodexContinuationCandidate::from_responses_body(&next);
     let mut state = CodexContinuationState::default();
     state.record_success(
         first_candidate,
@@ -298,7 +308,8 @@ fn gpt6_reasoning_change_keeps_request_properties_and_deltas_update_item() {
 
     let plan = state
         .continuation_delta(&next_candidate)
-        .expect("snapshot extends this turn");
+        .expect("snapshot extends this turn")
+        .json();
     assert_eq!(plan["previous_response_id"], "resp_1");
     assert_eq!(
         plan["input"],
@@ -344,7 +355,8 @@ fn continuation_matches_function_call_when_server_item_is_async() {
 
     let plan = state
         .continuation_delta(&next)
-        .expect("snapshot extends this turn");
+        .expect("snapshot extends this turn")
+        .json();
 
     assert_eq!(plan["previous_response_id"], "resp_1");
     assert_eq!(
@@ -360,9 +372,8 @@ fn continuation_matches_function_call_when_server_item_is_async() {
 fn continuation_with_context_fails_closed_on_history_rewrites() {
     use pretty_assertions::assert_eq;
 
-    let context = codex_input_items(&[Message::model_context("live")], &mut Vec::new()).unwrap();
-    let historical_context =
-        codex_input_items(&[Message::model_context("historical")], &mut Vec::new()).unwrap();
+    let context = input_json(&[Message::model_context("live")]);
+    let historical_context = input_json(&[Message::model_context("historical")]);
     let original = json!({"role":"user","content":[{"type":"input_text","text":"one"}]});
     let assistant = json!({"role":"assistant","content":"two"});
     let next_user = json!({"role":"user","content":[{"type":"input_text","text":"three"}]});
@@ -391,7 +402,8 @@ fn continuation_with_context_fails_closed_on_history_rewrites() {
     state.record_success(first.clone(), response.clone());
     let delta = state
         .continuation_delta(&candidate(baseline.clone()))
-        .expect("unchanged durable history extends");
+        .expect("unchanged durable history extends")
+        .json();
     assert_eq!(delta["input"], json!(baseline[4..]));
     for (name, index, replacement) in [
         (
@@ -425,6 +437,55 @@ fn continuation_with_context_fails_closed_on_history_rewrites() {
     }
 }
 
+// Covers: a loosely compared tool result would chain onto a server context
+// that holds the old one; a strictly compared one would resend all history.
+// Owner: openai Codex continuation
+#[test]
+fn continuation_compares_the_content_of_tool_results() {
+    use crate::model::{ImageContent, ToolResult};
+    use pretty_assertions::assert_eq;
+
+    let candidate = |output: &str, image: &str, rest: &[Message]| {
+        let result = ToolResult::succeeded("call_1", output).with_images(vec![ImageContent {
+            mime_type: "image/png".into(),
+            data: image.into(),
+        }]);
+        let mut messages = vec![
+            Message::user_text("one"),
+            Message::ToolResult(result.into()),
+        ];
+        messages.extend_from_slice(rest);
+        CodexContinuationCandidate {
+            request_properties: Map::new(),
+            input: codex_input_items(&messages, &mut Vec::new()).unwrap(),
+        }
+    };
+    let next = [
+        Message::Assistant(vec![ContentBlock::Text("two".into())].into()),
+        Message::user_text("three"),
+    ];
+    for (name, output, image, chains) in [
+        ("equal copy", "contents", "aW1hZ2U=", true),
+        ("rewritten output", "rewritten", "aW1hZ2U=", false),
+        ("rewritten image", "contents", "cmV3cml0ZQ==", false),
+    ] {
+        let mut state = CodexContinuationState::default();
+        state.record_success(
+            candidate("contents", "aW1hZ2U=", &[]),
+            CodexContinuationResponse::from_response(
+                &text_response("two"),
+                Some("resp_1".into()),
+                vec![json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"two"}]})],
+            ),
+        );
+        let delta = state
+            .continuation_delta(&candidate(output, image, &next))
+            .map(|body| body.json()["input"].take());
+        let expected = chains.then(|| json!(input_json(&next[1..])));
+        assert_eq!(delta, expected, "{name}");
+    }
+}
+
 // Covers: user stamps are the only times in the request, so the next request
 // still replays the server's output byte for byte and chains on
 // `previous_response_id`; only the new stamped user message is sent.
@@ -435,7 +496,6 @@ fn continuation_chains_across_stamped_user_messages() {
 
     let sent = MessageTime::from_parts(1_794_461_940, -5 * 3600).unwrap();
     let user = |text: &str| Message::user_text(format!("{sent}\n{text}"));
-    let items = |messages: &[Message]| codex_input_items(messages, &mut Vec::new()).unwrap();
     let first = user("one");
     let answer = Message::assistant(AssistantMessage::from_content(vec![ContentBlock::Text(
         "two".into(),
@@ -443,7 +503,7 @@ fn continuation_chains_across_stamped_user_messages() {
     let next = user("three");
     let mut state = CodexContinuationState::default();
     state.record_success(
-        candidate(items(std::slice::from_ref(&first))),
+        candidate(input_json(std::slice::from_ref(&first))),
         CodexContinuationResponse::from_response(
             &text_response("two"),
             Some("resp_1".into()),
@@ -452,11 +512,12 @@ fn continuation_chains_across_stamped_user_messages() {
     );
 
     let plan = state
-        .continuation_delta(&candidate(items(&[first, answer, next.clone()])))
-        .expect("the reply replays as the server holds it");
+        .continuation_delta(&candidate(input_json(&[first, answer, next.clone()])))
+        .expect("the reply replays as the server holds it")
+        .json();
 
     assert_eq!(
         (&plan["previous_response_id"], &plan["input"]),
-        (&json!("resp_1"), &Value::Array(items(&[next])))
+        (&json!("resp_1"), &Value::Array(input_json(&[next])))
     );
 }

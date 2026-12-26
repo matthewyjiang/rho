@@ -174,8 +174,8 @@ Exit codes are part of the automation contract:
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | Normal model completion |
-| `1` | Authentication, provider, tool-host, output, or another run failure |
+| `0` | Normal model completion, including an answer cut off at the provider's output token limit, which `rho run` notes on stderr |
+| `1` | Authentication, provider, tool-host, output, or another run failure, including an answer the provider's content filter stopped |
 | `2` | Invalid invocation or configuration, including no model set up |
 | `124` | Timeout or model-step limit reached (default budget or `--max-steps`) |
 | `130` | SIGINT, after cleanup |
@@ -255,6 +255,12 @@ branch, when all of these are true:
   checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
+- For the daemon's own pass, a worktree on no branch has no commits that no
+  branch or tag has, even when your branch has the same changes, as after a
+  squash merge.
+- For the daemon's own pass, no session that still exists worked in it, or in
+  a folder in it, for a day: the worktree's own, a fork, or any other. If the
+  daemon can't tell, the worktree stays.
 - `git worktree lock` hasn't locked it.
 - The worktree has no uncommitted or untracked changes, those `git status`
   doesn't show included: edits to files marked `assume-unchanged` or
@@ -271,24 +277,30 @@ path, Rho checks again that nothing uses it and that nothing in it changed.
 
 Rho checks only local git and fetches nothing for cleanup. The next worktree
 that starts from the remote fetches its default branch, and so does a `git
-fetch` of your own. A squash merge whose base changed nearby lines first
-needs git 2.38 or later to detect. Files git ignores, such as `.env` or
+fetch` of your own. A squash merge whose base changed nearby lines first needs
+git 2.38 or later to detect. Files git ignores, such as `.env` or
 `node_modules`, go with the worktree, and Rho doesn't look inside folders git
 ignores: a repository in one goes too. So do commits that only the worktree's
-reflog names, such as ones you amended. A worktree on no branch goes once its
-changes are merged, and nothing keeps its own commits after a squash or rebase
-merge. If the repository has a git clean filter, such as one that strips the
-output from notebooks, what it left out of your commits goes too.
+reflog names, such as ones you amended. A prune you run removes a worktree on
+no branch once its changes are merged, and nothing keeps its own commits after
+a squash or rebase merge. If the repository has a git clean filter, such as one
+that strips the output from notebooks, what it left out of your commits goes
+too.
 
 If you reopen a daemon session later, the daemon restores its worktree on the
 branch. A worktree no session owns doesn't come back.
+
+A folder there that holds worktrees of several repositories is
+[one thing](/daemon#sessions-in-worktrees): it goes only when all of this is
+true of every worktree in it, and it holds no files outside them. `status`
+lists each of its worktrees on a line below it.
 
 On Windows, Rho can't see which processes work in a worktree, so it keeps
 those no session owns. To keep any worktree,
 lock it with `git worktree lock`.
 
 Other worktrees stay. After 14 days unused, `rho daemon status` and
-[`/jobs`](/interactive-tui) mark a session's as stale. Merge what you want,
+the TUI's [list of sessions](/interactive-tui#all-sessions) mark a session's as stale. Merge what you want,
 then [delete the worktree](#deleting-worktrees).
 
 To see what the worktrees take, or to clean up now instead of waiting a day:
@@ -332,6 +344,9 @@ Delete 1 worktree? [y/N]
   what it holds now.
 - Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can
   be deleted too.
+- A folder that holds worktrees of several repositories is deleted whole. Rho
+  says what each of them loses, and how many files outside them go. One whose
+  repository is gone or away is named, and doesn't come back with the session.
 - `--yes` skips the question. Without a terminal to ask at, it is required.
 
 A worktree stays when its session is open, running, or opening, when a process
@@ -514,8 +529,8 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `--no-tools` | Do not expose tools to the model. Current invocation only. Place before a subcommand: `rho --no-tools run "..."`. |
 | `--no-subagents` | Do not expose the delegated-agent tools (`agent` / `agents`). Current invocation only. |
 | `--add-dir <PATH>` | Add a directory to the workspace scope for this invocation. Repeatable. Relative paths resolve against the current directory and `~` expands to home. See [additional workspace directories](/tools-workspace#additional-workspace-directories). |
-| `-R`, `--resume [<ID>]` | Resume a session by UUID or UUID prefix. Without an ID, open a picker. Interactive sessions only. |
-| `-c`, `--continue` | Resume the most recent session in the current workspace without a picker. Starts a new session when the workspace has none. Interactive sessions only; cannot be combined with `--resume`. |
+| `-R`, `--resume [<ID>]` | Resume a session by UUID or UUID prefix. Without an ID, start with the list of sessions. Interactive sessions only. |
+| `-c`, `--continue` | Resume the most recent session in the current workspace. Starts a new session when the workspace has none. Interactive sessions only; cannot be combined with `--resume`. |
 | `--no-save` | Keep an interactive conversation in memory without saving its transcript or prompts to shared history. Cannot be combined with `--resume` or `--continue`. Not a privacy mode; see [sessions](/sessions#sessions-without-saving). |
 | `--prompt <PROMPT>` | Open the interactive TUI and immediately submit this prompt. Interactive sessions only. |
 | `-h`, `--help` | Show help for Rho or a subcommand. |
@@ -550,6 +565,19 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho worktrees prune [--dry-run]` | Remove the worktrees under `~/.rho/worktrees/` that are clean and merged, keep their branches, and say why each other one stays. `--dry-run` changes nothing. See [Cleaning up worktrees](#cleaning-up-worktrees). |
 | `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
+| `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
+| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID] [--daily-limit COUNT]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |
+| `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
+| `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
+| `rho bot [--json]` | Show the machine's [bot](/bot), its Discord channels, and who has access. |
+| `rho bot add --name <NAME> [--face FACE]` | Add a bot that lives in Rho, without Discord. |
+| `rho bot add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
+| `rho bot chat` | Open your private chat with the bot in the terminal. |
+| `rho bot set [--name NAME] [--face FACE]` | Change the bot's name or face. |
+| `rho bot channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
+| `rho bot access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
+| `rho bot can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
+| `rho bot rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |

@@ -24,6 +24,30 @@ pub enum CloseReason {
     Exited(ExitStatus),
 }
 
+/// How the process that showed a page or a frame died, as the browser tells it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Crash {
+    /// The browser's own word, such as `killed` or `crashed`, once it said so.
+    /// Both can be for lack of memory: the browser does not know.
+    pub status: Option<String>,
+    /// The process's exit code, or the signal that ended it. 0 when the browser
+    /// has none.
+    pub code: i64,
+}
+
+impl std::fmt::Display for Crash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("its process died")?;
+        if let Some(status) = &self.status {
+            write!(f, "; Chrome reports {status:?}")?;
+            if self.code != 0 {
+                write!(f, ", code {}", self.code)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A failed CDP call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CdpError {
@@ -41,12 +65,20 @@ pub enum CdpError {
     /// before the browser answered.
     #[error("{method} failed: the session detached")]
     Detached { method: String },
+    /// The process of the call's page or frame died before it answered, or
+    /// earlier. [`PageSession::crash`](crate::PageSession::crash) says how.
+    #[error("{method} failed: the process of the page or frame died")]
+    Crashed { method: String },
     /// The command's parameters could not be written as JSON.
     #[error("could not encode the {method} params: {detail}")]
     Encode { method: String, detail: String },
     /// The browser's answer did not have the shape this crate expects.
     #[error("could not decode the {method} result: {detail}")]
     Decode { method: String, detail: String },
+    /// The frame that was asked no longer shows the document it was asked
+    /// about.
+    #[error("the frame shows another document")]
+    AnotherDocument,
 }
 
 /// A browser that could not be started.

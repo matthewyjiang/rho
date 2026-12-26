@@ -10,7 +10,7 @@ use rho_providers::{
     model::{
         decision_models::{lists_decision_models, refresh_decision_models_with_store},
         force_refresh_models_dev_catalog,
-        provider_models::{refresh_provider_models_with_store, ProviderModelEndpoint},
+        provider_models::refresh_provider_models_with_store,
         ModelError,
     },
     provider::{self, ProviderDescriptor},
@@ -40,9 +40,22 @@ fn refreshable_providers(
         .collect()
 }
 
+/// The auth `descriptor`'s lists are fetched on: the account new
+/// conversations use, so they are offered what it serves.
+pub(crate) fn list_auth(
+    descriptor: &'static ProviderDescriptor,
+    config: &Config,
+    available_auths: &[String],
+) -> &'static str {
+    provider_auth_with_credentials(
+        descriptor,
+        config.named_auth(descriptor.name),
+        available_auths,
+    )
+}
+
 /// Fetches every list of every provider `available_auths` reach, each on
-/// the auth [`provider_auth_with_credentials`] picks with `config`'s own auth
-/// preferred, then the models.dev catalog.
+/// its [`list_auth`], then the models.dev catalog.
 pub(crate) async fn refresh_all(
     store: &dyn CredentialStore,
     config: &Config,
@@ -50,11 +63,7 @@ pub(crate) async fn refresh_all(
 ) -> wire::ModelRefreshResponse {
     let mut lists = Vec::new();
     for descriptor in refreshable_providers(available_auths, &config.providers) {
-        let preferred = config
-            .conversation_model
-            .as_ref()
-            .map(|chosen| chosen.auth.as_str());
-        let auth = provider_auth_with_credentials(descriptor, preferred, available_auths);
+        let auth = list_auth(descriptor, config, available_auths);
         lists.extend(refresh_provider(descriptor.name, auth, store, config).await);
     }
     let catalog = match force_refresh_models_dev_catalog().await {
@@ -103,10 +112,7 @@ pub(crate) async fn refresh_provider(
         }
     }
     if descriptor.supports_model_refresh() {
-        let model_endpoint = endpoint.as_ref().map_or(
-            ProviderModelEndpoint::ProviderOwned,
-            ProviderModelEndpoint::OpenAiCompatible,
-        );
+        let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
         let fetched =
             refresh_provider_models_with_store(provider, auth, store, model_endpoint).await;
         lists.push(list_refresh(
@@ -170,6 +176,8 @@ fn failure(error: &ModelError) -> String {
         ModelError::Credentials(_) => "could not read the credential store".into(),
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
+        | ModelError::SignIn(_)
+        | ModelError::CredentialCommand(_)
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }
         | ModelError::UnsupportedProvider(_) => error.to_string(),

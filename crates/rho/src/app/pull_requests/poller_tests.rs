@@ -8,7 +8,8 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
-    checkout::{Checkout, Worktree},
+    adapter::run::{AdapterFailed, FailedAs},
+    checkout::{ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
     inbox::{
@@ -17,8 +18,9 @@ use crate::app::pull_requests::{
     },
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
-        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Head,
+        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoHead, RepoId, Review,
+        Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -107,6 +109,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup,
             },
             opened_at: None,
@@ -130,7 +133,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: vec![MergeMethod::Squash],
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
@@ -179,6 +182,7 @@ fn ci_failed(number: u32, seq: u64) -> News {
         end: None,
         at: TICK,
         pushed: false,
+        pushed_elsewhere: false,
         checks: Some(CheckTally {
             failed: 1,
             ..CheckTally::default()
@@ -375,6 +379,29 @@ async fn reads_stop_at_the_budget_floor_until_it_resets() {
     assert_eq!(fixture.forge.take_asked(), vec![details(&[12])]);
 }
 
+// Covers: a failed account lookup warns the watcher and retries even on a quiet MR.
+// Owner: PR poller
+#[tokio::test]
+async fn a_watched_link_reports_paused_comments_until_the_account_recovers() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let mut detail = open(12, CheckStatus::Passed);
+    detail.viewer = super::super::model::Viewer::Unavailable;
+    fixture.forge.set(detail);
+    inbox.watch(&target(12), NOW).await.unwrap();
+    let warning = |now| {
+        let linked = fixture.service.view(&session, now).linked.remove(0);
+        let listed = inbox.list(now).remove(0);
+        assert!(linked.watched && linked.trouble.is_none() && listed.trouble.is_none());
+        listed.comments_paused
+    };
+    assert!(warning(NOW));
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.service.tick(TICK).await;
+    assert!(!warning(TICK));
+}
+
 // Covers: sessions watching one PR share each read, and each gets the news
 // Owner: PR poller
 #[tokio::test]
@@ -472,37 +499,82 @@ async fn a_tick_wakes_each_session_once_with_all_its_news() {
 
 // Covers: news on a head the agent hasn't heard of says new commits came,
 // so it doesn't take earlier check results for the new head's; news on the
-// head it knows doesn't.
+// heads it knows doesn't. For a pull request that changes several
+// repositories, a push to another of them is new commits too, and says
+// they came there, its own head being the one the agent heard of.
 // Owner: PR service
 #[tokio::test]
 async fn news_on_a_new_head_says_new_commits_came() {
-    let fixture = Fixture::new();
-    let session = SessionId::new();
-    let inbox = fixture.inbox(&session);
-    fixture.forge.set(open(12, CheckStatus::Running));
-    inbox.watch(&target(12), NOW).await.unwrap();
-    fixture.forge.set(open(12, CheckStatus::Failed));
-    fixture.service.tick(TICK).await;
-    let mut pushed = open(12, CheckStatus::Failed);
-    pushed.summary.change.head_oid = "9f8e7d6c5b4a".into();
-    pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
-    fixture.forge.set(pushed);
+    const NEW: &str = "9f8e7d6c5b4a";
+    // `detail` at `own` in its own repository, and, when `other` is given,
+    // changing a second one too, at `other` there.
+    let at = |own: &str, other: Option<&str>, ci| {
+        let mut detail = open(12, ci);
+        detail.summary.change.head_oid = own.into();
+        detail.summary.change.repos = other.map_or_else(Vec::new, |other| {
+            [("widgets", own), ("gears", other)]
+                .map(|(name, head_oid)| RepoHead {
+                    owner: "acme".into(),
+                    name: name.into(),
+                    head_oid: head_oid.into(),
+                })
+                .into()
+        });
+        detail
+    };
+    for (name, other, own_after, other_after, told) in [
+        ("one repository", None, NEW, None, (NEW, true, false)),
+        (
+            "across, its own pushed",
+            Some(HEAD),
+            NEW,
+            Some(HEAD),
+            (NEW, true, false),
+        ),
+        (
+            "across, another pushed",
+            Some(HEAD),
+            HEAD,
+            Some(NEW),
+            (HEAD, true, true),
+        ),
+        (
+            "across, both pushed",
+            Some(HEAD),
+            NEW,
+            Some(NEW),
+            (NEW, true, false),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let session = SessionId::new();
+        let inbox = fixture.inbox(&session);
+        fixture.forge.set(at(HEAD, other, CheckStatus::Running));
+        inbox.watch(&target(12), NOW).await.unwrap();
+        fixture.forge.set(at(HEAD, other, CheckStatus::Failed));
+        fixture.service.tick(TICK).await;
+        let mut pushed = at(own_after, other_after, CheckStatus::Failed);
+        pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
+        fixture.forge.set(pushed);
 
-    fixture.service.tick(TICK + MINUTE).await;
+        fixture.service.tick(TICK + MINUTE).await;
 
-    let told: Vec<(Option<String>, bool)> = inbox
-        .take_news()
-        .news
-        .into_iter()
-        .map(|news| (news.head, news.pushed))
-        .collect();
-    assert_eq!(
-        told,
-        vec![
-            (Some(HEAD.into()), false),
-            (Some("9f8e7d6c5b4a".into()), true)
-        ]
-    );
+        let told_now: Vec<(Option<String>, bool, bool)> = inbox
+            .take_news()
+            .news
+            .into_iter()
+            .map(|news| (news.head, news.pushed, news.pushed_elsewhere))
+            .collect();
+        let (head, pushed, elsewhere) = told;
+        assert_eq!(
+            told_now,
+            vec![
+                (Some(HEAD.into()), false, false),
+                (Some(head.into()), pushed, elsewhere)
+            ],
+            "{name}"
+        );
+    }
 }
 
 // Covers: news survives a daemon restart until a turn that carried it was
@@ -545,7 +617,7 @@ enum Given {
     Merged,
     ReadFails(ReadError),
     Watching(u32),
-    /// PR 100 named on a host that is neither github.com nor the
+    /// PR 100 named on a host that is neither built-in nor the
     /// workspace's origin's.
     ForeignHost,
 }
@@ -588,10 +660,10 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
             watching_25,
         ),
         (
-            "a host that is neither github.com nor origin's",
+            "a host that is neither built-in nor origin's",
             Given::ForeignHost,
             PullRequestError::InvalidTarget(
-                "rho only reads pull requests on github.com or this workspace's origin host, \
+                "rho only reads pull requests on github.com, gitlab.com or this workspace's origin host, \
                  not ghe.example.com"
                     .into(),
             ),
@@ -655,6 +727,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 url: url(12),
                 origin: LinkOrigin::Agent,
                 watched: false,
+                comments_paused: false,
                 last_read: Some(LastRead {
                     state: PrState::Merged,
                     rollup: Rollup::Passing,
@@ -676,6 +749,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 }),
                 at: TICK,
                 pushed: false,
+                pushed_elsewhere: false,
                 checks: Some(CheckTally {
                     passed: 1,
                     ..CheckTally::default()
@@ -920,13 +994,14 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.forge.set_branch(&target(12), "feature");
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
 
     fixture.service.list(&session, on_feature(), NOW);
@@ -968,6 +1043,69 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
             (vec![lookup], found.clone()),
             (Vec::new(), found.clone()),
             (Vec::new(), found),
+        )
+    );
+}
+
+// Covers: a checkout looked up by commit keeps the pull request found for a
+// commit below HEAD, through ticks, while HEAD's own lookup finds none, as
+// after another local commit on a review; once HEAD no longer builds on that
+// commit, as after a rebase, it shows none. Owner: PR service
+#[tokio::test]
+async fn a_pull_request_found_below_head_is_kept_while_head_builds_on_it() {
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    const REBASED: &str = "3333333333333333333333333333333333333333";
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let at = |oid: &str| BranchId {
+        repo: pr(12).repo,
+        head: Head::Commit {
+            oid: oid.into(),
+            branch: None,
+        },
+    };
+    let detached = |oid: &str, builds_on: &[&str]| Checkout::Detached {
+        commit: oid[..7].into(),
+        lookup: Some(ByCommit {
+            branch: at(oid),
+            builds_on: builds_on.iter().map(|&below| below.to_owned()).collect(),
+        }),
+    };
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.forge.set_lookup(&target(12), at(FIRST));
+    let lookup = |now| {
+        let view = fixture.service.view(&session, now);
+        view.branch.map(|branch| branch.lookup)
+    };
+
+    fixture.service.list(&session, detached(FIRST, &[]), NOW);
+    fixture.service.tick(NOW).await;
+    let found = lookup(NOW);
+    let second = NOW + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(SECOND, &[FIRST]), second);
+    fixture.service.tick(second).await;
+    let kept = lookup(second);
+    let rebased = second + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(REBASED, &[]), rebased);
+    fixture.service.tick(rebased).await;
+    let gone = lookup(rebased);
+
+    let pr_12 = wire::BranchLookup::Found {
+        pull_request: Box::new((&open(12, CheckStatus::Passed).summary).into()),
+    };
+    assert_eq!(
+        (found, kept, gone),
+        (
+            Some(pr_12.clone()),
+            Some(pr_12),
+            Some(wire::BranchLookup::Detached {
+                commit: "3333333".into(),
+            }),
         )
     );
 }
@@ -1041,11 +1179,12 @@ async fn a_link_or_a_new_watch_looks_the_branch_up_again() {
         let inbox = fixture.inbox(&session);
         let feature = BranchId {
             repo: pr(12).repo,
-            branch: "feature".into(),
+            head: Head::Branch("feature".into()),
         };
         let on_feature = || Checkout::Branch {
             branch: feature.clone(),
             worktree: Worktree::Shared,
+            builds_on: Vec::new(),
         };
         fixture.forge.set(open(12, CheckStatus::Passed));
         match adds {
@@ -1380,11 +1519,12 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     let before = fixture
@@ -1455,9 +1595,10 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
     let checkout = |branch: &str| Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
-            branch: branch.into(),
+            head: Head::Branch(branch.into()),
         },
         worktree: Worktree::Own { added_at },
+        builds_on: Vec::new(),
     };
     let opened = |mut detail: PrDetail, at: u64| {
         detail.summary.opened_at = Some(i64::try_from(at).unwrap());
@@ -1567,4 +1708,332 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
             Vec::new(),
         )
     );
+}
+
+/// A session's checkout of a folder that holds a repository at each of
+/// `held`'s folders, on its branch, with `left_out` more.
+fn holding(held: &[(&str, &str)], left_out: usize) -> Checkout {
+    let repos = held
+        .iter()
+        .map(|(folder, branch)| HeldRepo {
+            folder: (*folder).into(),
+            checkout: Checkout::Branch {
+                branch: BranchId {
+                    repo: pr(0).repo,
+                    head: Head::Branch((*branch).into()),
+                },
+                worktree: Worktree::Shared,
+                builds_on: Vec::new(),
+            },
+        })
+        .collect();
+    Checkout::Repos { repos, left_out }
+}
+
+// Covers: a session whose folder holds repositories has each one's branch
+// looked up and shown under its folder, with how many were left out, and
+// a show of one by its folder answers its pull request's detail; one the
+// folder does not hold is refused. None is linked, open or merged, so no
+// merge marks the session, or the others in that folder, done.
+// Owner: PR service
+#[tokio::test]
+async fn each_repository_a_folder_holds_is_looked_up_and_shown_but_never_linked() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.forge.set_branch(&target(12), "app-work");
+    fixture.forge.set(merged(open(13, CheckStatus::Passed)));
+    fixture.forge.set_branch(&target(13), "lib-work");
+    let checkout = holding(
+        &[("/work/app", "app-work"), ("/work/src/lib", "lib-work")],
+        /*left_out*/ 3,
+    );
+
+    fixture.service.list(&session, checkout.clone(), NOW);
+    fixture.service.tick(NOW).await;
+    let shown = fixture
+        .service
+        .show(
+            &session,
+            checkout.clone(),
+            ShowTarget::Repo("/work/app".into()),
+            ShowRead::Cached,
+            NOW,
+        )
+        .await
+        .unwrap()
+        .map(|detailed| detailed.detail.summary.id.number);
+    let refused = fixture
+        .service
+        .show(
+            &session,
+            checkout,
+            ShowTarget::Repo("/work/notes".into()),
+            ShowRead::Cached,
+            NOW,
+        )
+        .await
+        .is_err();
+    let view = fixture.service.view(&session, NOW);
+
+    let found = |detail: PrDetail| wire::BranchLookup::Found {
+        pull_request: Box::new((&detail.summary).into()),
+    };
+    let repo = |folder: &str, branch: &str, lookup| {
+        let branch = wire::BranchPullRequest::new(Some(branch.into()), lookup, None);
+        wire::RepoPullRequest::new(wire::HostPath::new(folder), branch)
+    };
+    let not_git = wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None);
+    assert_eq!(
+        (
+            view,
+            fixture.inbox(&session).list(NOW).len(),
+            shown,
+            refused
+        ),
+        (
+            wire::SessionPullRequests::new(Some(not_git), Vec::new()).with_repos(
+                vec![
+                    repo(
+                        "/work/app",
+                        "app-work",
+                        found(open(12, CheckStatus::Passed))
+                    ),
+                    repo(
+                        "/work/src/lib",
+                        "lib-work",
+                        found(merged(open(13, CheckStatus::Passed)))
+                    ),
+                ],
+                3,
+                /*cut_short*/ false,
+            ),
+            0,
+            Some(12),
+            true,
+        )
+    );
+}
+
+// Covers: a list whose search of the workspace was cut short, as on a disk
+// that stopped answering, says so and forgets nothing: it names what it
+// found, then what it did not reach as it was, and the session keeps its
+// link. A client that shows the PR still gets its detail without a read,
+// and sees it change. Once a search ends again the branch shows the PR its
+// last lookup found, and a repository that is gone goes. For a session in a
+// repository and for one in a folder of them. Otherwise a disk away for a
+// moment closes the PR on screen, and drops every one listed until the
+// forge is read again.
+// Owner: PR service
+#[tokio::test]
+async fn a_search_cut_short_forgets_no_pull_request() {
+    let in_repo = Checkout::Branch {
+        branch: BranchId {
+            repo: pr(0).repo,
+            head: Head::Branch("app-work".into()),
+        },
+        worktree: Worktree::Own { added_at: 0 },
+        builds_on: Vec::new(),
+    };
+    let (app, lib) = (("/work/app", "app-work"), ("/work/lib", "lib-work"));
+    let in_folder = holding(&[app, lib], /*left_out*/ 0);
+    let show_app = ShowTarget::Repo(app.0.into());
+    let not_git = Some(wire::BranchPullRequest::new(
+        None,
+        wire::BranchLookup::NotGit,
+        None,
+    ));
+    // What a search cut short finds in each: nothing, and `lib` alone.
+    let only_lib = holding(&[lib], /*left_out*/ 0);
+    for (checkout, reached, target_shown, links) in [
+        (in_repo, Checkout::NotGit, ShowTarget::Branch, 1),
+        (in_folder, only_lib, show_app, 0),
+    ] {
+        let fixture = Fixture::new();
+        let session = SessionId::new();
+        fixture.forge.set(open(12, CheckStatus::Passed));
+        fixture.forge.set_branch(&target(12), "app-work");
+        fixture.service.list(&session, checkout.clone(), NOW);
+        fixture.service.tick(NOW).await;
+        let show = async |look: Looked, at| {
+            let (target, read) = (target_shown.clone(), ShowRead::Cached);
+            let service = &fixture.service;
+            let shown = service.show(&session, look, target, read, at);
+            let shown = shown.await.unwrap();
+            shown.map(|shown| (shown.detail.summary.id.number, shown.at))
+        };
+        assert_eq!(show(checkout.clone().into(), NOW).await, Some((12, NOW)));
+        let before = fixture.service.view(&session, NOW);
+        let cut_short = Looked {
+            checkout: reached.clone(),
+            cut_short: Some(CutShort::Walking),
+        };
+
+        // Twice, as a disk stays away.
+        for at in [NOW + 1, NOW + 2] {
+            fixture.service.list(&session, cut_short.clone(), at);
+            fixture.service.tick(at).await;
+            assert_eq!(show(cut_short.clone(), at).await, Some((12, NOW)));
+        }
+        let meanwhile = fixture.service.view(&session, NOW + 2);
+        fixture.service.list(&session, checkout, NOW + 3);
+        let after = fixture.service.view(&session, NOW + 3);
+
+        let mut named = before.clone();
+        named.repos.reverse();
+        named.repos_cut_short = true;
+        assert_eq!(meanwhile, named);
+        let branches = after.branch.iter();
+        let branches = branches.chain(after.repos.iter().map(|repo| &repo.branch));
+        let found = branches
+            .filter(|branch| matches!(branch.lookup, wire::BranchLookup::Found { .. }))
+            .count();
+        assert_eq!((after.linked.len(), found), (links, 1));
+        assert_eq!(after, before);
+
+        let later = NOW + millis(SHOWN_POLL);
+        fixture.service.list(&session, cut_short.clone(), later);
+        fixture.forge.set(open(12, CheckStatus::Failed));
+        fixture.service.tick(later).await;
+        assert_eq!(show(cut_short, later).await, Some((12, later)));
+
+        fixture.service.list(&session, reached, later);
+        let gone = fixture.service.view(&session, later);
+        let mut left = before.clone();
+        left.branch = not_git.clone();
+        left.repos.retain(|repo| repo.folder.as_str() == lib.0);
+        // The link's own PR was read again.
+        left.linked = gone.linked.clone();
+        assert_eq!(gone, left);
+    }
+}
+
+// Covers: linking a PR in a repository a session's folder holds two
+// clones of looks up the branch of each again on the next tick, the second
+// one's too, though the listed cadence is not due: the agent may have just
+// opened that PR for either. Otherwise the PR of the second clone's branch
+// shows as a link beside a branch that says it has none for 5 minutes.
+// Owner: PR service
+#[tokio::test]
+async fn a_link_looks_up_each_clone_of_its_repository_again() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let checkout = holding(
+        &[
+            ("/work/widgets", "other"),
+            ("/work/widgets-feature", "feature"),
+        ],
+        /*left_out*/ 0,
+    );
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.service.list(&session, checkout, NOW);
+    fixture.service.tick(NOW).await;
+    fixture.forge.take_asked();
+    fixture.forge.set_branch(&target(12), "feature");
+
+    fixture
+        .inbox(&session)
+        .link(&target(12), LinkOrigin::Agent, NOW + MINUTE)
+        .await
+        .unwrap();
+    fixture.service.tick(NOW + MINUTE).await;
+    let mut asked: Vec<String> = fixture
+        .forge
+        .take_asked()
+        .into_iter()
+        .flat_map(|plan| plan.branches)
+        .filter_map(|branch| branch.head.branch().map(str::to_owned))
+        .collect();
+    asked.sort();
+    let lookups: Vec<bool> = fixture
+        .service
+        .view(&session, NOW + MINUTE)
+        .repos
+        .iter()
+        .map(|repo| matches!(repo.branch.lookup, wire::BranchLookup::Found { .. }))
+        .collect();
+
+    assert_eq!(
+        (asked, lookups),
+        (
+            vec!["feature".to_owned(), "other".to_owned()],
+            vec![false, true]
+        )
+    );
+}
+
+// Covers: whether a turn's end may take a branch for one with no pull request
+// of its own. A lookup that got no answer, which the next may get, says no,
+// so one bad moment hides no session with an open pull request: a failure, a
+// call past its deadline or never made, a wrong answer, a program that did not
+// start, a paused host, and one such branch among several. Where no try could
+// answer, as with no program or no sign-in, it says yes, or a session there
+// would never be marked done.
+// Owner: PR poller
+#[tokio::test]
+async fn a_lookup_without_an_answer_is_told_from_one_nobody_could_answer() {
+    let adapter = |kind| {
+        ReadError::Adapter(AdapterFailed {
+            kind,
+            message: "why".into(),
+        })
+    };
+    let cases = [
+        (None, true),
+        (Some(ReadError::Failed("why".into())), false),
+        (Some(adapter(FailedAs::Failed)), false),
+        (Some(adapter(FailedAs::TimedOut)), false),
+        (Some(adapter(FailedAs::BadAnswer)), false),
+        (Some(adapter(FailedAs::NotStarted)), false),
+        (Some(ReadError::NotInstalled("why".into())), true),
+        (Some(ReadError::SignedOut("why".into())), true),
+        (Some(ReadError::NoForge("why".into())), true),
+        (Some(adapter(FailedAs::NoProgram)), true),
+        (Some(adapter(FailedAs::NoVariable)), true),
+        (Some(adapter(FailedAs::SignedOut)), true),
+        (Some(adapter(FailedAs::NotFound)), true),
+    ];
+    let own = |name: &str| Checkout::Branch {
+        branch: BranchId {
+            repo: pr(0).repo,
+            head: Head::Branch(name.into()),
+        },
+        worktree: Worktree::Own {
+            added_at: NOW / 1000,
+        },
+        builds_on: Vec::new(),
+    };
+    for (error, answered) in cases {
+        let fixture = Fixture::new();
+        fixture.forge.set(open(12, CheckStatus::Passed));
+        fixture.forge.set_branch(&target(12), "second");
+        let inbox = fixture.inbox(&SessionId::new());
+        if let Some(error) = error.clone() {
+            fixture.forge.fail_next(error);
+        }
+        // The first gets the failure; the second is still looked up and linked.
+        let held = ["first", "second"].map(|name| HeldRepo {
+            folder: name.into(),
+            checkout: own(name),
+        });
+        let checkout = Checkout::Repos {
+            repos: held.into(),
+            left_out: 0,
+        };
+        let looked = inbox.look_up_own_branches(checkout, NOW).await;
+        let linked = inbox.list(NOW).len();
+        assert_eq!((&error, looked, linked), (&error, answered, 1));
+    }
+
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox(&SessionId::new());
+    fixture.forge.budget(Budget {
+        remaining: BUDGET_FLOOR,
+        resets_at: i64::try_from(NOW / 1000).unwrap() + 3600,
+        cost: Some(1),
+    });
+    // This answer tells the budget, so the host is paused for the next.
+    let answered = inbox.look_up_own_branches(own("first"), NOW).await;
+    let paused = inbox.look_up_own_branches(own("first"), TICK).await;
+    assert_eq!((answered, paused), (true, false));
 }

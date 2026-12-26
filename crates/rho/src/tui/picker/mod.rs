@@ -21,6 +21,8 @@ mod overlay_layout;
 mod overlay_state;
 mod rows;
 mod runner;
+mod scope;
+mod selection;
 pub(in crate::tui) mod standalone;
 
 use action::PickerFilterMode;
@@ -41,8 +43,9 @@ pub(in crate::tui) use overlay_layout::{
 };
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
-    label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
+    align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
 };
+pub(in crate::tui) use scope::PickerScope;
 
 #[derive(Debug)]
 pub(super) struct PickerMatches<'a>(Ref<'a, Vec<usize>>);
@@ -88,6 +91,8 @@ pub(in crate::tui) enum TabKey {
     CompleteFilter,
     /// Tab / Shift+Tab step to the next / previous item from either pane.
     CycleItems,
+    /// Switch what the page applies to, as its [`PickerScope`] says.
+    SwitchScope,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +126,10 @@ pub(super) struct UiPicker {
     pub(super) title: String,
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
+    /// What the page applies to, when it says so. Boxed, like
+    /// `overlay_options`.
+    scope: Option<Box<PickerScope>>,
+    /// Index into `items`; past the last one while none is selected.
     pub(super) selected: usize,
     pub(super) filter: String,
     pub(in crate::tui::picker) action: PickerAction,
@@ -146,13 +155,13 @@ pub(super) struct UiPicker {
     empty_message: Option<String>,
     /// Status set when this picker is restored as a parent.
     restore_status: &'static str,
-    /// When set, overrides [`PickerAction::filter_mode`] with fuzzy matching.
-    pub(super) force_fuzzy_filter: bool,
+    /// When set, overrides [`PickerAction::filter_mode`].
+    own_filter_mode: Option<PickerFilterMode>,
     /// When set, Space confirms the row like Enter (toggle-style pickers).
     space_confirms: bool,
     /// Boxed: few pickers set it, and `ComposerMode::Picker` holds this
     /// struct inline, so its size counts against clippy's variant budget.
-    pub(super) overlay_chrome: Option<Box<OverlayChrome>>,
+    overlay_options: Option<Box<OverlayOptions>>,
     pub(super) overlay_shape: OverlayShape,
     pub(super) label_overflow: LabelOverflow,
     /// Config page this picker shows. Returning to it from a child rebuilds
@@ -160,13 +169,27 @@ pub(super) struct UiPicker {
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
     /// What went wrong with the last action here, shown in place of the
     /// selected row's detail until the selection moves. Boxed, like
-    /// `overlay_chrome`.
+    /// `overlay_options`.
     error: Option<Box<PickerDetail>>,
+    /// Whether the next change of what the selected row does is the person's
+    /// own, made from it, which leaves it selected.
+    pub(super) own_change: bool,
+    /// The row that [`Self::withdraw_selection`] took the selection from,
+    /// until the person moves to it.
+    pub(super) withdrawn: Option<Box<str>>,
     parent: Option<Box<UiPicker>>,
-    /// Boxed, like `overlay_chrome`, to keep the struct within the same
+    /// Boxed, like `overlay_options`, to keep the struct within the same
     /// variant budget.
     matches: Box<RefCell<PickerMatchCache>>,
     detail_wrap_cache: Box<RefCell<DetailWrapCache>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OverlayOptions {
+    chrome: Option<OverlayChrome>,
+    subtitle: Option<String>,
+    footnote: Option<String>,
+    close_hint: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -190,6 +213,12 @@ pub(super) struct PickerItem {
     /// Hidden terms the filter also matches, such as the labels and values of
     /// choices nested under this row. Never rendered.
     pub(super) search_terms: Vec<String>,
+    /// Whether the inline list wraps this row's detail instead of cutting it
+    /// to one line, as for values the row itself may cut.
+    pub(super) detail_wraps: bool,
+    /// Whether the detail only says the row again. The inline list then shows
+    /// it only where the row is cut off.
+    pub(super) detail_repeats_row: bool,
 }
 
 impl PickerItem {
@@ -216,6 +245,8 @@ impl PickerItem {
             allow_filter_completion: true,
             space_confirms: false,
             search_terms: Vec::new(),
+            detail_wraps: false,
+            detail_repeats_row: false,
         }
     }
 }
@@ -244,6 +275,8 @@ pub(super) enum PickerBadgeTone {
 pub(super) enum PickerBadgePlacement {
     #[default]
     Navigation,
+    /// Align values after the widest label, even without row previews.
+    Column,
     Detail,
 }
 
@@ -310,6 +343,7 @@ impl UiPicker {
             title: title.into(),
             key_hints: PickerKeyHints::default(),
             items,
+            scope: None,
             selected: 0,
             filter: String::new(),
             action,
@@ -324,13 +358,15 @@ impl UiPicker {
             confirm_verb: None,
             empty_message: None,
             restore_status: "ready",
-            force_fuzzy_filter: false,
+            own_filter_mode: None,
             space_confirms: false,
-            overlay_chrome: None,
+            overlay_options: None,
             overlay_shape: OverlayShape::Compact,
             label_overflow: LabelOverflow::KeepStart,
             config_page: None,
             error: None,
+            own_change: false,
+            withdrawn: None,
             parent: None,
             matches: Box::default(),
             detail_wrap_cache: Box::default(),
@@ -347,8 +383,6 @@ impl UiPicker {
         prompt_history => RecallPrompt,
         view_agent => ViewAgent,
         view_mcp => ViewMcpServers,
-        resume_session => ResumeSession,
-        manage_sessions => ManageSessions,
         tree => SelectTreeNode,
         copy_output => CopyOutput,
         rewind_checkpoint => SelectRewindCheckpoint,
@@ -370,8 +404,6 @@ impl UiPicker {
         is_attach_agent => AttachAgent,
         is_conversation_model => SelectModel,
         is_internal_agent_model => SelectInternalAgentModel,
-        is_manage_sessions => ManageSessions,
-        is_resume_session => ResumeSession,
         is_workflow => Workflow,
         is_view_diff => ViewDiff,
         is_confirm_rewind => ConfirmRewindCheckpoint,
@@ -414,7 +446,13 @@ impl UiPicker {
     }
 
     pub(super) fn with_fuzzy_filter(mut self) -> Self {
-        self.force_fuzzy_filter = true;
+        self.own_filter_mode = Some(PickerFilterMode::Fuzzy);
+        self
+    }
+
+    /// Finds rows by their label alone, and by their search terms.
+    pub(super) fn with_literal_filter(mut self) -> Self {
+        self.own_filter_mode = Some(PickerFilterMode::Literal);
         self
     }
 
@@ -424,11 +462,8 @@ impl UiPicker {
     }
 
     pub(super) fn filter_mode(&self) -> PickerFilterMode {
-        if self.force_fuzzy_filter {
-            PickerFilterMode::Fuzzy
-        } else {
-            self.action.filter_mode()
-        }
+        self.own_filter_mode
+            .unwrap_or_else(|| self.action.filter_mode())
     }
 
     pub(super) fn with_badge_placement(mut self, placement: PickerBadgePlacement) -> Self {
@@ -437,7 +472,23 @@ impl UiPicker {
     }
 
     pub(super) fn with_overlay_chrome(mut self, chrome: OverlayChrome) -> Self {
-        self.overlay_chrome = Some(Box::new(chrome));
+        self.overlay_options.get_or_insert_default().chrome = Some(chrome);
+        self
+    }
+
+    pub(super) fn with_overlay_notes(
+        mut self,
+        subtitle: Option<String>,
+        footnote: Option<String>,
+    ) -> Self {
+        let options = self.overlay_options.get_or_insert_default();
+        options.subtitle = subtitle;
+        options.footnote = footnote;
+        self
+    }
+
+    pub(super) fn with_close_hint(mut self) -> Self {
+        self.overlay_options.get_or_insert_default().close_hint = true;
         self
     }
 
@@ -464,6 +515,8 @@ impl UiPicker {
     /// Shows `message` in place of the selected row's detail until the
     /// selection moves.
     pub(super) fn show_error(&mut self, message: String) {
+        // The person's change may be what failed.
+        self.own_change = false;
         self.reset_detail_scroll();
         self.error = Some(Box::new(
             DetailSheet {
@@ -489,6 +542,8 @@ impl UiPicker {
     /// Selection changed: show it, and return the nav viewport to it.
     fn on_selection_changed(&mut self) {
         self.clear_error();
+        self.own_change = false;
+        self.forget_withdrawn_once_selected();
         self.reset_detail_scroll();
         self.nav_follows_selection = true;
     }
@@ -542,18 +597,13 @@ impl UiPicker {
             if matches.is_empty() || delta == 0 {
                 return;
             }
-            let position = matches
-                .iter()
-                .position(|index| *index == self.selected)
-                .unwrap_or(0);
-            let next_position = if delta < 0 {
-                position.saturating_sub(delta.unsigned_abs())
-            } else {
-                position
-                    .saturating_add(delta as usize)
-                    .min(matches.len().saturating_sub(1))
+            let position = matches.iter().position(|index| *index == self.selected);
+            let next_position = match position {
+                // The first step down is the first row.
+                None => delta.saturating_sub(1).max(0) as usize,
+                Some(position) => position.saturating_add_signed(delta),
             };
-            matches[next_position]
+            matches[next_position.min(matches.len() - 1)]
         };
         if next != self.selected {
             self.selected = next;
@@ -678,7 +728,7 @@ impl UiPicker {
         // Dismiss overlays use Enter and Esc for the same exit.
         if confirm == escape {
             parts.push(format!("Enter/Esc {confirm}"));
-        } else {
+        } else if !self.waits_for_a_choice() {
             parts.push(format!("Enter {confirm}"));
         }
         if self.space_confirms_selection() {
@@ -694,6 +744,11 @@ impl UiPicker {
             TabKey::None => {}
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
             TabKey::CycleItems => parts.push("Tab next".into()),
+            TabKey::SwitchScope => {
+                if let Some(PickerScope::Either { other, .. }) = self.scope() {
+                    parts.push(format!("Tab {other}"));
+                }
+            }
         }
         if self.key_hints.row_delete {
             parts.push("Del delete".into());
@@ -719,9 +774,12 @@ impl UiPicker {
         if self.has_parent() {
             return "back";
         }
-        match self.confirm_action_label() {
-            "close" => "close",
-            _ => "cancel",
+        if self.confirm_action_label() == "close"
+            || self.overlay_options.as_ref().is_some_and(|o| o.close_hint)
+        {
+            "close"
+        } else {
+            "cancel"
         }
     }
 
@@ -778,6 +836,11 @@ impl UiPicker {
         self.parent.is_some()
     }
 
+    /// This page, and those `Esc` goes back to from it.
+    pub(super) fn with_parents(&self) -> impl Iterator<Item = &UiPicker> {
+        std::iter::successors(Some(self), |picker| picker.parent.as_deref())
+    }
+
     pub(super) fn take_parent(&mut self) -> Option<UiPicker> {
         self.parent.take().map(|parent| *parent)
     }
@@ -808,11 +871,8 @@ impl UiPicker {
             if matches.is_empty() {
                 return;
             }
-            let position = matches
-                .iter()
-                .position(|index| *index == self.selected)
-                .unwrap_or(0);
-            matches[(position + 1) % matches.len()]
+            let position = matches.iter().position(|index| *index == self.selected);
+            matches[position.map_or(0, |position| (position + 1) % matches.len())]
         };
         self.selected = next;
         self.on_selection_changed();
@@ -820,12 +880,15 @@ impl UiPicker {
 
     pub(super) fn push_filter_char(&mut self, ch: char) {
         self.filter.push(ch);
-        self.select_first_match();
+        // The search is trimmed, so a blank narrows nothing and selects nothing.
+        if !ch.is_whitespace() {
+            self.select_found();
+        }
     }
 
     pub(super) fn pop_filter_char(&mut self) {
         self.filter.pop();
-        self.select_first_match();
+        self.select_found();
     }
 
     pub(super) fn complete_filter(&mut self) {

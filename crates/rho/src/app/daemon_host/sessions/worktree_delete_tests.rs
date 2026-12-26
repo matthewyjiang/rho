@@ -7,7 +7,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::WorktreeLoss;
+use rho_protocol::{WorktreeHead, WorktreeLoss};
 use tempfile::TempDir;
 
 use super::*;
@@ -24,6 +24,7 @@ use crate::{
     },
     caller_context::CallerContext,
     git::test_git::git,
+    workspace::ProjectTrust,
     worktree::Start,
 };
 
@@ -76,10 +77,14 @@ impl Fixture {
 
     /// The name and path of a worktree added for a session, not loaded.
     async fn worktree(&self) -> (String, PathBuf) {
-        let added =
-            crate::worktree::add(&self.sessions.worktrees.root, &self.repository, Start::Head)
-                .await
-                .unwrap();
+        let added = crate::worktree::add(
+            &self.sessions.worktrees.root,
+            &self.repository,
+            Start::Head,
+            crate::worktree::Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let path = added.worktree.path.clone();
         self.sessions
             .jobs
@@ -678,6 +683,41 @@ async fn a_delete_git_refuses_keeps_the_worktree_until_its_place_is_free() {
     assert_eq!(allowed(&freed, &name).await.1, seen);
 }
 
+// Covers: files an older daemon left of a worktree git forgot are only
+// deleted, though another worktree is among the ignored ones: the session
+// still gets its own back, not that one.
+// Owner: deleting a worktree (recovery at the daemon's start).
+#[tokio::test]
+async fn what_an_older_daemon_left_of_a_worktree_is_not_taken_for_a_folder_of_them() {
+    let fixture = Fixture::new();
+    let (name, path) = fixture.worktree().await;
+    let nested = path.join("ignored/nested");
+    let add = ["worktree", "add", "--quiet", "--detach"];
+    let at = nested.to_str().unwrap();
+    git(&fixture.repository, &[&add[..], &[at]].concat());
+    let removed = Some(Removed::Worktree(RemovedWorktree {
+        commit: git(&path, &["rev-parse", "HEAD"]),
+        branch: Some(git(&path, &["branch", "--show-current"])),
+        git_dir: Some(fixture.repository.join(".git")),
+    }));
+    let job = fixture.sessions.job_of(&path).unwrap();
+    let recorded = fixture
+        .sessions
+        .jobs
+        .set_worktree_removed(&job.id, removed.clone());
+    recorded.unwrap();
+    let deleted = Aside::deleted(path.parent().unwrap(), &name);
+    std::fs::rename(&path, &deleted).unwrap();
+    let forget = ["worktree", "remove", "--force", path.to_str().unwrap()];
+    git(&fixture.repository, &forget);
+    std::fs::remove_file(deleted.join(".git")).unwrap();
+
+    let restarted = fixture.restarted().await;
+
+    let job = restarted.job_of(&path).unwrap();
+    assert_eq!((job.removed_worktree(), deleted.exists()), (removed, false));
+}
+
 /// A process that works in `dir` until its stdin closes, once it does.
 fn working_in(dir: &Path) -> Child {
     let (shell, flag, wait) = match cfg!(windows) {
@@ -802,13 +842,16 @@ async fn a_delete_cut_short_at_any_step_recovers() {
             (
                 folders,
                 fixture.known_to_git(),
-                job.removed_worktree().map(|removed| removed.commit)
+                match job.removed_worktree() {
+                    Some(Removed::Worktree(removed)) => Some(removed.commit),
+                    _ => None,
+                }
             ),
             (Vec::<String>::new(), 0, Some(head.clone())),
             "{dies_at:?}"
         );
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
         assert_eq!(
@@ -855,7 +898,7 @@ async fn a_deleted_worktree_comes_back_on_the_branch_it_had() {
         let restarted = fixture.restarted().await;
         let mut job = restarted.job_of(&path).unwrap();
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
 
@@ -918,6 +961,19 @@ async fn a_leftover_folder_goes_once_seen_as_it_is() {
     let admin = git(&path, &["rev-parse", "--absolute-git-dir"]);
     std::fs::remove_dir_all(admin).unwrap();
     let count = files(&path).len() as u64;
+    // As when its repository is away: rho can't tell what git keeps then.
+    let pointer = std::fs::read(path.join(".git")).unwrap();
+    std::fs::remove_file(path.join(".git")).unwrap();
+    let repository = fixture.repository.join(".git");
+    let away = fixture.repository.join("away");
+    std::fs::rename(&repository, &away).unwrap();
+    let untold = listed(&fixture.sessions, &name).await.deletion;
+    assert!(
+        matches!(untold, WorktreeDeletion::Refused { .. }),
+        "{untold:?}"
+    );
+    std::fs::rename(&away, &repository).unwrap();
+    std::fs::write(path.join(".git"), pointer).unwrap();
 
     let folder = listed(&fixture.sessions, &name).await;
     let (loses, seen) = allowed(&fixture.sessions, &name).await;
@@ -955,7 +1011,7 @@ async fn a_leftover_folder_goes_once_seen_as_it_is() {
     let mut job = fixture.sessions.job_of(&path).unwrap();
     let restored = fixture
         .sessions
-        .restore_worktree(&mut job, Restore::Turns)
+        .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
         .await
         .unwrap();
     assert_eq!(

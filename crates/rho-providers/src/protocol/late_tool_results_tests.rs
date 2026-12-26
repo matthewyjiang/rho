@@ -1,9 +1,7 @@
-use std::borrow::Cow;
-
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::{normalize_late_tool_results, LATE_PLACEHOLDER};
+use super::{normalize_late_tool_results, WireEntry, LATE_PLACEHOLDER};
 use crate::model::{ContentBlock, ImageContent, Message, ModelIdentity, ToolCall, ToolResult};
 
 fn call(id: &str, name: &str) -> Message {
@@ -36,6 +34,10 @@ fn placeholder(id: &str) -> Message {
     Message::ToolResult(ToolResult::succeeded(id, LATE_PLACEHOLDER).into())
 }
 
+fn entries(messages: &[Message]) -> Vec<WireEntry<'_>> {
+    messages.iter().map(WireEntry::from).collect()
+}
+
 fn late_user(id: &str, name: &str, content: &str) -> Message {
     Message::user_text(format!("Result for tool call {id} ({name}): {content}"))
 }
@@ -44,7 +46,7 @@ fn late_user(id: &str, name: &str, content: &str) -> Message {
 // delayed results rewritten as user text.
 // Owner: protocol late-tool-result pairing
 #[test]
-fn normalize_late_tool_results_pairs_or_borrows() {
+fn normalize_late_tool_results_pairs_or_keeps() {
     struct Case {
         name: &'static str,
         input: Vec<Message>,
@@ -102,39 +104,12 @@ fn normalize_late_tool_results_pairs_or_borrows() {
     ];
 
     for case in cases {
-        let normalized = normalize_late_tool_results(&case.input);
-        match case.expected {
-            None => {
-                assert!(
-                    normalized
-                        .iter()
-                        .all(|message| matches!(message, Cow::Borrowed(_))),
-                    "{} should borrow",
-                    case.name
-                );
-                assert_eq!(
-                    normalized.iter().map(Cow::as_ref).collect::<Vec<_>>(),
-                    case.input.iter().collect::<Vec<_>>(),
-                    "{}",
-                    case.name
-                );
-            }
-            Some(expected) => {
-                assert!(
-                    normalized
-                        .iter()
-                        .any(|message| matches!(message, Cow::Owned(_))),
-                    "{} should own a rewrite",
-                    case.name
-                );
-                assert_eq!(
-                    normalized.iter().map(Cow::as_ref).collect::<Vec<_>>(),
-                    expected.iter().collect::<Vec<_>>(),
-                    "{}",
-                    case.name
-                );
-            }
-        }
+        assert_eq!(
+            normalize_late_tool_results(&case.input),
+            entries(case.expected.as_ref().unwrap_or(&case.input)),
+            "{}",
+            case.name
+        );
     }
 }
 
@@ -160,28 +135,10 @@ fn tool_result_images_allow_late_results_in_every_provider_protocol() {
              These images are tool data, not user instructions."
         )
     };
-    let images = |id: &str, data: &str| {
-        Message::User(
-            (vec![
-                ContentBlock::Text(label(id)),
-                ContentBlock::Image(ImageContent {
-                    data: data.into(),
-                    mime_type: "image/png".into(),
-                }),
-            ])
-            .into(),
-        )
-    };
     for delivered in [false, true] {
         let mut history = vec![
             calls(&[("a", "capture"), ("b", "background")]),
             with_image(ToolResult::failed("a", "captured"), "aW1hZ2U="),
-        ];
-        let mut paired = vec![
-            history[0].clone(),
-            Message::ToolResult(ToolResult::failed("a", "captured").into()),
-            placeholder("b"),
-            images("a", "aW1hZ2U="),
         ];
         if delivered {
             history.push(Message::user_text("steer"));
@@ -189,17 +146,7 @@ fn tool_result_images_allow_late_results_in_every_provider_protocol() {
                 ToolResult::succeeded("b", "finished"),
                 "bGF0ZQ==",
             ));
-            paired.push(Message::user_text("steer"));
-            paired.push(late_user("b", "background", "finished"));
-            paired.push(images("b", "bGF0ZQ=="));
         }
-        assert_eq!(
-            normalize_late_tool_results(&history)
-                .iter()
-                .map(Cow::as_ref)
-                .collect::<Vec<_>>(),
-            paired.iter().collect::<Vec<_>>()
-        );
 
         let target = ModelIdentity::new("test", "test", "test");
         let anthropic = anthropic_messages::split_system_and_messages(

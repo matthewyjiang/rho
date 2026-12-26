@@ -55,7 +55,10 @@ class ForbiddenPackageDependency:
 
 @dataclass(frozen=True)
 class ForbiddenSourcePattern:
-    """Rust sources under ``roots`` may not contain the listed token sequences."""
+    """Rust sources under ``roots`` may not contain the listed token sequences.
+
+    A root is a file, a directory, or a glob, which also covers files added later.
+    """
 
     roots: tuple[str, ...]
     sequences: tuple[tuple[str, ...], ...]
@@ -234,6 +237,11 @@ def _forbidden_source_patterns(raw: object) -> tuple[ForbiddenSourcePattern, ...
                     isinstance(token, str) and token,
                     f"{sequence_label} entries must be non-empty strings",
                 )
+                _require(
+                    rust_tokens(token, strings=True) == [token],
+                    f"{sequence_label} {sequence} can never match: "
+                    f"{token!r} is not a token that rust_tokens returns",
+                )
             parsed_sequences.append(tuple(sequence))
         _require(isinstance(allow, list), f"{label}.allow must be an array")
         for path in allow:
@@ -375,8 +383,11 @@ def check_file_size_budgets(
     )
 
 
-def rust_tokens(source: str) -> list[str]:
-    """Return identifiers and structural punctuation, excluding comments/literals."""
+def rust_tokens(source: str, *, strings: bool = False) -> list[str]:
+    """Return identifiers and structural punctuation, excluding comments/literals.
+
+    With `strings`, a plain string literal is a token too, quotes included.
+    """
     tokens: list[str] = []
     index = 0
     length = len(source)
@@ -428,6 +439,7 @@ def rust_tokens(source: str) -> list[str]:
 
         string_prefix_length = 1 if char in {"b", "c"} and next_char == '"' else 0
         if char == '"' or string_prefix_length:
+            start = index
             index += string_prefix_length + 1
             while index < length:
                 if source[index] == "\\":
@@ -437,6 +449,8 @@ def rust_tokens(source: str) -> list[str]:
                     break
                 else:
                     index += 1
+            if strings and not string_prefix_length:
+                tokens.append(source[start:index])
             continue
 
         if char == "'":
@@ -590,7 +604,8 @@ def contains_token_sequence(tokens: list[str], sequence: tuple[str, ...]) -> boo
 
 
 def format_token_sequence(sequence: tuple[str, ...]) -> str:
-    return "".join(sequence)
+    """The sequence as source, with a space between adjacent identifiers."""
+    return " ".join(sequence).replace(" ::", "::").replace(":: ", "::")
 
 
 def check_forbidden_source_patterns(
@@ -603,15 +618,17 @@ def check_forbidden_source_patterns(
     errors: list[str] = []
     for pattern in patterns:
         allow = set(pattern.allow)
+        strings = any(token.startswith('"') for sequence in pattern.sequences for token in sequence)
         sources: list[Path] = []
         for relative_root in pattern.roots:
-            path = root / relative_root
-            if path.is_file():
-                sources.append(path)
-            elif path.is_dir():
-                sources.extend(sorted(path.rglob("*.rs")))
-            else:
+            paths = sorted(root.glob(relative_root))
+            if not paths:
                 errors.append(f"source-pattern root does not exist: {relative_root}")
+            for path in paths:
+                if path.is_dir():
+                    sources.extend(sorted(path.rglob("*.rs")))
+                elif path.suffix == ".rs":
+                    sources.append(path)
         for source_path in sources:
             relative = relative_path(source_path, root)
             if relative in allow:
@@ -620,7 +637,7 @@ def check_forbidden_source_patterns(
                 relative, names=test_file_names, suffixes=test_file_suffixes
             ):
                 continue
-            tokens = rust_tokens(source_path.read_text(encoding="utf-8"))
+            tokens = rust_tokens(source_path.read_text(encoding="utf-8"), strings=strings)
             for sequence in pattern.sequences:
                 if contains_token_sequence(tokens, sequence):
                     message = f"{relative}: must not use {format_token_sequence(sequence)}"
@@ -937,6 +954,51 @@ class ArchitectureCheckTests(unittest.TestCase):
                     errors,
                     [f"{file}: must not use reqwest::Client::builder" for file in files],
                 )
+
+    def test_parse_config_rejects_sequences_that_can_never_match(self) -> None:
+        def pattern(sequence: list[str]) -> dict[str, object]:
+            return {"forbidden_source_patterns": [{"roots": ["src"], "sequences": [sequence]}]}
+
+        live = parse_config(pattern(["parse", "::", "toml"])).forbidden_source_patterns[0]
+        tokens = rust_tokens("text.parse::<toml::Table>()")
+        self.assertTrue(contains_token_sequence(tokens, live.sequences[0]))
+
+        named = parse_config(pattern(["Command", "::", "new", '"git"'])).forbidden_source_patterns[0]
+        for source, found in (('Command::new("git")', True), ('Command::new("gh")', False), ("Command::new(git)", False)):
+            tokens = rust_tokens(source, strings=True)
+            self.assertEqual(contains_token_sequence(tokens, named.sequences[0]), found, source)
+
+        with self.assertRaisesRegex(ConfigError, r"\['parse', '::', '<', 'toml'\].*'<'"):
+            parse_config(pattern(["parse", "::", "<", "toml"]))
+
+    def test_forbidden_source_pattern_roots_may_be_globs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src/config_writer").mkdir(parents=True)
+            for file in ("config.rs", "config_load.rs", "config_writer/lock.rs", "config.rs.orig", "tui.rs"):
+                (root / "src" / file).write_text("use crate::app::run;\n", encoding="utf-8")
+
+            errors = check_forbidden_source_patterns(
+                root,
+                [
+                    ForbiddenSourcePattern(
+                        roots=("src/config*", "src/gone*"),
+                        sequences=(("app", "::"),),
+                        allow=(),
+                        reason="",
+                    )
+                ],
+            )
+
+            self.assertEqual(
+                errors,
+                [
+                    "source-pattern root does not exist: src/gone*",
+                    "src/config.rs: must not use app::",
+                    "src/config_load.rs: must not use app::",
+                    "src/config_writer/lock.rs: must not use app::",
+                ],
+            )
 
     def test_production_files_include_workspace_crates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

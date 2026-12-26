@@ -5,9 +5,14 @@
 //! loop, and result formatting live here so bash and PowerShell cannot drift.
 
 use crate::cancellation::RunCancellation;
+use crate::long_command::{
+    split_still_running, still_running_line, CommandTree, HandOver, LongCommand, LongCommandOutput,
+    RecentReads,
+};
+use crate::long_text::{most_start, LongText};
 use crate::process_env::apply_process_environment;
 use crate::process_stream::{capture_failure_notice, StreamKind, StreamTail};
-use crate::tool::{truncate, ToolError, ToolSpec};
+use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
     ProcessInvocation,
@@ -77,17 +82,30 @@ pub fn parent_path_for(environment: &ProcessEnvironment) -> Option<OsString> {
 
 /// Spec for a shell tool whose `launch` clause names how the command runs
 /// and whose `scratch` clause how its commands make a temp file rather
-/// than write a fixed path. Execution
-/// rules shared by every shell live here with [`ShellArgs`].
-pub(crate) fn shell_tool_spec(name: &str, launch: &str, scratch: &str) -> ToolSpec {
+/// than write a fixed path. A command goes to the host after
+/// `hand_over_after`, or never. Execution rules shared by every shell live
+/// here with [`ShellArgs`].
+pub(crate) fn shell_tool_spec(
+    name: &str,
+    launch: &str,
+    scratch: &str,
+    hand_over_after: Option<Duration>,
+) -> ToolSpec {
+    let duration = match hand_over_after {
+        None => "The call blocks until the command exits; there is no timeout unless `timeout_seconds` is set, and a timeout kills the whole process tree.".to_owned(),
+        Some(after) => format!(
+            "After {} a command goes on as a `process` task: the call returns the output so far and a `process_id`, and you hear when it ends. `timeout_seconds` kills the whole process tree.",
+            crate::long_command::in_words(after)
+        ),
+    };
     ToolSpec {
         name: name.into(),
         description: format!(
             "{launch} in the session working directory and returns stdout, stderr, and the exit code when nonzero. \
 Each call is a fresh process: `cd`, variables, and other shell state do not carry over to the next call. \
-The call blocks until the command exits; there is no timeout unless `timeout_seconds` is set, and a timeout kills the whole process tree. \
+{duration} \
 Write scratch files with {scratch}, which another session can overwrite. \
-Output beyond the tool-output limit is truncated."
+Output beyond the tool-output limit loses its middle."
         ),
         input_schema: serde_json::json!({
             "type": "object",
@@ -140,9 +158,13 @@ pub(crate) trait ProcessSupervisor: Sized {
     fn attach(child: &tokio::process::Child) -> Result<Self, ToolError>;
 
     fn kill(&mut self);
+
+    /// Gives the tree away without killing it.
+    fn let_go(self) -> CommandTree;
 }
 
-/// A finished shell command. Retained stdout and stderr share the tool's
+/// What a shell call returned with: its command's end, or that it goes on in
+/// the background. Retained stdout and stderr share the tool's
 /// `max_output_bytes`; `truncated` reports dropped bytes.
 ///
 /// `process` is the view lifecycle hooks read instead of parsing the
@@ -152,24 +174,58 @@ pub(crate) trait ProcessSupervisor: Sized {
 pub(crate) struct ShellOutcome {
     pub(crate) stdout: String,
     pub(crate) stderr: String,
-    /// Process exit code; `None` when a signal terminated the command.
+    /// Process exit code; `None` when a signal terminated the command or it
+    /// still runs.
     pub(crate) exit_code: Option<i32>,
     pub(crate) truncated: bool,
     pub(crate) wall_time_ms: u64,
+    /// Set when the command goes on as a background process.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub(crate) still_running: Option<StillRunning>,
+    /// `None` while the command still runs: hooks are told of an exit.
     #[serde(skip)]
-    pub(crate) process: ProcessResult,
+    pub(crate) process: Option<ProcessResult>,
 }
 
-/// Dropped output kept per stream for [`ShellOutcome::process`]: enough to fill
-/// one hook payload field at its default bound.
-const PROCESS_TAIL_BYTES: usize = rho_sdk::hooks::DEFAULT_MAX_FIELD_BYTES;
+/// The background process a command goes on as.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct StillRunning {
+    pub(crate) state: RunningState,
+    pub(crate) process_id: String,
+}
+
+/// The state `process` gives a process that runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RunningState {
+    Running,
+}
+
+/// How the text of a command that ran out of time starts.
+pub(crate) const TIMED_OUT: &str = "command timed out";
+
+/// Dropped output kept per stream: enough for the end the model reads, and to
+/// fill one hook payload field ([`ShellOutcome::process`]) at its default bound.
+fn stream_tail(max_output_bytes: usize) -> StreamTail {
+    StreamTail::new(max_output_bytes.max(rho_sdk::hooks::DEFAULT_MAX_FIELD_BYTES))
+}
+
+/// Stands where output was left out. Nothing keeps a finished command's output.
+fn left_out_note(bytes: usize) -> String {
+    format!(
+        "[{bytes} bytes left out here; to read them, write the output to a file and read a range]"
+    )
+}
 
 /// Spawns `execution`, supervises it with `S`, and streams output updates.
+/// With `hand_over`, a command that takes longer goes on at its host, and the
+/// result says so.
 pub(crate) async fn run<S: ProcessSupervisor>(
     execution: ProcessExecution,
     tool_name: &str,
     cancellation: RunCancellation,
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
     let mut command = build_command(&execution, tool_name)?;
     S::prepare(&mut command);
@@ -186,8 +242,16 @@ pub(crate) async fn run<S: ProcessSupervisor>(
 
     let start = Instant::now();
     let max_output_bytes = execution.output_limits().max_output_bytes();
-    let mut streams = StreamSession::attach(&mut child, max_output_bytes);
     let timeout = execution.output_limits().timeout();
+    // A timeout that comes no later than the hand-over ends the command first.
+    let mut hand_over =
+        hand_over.filter(|to| timeout.is_none_or(|timeout| timeout > to.rule.after));
+    let mut streams = StreamSession::attach(&mut child, max_output_bytes);
+    if hand_over.is_some() {
+        streams.recent = Some(RecentReads::new(max_output_bytes));
+    }
+    let hand_over_at = hand_over.as_ref().map(|to| to.rule.after);
+    let mut hand_over_sleep = Box::pin(tokio::time::sleep(hand_over_at.unwrap_or(Duration::MAX)));
     let mut timeout_sleep = Box::pin(tokio::time::sleep(timeout.unwrap_or(Duration::MAX)));
     let mut update_tick = tokio::time::interval(UPDATE_INTERVAL);
     update_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -211,14 +275,49 @@ pub(crate) async fn run<S: ProcessSupervisor>(
                     on_update(vec![running_content(&streams.stdout, &streams.stderr)]);
                 }
             }
+            () = &mut hand_over_sleep, if hand_over.is_some() => {
+                // A command that has just ended, or was just cancelled, is
+                // told as that.
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                if cancellation.is_cancelled() {
+                    continue;
+                }
+                let Some(HandOver { rule, command, note }) = hand_over.take() else {
+                    continue;
+                };
+                // Nothing awaits from here on: the command has one owner.
+                let (output, reads) = streams.hand_over();
+                let command = LongCommand {
+                    command,
+                    child,
+                    #[cfg(windows)]
+                    job: supervisor.let_go(),
+                    started: start,
+                    timeout: timeout.map(|timeout| timeout - rule.after),
+                    output: reads,
+                    note,
+                };
+                #[cfg(unix)]
+                supervisor.let_go();
+                let process_id = rule.host.take_over(command);
+                return still_running_result(
+                    &output,
+                    process_id,
+                    rule.after,
+                    start.elapsed(),
+                    max_output_bytes,
+                );
+            }
             _ = &mut timeout_sleep, if timeout.is_some() => {
                 supervisor.kill();
                 let _ = child.start_kill();
                 let _ = child.wait().await;
                 let output = streams.finish().await;
                 return Err(timeout_error(
-                    &output.stdout,
-                    &output.stderr,
+                    &LongText::captured(&output.stdout, &output.stdout_tail),
+                    &LongText::captured(&output.stderr, &output.stderr_tail),
                     timeout.unwrap_or_default(),
                     max_output_bytes,
                 ));
@@ -234,29 +333,109 @@ pub(crate) async fn run<S: ProcessSupervisor>(
         joined(&output.stdout, &output.stdout_tail),
         joined(&output.stderr, &output.stderr_tail),
     )
-    .with_truncated(output.stdout_tail.lost() || output.stderr_tail.lost());
+    .with_truncated(output.stdout_tail.lost() + output.stderr_tail.lost() > 0);
     let outcome = ShellOutcome {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         exit_code: status.code(),
         truncated: output.truncated,
         wall_time_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
-        process,
+        still_running: None,
+        process: Some(process),
     };
+    let room = crate::rendered::text_room(max_output_bytes, &outcome).map_err(encode_error)?;
     let result = finished_result(
         status,
-        outcome.stdout.as_bytes(),
-        outcome.stderr.as_bytes(),
+        &LongText::captured(&output.stdout, &output.stdout_tail),
+        &LongText::captured(&output.stderr, &output.stderr_tail),
         elapsed,
-        max_output_bytes,
+        room,
     );
     Ok(crate::Rendered::new(result, outcome).failed_if(!status.success()))
+}
+
+fn encode_error(error: serde_json::Error) -> ToolError {
+    ToolError::Message(format!("could not encode the result: {error}"))
+}
+
+/// The result of a command that goes on as `process_id`, with its output so
+/// far.
+fn still_running_result(
+    output: &CollectedOutput,
+    process_id: String,
+    after: Duration,
+    elapsed: Duration,
+    max_output_bytes: usize,
+) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
+    let text = shell_output_within(
+        &so_far(&output.stdout, &output.stdout_tail),
+        &so_far(&output.stderr, &output.stderr_tail),
+        ShellFooter::StillRunning {
+            after,
+            process_id: &process_id,
+        },
+        max_output_bytes,
+    );
+    let mut outcome = ShellOutcome {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        exit_code: None,
+        truncated: output.truncated,
+        wall_time_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        still_running: Some(StillRunning {
+            state: RunningState::Running,
+            process_id,
+        }),
+        process: None,
+    };
+    if crate::json_len(&outcome).map_err(encode_error)? > max_output_bytes {
+        // Too long to keep whole. The text has the output, so a script loses
+        // that rather than what the command became.
+        outcome.stdout.clear();
+        outcome.stderr.clear();
+        outcome.truncated = true;
+    }
+    Ok(crate::Rendered::new(text, outcome))
+}
+
+/// The text of a stream that may go on in the middle of a character.
+fn so_far(head: &[u8], tail: &StreamTail) -> LongText {
+    let last = if tail.bytes().is_empty() {
+        head
+    } else {
+        tail.bytes()
+    };
+    LongText::captured(head, tail).without_partial_end(last)
 }
 
 /// A stream's retained start followed by its kept tail. They are contiguous
 /// unless the tail reports lost bytes, so one decode keeps characters whole.
 fn joined(head: &[u8], tail: &StreamTail) -> String {
     String::from_utf8_lossy(&[head, tail.bytes()].concat()).into_owned()
+}
+
+/// A command for `executable` as the child will find it: on the `PATH` its
+/// environment gives it, found here so std can start it with `posix_spawn`
+/// rather than fork ([`crate::process_session::program_on_path`]).
+fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
+    #[cfg(unix)]
+    {
+        let path = crate::process_env::process_variable(execution.environment(), "PATH");
+        let found = crate::process_session::program_on_path(
+            executable.as_os_str(),
+            path.as_deref(),
+            execution.working_directory(),
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = Command::new(found);
+            command.as_std_mut().arg0(executable);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = execution;
+    Command::new(executable)
 }
 
 fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Command, ToolError> {
@@ -271,7 +450,7 @@ fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Comman
             "{tool_name} received an unsupported process plan"
         )));
     };
-    let mut command = Command::new(executable);
+    let mut command = program_command(executable, execution);
     let login_bash = executable == "bash" && arguments.iter().any(|arg| arg == "-lc");
     let script = if login_bash {
         login_shell_script(shell_script)
@@ -301,7 +480,9 @@ const CHUNK_CHANNEL_CAPACITY: usize = 32;
 
 /// Collects child stdout/stderr and owns reader teardown.
 ///
-/// Retained stdout+stderr never exceed `max_output_bytes`. Readers keep draining
+/// Retained stdout+stderr share `max_output_bytes`, but a stream that starts
+/// after the other used it up still keeps the start a result can show
+/// ([`most_start`]). Readers keep draining
 /// the pipes after that budget is full so a noisy command cannot exhaust memory
 /// before timeout or completion. `finish` is the only graceful shutdown path;
 /// Drop aborts any still-running readers so cancel/error returns cannot leak
@@ -311,9 +492,11 @@ struct StreamSession {
     readers: Vec<tokio::task::JoinHandle<()>>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    /// Bytes past the retained budget, kept for the process result.
+    /// Last bytes past the retained budget.
     stdout_tail: StreamTail,
     stderr_tail: StreamTail,
+    /// The newest reads, kept only for a command that may be handed over.
+    recent: Option<RecentReads>,
     retained_bytes: usize,
     max_output_bytes: usize,
     /// Set once any output byte was dropped for the retained budget.
@@ -353,8 +536,9 @@ impl StreamSession {
             readers,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            stdout_tail: StreamTail::new(PROCESS_TAIL_BYTES),
-            stderr_tail: StreamTail::new(PROCESS_TAIL_BYTES),
+            stdout_tail: stream_tail(max_output_bytes),
+            stderr_tail: stream_tail(max_output_bytes),
+            recent: None,
             retained_bytes: 0,
             max_output_bytes: max_output_bytes.max(1),
             truncated: false,
@@ -370,13 +554,17 @@ impl StreamSession {
     fn apply_chunk(&mut self, chunk: Option<(StreamKind, Vec<u8>)>) {
         match chunk {
             Some((kind, bytes)) => {
+                if let Some(recent) = &mut self.recent {
+                    recent.push(kind, &bytes);
+                }
                 let remaining = self.max_output_bytes.saturating_sub(self.retained_bytes);
-                let take = bytes.len().min(remaining);
-                self.truncated |= take < bytes.len();
                 let (retained, tail) = match kind {
                     StreamKind::Stdout => (&mut self.stdout, &mut self.stdout_tail),
                     StreamKind::Stderr => (&mut self.stderr, &mut self.stderr_tail),
                 };
+                let start = most_start(self.max_output_bytes).saturating_sub(retained.len());
+                let take = bytes.len().min(remaining.max(start));
+                self.truncated |= take < bytes.len();
                 tail.push(&bytes[take..]);
                 if take > 0 {
                     retained.extend_from_slice(&bytes[..take]);
@@ -398,6 +586,21 @@ impl StreamSession {
         while let Ok(chunk) = self.chunk_rx.try_recv() {
             self.apply_chunk(Some(chunk));
         }
+        self.collected()
+    }
+
+    /// Gives up the output: what was read as the result shows it, and as the
+    /// command's next owner takes it, with the reads that follow. The readers
+    /// go on.
+    fn hand_over(mut self) -> (CollectedOutput, LongCommandOutput) {
+        self.readers.clear();
+        let (_, closed) = tokio::sync::mpsc::channel(1);
+        let rest = std::mem::replace(&mut self.chunk_rx, closed);
+        let recent = self.recent.take().unwrap_or_default();
+        (self.collected(), recent.followed_by(rest))
+    }
+
+    fn collected(&mut self) -> CollectedOutput {
         CollectedOutput {
             stdout: std::mem::take(&mut self.stdout),
             stderr: std::mem::take(&mut self.stderr),
@@ -463,8 +666,8 @@ fn running_content(stdout: &[u8], stderr: &[u8]) -> String {
 
 fn finished_result(
     status: std::process::ExitStatus,
-    stdout: &[u8],
-    stderr: &[u8],
+    stdout: &LongText,
+    stderr: &LongText,
     elapsed: Duration,
     max_output_bytes: usize,
 ) -> String {
@@ -475,8 +678,8 @@ fn finished_result(
         .unwrap_or_else(|| "signal".into());
     finished_content(
         (!status.success()).then_some(exit_code.as_str()),
-        &String::from_utf8_lossy(stdout),
-        &String::from_utf8_lossy(stderr),
+        stdout,
+        stderr,
         elapsed,
         max_output_bytes,
     )
@@ -486,35 +689,63 @@ fn finished_result(
 /// signal of a command that did not succeed.
 pub(crate) fn finished_content(
     exit: Option<&str>,
-    stdout: &str,
-    stderr: &str,
+    stdout: &LongText,
+    stderr: &LongText,
     elapsed: Duration,
     max_output_bytes: usize,
 ) -> String {
-    truncate(
-        format_shell_output(stdout, stderr, ShellFooter::Finished { elapsed, exit }),
+    shell_output_within(
+        stdout,
+        stderr,
+        ShellFooter::Finished { elapsed, exit },
         max_output_bytes,
     )
 }
 
 pub(crate) fn timeout_error(
-    stdout: &[u8],
-    stderr: &[u8],
+    stdout: &LongText,
+    stderr: &LongText,
     timeout: Duration,
     max_output_bytes: usize,
 ) -> ToolError {
-    let secs = timeout.as_secs();
-    let streams = format_shell_output(
-        &String::from_utf8_lossy(stdout),
-        &String::from_utf8_lossy(stderr),
-        ShellFooter::None,
-    );
-    let message = if streams.is_empty() {
-        format!("command timed out after {secs}s")
-    } else {
-        format!("command timed out after {secs}s\n\n{streams}")
+    let notice = format!("{TIMED_OUT} after {}s", timeout.as_secs());
+    if stdout.is_empty() && stderr.is_empty() {
+        return ToolError::Message(notice);
+    }
+    let room = max_output_bytes.saturating_sub(notice.len() + "\n\n".len());
+    let streams = shell_output_within(stdout, stderr, ShellFooter::None, room);
+    ToolError::Message(format!("{notice}\n\n{streams}"))
+}
+
+/// [`format_shell_output`] in at most `max` bytes. Only the streams are cut,
+/// each in its middle; labels and footer always stay. A stream shorter than
+/// half the room stays whole and leaves the rest of its half to the other.
+fn shell_output_within(
+    stdout: &LongText,
+    stderr: &LongText,
+    footer: ShellFooter<'_>,
+    max: usize,
+) -> String {
+    let note = |bytes| {
+        match footer {
+        ShellFooter::StillRunning { .. } => format!(
+            "[{bytes} bytes left out here; polling the process from cursor 0 reads the newest it keeps]"
+        ),
+        ShellFooter::None | ShellFooter::Running | ShellFooter::Finished { .. } => {
+            left_out_note(bytes)
+        }
+    }
     };
-    ToolError::Message(truncate(message, max_output_bytes))
+    let filler = |stream: &LongText| if stream.is_empty() { "" } else { "x" };
+    let (out, err) = (filler(stdout), filler(stderr));
+    let envelope = format_shell_output(out, err, footer).len() - out.len() - err.len();
+    let room = max.saturating_sub(envelope);
+    let share = |other: &LongText| room.saturating_sub(other.len()).max(room / 2);
+    format_shell_output(
+        &stdout.within(share(stderr), note),
+        &stderr.within(share(stdout), note),
+        footer,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -524,6 +755,11 @@ enum ShellFooter<'a> {
     Finished {
         elapsed: Duration,
         exit: Option<&'a str>,
+    },
+    /// The command goes on as `process_id`.
+    StillRunning {
+        after: Duration,
+        process_id: &'a str,
     },
 }
 
@@ -555,6 +791,9 @@ fn format_shell_output(stdout: &str, stderr: &str, footer: ShellFooter<'_>) -> S
             "time: {}  exit code: {code}",
             format_elapsed(elapsed)
         )),
+        ShellFooter::StillRunning { after, process_id } => {
+            sections.push(still_running_line(after, process_id));
+        }
     }
     sections.join("\n\n")
 }
@@ -564,10 +803,14 @@ fn format_shell_output(stdout: &str, stderr: &str, footer: ShellFooter<'_>) -> S
 pub struct ShellContent {
     pub notice: Option<String>,
     pub stdout: String,
+    pub stderr: String,
     pub exit_code: Option<i64>,
     /// Non-numeric exit token (for example `signal`) when no exit code is present.
     pub exit_status: Option<String>,
+    /// How long the command ran, or had run when it went to the background.
     pub duration_ms: Option<u64>,
+    /// The command had not ended: this is its progress, or, with a
+    /// `duration_ms`, the result of a call that left it running.
     pub running: bool,
 }
 
@@ -578,6 +821,15 @@ pub fn parse_shell_content(content: &str) -> ShellContent {
         return parsed;
     }
 
+    // They are for the model, not about the command, and would hide the labels.
+    let content = crate::rtk::note::without_note(content);
+    let content = crate::rendered::without_dropped_data_note(content);
+    if let Some((output, after)) = split_still_running(content) {
+        parsed.running = true;
+        parsed.duration_ms = u64::try_from(after.as_millis()).ok();
+        apply_shell_body(&mut parsed, output);
+        return parsed;
+    }
     let (notice, rest) = split_shell_notice(content);
     parsed.notice = notice;
 
@@ -602,7 +854,7 @@ fn split_shell_notice(content: &str) -> (Option<String>, &str) {
     {
         return (Some(notice.to_string()), &content[notice.len() + 2..]);
     }
-    if content.starts_with("command timed out") {
+    if content.starts_with(TIMED_OUT) {
         if let Some((notice, rest)) = content.split_once("\n\n") {
             return (Some(notice.to_string()), rest);
         }
@@ -656,26 +908,18 @@ fn apply_shell_footer(parsed: &mut ShellContent, footer: Option<&str>) {
     }
 }
 
+/// Splits `body` at its last `stderr:` label, as stdout may print one too.
+/// Text without labels is stdout.
 fn apply_shell_body(parsed: &mut ShellContent, body: &str) {
-    if body.is_empty() {
-        return;
-    }
-    if let Some(stdout) = body.strip_prefix("stdout:\n") {
-        parsed.stdout = stdout
-            .rsplit_once("\n\nstderr:")
-            .map_or(stdout, |(stdout, _)| stdout)
-            .trim_end()
-            .to_string();
-        return;
-    }
-    if body.starts_with("stderr:\n") {
-        return;
-    }
-    parsed.stdout = body
-        .rsplit_once("\n\nstderr:")
-        .map_or(body, |(stdout, _)| stdout)
-        .trim_end()
-        .to_string();
+    let (stdout, stderr) = match body.strip_prefix("stderr:\n") {
+        Some(stderr) => ("", stderr),
+        None => {
+            let body = body.strip_prefix("stdout:\n").unwrap_or(body);
+            body.rsplit_once("\n\nstderr:\n").unwrap_or((body, ""))
+        }
+    };
+    parsed.stdout = stdout.trim_end().to_string();
+    parsed.stderr = stderr.trim_end().to_string();
 }
 
 #[cfg(test)]

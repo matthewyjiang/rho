@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    approval::Page,
     approval_frame,
     composer_chrome::ComposerDividerSlot,
     composer_layout::{content_width, prompt_width, PROMPT_PREFIX},
@@ -29,13 +30,14 @@ use super::{
     secret_ask::secret_ask_frame,
     setup_screen::SETUP_ESCAPE_VERB,
     styled_line,
+    suggestion::suggestion_spans,
     text_input::text_input_frame,
     transcript_search::transcript_search_frame,
     truncate_one_line, App, ComposerMode, InputFrame, LineFill, Theme, MAX_COMMAND_SUGGESTIONS,
     MIN_COMMAND_DESCRIPTION_WIDTH,
 };
 
-/// Rows of a session outside an inline picker that must stay visible: history
+/// Rows of a session outside an inline picker or choice that must stay visible: history
 /// headroom, the composer divider, and the statusline.
 const PICKER_RESERVED_FEED_ROWS: usize = 5;
 
@@ -50,6 +52,9 @@ pub(super) struct ComposerFrame {
     /// Proposed window of a single-line field. Retained only when this frame
     /// is painted, never by history measurements or pointer hit testing.
     pub(super) editor_window: Option<EditorWindow>,
+    /// The part of an approval's text it has, which counts as seen by the same
+    /// rule.
+    pub(super) approval_page: Option<Page>,
 }
 
 impl ComposerFrame {
@@ -60,6 +65,7 @@ impl ComposerFrame {
             copy_hit: None,
             choice_hits: Vec::new(),
             editor_window: None,
+            approval_page: None,
         }
     }
 }
@@ -89,7 +95,8 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 
 impl App {
     /// Called only by the session/setup paint paths, after resolving the real
-    /// field width. Other frame consumers must not retain the proposed window.
+    /// field width. Other frame consumers must not retain the proposed window,
+    /// or count an approval's text as seen.
     pub(super) fn retain_composer_window(
         &mut self,
         frame: &mut ComposerFrame,
@@ -100,6 +107,12 @@ impl App {
             return;
         }
         if visible.is_empty() {
+            return;
+        }
+        if let (Some(page), ComposerMode::Approval(approval)) =
+            (frame.approval_page, self.input_ui.request_or_composer_mut())
+        {
+            approval.painted(page, visible);
             return;
         }
         let Some(window) = frame.editor_window else {
@@ -118,6 +131,7 @@ impl App {
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
             | ComposerMode::Panel(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::Side => {}
         }
     }
@@ -136,7 +150,8 @@ impl App {
             | ComposerMode::Approval(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::InlineChoice(_)
-            | ComposerMode::TranscriptSearch(_) => Theme::input_prompt(),
+            | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_) => Theme::input_prompt(),
             ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
@@ -170,6 +185,10 @@ impl App {
                     },
                 )
             });
+        let missing_hooks = (slot == ComposerDividerSlot::Top)
+            .then(|| self.missing_hooks_caption())
+            .flatten();
+        let right = DividerCaption::joined(missing_hooks, right);
         labeled_divider_line(left, right, style, width)
     }
 
@@ -245,6 +264,7 @@ impl App {
             ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),
+            ComposerMode::Cards(selection) => selection.frame(width),
             ComposerMode::InteractivePending(pending) => {
                 let view =
                     login_composer_view(pending, width, /*hovered*/ composer_copy_hovered);
@@ -256,7 +276,10 @@ impl App {
             ComposerMode::InlineChoice(modal) => inline_choice_frame(
                 &modal.choice,
                 width,
-                /*return_to_parent*/ modal.parent_picker.is_some(),
+                /*room*/
+                self.viewport_under_rails(viewport_height)
+                    .saturating_sub(PICKER_RESERVED_FEED_ROWS),
+                /*return_to_parent*/ modal.returns(),
             ),
             request @ (ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
@@ -301,14 +324,16 @@ impl App {
             );
         }
         if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
-            let placeholder = if self.composer_shows_abort_hint() {
-                "esc abort"
+            let row = &mut text_lines[0].spans;
+            if self.composer_shows_abort_hint() {
+                row.push(Span::styled("esc abort", Theme::dim()));
+            } else if let Some(suggestion) = self.offered_suggestion() {
+                row.extend(suggestion_spans(suggestion, content_width(width)));
             } else {
-                "Type a message"
-            };
-            text_lines[0]
-                .spans
-                .push(Span::styled(placeholder, Theme::dim()));
+                let hint = self.info.runtime.input_hint();
+                let hint = truncate_one_line(&hint, content_width(width));
+                row.push(Span::styled(hint, Theme::dim()));
+            }
         }
         lines.extend(text_lines);
         ComposerFrame::new(
@@ -350,6 +375,7 @@ impl App {
                         .into_iter()
                         .map(|hit| hit.map_target(ComposerChoice::Approval))
                         .collect(),
+                    approval_page: Some(frame.page),
                     ..ComposerFrame::new(frame.lines, Position { x: 0, y: 0 })
                 })
             }
@@ -363,6 +389,7 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Panel(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
         }
     }

@@ -1,14 +1,15 @@
 //! Setup state for a session, and the header copy that follows from it.
 //!
-//! One fact decides how a running session presents itself: whether the active
-//! provider has usable credentials. The session header and the statusline badge
-//! read the same [`SetupState`], so a login or a logout changes them together
-//! instead of letting them drift apart.
+//! What mostly decides how a running session presents itself is whether the
+//! active provider has usable credentials. The session header and the
+//! statusline badge read the same [`SetupState`], so a login or a logout
+//! changes them together instead of letting them drift apart.
 //!
 //! [`SetupEntry`] is the separate question of whether this launch opens the
 //! full-screen setup at all, and at which step. See [`super::setup_screen`].
 
 use ratatui::{style::Style, text::Span};
+use rho_protocol::SessionCapability;
 
 use super::theme::Theme;
 
@@ -57,9 +58,11 @@ impl Hint {
     }
 }
 
-/// Hints for a session that can already run a turn.
+const REASONING_HINT: Hint = Hint::reference(" shift+tab    Cycle reasoning level");
+
+/// Hints for a session that can already run a turn, below
+/// [`REASONING_HINT`] when it takes a reasoning level.
 const READY_HINTS: &[Hint] = &[
-    Hint::reference(" shift+tab    Cycle reasoning level"),
     Hint::reference(" ctrl+p       Cycle pinned models"),
     Hint::reference(" ctrl+c       Clear the composer"),
     Hint::reference(" /            Show available commands"),
@@ -121,12 +124,17 @@ pub(crate) enum SetupEntry {
 pub(super) struct SetupState {
     /// The active provider resolved to usable credentials.
     pub(super) signed_in: bool,
+    /// The session's runtime leaves its model's reasoning level to Rho.
+    pub(super) takes_reasoning: bool,
 }
 
 impl Default for SetupState {
     /// A session that can run a turn, which is what most sessions are.
     fn default() -> Self {
-        Self { signed_in: true }
+        Self {
+            signed_in: true,
+            takes_reasoning: true,
+        }
     }
 }
 
@@ -139,11 +147,16 @@ impl SetupState {
 
     /// Header hint lines. Hiding hints only drops the ready-session reference
     /// block; a signed-out session keeps `/login`, the step that unblocks it.
-    pub(super) fn hints(self, header_hints: HeaderHints) -> &'static [Hint] {
+    pub(super) fn hints(self, header_hints: HeaderHints) -> Vec<Hint> {
         match (self.signed_in, header_hints) {
-            (false, _) => SIGNED_OUT_HINTS,
-            (true, HeaderHints::Shown) => READY_HINTS,
-            (true, HeaderHints::Hidden) => &[],
+            (false, _) => SIGNED_OUT_HINTS.to_vec(),
+            (true, HeaderHints::Shown) => self
+                .takes_reasoning
+                .then_some(REASONING_HINT)
+                .into_iter()
+                .chain(READY_HINTS.iter().copied())
+                .collect(),
+            (true, HeaderHints::Hidden) => Vec::new(),
         }
     }
 }
@@ -154,6 +167,10 @@ impl super::App {
     pub(super) fn setup_state(&self) -> SetupState {
         SetupState {
             signed_in: self.info.services.auth_unavailable.is_none(),
+            takes_reasoning: self
+                .session_engine
+                .unavailable(SessionCapability::ModelSettings)
+                .is_none(),
         }
     }
 

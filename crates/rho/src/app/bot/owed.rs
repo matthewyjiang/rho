@@ -1,0 +1,301 @@
+//! What a channel's turns leave in the record, so that it holds over a
+//! restart: which session answers and how far it read, whose answer is
+//! owed, what Rho itself has yet to say, and how many turns bots started.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    ids::{AccountId, ChannelId, MessageId},
+    record::{Ask, Channel, Discord, Level},
+    work::{Modes, Wanted},
+};
+
+/// The most turns in a row that bots start with no person writing between.
+//
+// The try: two bots that are asked to talk to each other stop by themselves
+// after two to four.
+const BOT_TURNS: u32 = 5;
+
+/// The session that answers in a channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Talk {
+    pub(super) session: String,
+    /// How far it read the channel and each thread it was @ed in.
+    pub(super) read: BTreeMap<ChannelId, MessageId>,
+}
+
+/// The @ a turn answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Answering {
+    pub(super) ask: Ask,
+    pub(super) session: String,
+    /// Whether its asker, a person with a level still, has no answer yet.
+    pub(super) owed: bool,
+    /// The work it wants, which the person is asked for once the @ has its
+    /// answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) wanted: Vec<Wanted>,
+    /// If it tells how work for the @ ended, which was answered before: what
+    /// Rho says of that when it doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tells: Option<Sentence>,
+    /// As [`Say::after`], of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
+}
+
+/// Something Rho itself says, once, below the @ it is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Say {
+    pub(super) ask: Ask,
+    pub(super) what: Sentence,
+    /// The newest message there before the turn whose words this stands in
+    /// for. What the bot posted below the @ after it are those words, so this
+    /// needn't be said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
+}
+
+impl Say {
+    pub(super) fn new(ask: Ask, what: Sentence) -> Self {
+        let after = None;
+        Self { ask, what, after }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Sentence {
+    NoAnswer,
+    NotAnswered,
+    BotTurns,
+    Approved,
+    NotApproved,
+    NotStarted,
+    TakenOver,
+    WorkOver,
+    WorkStopped,
+}
+
+impl Sentence {
+    const ALL: [Self; 9] = [
+        Self::NoAnswer,
+        Self::NotAnswered,
+        Self::BotTurns,
+        Self::Approved,
+        Self::NotApproved,
+        Self::NotStarted,
+        Self::TakenOver,
+        Self::WorkOver,
+        Self::WorkStopped,
+    ];
+
+    /// Whether `text`, which the bot's account posted, is one of these, word
+    /// for word. A session that sent the same words is taken for Rho.
+    pub(super) fn is_one(text: &str) -> bool {
+        Self::ALL
+            .iter()
+            .any(|sentence| sentence.to_string() == text)
+    }
+
+    /// Whether it stands in for an answer, so that one below the @ will do.
+    pub(super) fn is_for_an_answer(self) -> bool {
+        match self {
+            Self::NoAnswer | Self::NotAnswered | Self::BotTurns => true,
+            Self::Approved
+            | Self::NotApproved
+            | Self::NotStarted
+            | Self::TakenOver
+            | Self::WorkOver
+            | Self::WorkStopped => false,
+        }
+    }
+}
+
+impl std::fmt::Display for Sentence {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoAnswer => write!(formatter, "No answer."),
+            Self::NotAnswered => write!(formatter, "Couldn't answer."),
+            Self::BotTurns => write!(
+                formatter,
+                "{BOT_TURNS} turns without a person. @ me to go on."
+            ),
+            Self::Approved => write!(formatter, "Approved. I've started."),
+            Self::NotApproved => write!(formatter, "Not approved."),
+            Self::NotStarted => write!(formatter, "Couldn't start."),
+            Self::TakenOver => write!(formatter, "My owner took over."),
+            Self::WorkOver => write!(formatter, "The work is over."),
+            Self::WorkStopped => write!(formatter, "The work stopped without an answer."),
+        }
+    }
+}
+
+/// How many turns bots started, and whether the channel was told.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Limits {
+    /// The turns bots started since a person wrote.
+    bot_turns: u32,
+    told_bots: bool,
+}
+
+/// How a turn ended for the one it was to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnWas {
+    Finished,
+    /// It failed or was stopped.
+    CutShort,
+    /// As [`Self::CutShort`], and the session doesn't have what the turn was
+    /// to read, or, as Rho ended first, may not.
+    Unread,
+}
+
+impl Channel {
+    /// Its session answers here no more, and the next @ gets another.
+    pub(super) fn end_talk(&mut self) {
+        self.earlier
+            .extend(self.talk.take().map(|talk| talk.session));
+    }
+
+    /// `account` is owed no answer any more, nor work.
+    pub(super) fn owes_nobody(&mut self, account: AccountId) {
+        self.waiting.retain(|ask| ask.asker != account);
+        self.answered(|ask| ask.asker == account);
+        self.to_say.retain(|say| say.ask.asker != account);
+        self.withdraw_work(account);
+    }
+
+    /// The asker of the @ that `is_it` has his answer.
+    pub(super) fn answered(&mut self, is_it: impl FnOnce(&Ask) -> bool) {
+        if let Some(answering) = &mut self.answering {
+            answering.owed &= !is_it(&answering.ask);
+        }
+    }
+
+    /// The turn under way in `channel`, which this is, ended, or none is
+    /// after a restart: its session read up to its @, and what it still owes,
+    /// Rho says. Once it answered, the person is asked for the work it wants,
+    /// to run in what `modes` decide.
+    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
+        let Some(Answering {
+            ask,
+            session,
+            owed,
+            wanted,
+            tells,
+            after,
+        }) = self.answering.take()
+        else {
+            return;
+        };
+        if let Some(what) = tells {
+            // It reads nothing of the channel.
+            if owed {
+                // First, as what else Rho says below the @ would pass for the
+                // turn's words.
+                self.to_say.insert(0, Say { ask, what, after });
+            }
+            return;
+        }
+        let (read, what) = match was {
+            TurnWas::Finished => (true, Sentence::NoAnswer),
+            TurnWas::CutShort => (true, Sentence::NotAnswered),
+            // Rho may have ended after the bot said that it asks for the work
+            // and before it could save that. Below those words,
+            // "Couldn't answer." would be left out.
+            TurnWas::Unread if !wanted.is_empty() => (false, Sentence::NotStarted),
+            TurnWas::Unread => (false, Sentence::NotAnswered),
+        };
+        let talk = self.talk.as_mut().filter(|talk| talk.session == session);
+        if let (true, Some(talk)) = (read, talk) {
+            let place = ask.thread.unwrap_or(channel);
+            let read = talk.read.entry(place).or_insert(ask.message);
+            *read = ask.message.max(*read);
+        }
+        match owed {
+            true => self.say(ask, what),
+            false => self.ask_for_wanted(&ask, wanted, modes),
+        }
+    }
+
+    /// A person wrote in the channel or a thread of it, whoever it is.
+    /// Returns whether that changes anything.
+    pub(super) fn person_wrote(&mut self) -> bool {
+        std::mem::take(&mut self.limits) != Limits::default()
+    }
+}
+
+impl Discord {
+    /// Whether `account` is a bot's. One nobody gave a level is not known.
+    fn is_bot(&self, channel: &Channel, account: AccountId) -> bool {
+        account != self.owner.id
+            && channel
+                .accounts
+                .get(&account)
+                .is_some_and(|account| account.bot)
+    }
+
+    /// The first @ in `channel` that a turn may answer, with the lower of the
+    /// asker's levels when he wrote it and now. It waits on; those before it
+    /// that no turn may answer don't.
+    pub(super) fn next_ask(&mut self, channel: ChannelId) -> Option<Ask> {
+        loop {
+            let added = self.channels.get(&channel)?;
+            let ask = added.waiting.first()?.clone();
+            let level = ask.level.min(self.level(channel, ask.asker));
+            let is_over = self.is_bot(added, ask.asker) && added.limits.bot_turns >= BOT_TURNS;
+            if level > Level::None && !is_over {
+                return Some(Ask { level, ..ask });
+            }
+            let added = self.channels.get_mut(&channel)?;
+            added.waiting.remove(0);
+            if level > Level::None && !std::mem::replace(&mut added.limits.told_bots, true) {
+                let what = Sentence::BotTurns;
+                added.to_say.push(Say::new(ask, what));
+            }
+        }
+    }
+
+    /// The turn that answers `ask`, which [`Self::next_ask`] gave, starts in
+    /// `session`. `false`, and nothing changes, if the asker wrote another
+    /// meanwhile, lost his level, or the session no longer answers here.
+    pub(super) fn take_ask(&mut self, channel: ChannelId, ask: &Ask, session: &str) -> bool {
+        if self.level(channel, ask.asker) == Level::None {
+            return false;
+        }
+        let Some(added) = self.channels.get(&channel) else {
+            return false;
+        };
+        let by_bot = self.is_bot(added, ask.asker);
+        let place = |waiting: &Ask| (waiting.message, waiting.thread) == (ask.message, ask.thread);
+        let Some(waits) = added.waiting.iter().position(place) else {
+            return false;
+        };
+        let Some(added) = self.channels.get_mut(&channel) else {
+            return false;
+        };
+        let is_current = |talk: &Talk| talk.session == session;
+        if !added.talk.as_ref().is_some_and(is_current) {
+            return false;
+        }
+        added.waiting.remove(waits);
+        if by_bot {
+            added.limits.bot_turns += 1;
+        }
+        added.answering = Some(Answering {
+            ask: ask.clone(),
+            session: session.to_owned(),
+            owed: !by_bot,
+            wanted: Vec::new(),
+            tells: None,
+            after: None,
+        });
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "owed_tests.rs"]
+mod tests;

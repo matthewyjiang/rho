@@ -32,6 +32,23 @@ updates:
         versions: [">=0.46"] # pdf-inspector 1.25 requires ^0.45
       - dependency-name: sse-stream
         versions: [">=0.3"] # rmcp 3.8 exposes sse-stream 0.2 types
+      # Held back on purpose. `update-types` stops version updates only, where
+      # `versions` would stop security updates too.
+      #
+      # 3.15 and later. As a bare bump, 3.16 keeps stdio MCP servers from
+      # starting under `rho run` in a terminal, refuses some servers' questions
+      # and drops some stored sign-ins. Drop once rho accepts the changed
+      # sign-ins and names its own protocol version.
+      - dependency-name: rmcp
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      # 0.62 and later, as Cargo counts 0.x steps as major. The other crates in
+      # the Windows build use 0.61, so 0.101 would add a copy only rho uses.
+      # Drop once they move on.
+      - dependency-name: windows-sys
+        update-types:
+          - version-update:semver-major
     groups:
       # One PR for all semver-compatible bumps; majors get their own PRs
       # since they usually need code changes.
@@ -56,6 +73,20 @@ updates:
       docs:
         patterns:
           - "*"
+
+  # The Rust version CI and releases build with (.github/rust-toolchain.toml).
+  # In no group: a new Rust can bring new Clippy lints, so it needs its own PR.
+  # Dependabot doesn't apply a cooldown to Rust yet (dependabot-core#16940).
+  - package-ecosystem: rust-toolchain
+    directory: /.github
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
 
   # Workflow actions under .github/workflows.
   - package-ecosystem: github-actions

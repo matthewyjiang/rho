@@ -1,0 +1,234 @@
+//! Shows the person what waits for their yes (see `app::bot`): each question
+//! is open, as a request of its own, in the private chat, wherever it came
+//! up, for as long as the bot's record has it. So the chat is opened for one,
+//! also after a restart.
+
+use std::{sync::Arc, time::Duration};
+
+use rho_protocol::{
+    display::{
+        NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+        NotificationSubject, NotificationTone, NotificationVisibility,
+    },
+    ErrorCode, InputRequestId, Resolution, RpcError,
+};
+
+use super::{bot_work::NotOpened, engine::Engine, inputs::Answered, LoadedSession, Sessions};
+use crate::{
+    app::{
+        bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
+        daemon_http::device_pair::machine_name,
+        session_events::card,
+    },
+    display_transcript::{DisplayRow, NotificationRow},
+    hooks::Presence,
+    paths::BotPlace,
+};
+
+/// The wait before the next look while something is open: the chat may not
+/// have opened, or a delete that failed took it out of the daemon.
+const PAUSE: Duration = Duration::from_secs(60);
+
+impl Sessions {
+    /// Keeps open just what waits, until the daemon starts stopping.
+    pub(super) async fn show_bot_approvals(&self, bot: &Bots) {
+        loop {
+            // Before the look, so no change after it is missed.
+            let changed = bot.changed();
+            tokio::pin!(changed);
+            self.show_bot_approvals_now(bot).await;
+            tokio::select! {
+                () = self.stopping.cancelled() => return,
+                () = changed => {}
+                () = tokio::time::sleep(PAUSE), if !bot.open_approvals().is_empty() => {}
+            }
+        }
+    }
+
+    async fn show_bot_approvals_now(&self, bot: &Bots) {
+        let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
+        if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
+            // As if they were there: a question runs nothing, and they see
+            // what is wrong with a hook beside it (see `bot_hooks`).
+            let opened = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
+            if let Err(error) = opened.await {
+                tracing::warn!(%error, "could not open the private chat, where the bot asks something");
+            }
+        }
+        // As a rename left it: a question names the machine too.
+        let here = machine_name();
+        let loaded: Vec<_> = self.loaded().values().cloned().collect();
+        for session in loaded.iter().filter(|session| session.bot.is_some()) {
+            let asks_here = is_chat(session);
+            if asks_here {
+                self.reload_chat_hooks(session).await;
+            }
+            let gone = session.change_inputs(|inputs| {
+                // Read under the requests' lock, as an answer settles.
+                let asks = match asks_here {
+                    true => bot.open_approvals(),
+                    false => Vec::new(),
+                };
+                inputs.show_bot_approvals(asks, &here)
+            });
+            // They go on in the chat that took its place.
+            if asks_here {
+                for approval in gone {
+                    let why = Ended::Closed(bot.why_withdrawn(&approval));
+                    session.leave_line(bot::ended_line(&approval, &why, &here), /*work*/ None);
+                }
+            }
+        }
+    }
+
+    /// Carries out the person's answer to request `id` in `session`, the
+    /// private chat. The request stays open until that is done, and is as it
+    /// was if it can't be done now. Only an answer that counted says so in the
+    /// chat. Clients show an error as it comes, so each is a sentence for the
+    /// person, and what went wrong inside is in the log.
+    pub(super) async fn settle_bot_approval(
+        &self,
+        session: &Arc<LoadedSession>,
+        id: InputRequestId,
+        answered: Answered,
+    ) -> Result<(), RpcError> {
+        let bot = &self.bot;
+        let deciding = bot.decide(&answered.question).map_err(not_counted)?;
+        let work = &deciding.work;
+        // Its asker had the level a moment ago, or it would be withdrawn.
+        let (ended, work) = match answered.allowed {
+            false => (Ended::Refused, None),
+            true => match bot.may_start(deciding.channel, work).await {
+                Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
+                // Another try can't help.
+                Err(why) => (Ended::Closed(why.to_string()), None),
+                Ok(()) => match self.open_work(session, work).await {
+                    Ok(opened) => (Ended::Allowed, Some(opened)),
+                    Err(NotOpened::FolderElse) => {
+                        (Ended::Closed(bot::FOLDER_ELSE.to_owned()), None)
+                    }
+                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
+                },
+            },
+        };
+        let resolution = match ended {
+            Ended::Closed(_) => Resolution::Withdrawn,
+            Ended::Allowed | Ended::Refused => Resolution::Answered,
+        };
+        let waited = session.change_inputs(|inputs| {
+            let waited = match &work {
+                Some(work) => deciding.started(work.as_str()),
+                None => deciding.refused(),
+            }?;
+            if waited {
+                inputs.close_bot_approval(id, resolution);
+            }
+            Ok::<_, Refused>(waited)
+        });
+        if !matches!(waited, Ok(true)) {
+            if let Some(opened) = &work {
+                self.discard_work(&deciding.work, opened).await;
+            }
+        }
+        if !waited.map_err(not_counted)? {
+            return Err(not_counted(Refused::NotAsked));
+        }
+        let work = work.map(|opened| deciding.work.done_in(opened.as_str()));
+        let line = bot::ended_line(&answered.approval, &ended, &machine_name());
+        session.leave_line(line, work);
+        Ok(())
+    }
+}
+
+/// Why an answer of the person did not count, for them to read.
+fn not_counted(refused: Refused) -> RpcError {
+    tracing::warn!(%refused, "an answer to a question of the bot did not count");
+    let (code, why) = match refused {
+        Refused::NotAsked | Refused::NotAdded | Refused::NotOnDiscord | Refused::NoBot => (
+            ErrorCode::InputNotOpen,
+            "This question is not open any more.",
+        ),
+        Refused::FolderAway(_) => (
+            ErrorCode::SessionOpenFailed,
+            "This folder can't be opened now. The log says why.",
+        ),
+        Refused::Deciding => (
+            ErrorCode::InvalidParams,
+            "Another answer to this is being carried out.",
+        ),
+        _ => (ErrorCode::InternalError, "Your answer could not be saved."),
+    };
+    RpcError::new(code, why)
+}
+
+impl LoadedSession {
+    /// Has `line` stay in the conversation, for the person alone, with the way
+    /// to the session of the `work` it tells of: after the turn under way,
+    /// which its row must not cut in two.
+    pub(super) fn leave_line(self: &Arc<Self>, line: String, work: Option<WorkSession>) {
+        self.leave_line_over(line, /*below*/ None, work);
+    }
+
+    /// As [`Self::leave_line`], with the words `below` it as they are.
+    pub(super) fn leave_line_over(
+        self: &Arc<Self>,
+        line: String,
+        below: Option<String>,
+        work: Option<WorkSession>,
+    ) {
+        let subject = match work {
+            Some(WorkSession { session, machine }) => NotificationSubject::BotApproval {
+                session: Some(session),
+                machine,
+            },
+            None => NotificationSubject::BotApproval {
+                session: None,
+                machine: None,
+            },
+        };
+        let session = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut);
+            let Some(runtime) = runtime else {
+                return;
+            };
+            let row = NotificationRow::single(
+                NotificationCard {
+                    title: line,
+                    sender: "Rho".to_owned(),
+                    recipient: "you".to_owned(),
+                    delivery: NotificationDelivery::Received,
+                    tone: NotificationTone::Neutral,
+                    preview: NotificationPreview::Full,
+                    visibility: NotificationVisibility::Conversation,
+                    reference: None,
+                    subtitle: None,
+                    body: String::new(),
+                    output: below,
+                    details: Vec::new(),
+                },
+                subject,
+                NotificationOutcome::Completed,
+            );
+            let row = DisplayRow::Notification(Box::new(row));
+            if let Err(error) = runtime.save_row(row.clone()) {
+                tracing::warn!(session = %session.id, %error, "could not save how a question of the bot ended");
+            }
+            session.feed.publish([card(&row)]);
+        });
+    }
+
+    /// Whether the bot asks something in it, which nobody could answer once
+    /// it is unloaded.
+    pub(super) fn has_bot_approvals(&self) -> bool {
+        self.inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .has_bot_approvals()
+    }
+}
+
+#[cfg(test)]
+#[path = "bot_approvals_tests.rs"]
+mod tests;

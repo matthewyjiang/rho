@@ -88,6 +88,26 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BackgroundStatus",
             reads_as(unseen(), BackgroundStatus::Unknown),
         ),
+        ("BotAction", reads_as(unseen_kind(), BotAction::Unknown)),
+        (
+            "BotConnection",
+            reads_as(unseen_kind(), BotConnection::Unknown),
+        ),
+        ("BotFace", reads_as(unseen(), BotFace::Unknown)),
+        ("BotLevel", reads_as(unseen(), BotLevel::Unknown)),
+        (
+            "BotLinkedFolderResponse",
+            reads_as(unseen_kind(), BotLinkedFolderResponse::Unknown),
+        ),
+        (
+            "BotLinkedReadResponse",
+            reads_as(unseen_kind(), BotLinkedReadResponse::Unknown),
+        ),
+        (
+            "BotLinkedWork",
+            reads_as(unseen_kind(), BotLinkedWork::Unknown),
+        ),
+        ("BotReadTool", reads_as(unseen(), BotReadTool::Unknown)),
         (
             "BranchLookup",
             reads_as(unseen_kind(), BranchLookup::Unknown),
@@ -180,6 +200,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DeviceKind", reads_as(unseen(), DeviceKind::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        ("ForgeDiff", reads_as(unseen_kind(), ForgeDiff::Unknown)),
         ("ForgeKind", reads_as(unseen_kind(), ForgeKind::Unknown)),
         (
             "ForgePullRequestAction",
@@ -240,6 +261,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
+        ("LeftOutWhy", reads_as(unseen(), LeftOutWhy::Unknown)),
         ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
         ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
         (
@@ -324,6 +346,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
         ),
         (
+            "NetworkService",
+            reads_as(unseen(), NetworkService::Unknown),
+        ),
+        (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
         ),
@@ -353,6 +379,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
         ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
+        ("PastEnd", reads_as(unseen(), PastEnd::Unknown)),
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
         ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (
@@ -425,6 +452,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "PullRequestState",
             reads_as(unseen(), PullRequestState::Unknown),
+        ),
+        (
+            "PullRequestThreadSide",
+            reads_as(unseen(), PullRequestThreadSide::Unknown),
         ),
         (
             "PullRequestThreadState",
@@ -527,6 +558,22 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), SessionReportData::Unknown),
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        (
+            "SharedEffect",
+            reads_as(unseen_kind(), SharedEffect::Unknown),
+        ),
+        (
+            "SharedSettings",
+            reads_as(unseen_kind(), SharedSettings::Unknown),
+        ),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
+        (
+            "SharedUnavailable",
+            reads_as(unseen_kind(), SharedUnavailable::Unknown),
+        ),
         ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
         ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
         ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
@@ -568,6 +615,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
         ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("TriggerHold", reads_as(unseen_kind(), TriggerHold::Unknown)),
+        (
+            "TriggerRunAnswer",
+            reads_as(unseen_kind(), TriggerRunAnswer::Unknown),
+        ),
+        (
+            "TriggerTarget",
+            reads_as(unseen_kind(), TriggerTarget::Unknown),
+        ),
+        ("TriggerTime", reads_as(unseen_kind(), TriggerTime::Unknown)),
         ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
         ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
         (
@@ -617,6 +674,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "WorktreeHead",
             reads_as(unseen_kind(), WorktreeHead::Unknown),
+        ),
+        (
+            "WorktreeInFolderLoss",
+            reads_as(unseen_kind(), WorktreeInFolderLoss::Unknown),
+        ),
+        (
+            "WorktreeInFolderRefusal",
+            reads_as(unseen_kind(), WorktreeInFolderRefusal::Unknown),
+        ),
+        (
+            "WorktreeInFolderVerdict",
+            reads_as(unseen_kind(), WorktreeInFolderVerdict::Unknown),
         ),
         (
             "WorktreeLoss",

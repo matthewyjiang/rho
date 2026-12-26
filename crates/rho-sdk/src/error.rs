@@ -215,6 +215,9 @@ pub struct ProviderError {
     diagnostic: Option<ProviderDiagnostic>,
     /// Provider-supplied wait hint from `Retry-After` or an equivalent field.
     retry_after: Option<Duration>,
+    /// Status of the HTTP response the failure came with.
+    http_status: Option<u16>,
+    empty_response: bool,
 }
 
 impl ProviderError {
@@ -229,6 +232,24 @@ impl ProviderError {
             retryability,
             diagnostic: None,
             retry_after: None,
+            http_status: None,
+            empty_response: false,
+        }
+    }
+
+    /// The model ended its answer without text or a tool call. Provider
+    /// adapters report every such answer with this, so that a run whose host
+    /// allows it ([`crate::BoundaryInputRequest::respond_or_end`]) can end there.
+    /// Elsewhere it is retried as a temporary failure.
+    pub fn empty_response(diagnostic: impl Into<String>) -> Self {
+        Self {
+            empty_response: true,
+            ..Self::new(
+                ProviderErrorKind::InvalidResponse,
+                "provider returned a temporary invalid response",
+                Retryability::Retryable,
+            )
+            .with_diagnostic(diagnostic)
         }
     }
 
@@ -244,6 +265,12 @@ impl ProviderError {
     /// Records a provider-supplied wait before the next attempt may succeed.
     pub fn with_retry_after(mut self, retry_after: Duration) -> Self {
         self.retry_after = Some(retry_after);
+        self
+    }
+
+    /// Records the status of the HTTP response the provider failed with.
+    pub fn with_http_status(mut self, status: u16) -> Self {
+        self.http_status = Some(status);
         self
     }
 
@@ -265,8 +292,19 @@ impl ProviderError {
         self.retry_after
     }
 
+    /// Status of the HTTP response the provider failed with. `None` when no
+    /// response came, as when the request could not be sent or signed.
+    pub fn http_status(&self) -> Option<u16> {
+        self.http_status
+    }
+
     pub fn is_retryable(&self) -> bool {
         self.retryability == Retryability::Retryable
+    }
+
+    /// Whether this is an [`Self::empty_response`].
+    pub fn is_empty_response(&self) -> bool {
+        self.empty_response
     }
 
     pub fn interrupted(message: impl Into<String>) -> Self {
@@ -287,6 +325,8 @@ impl fmt::Debug for ProviderError {
             .field("retryability", &self.retryability)
             .field("diagnostic_available", &self.diagnostic.is_some())
             .field("retry_after", &self.retry_after)
+            .field("http_status", &self.http_status)
+            .field("empty_response", &self.empty_response)
             .finish()
     }
 }

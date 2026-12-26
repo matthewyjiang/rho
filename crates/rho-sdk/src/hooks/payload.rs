@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{
     workspace::{
         CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
-        ProcessEnvironment, ProcessExecution, ProcessInvocation,
+        ProcessEnvironment, ProcessExecution, ProcessInvocation, SessionControlAction,
     },
     StopReason,
 };
@@ -102,7 +102,8 @@ pub enum HookCapability {
     /// it (`new`, `prompt`, `steer`, `cancel`, or `answer`, which answers
     /// one of its questions), `session` the session, `null` for one it
     /// starts, `workspace` the session's workspace, and `text` what the
-    /// operation sends, `null` for a cancel.
+    /// operation sends, or, when it sends nothing, what it does, such as
+    /// "Remove trigger `ci`. Nothing is sent or started." `null` for a cancel.
     ControlSession {
         action: String,
         session: Option<String>,
@@ -135,7 +136,8 @@ pub enum HookToolStatus {
 /// Exit status and output of the process an `after_tool_use` call ran.
 ///
 /// Present only for calls that ran a process to completion. A call that timed
-/// out, was cancelled, or never started has no process result.
+/// out, was cancelled, never started, or left its process running in the
+/// background has no process result.
 ///
 /// Output is cut at two layers. The tool keeps what it can under its own budget
 /// and sets `truncated` when it lost some. Past the hook field bound, each
@@ -315,7 +317,7 @@ pub struct AfterToolUsePayload {
     pub capability: Option<HookCapability>,
     /// How the process the call ran exited; `None` (JSON `null`) when it ran
     /// no process to completion: the tool runs none, or the call was denied,
-    /// timed out, or was cancelled.
+    /// timed out, was cancelled, or left its process running.
     pub process: Option<HookProcessResult>,
     pub status: HookToolStatus,
     pub failure: Option<HookFailure>,
@@ -509,10 +511,23 @@ pub(crate) fn summarize_capability(
                 bounds,
                 truncation,
             ),
+            // A hook program is sent no reason, so what is done in place of
+            // sending goes here. A cancel says it all.
             text: target
                 .text
-                .clone()
-                .map(|text| bounded_string(text, "payload.capability.text", bounds, truncation)),
+                .as_deref()
+                .or_else(|| match target.action {
+                    SessionControlAction::Cancel => None,
+                    _ => request.purpose(),
+                })
+                .map(|text| {
+                    bounded_string(
+                        text.to_owned(),
+                        "payload.capability.text",
+                        bounds,
+                        truncation,
+                    )
+                }),
         },
     }
 }

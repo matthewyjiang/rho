@@ -3,11 +3,17 @@
 //! arrives as a view. Telling the daemon the session was seen goes past the
 //! queue, and nothing shows its answer.
 
-use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
+use anyhow::Context as _;
 
-use crate::tui::daemon_requests::SettingsWords;
+use crate::{
+    app::daemon_client,
+    tui::{
+        daemon_requests::{SettingsWords, SyncChange},
+        missing_hooks::MissingHooksOf,
+    },
+};
 
-use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
+use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
 impl DaemonSession {
     /// Whether the session's MCP servers still connect, so a prompt waits.
@@ -23,28 +29,48 @@ impl DaemonSession {
     /// Refuses a request about the session before it opened, and one
     /// once following ended.
     fn ensure_followed(&self) -> anyhow::Result<()> {
-        match &self.following {
-            Following::Draft(_) => anyhow::bail!(NOT_OPENED),
-            Following::Attached(attachment) if attachment.ended => anyhow::bail!(LOST),
-            Following::Attached(_) => Ok(()),
+        anyhow::ensure!(!self.is_draft(), NOT_OPENED);
+        self.ensure_not_ended()
+    }
+
+    /// Refuses a request once following ended, saying why it did.
+    fn ensure_not_ended(&self) -> anyhow::Result<()> {
+        match self.why_ended() {
+            Some(why) => anyhow::bail!(why),
+            None => Ok(()),
         }
     }
 
+    pub(in crate::tui) fn read_child_sessions(
+        &self,
+        lookup: crate::tui::child_sessions::Lookup,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .read_child_sessions(lookup)
+    }
+
+    pub(in crate::tui) fn edit_child_sessions(
+        &self,
+        edit: crate::tui::child_sessions::Edit,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .edit_child_sessions(edit)
+    }
+
     /// Tells the daemon the person saw the session, which stops other
-    /// clients from listing it as unread. A failure is not worth showing,
-    /// and a reattach says the session rests again.
+    /// clients from listing it as unread. After a failure, a reattach says
+    /// the session rests again.
     pub(in crate::tui) fn mark_seen(&self) {
         let Target::Attached { link, session } = self.target.borrow().clone() else {
             return;
         };
-        if !link.names(DaemonFeature::SessionSeen) {
-            return;
-        }
-        tokio::spawn(async move {
-            let _ = link
-                .request::<SessionSeenMethod>(&SessionSeenParams::new(session))
-                .await;
-        });
+        tokio::spawn(async move { daemon_client::mark_seen(link.client(), session).await });
     }
 
     /// Request live inventory without waiting for the active turn.
@@ -65,6 +91,14 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .reload_mcp()
+    }
+
+    /// Ask which hooks the session runs without, or would once it opens;
+    /// they arrive as `DaemonView::MissingHooks`.
+    pub(in crate::tui) fn read_missing_hooks(&self, of: MissingHooksOf) {
+        if let Some(requests) = &self.requests {
+            requests.read_missing_hooks(of);
+        }
     }
 
     /// Ask for a report on the session, which arrives as
@@ -92,22 +126,11 @@ impl DaemonSession {
     }
 
     /// Ask for the daemon's jobs without waiting for the active turn;
-    /// they arrive as `DaemonView::Jobs`.
+    /// they arrive as `DaemonView::Jobs`. Asked of whichever daemon runs once
+    /// following ended, and never starts one.
     pub(in crate::tui) fn request_jobs(&self) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
-        self.requests
-            .as_ref()
-            .expect("attached session has requests")
-            .request_jobs()
-    }
-
-    /// Look again whether the sessions that call the person are still there.
-    pub(in crate::tui) fn recheck_session_calls(&self) {
-        if let Some(requests) = &self.requests {
-            requests.recheck_session_calls();
-        }
+        let requests = self.requests.as_ref().context(LOST)?;
+        requests.request_jobs()
     }
 
     /// Ask for the session's processes, and one's output from a cursor on,
@@ -148,19 +171,6 @@ impl DaemonSession {
             .stop_background(item)
     }
 
-    /// A blocking delete of saved sessions through the daemon, which can
-    /// let go of one it holds open: one answer per id, in order. For the
-    /// blocking pool only, never a runtime thread.
-    pub(in crate::tui) fn deleter(&self) -> crate::tui::sessions_hub_tasks::DeleteHeld {
-        let deleter = self
-            .requests
-            .as_ref()
-            .expect("attached session has requests")
-            .deleter();
-        let runtime = tokio::runtime::Handle::current();
-        Box::new(move |sessions| runtime.block_on(deleter.delete(sessions)))
-    }
-
     /// Rename the session without waiting for the active turn; its
     /// `TitleChanged` event reports the new title.
     pub(in crate::tui) fn rename(&self, title: String) -> anyhow::Result<()> {
@@ -179,13 +189,44 @@ impl DaemonSession {
         params: rho_protocol::ConfigSetParams,
         words: SettingsWords,
     ) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         self.requests
             .as_ref()
             .expect("attached session has requests")
             .set_config(params, words)
+    }
+
+    /// Saves whether projects' hooks are trusted; how it went arrives as a
+    /// view in `words`, and the change itself as `SettingsChanged`.
+    pub(in crate::tui) fn set_hooks_trust(
+        &self,
+        trusted: bool,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .set_hooks_trust(trusted, words)
+    }
+
+    /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.
+    pub(in crate::tui) fn request_sync(&self) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .request_sync()
+    }
+
+    /// Carries out what a person decided about syncing; what came of it
+    /// arrives as a view, and the change itself as `DaemonView::Sync`.
+    pub(in crate::tui) fn change_sync(&self, change: SyncChange) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .change_sync(change)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview
@@ -228,9 +269,7 @@ impl DaemonSession {
             self.configure_draft(change);
             return Ok(());
         }
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         let pinned = match change {
             rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
             _ => None,

@@ -57,7 +57,8 @@ rewrites `src/install/pin.rs`.
 - **A fresh profile per launch,** created under `ManagerOptions::profiles_dir`
   and removed when that browser closes.
 - **Closed when idle.** The browser stays open while any `Context` is held, and
-  closes once none has been for `ManagerOptions::unload_idle_after`.
+  closes once none has been for `ManagerOptions::unload_idle_after`. When every
+  user's context has been released, it closes as soon as none is held.
 - **Started again when lost.** After the browser closed while idle, or exited,
   the next call starts a new one. `Context::opened` returns `Opened::Replaced`
   for a user whose earlier context went with it, so the caller can say its

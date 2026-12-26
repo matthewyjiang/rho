@@ -141,10 +141,14 @@ pub(super) fn job_summary(
         worktree_removed_at: _,
         worktree_git_dir: _,
         worktree_branch: _,
+        worktree_repos: _,
+        worktrees_removed: _,
         resume_after_restart: _,
         agent,
         title,
         keeping: _,
+        // One whose session is not there is not listed at all.
+        presence: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
         // Not on the wire: the notices it makes are.
@@ -156,23 +160,35 @@ pub(super) fn job_summary(
         seen,
         // On the wire once it makes a turn the person's.
         person_waits: _,
+        waiting,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
         // Not on the wire: the notices they make are.
         reports: _,
+        // Not on the wire: only the daemon opens a session with it.
+        opening: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
         let child = wire::ChildInfo::new(role);
-        let child = match agent {
-            Some(agent) => child.running_as(agent.id, agent.engine),
+        let child = match &agent {
+            Some(agent) => child.running_as(&agent.id, agent.engine),
             None => child,
         };
-        match title {
+        match &title {
             Some(title) => child.titled(title),
             None => child,
         }
     });
+    let (agent, title) = match subject {
+        JobSubject::Session { .. } => (agent, title),
+        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => (None, None),
+    };
+    let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
+    let bot_channel = crate::paths::rho_dir()
+        .ok()
+        .and_then(|rho_home| crate::paths::bot_channel(&workspace, &rho_home))
+        .map(|channel| channel.to_string());
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {
@@ -215,6 +231,11 @@ pub(super) fn job_summary(
         child,
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
+        waiting: waiting.wire(),
+        agent,
+        engine,
+        title,
+        bot_channel,
     }
 }
 

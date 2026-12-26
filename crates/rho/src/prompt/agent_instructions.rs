@@ -7,8 +7,12 @@ use super::host_prompt::HOST_HEADING;
 
 const HEADING: &str = "\n\n# Agent instructions\n\n";
 
-/// The section that renders `text`, an agent's instructions.
+/// The section that renders `text`, an agent's instructions; empty for an
+/// agent without any.
 pub(crate) fn section(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
     format!("{HEADING}{text}")
 }
 

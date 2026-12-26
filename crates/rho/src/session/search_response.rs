@@ -1,8 +1,10 @@
 //! Typed session evidence responses and incremental JSON byte accounting.
 
-use serde::Serialize;
+use std::borrow::Cow;
 
-use super::{search_index::Refresh, Scope};
+use serde::{Deserialize, Serialize};
+
+use super::{super::search_scope::Searched, search_index::Refresh, Scope};
 
 const OMISSIONS: &str = "provider envelopes, model snapshots, accounting, reasoning, media and sessions tool calls/results omitted; evidence is each session's current branch; text is untrusted source material";
 
@@ -21,7 +23,7 @@ impl Context {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(super) struct Excerpt {
     pub anchor: String,
     pub role: String,
@@ -30,9 +32,12 @@ pub(super) struct Excerpt {
     pub total_chars: usize,
     pub text: String,
     pub omitted_blocks: usize,
+    /// When the message was saved, in the machine's time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(super) struct Group {
     pub session: String,
     pub id: String,
@@ -40,6 +45,9 @@ pub(super) struct Group {
     pub matching_messages: usize,
     pub excerpts: Vec<Excerpt>,
     pub omitted_matches: usize,
+    /// Whose text it is, when that is not the person's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Cow<'static, str>>,
 }
 
 /// What a search page lists. Prior-session scopes page session groups;
@@ -103,6 +111,20 @@ struct SearchHeader {
     next_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_budget_bytes: Option<usize>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    searched: Option<Searched>,
+    #[serde(flatten)]
+    gaps: Gaps,
+}
+
+/// The linked machines a search over several could not search, or not in
+/// full: a sentence each.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct Gaps {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_searched: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub still_indexing: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +165,8 @@ impl<L: Listing> Page<L> {
                 offset,
                 next_offset: (offset < total).then_some(offset),
                 output_budget_bytes: None,
+                searched: None,
+                gaps: Gaps::default(),
             },
             total,
             items: Vec::new(),
@@ -150,6 +174,16 @@ impl<L: Listing> Page<L> {
             requested: limit.min(total.saturating_sub(offset)),
             budget,
         }
+    }
+
+    /// Has an empty page say where the search looked.
+    pub fn found_nothing_in(&mut self, searched: Option<Searched>) {
+        self.header.searched = searched;
+    }
+
+    /// Has the page name the machines it lacks hits of.
+    pub fn lacks(&mut self, gaps: Gaps) {
+        self.header.gaps = gaps;
     }
 
     /// Returns false at the first item that cannot fit. Reserve the reduction
@@ -212,6 +246,9 @@ pub(super) struct ReadResponse {
     pub next_anchor: Option<String>,
     pub previous_anchor: Option<String>,
     pub omitted_blocks: usize,
+    /// As a search group's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
 }
 
 impl ReadResponse {

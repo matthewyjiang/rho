@@ -5,25 +5,28 @@ use std::{io, path::PathBuf, time::Duration};
 use super::{
     paths::DaemonPaths,
     platform::{self, Stream},
+    served_here,
 };
 use rho_protocol::{
-    Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications, VersionMismatch,
+    Client, ClientError, ClientHello, ClientInfo, HandshakeOptions, HelloResponse, Notifications,
+    VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
 /// the restarted daemon to answer: `rho daemon restart`, and a client
 /// attaching again after the daemon detached it as restarting.
 //
-// Tripwire. The restart first waits up to `DRAIN_TIMEOUT` (4 s, in
-// `daemon_host::sessions`) from the request for the turns under way to save,
-// as a stop does, then re-executes. Measured with the debug binary, all of
-// `rho daemon restart` with no sessions, 150 runs each: 22 ms median (25 ms
-// max) idle, and 78 ms median (306 ms max) with all 12 cores saturated.
-// 10 s covers the drain, a cold page cache for the new binary, and its wait
-// for a config someone is saving (2.25 s, or twice that for a file that never
-// stops changing).
-// docs/protocol.md gives it to clients as how long to retry after a restart.
-pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(10);
+// Tripwire. The restart first answers the requests the daemon already read,
+// then waits up to `RESTART_DRAIN_TIMEOUT` (10 s, in `daemon_host::sessions`)
+// for the turns under way to save, then re-executes. Measured with the debug
+// binary, all of `rho daemon restart` with no sessions, 150 runs each: 22 ms
+// median (25 ms max) idle, and 78 ms median (306 ms max) with all 12 cores
+// saturated. 20 s covers the drain, seconds of requests before it, a cold page
+// cache for the new binary, and its wait for a config someone is saving
+// (2.25 s, or twice that for a file that never stops changing).
+// Other clients read the number from `rho-protocol` or docs/protocol.md.
+pub(crate) const DAEMON_RESTART_TIMEOUT: Duration =
+    Duration::from_secs(DAEMON_RESTART_TIMEOUT_SECS);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConnectError {
@@ -45,6 +48,29 @@ impl ConnectError {
             _ => None,
         }
     }
+
+    /// As [`is_incompatible_handshake`].
+    pub(crate) fn is_incompatible(&self) -> bool {
+        matches!(self, Self::Handshake(error) if is_incompatible_handshake(error))
+    }
+
+    /// The handshake's failure, if that is what this is.
+    pub(crate) fn into_handshake(self) -> Option<ClientError> {
+        match self {
+            Self::Handshake(error) => Some(error),
+            Self::NotRunning | Self::Io { .. } => None,
+        }
+    }
+}
+
+/// Whether a handshake failed as `error` because the daemon is a build this
+/// client cannot talk to: its protocol is incompatible, or its hello
+/// unreadable.
+pub(crate) fn is_incompatible_handshake(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_)
+    )
 }
 
 /// What a `rho` process connects to the daemon as, which decides what its
@@ -86,12 +112,19 @@ pub(crate) struct Connection {
 }
 
 /// Connects to the running daemon and completes the handshake. Never starts
-/// a daemon.
+/// a daemon. One of this process that was asked to end counts as not
+/// running ([`served_here`]).
 pub(crate) async fn connect(
     paths: &DaemonPaths,
     hello: ClientHello,
 ) -> Result<Connection, ConnectError> {
-    handshake(paths, platform::connect(paths).await, hello).await
+    tokio::select! {
+        biased;
+        () = served_here::ending(&paths.socket) => Err(ConnectError::NotRunning),
+        connected = async {
+            handshake(paths, platform::connect(paths).await, hello).await
+        } => connected,
+    }
 }
 
 /// Opens a raw stream to the running daemon without sending `rho/hello`.
@@ -136,7 +169,9 @@ async fn handshake(
             })
         }
     };
-    let (client, notifications, hello) = Client::handshake(stream, hello).await?;
+    let options = HandshakeOptions::default().with_hooks_setting();
+    let (client, notifications, hello) =
+        Client::handshake_with_options(stream, hello, options).await?;
     Ok(Connection {
         client,
         notifications,

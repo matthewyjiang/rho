@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{
-    model::{ContentBlock, Message, ModelIdentity, ModelResponse, ToolCall, ToolSpec},
+    model::{
+        ContentBlock, Message, ModelIdentity, ModelResponse, ToolCall, ToolResultStatus, ToolSpec,
+    },
     provider::{ScriptedProvider, ScriptedTurn},
     tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
     SessionOptions, SystemPrompt, Workspace,
@@ -64,6 +66,7 @@ fn runtime_for(
                 PermissionMode::Bypass,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: SystemPrompt::None,
@@ -79,6 +82,7 @@ fn runtime_for(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            next_prompt: Default::default(),
             model_requests: None,
         },
         /*max_steps*/ None,
@@ -179,6 +183,47 @@ async fn codemode_mode_selects_each_live_provider_request() {
             &original
         );
     }
+}
+
+// Covers: a message of the bot's chat that a script sent, which no client
+// would show
+// Owner: application runtime tool exposure.
+#[tokio::test]
+async fn no_script_calls_a_tool_that_stands_alone() {
+    let config = Config::default();
+    let mut tools = AppToolSet::new(
+        &config,
+        RuntimeDiagnostics::new(&config),
+        ToolSetOptions::default(),
+    );
+    tools.code_mode().set_mode(CodemodeMode::Only);
+    tools.add_bundle(OwnedBundle(ContextExposure::Alone, vec![scripted("say")]));
+    let script = json!({"script": r#"result = call_tool("say", {})["content"]"#});
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("test", "test", "test"),
+        [
+            tool_call("nested", CODEMODE_TOOL_NAME, script),
+            tool_call("direct", "say", json!({})),
+            text_turn(),
+        ],
+    );
+    let workspace = Workspace::new(std::env::current_dir().unwrap()).unwrap();
+    let runtime = runtime_for(&config, &tools, &provider, workspace);
+    let session = runtime.session(SessionOptions::default()).await.unwrap();
+    session.complete("hi").await.unwrap();
+    let last = provider.recorded_requests().pop().unwrap();
+    let results: Vec<_> = last
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) => Some(result.status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [ToolResultStatus::Failed, ToolResultStatus::Succeeded]
+    );
 }
 
 // Covers: only mode blocks direct model execution of unadvertised natives but

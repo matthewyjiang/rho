@@ -22,10 +22,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams, LoginId, LoginOutcome,
-    LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
-    SessionId,
+    display::NotificationInfo, methods::Method, BuildSkew, Client, ClientError,
+    ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
+    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
+    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -55,7 +55,9 @@ pub(crate) enum Routed {
         seq: Seq,
         event: SessionEvent,
         after_entry: Option<EntryId>,
-        origin: Option<MessageOrigin>,
+        origin: Option<Box<MessageOrigin>>,
+        /// A notification card's typed side.
+        notification: Option<Box<NotificationInfo>>,
     },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
@@ -88,6 +90,8 @@ pub(crate) enum SettingsChange {
     Config(ConfigChangedParams),
     /// `rho/model/changed`: the whole model list.
     Models(ModelList),
+    /// `rho/shared/changed`: what this machine syncs is to be read again.
+    Shared,
 }
 
 /// Where the router sends what it reads. Shared across connections, so a
@@ -148,10 +152,9 @@ impl Daemon {
         Self::reaching(daemon_cli::Reach::StartIfNeeded, ConnectAs::Frontend)
     }
 
-    /// The daemon while one runs, never started, for requests that answer
-    /// no session's.
-    pub(crate) fn if_running() -> Self {
-        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Command)
+    /// A daemon for a person's frontend while one runs, never started.
+    pub(crate) fn for_frontend_if_running() -> Self {
+        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Frontend)
     }
 
     /// A daemon reached as `reach` allows, by connections that declare
@@ -169,15 +172,31 @@ impl Daemon {
     /// one closed. The error names what failed, such as a daemon that could
     /// not start, with its log file.
     pub(crate) async fn link(&self) -> Result<Arc<Link>, Unreachable> {
+        self.link_by(self.reach).await
+    }
+
+    /// As [`Self::link`], but never starts a daemon.
+    pub(crate) async fn running_link(&self) -> Result<Arc<Link>, Unreachable> {
+        self.link_by(daemon_cli::Reach::Running).await
+    }
+
+    async fn link_by(&self, reach: daemon_cli::Reach) -> Result<Arc<Link>, Unreachable> {
         let mut current = self.link.lock().await;
         if let Some(link) = current.as_ref().filter(|link| link.is_alive()) {
             return Ok(Arc::clone(link));
         }
+        let link = self.open(daemon_cli::connect_with(reach, self.connect_as).await?);
+        *current = Some(Arc::clone(&link));
+        Ok(link)
+    }
+
+    /// The link on `connection`, whose notifications it routes.
+    fn open(&self, connection: Connection) -> Arc<Link> {
         let Connection {
             client,
             notifications,
             hello,
-        } = daemon_cli::connect_with(self.reach, self.connect_as).await?;
+        } = connection;
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
@@ -192,7 +211,7 @@ impl Daemon {
         let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         let follows_jobs = features.contains(&DaemonFeature::JobChanges);
         let steers_attachments = features.contains(&DaemonFeature::SteerAttachments);
-        let link = Arc::new(Link {
+        Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
@@ -203,9 +222,15 @@ impl Daemon {
             steers_attachments,
             closed,
             fences,
-        });
-        *current = Some(Arc::clone(&link));
-        Ok(link)
+        })
+    }
+
+    /// A daemon already reached on `connection`, never started.
+    #[cfg(test)]
+    pub(crate) fn connected(connection: Connection) -> Self {
+        let mut daemon = Self::for_frontend_if_running();
+        *daemon.link.get_mut() = Some(daemon.open(connection));
+        daemon
     }
 
     /// The open connection, if there is one; never connects. For requests
@@ -397,6 +422,16 @@ async fn route(
     if let Some(login) = login {
         let _ = login.send(LoginEvent::Lost);
     }
+    release_fences(fences).await;
+}
+
+/// Lets go of every fence still in the channel, also one that is being sent
+/// right now. Dropping the receiver alone can miss that one: it would stay in
+/// the channel for as long as its [`Link`] lives, and whoever sent it would
+/// wait forever.
+async fn release_fences(mut fences: mpsc::UnboundedReceiver<oneshot::Sender<()>>) {
+    fences.close();
+    while fences.recv().await.is_some() {}
 }
 
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
@@ -410,6 +445,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: params.event,
                 after_entry: None,
                 origin: None,
+                notification: None,
             },
         ),
         DaemonNotification::SessionEventEnvelope(envelope) => (
@@ -418,7 +454,8 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 seq: envelope.params.seq,
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
-                origin: envelope.origin,
+                origin: envelope.origin.map(Box::new),
+                notification: envelope.notification,
             },
         ),
         DaemonNotification::SessionDetached(params) => {
@@ -455,12 +492,20 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             }
             return;
         }
+        DaemonNotification::SharedChanged(_) => {
+            if let Some(settings) = &routes.settings {
+                let _ = settings.send(SettingsChange::Shared);
+            }
+            return;
+        }
         DaemonNotification::JobChanged(params) => {
             if let Some(jobs) = &routes.jobs {
                 let _ = jobs.send(params);
             }
             return;
         }
+        // `/triggers` asks for its list itself, and `rho bot` for the bot.
+        DaemonNotification::TriggersChanged(_) | DaemonNotification::BotChanged(_) => return,
         // Each session's route hears why from its own `rho/session/detached`,
         // which comes first, and the connection's end follows.
         DaemonNotification::DaemonStopping(_) => return,
@@ -478,3 +523,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
 fn lock(routes: &Mutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
     routes.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;

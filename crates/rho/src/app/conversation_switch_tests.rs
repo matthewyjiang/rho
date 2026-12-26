@@ -13,11 +13,16 @@ use crate::{
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
     },
-    compaction::CompactionConfig,
+    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
+    config::{AuthOrigin, ConversationModel},
     permission::PermissionMode,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
 };
+
+fn running_on() -> ConversationModel {
+    ConversationModel::new("replacement", "next", "test-auth", AuthOrigin::Inferred)
+}
 
 fn identity(provider: &str, model: &str) -> ModelIdentity {
     ModelIdentity::new(provider, "test", model)
@@ -118,6 +123,7 @@ async fn switchable_session(
                 PermissionMode::Auto,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: SystemPrompt::None,
@@ -126,8 +132,10 @@ async fn switchable_session(
             provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig {
                 auto_compact: true,
-                threshold_percent: 80,
-                target_percent: 50,
+                levels: CompactionLevels::Own(CompactionPercents {
+                    threshold: 80,
+                    target: 50,
+                }),
                 summarizer: None,
             },
             context_window,
@@ -138,6 +146,7 @@ async fn switchable_session(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            next_prompt: Default::default(),
             model_requests: None,
         },
         /*max_steps*/ None,
@@ -178,17 +187,20 @@ async fn mid_session_switch_updates_provider_reasoning_and_compaction() {
         previous_provider,
         new_provider: Arc::clone(&new_provider),
         new_reasoning: rho_sdk::ReasoningLevel::Low,
-        auth: "test-auth",
+        running_on: &running_on(),
         compaction: CompactionConfig {
             auto_compact: true,
-            threshold_percent: 80,
-            target_percent: 50,
+            levels: CompactionLevels::Own(CompactionPercents {
+                threshold: 80,
+                target: 50,
+            }),
             summarizer: None,
         },
         context_window: Some(2_000),
         previous_context_window: Some(1_000),
         usage_recording: Default::default(),
         diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
+        next_prompt: Default::default(),
     })
     .unwrap();
 
@@ -227,12 +239,13 @@ async fn fresh_session_switch_stays_silent() {
             previous_provider,
             new_provider: replacement("replacement", "next"),
             new_reasoning: rho_sdk::ReasoningLevel::Low,
-            auth: "test-auth",
+            running_on: &running_on(),
             compaction: CompactionConfig::default(),
             context_window: None,
             previous_context_window: None,
             usage_recording: Default::default(),
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
+            next_prompt: Default::default(),
         })
         .unwrap();
 

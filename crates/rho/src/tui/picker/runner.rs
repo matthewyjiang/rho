@@ -21,7 +21,8 @@ use super::{
 };
 use crate::{
     keybindings::Keybindings,
-    tui::{click_sequence::ClickSequence, terminal_events::TerminalEvents, Theme},
+    terminal_input::terminal_events::TerminalEvents,
+    tui::{click_sequence::ClickSequence, Theme},
 };
 
 /// Runs the picker until a row is submitted or it is cancelled. Paste goes to
@@ -42,7 +43,9 @@ pub(super) async fn run(
                     Paragraph::new(overlay.lines).style(Theme::text()),
                     overlay.outer,
                 );
-                frame.set_cursor_position(overlay.cursor);
+                if let Some(cursor) = overlay.cursor {
+                    frame.set_cursor_position(cursor);
+                }
             }
         })?;
         let event = events.next().await?;
@@ -96,6 +99,7 @@ pub(super) async fn run(
                 | PickerKeyEffect::Handled
                 | PickerKeyEffect::ToggleFavorite
                 | PickerKeyEffect::ToggleModelScope
+                | PickerKeyEffect::SwitchScope
                 | PickerKeyEffect::DeleteRow => {}
             }
         }

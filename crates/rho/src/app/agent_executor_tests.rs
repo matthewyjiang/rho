@@ -18,12 +18,14 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
     let cloned = executor.clone();
 
     executor.update_selection(
-        "openai-codex",
-        "gpt-5.6-luna",
+        ConversationModel::new(
+            "openai-codex",
+            "gpt-5.6-luna",
+            "codex",
+            AuthOrigin::Inferred,
+        ),
         rho_sdk::ReasoningLevel::Low,
-        "codex",
     );
-
     let config = cloned.config.read().expect("delegated config lock");
     let chosen = config.expect_conversation_model();
     assert_eq!(
@@ -43,6 +45,63 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
         executor.launch_permission_mode(),
         crate::permission::PermissionMode::Supervised
     );
+}
+
+// Covers: an agent moves its parent's account though someone chose it, or
+// stays on one nobody did where its model needs a key.
+// Owner: agent executor (the parent's selection).
+#[test]
+fn a_parent_that_stays_on_its_auth_keeps_who_chose_it() {
+    let (chosen, inferred) = (AuthOrigin::Configured, AuthOrigin::Inferred);
+    let on = |model: &str, auth: &str, origin| ConversationModel::new("xai", model, auth, origin);
+    for (case, before, to, expected) in [
+        ("renewed", inferred, on("a", "xai-oauth", chosen), inferred),
+        (
+            "another model",
+            chosen,
+            on("b", "xai-oauth", inferred),
+            chosen,
+        ),
+        (
+            "chosen anew",
+            inferred,
+            on("b", "xai-oauth", chosen),
+            chosen,
+        ),
+        (
+            "another auth",
+            chosen,
+            on("a", "xai-api-key", inferred),
+            inferred,
+        ),
+    ] {
+        let config = Config {
+            conversation_model: Some(on("a", "xai-oauth", before)),
+            ..Config::default()
+        };
+        let executor = AgentExecutor::new(
+            config,
+            PathBuf::new(),
+            PathBuf::new(),
+            crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+                std::num::NonZeroUsize::MIN,
+            )),
+            SubagentHostInputBridge::new(),
+            crate::app::subagent_messaging::SubagentNoticeBridge::new(),
+        );
+
+        executor.update_selection(to.clone(), rho_sdk::ReasoningLevel::Low);
+
+        let config = executor.config.read().expect("delegated config lock");
+        assert_eq!(
+            config.conversation_model,
+            Some(ConversationModel {
+                auth_origin: expected,
+                ..to
+            }),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -77,6 +136,7 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     });
 
     // Bind before the parent model changes.
@@ -96,10 +156,13 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
     .unwrap();
 
     executor.update_selection(
-        "moonshot-kimi",
-        "kimi-parent-after",
+        ConversationModel::new(
+            "moonshot-kimi",
+            "kimi-parent-after",
+            "kimi-oauth",
+            AuthOrigin::Configured,
+        ),
         rho_sdk::ReasoningLevel::High,
-        "kimi-oauth",
     );
 
     let host_after = executor

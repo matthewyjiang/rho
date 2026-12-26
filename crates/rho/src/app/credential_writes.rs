@@ -20,16 +20,13 @@ use std::fmt;
 use anyhow::Context;
 use http::StatusCode;
 use rho_providers::{
-    auth::login_dispatch::ProviderAuthentication,
+    auth::{aws_login, login_dispatch::ProviderAuthentication},
     credentials::{self, CredentialError, CredentialStore},
-    model::{
-        provider_models::{check_api_key, ProviderModelEndpoint},
-        ModelError,
-    },
+    model::{provider_models::check_api_key, ModelError},
     provider::{self, ProviderAuthKind, ProviderDescriptor},
 };
 
-use super::{bootstrap, config_repository::ConfigRepository, endpoint_login};
+use super::{config_repository::ConfigRepository, endpoint_login};
 use crate::{config::Config, credential_store};
 
 /// Why a sign-in or sign-out wrote nothing, or failed partway. No variant's
@@ -55,6 +52,9 @@ pub(crate) enum CredentialWriteError {
     },
     #[error("the key is blank")]
     BlankKey,
+    /// A first Bedrock key with no region to send its requests to.
+    #[error("Bedrock needs an AWS region with the key: set AWS_REGION, or region in [providers.aws-bedrock] of config.toml, then save the key again")]
+    NoRegion,
     /// The provider refused the key: 400 or 401 from its models endpoint.
     /// `reason` says what failed.
     #[error("{provider} refused the key: {reason}")]
@@ -105,7 +105,7 @@ pub(crate) fn load_config_and_store(
         |error: anyhow::Error| CredentialWriteError::Config(error.context("could not load config"));
     let config = repository.load().map_err(unloaded)?;
     config.providers.activate().map_err(unloaded)?;
-    let path = bootstrap::absolute_config_path(repository).map_err(unloaded)?;
+    let path = repository.absolute_path().map_err(unloaded)?;
     credential_store::activate_from_config(&config, &path)
         .context("could not open the credential store")
         .map_err(CredentialWriteError::Store)?;
@@ -205,9 +205,16 @@ fn write_sign_out(
         .with_context(|| format!("could not delete {auth} credentials"))
         .map_err(CredentialWriteError::Store)?;
     if let Some(descriptor) = descriptor {
-        endpoint_login::forget(repository, *descriptor)
+        let forgot = endpoint_login::forget(repository, *descriptor)
             .with_context(|| format!("could not remove the {} login", descriptor.name))
             .map_err(CredentialWriteError::Config)?;
+        // Without its table the provider is off, so no other mode of it may
+        // stay signed in: Bedrock's API key goes with its AWS login.
+        if forgot {
+            ProviderAuthentication::delete_credentials(credentials, descriptor.name)
+                .with_context(|| format!("could not delete {} credentials", descriptor.name))
+                .map_err(CredentialWriteError::Store)?;
+        }
     }
     Ok(())
 }
@@ -260,6 +267,28 @@ impl ApiKeyAuth {
         self.auth
     }
 
+    /// Gives `config` the AWS region a Bedrock key's requests go to, when it
+    /// names none: the one `credentials`' party has in its environment.
+    /// Refuses the key without one, since nothing could use it. Other
+    /// providers need none.
+    pub(crate) fn settle_region(
+        &self,
+        config: &mut Config,
+        credentials: &dyn CredentialStore,
+    ) -> Result<(), CredentialWriteError> {
+        if !self.descriptor.enabled_by_config_table()
+            || config.providers.aws_region(self.descriptor.name).is_some()
+        {
+            return Ok(());
+        }
+        let region =
+            aws_login::environment_region(credentials).ok_or(CredentialWriteError::NoRegion)?;
+        config
+            .providers
+            .set_bedrock_region(&region)
+            .map_err(|error| CredentialWriteError::Config(error.into()))
+    }
+
     /// Asks the models endpoint `config` resolves for the provider about
     /// `key`, failing only [`CredentialWriteError::KeyRefused`]. Callers
     /// save a key the provider cannot be asked about (no model listing in
@@ -278,10 +307,7 @@ impl ApiKeyAuth {
             return Ok(KeyCheck::NoModelListing);
         }
         let base = config.resolved_provider_endpoint(self.descriptor.name);
-        let endpoint = base.as_ref().map_or(
-            ProviderModelEndpoint::ProviderOwned,
-            ProviderModelEndpoint::OpenAiCompatible,
-        );
+        let endpoint = config.provider_model_endpoint(self.descriptor.name, base.as_ref());
         let Err(error) = check_api_key(self.auth, key, endpoint).await else {
             return Ok(KeyCheck::Accepted);
         };
@@ -309,6 +335,8 @@ impl ApiKeyAuth {
                 }
             },
             ModelError::Credentials(_)
+            | ModelError::SignIn(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::Io(_)
             | ModelError::Interrupted
             | ModelError::StreamIdleTimeout { .. }
@@ -339,12 +367,20 @@ impl ApiKeyAuth {
     }
 
     /// Records the login of a host logged in through its endpoint (Ollama),
-    /// which counts only once recorded; other providers are left alone.
+    /// or its table (Bedrock, in the region [`Self::settle_region`] gave
+    /// `config`), which counts only once recorded; other providers are left
+    /// alone.
     pub(crate) fn record_login(
         &self,
         repository: &ConfigRepository,
+        config: &Config,
     ) -> Result<(), CredentialWriteError> {
-        endpoint_login::record(repository, *self.descriptor)
+        let recorded = if self.descriptor.enabled_by_config_table() {
+            endpoint_login::record_settled(repository, *self.descriptor, &config.providers)
+        } else {
+            endpoint_login::record(repository, *self.descriptor)
+        };
+        recorded
             .context("saved the key, but could not record the login")
             .map_err(CredentialWriteError::Config)
     }

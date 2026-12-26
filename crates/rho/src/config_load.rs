@@ -11,20 +11,50 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
+    crate::{
+        compaction::CompactionPercents, model_aliases::ModelAliases, tools::mcp::config::McpConfig,
+    },
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
 
 use super::{
     document::{encode_table, rendered, ConfigDocument},
-    inferred_provider_auth,
+    filled_in_auth,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
-    Config, ConfigWarning, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
+    AuthSource, Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
     CLAUDE_CLI_RUNTIME_KEY,
 };
+
+/// Non-fatal issue found while loading config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigWarning {
+    Normalized {
+        key: &'static str,
+        /// Whose value it was, never the value: a log gets this too.
+        from: String,
+        to: String,
+    },
+    /// A `[providers.custom.<name>]` table for the same host as a built-in
+    /// provider that later took its name. The built-in serves it now, so the
+    /// table is skipped.
+    ShadowedCustomProvider { name: String },
+}
+
+impl ConfigWarning {
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Normalized { key, from, to } => {
+                format!("config `{key}` value {from} is unsupported; using {to}")
+            }
+            Self::ShadowedCustomProvider { name } => format!(
+                "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
+            ),
+        }
+    }
+}
 
 /// A hand-edited structured table (or list) and how it saves.
 struct FileOnly {
@@ -190,10 +220,22 @@ pub(crate) fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
         .map_err(|errors| errors_error(&errors).to_string())
 }
 
-/// The config `doc` describes, or every problem that keeps it from loading.
-pub(crate) fn resolve(
-    doc: &ConfigDocument,
-) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
+/// Whether every key and value of `doc` is one rho takes, looked at alone.
+/// Unlike [`resolve`] it registers no provider and reads no model cache, so it
+/// may look at a file that is still being saved.
+pub(super) fn has_valid_entries(doc: &ConfigDocument) -> bool {
+    read_entries(doc).is_ok()
+}
+
+/// What the keys of a file say, before what concerns more than one of them or
+/// needs the model cache.
+struct Entries {
+    config: Config,
+    internal_agents: BTreeMap<String, PartialInternalAgent>,
+    warnings: Vec<ConfigWarning>,
+}
+
+fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     let mut config = Config::default();
     let mut warnings = Vec::new();
     let file_only_keys = FILE_ONLY.map(|table| table.key);
@@ -213,10 +255,7 @@ pub(crate) fn resolve(
                     .map(|aliases| config.model_aliases = aliases),
             },
             "model.favorite_models" => favorite_models(item)
-                .map(|models| {
-                    config.favorite_models =
-                        favorite_model_values(&normalized_favorite_models(&models));
-                })
+                .map(|models| config.favorite_models = models)
                 .map_err(|reason| doc.placed(&["model", "favorite_models"], reason)),
             "internal_agents" => doc
                 .decode::<BTreeMap<String, PartialInternalAgent>>(key, item)
@@ -268,6 +307,26 @@ pub(crate) fn resolve(
     if !errors.is_empty() {
         return Err(errors);
     }
+    Ok(Entries {
+        config,
+        internal_agents: internal_agents.unwrap_or_default(),
+        warnings,
+    })
+}
+
+/// The config `doc` describes, or every problem that keeps it from loading.
+/// Registers its custom providers for the whole process.
+pub(crate) fn resolve(
+    doc: &ConfigDocument,
+) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
+    let Entries {
+        mut config,
+        internal_agents,
+        mut warnings,
+    } = read_entries(doc)?;
+    config.favorite_models =
+        favorite_model_values(&normalized_favorite_models(&config.favorite_models));
+    let mut errors = Vec::new();
 
     // The setting is named in the message: a client shows `key` errors at
     // the setting, and these concern more than one.
@@ -289,7 +348,6 @@ pub(crate) fn resolve(
     }
     let mut waiting = BTreeMap::new();
     config.internal_agents = internal_agents
-        .unwrap_or_default()
         .into_iter()
         .filter_map(|(id, entry)| {
             if id == REMOVED_GOAL_JUDGE_ID {
@@ -316,20 +374,17 @@ pub(crate) fn resolve(
     config.waiting_internal_agents = waiting;
     cross_field(config.resolve_internal_agent_model_aliases(), &mut errors);
     cross_field(config.normalize_provider_profiles(), &mut errors);
-    if config.compact_target_percent >= config.compact_threshold_percent {
-        // The file may set only one of the two, so a default is said.
+    let compaction = config.compaction_levels().own();
+    if let Some(CompactionPercents { threshold, target }) =
+        compaction.filter(|percents| percents.target >= percents.threshold)
+    {
+        // The file may set only one of the two, so the other's is said.
         let default = |key: &str, percent| match doc.get(key) {
             Some(_) => String::new(),
             None => format!("; {key} is unset, so {percent}"),
         };
-        let target = default(
-            "compaction.compact_target_percent",
-            config.compact_target_percent,
-        );
-        let threshold = default(
-            "compaction.compact_threshold_percent",
-            config.compact_threshold_percent,
-        );
+        let target = default("compaction.compact_target_percent", target);
+        let threshold = default("compaction.compact_threshold_percent", threshold);
         errors.push(ConfigError::at(
             "compaction.compact_target_percent",
             doc.placed(
@@ -339,6 +394,7 @@ pub(crate) fn resolve(
         ));
     }
     if errors.is_empty() {
+        config.record_file_auth();
         Ok((config, warnings))
     } else {
         Err(errors)
@@ -445,7 +501,7 @@ impl<'a> PersistedInternalAgent<'a> {
                     Some(alias) => format!("@{alias}"),
                     None => rho.model.clone(),
                 }),
-                auth: Some(rho.auth.as_str()),
+                auth: rho.configured_auth(),
                 kind: rho.kind,
                 allow_threshold_percent: rho.allow_threshold_percent,
                 reasoning: selection.reasoning,
@@ -569,10 +625,11 @@ fn internal_agent_selection(
                     )
                 }
             };
-            let auth = group.auth.unwrap_or_else(|| {
-                inferred_provider_auth(&provider, cfg.conversation_model.as_ref())
-            });
-            let mut selection = InternalAgentModelConfig::new(provider, model, auth);
+            let (auth, source) = match group.auth {
+                Some(auth) => (auth, AuthSource::Entry),
+                None => filled_in_auth(&provider, cfg.conversation_model.as_ref()),
+            };
+            let mut selection = InternalAgentModelConfig::on_rho(provider, model, auth, source);
             if let InternalAgentTarget::Rho(rho) = &mut selection.target {
                 rho.kind = group.kind;
                 rho.allow_threshold_percent = group.allow_threshold_percent;
@@ -585,10 +642,12 @@ fn internal_agent_selection(
         // for - a conversation model routed through the entry's credentials.
         InternalAgentRuntimeKey::Rejected => {
             let chosen = conversation_model_to_fill(id, cfg, warnings)?;
-            InternalAgentModelConfig::new(
+            let (auth, source) = filled_in_auth(&chosen.provider, Some(chosen));
+            InternalAgentModelConfig::on_rho(
                 chosen.provider.clone(),
                 chosen.model.clone(),
-                chosen.auth.clone(),
+                auth,
+                source,
             )
         }
         InternalAgentRuntimeKey::ClaudeCli => {

@@ -3,7 +3,8 @@
 use ratatui::text::{Line, Span};
 
 use rho_protocol::display::{
-    NotificationCard, NotificationDelivery, NotificationPreview, NotificationTone,
+    NotificationCard, NotificationDelivery, NotificationInfo, NotificationPreview,
+    NotificationSubject, NotificationTone, NotificationUrgency,
 };
 
 use super::{
@@ -13,6 +14,13 @@ use super::{
     tool_card_render::CardSections,
     CardFold,
 };
+
+/// Whether a card about `info` shows as its title until opened: routine news
+/// about nothing that opens elsewhere asks for nothing and leads nowhere, so
+/// its title is all the reader needs.
+pub(super) fn fits_its_title(info: &NotificationInfo) -> bool {
+    info.urgency == NotificationUrgency::Routine && info.subject == NotificationSubject::Other
+}
 
 pub(super) fn notification_card_sections(
     message: &NotificationCard,
@@ -72,13 +80,15 @@ pub(super) fn notification_card_sections(
         }
     }
     // Keybinds live in the help window; the card only says what is hidden.
+    let mut hidden_at = body.len()..body.len();
     if hidden > 0 && !show_full_body {
         push_indented(
             &mut body,
-            &format!("… {hidden} more lines"),
+            &format!("… {hidden} more line{}", super::plural_suffix(hidden)),
             content_width,
             Theme::dim(),
         );
+        hidden_at.end = body.len();
     }
     if received {
         for line in lines.iter_mut().chain(body.iter_mut()) {
@@ -91,11 +101,13 @@ pub(super) fn notification_card_sections(
         facts: Vec::new(),
         body,
         last_fact_is_end: false,
+        hidden_at,
     }
 }
 
 /// A card that shows as its title line until expanded, as a message
-/// relayed into the conversation does: `↳ <title>`, then, expanded, its
+/// relayed into the conversation and one that [`fits_its_title`] do:
+/// `↳ <title>`, then, expanded, its
 /// subtitle and whole body.
 fn line_card_sections(message: &NotificationCard, width: usize, expanded: bool) -> CardSections {
     let content_width = width.saturating_sub(2).max(1);
@@ -117,6 +129,7 @@ fn line_card_sections(message: &NotificationCard, width: usize, expanded: bool) 
         header,
         header_links: Vec::new(),
         facts: Vec::new(),
+        hidden_at: body.len()..body.len(),
         body,
         last_fact_is_end: false,
     }

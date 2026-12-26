@@ -283,6 +283,68 @@ pub struct JobSummary {
     /// prompted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_by: Option<PromptedBy>,
+    /// What waits for a person on the surfaces of a [`JobKind::Session`]
+    /// job's session, whatever the job's state: a session whose turn ended
+    /// may still show questions. Absent while nothing does, for other jobs,
+    /// and from a daemon of an earlier minor. Not a request that holds a
+    /// turn ([`Self::waits_on_person`]): a client may prompt, snooze or
+    /// delete the session all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<JobWaiting>,
+    /// The agent the session of a [`JobKind::Session`] job runs as, by id,
+    /// whoever started it: as it last opened or an `/agent:` rebind moved
+    /// it. A started session's is its [`ChildInfo::agent`] too. Absent for
+    /// other jobs, for a job an earlier daemon recorded until its session
+    /// reopens, and from a daemon of an earlier minor: a client reads a
+    /// session's from [`super::SESSION_LIST_DETAILED`] then.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the session's turns, known whenever [`Self::agent`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
+    /// What the session of a [`JobKind::Session`] job shows as, whoever
+    /// started it, by the rules of a started session's
+    /// [`ChildInfo::title`]: it stays once the session unloads or the
+    /// daemon restarts, unlike [`JobLive::title`]. Absent until the
+    /// session's first prompt, for a session whose prompt has no text, and
+    /// where [`Self::agent`] says a daemon does not know or send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The Discord channel the session of a [`JobKind::Session`] job answers
+    /// in as the machine's bot, by id ([`super::BotChannel::id`]), also once
+    /// another session has taken its place; absent for any other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
+}
+
+/// What waits for a person on a session's surfaces, as
+/// [`JobSummary::waiting`] says: the parts its agent marked as waiting, and
+/// each `ui` call that waits for an action on a surface with none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct JobWaiting {
+    /// How many wait; never 0. One a person acted on does not count from
+    /// then on, and counts again if the turn that took the action ends with
+    /// it still there.
+    pub count: u32,
+    /// Unix time, in milliseconds, when one last began to wait that had not
+    /// before. For one session it only goes up, also when the daemon's
+    /// clock is set back, and it stays when a surface is written again, one
+    /// counts again, or the daemon restarts: a client that alerts a person
+    /// does so once for each value.
+    pub newest_at_ms: u64,
+}
+
+impl JobWaiting {
+    /// `count` wait, the newest since `newest_at_ms`.
+    pub fn new(count: u32, newest_at_ms: u64) -> Self {
+        Self {
+            count,
+            newest_at_ms,
+        }
+    }
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]
@@ -448,9 +510,8 @@ pub struct JobUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_tokens: Option<u64>,
     /// The session's whole spend so far in millionths of a US dollar.
-    /// Absent while no request has a price, for a subagent run, whose
-    /// spend its parent session's counts, and for a session the daemon
-    /// reopened, until its next turn reports usage.
+    /// Absent while no request has a price, and for a subagent run, whose
+    /// spend its parent session's counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd_micros: Option<u64>,
 }
@@ -493,12 +554,12 @@ pub struct JobListParams {}
 /// Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and
 /// whether to follow the list. Send it with
 /// [`crate::methods::JobListQueried`]. A daemon without
-/// [`super::DaemonFeature::JobChanges`] ignores both fields and answers
+/// [`super::DaemonFeature::JobChanges`] ignores every field and answers
 /// every job once.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+/// NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
 ///
 /// [`JobListParams`] is a public struct with no private field, so a minor
 /// cannot add fields to it; until the major, send this through
@@ -518,6 +579,17 @@ pub struct JobListQuery {
     /// [`FinishedJobs::Omit`] for one followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished: Option<FinishedJobs>,
+    /// Whether the client counts the time of running turns itself, from
+    /// each [`JobLive::turn_elapsed_ms`] it receives. A job whose
+    /// `turn_elapsed_ms` only grew with the time that passed is then no
+    /// change, and goes out in no [`JOB_CHANGED`] until something else of
+    /// it changes. A turn that starts, ends or starts over still is one,
+    /// and so is a running turn after the daemon's machine slept. The
+    /// client's clock may stop while its machine sleeps, so a client that
+    /// slept follows the list again. Read only with `follow`. Absent means
+    /// false: a running turn's job is sent about every half second.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_turn_time: bool,
 }
 
 impl JobListQuery {
@@ -528,7 +600,15 @@ impl JobListQuery {
             params: JobListParams {},
             follow: true,
             finished: Some(finished),
+            counts_turn_time: false,
         }
+    }
+
+    /// This query, for a client that counts the time of running turns
+    /// itself ([`Self::counts_turn_time`]).
+    pub fn counting_turn_time(mut self) -> Self {
+        self.counts_turn_time = true;
+        self
     }
 
     /// A query that reads the list once, listing finished jobs as
@@ -538,6 +618,7 @@ impl JobListQuery {
             params: JobListParams {},
             follow: false,
             finished: Some(finished),
+            counts_turn_time: false,
         }
     }
 
@@ -622,7 +703,8 @@ impl JobListResponse {
 #[non_exhaustive]
 pub struct JobChangedParams {
     /// Each job that is new or changed, whole. A job that is still under
-    /// way changes as its [`JobLive::turn_elapsed_ms`] does.
+    /// way changes as its [`JobLive::turn_elapsed_ms`] does, unless the
+    /// client counts that time itself ([`JobListQuery::counts_turn_time`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobSummary>,
     /// Each listed job the daemon no longer keeps.

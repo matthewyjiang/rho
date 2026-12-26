@@ -8,7 +8,7 @@ use super::{
     WorkLeft,
 };
 use crate::app::daemon_host::jobs::{
-    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
+    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, TurnEnd, TurnRecord,
 };
 use crate::app::mesh::addressed::Addressed;
 
@@ -842,4 +842,149 @@ fn only_the_starting_session_may_answer_with_write_access() {
         .map(|(case, _, _, expected)| (*case, *expected))
         .collect();
     assert_eq!(decided, expected);
+}
+
+// Covers: while a session's files are away, clients are shown neither its job
+// nor the runs under it, and both again once they are back, but for a run
+// whose own session, which a person had reopened, is still away; the sessions
+// it started are shown throughout.
+// Owner: daemon job registry.
+#[test]
+fn a_session_whose_files_are_away_is_not_listed() {
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let workspace = PathBuf::from("/work");
+    let [parent, child, other] = [(); 3].map(|()| rho_sdk::SessionId::new());
+    let session = |id: &rho_sdk::SessionId| {
+        JobRecord::new_session(JobId::generate(), workspace.clone(), id.clone())
+    };
+    let parent_job = session(&parent);
+    let run_of = |written: rho_sdk::SessionId| JobRecord {
+        state: JobState::Ended(TurnEnd::Completed),
+        ..JobRecord::new_subagent(
+            parent_job.id.clone(),
+            workspace.clone(),
+            Some(written),
+            "run".into(),
+            /*worktree*/ None,
+        )
+    };
+    let (run, childs_run) = (run_of(rho_sdk::SessionId::new()), run_of(child.clone()));
+    let started = JobRecord {
+        parent: Some(parent_job.id.clone()),
+        ..session(&other)
+    };
+    let records = [&parent_job, &run, &childs_run, &session(&child), &started].map(Clone::clone);
+    for record in &records {
+        registry.register(record.clone()).unwrap();
+    }
+    let shown = |registry: &JobRegistry| {
+        let listed = registry.listed();
+        records
+            .each_ref()
+            .map(|record| listed.iter().any(|job| job.id == record.id))
+    };
+
+    registry.files_away(&parent);
+    registry.files_away(&child);
+    let away = shown(&registry);
+    registry.files_back(&parent);
+    let back = shown(&registry);
+
+    assert_eq!(away, [false, false, false, false, true]);
+    assert_eq!(back, [true, true, false, false, true]);
+}
+
+// Covers: a deleted session's job goes, on disk too, with the ended
+// subagent runs under it at any depth, whose files the delete took; the
+// session it started, its workflow run and that run's node stay.
+// Owner: daemon job registry.
+#[test]
+fn a_deleted_session_takes_its_job_and_its_subagents() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let workspace = PathBuf::from("/work");
+    let ended = |record: JobRecord| JobRecord {
+        state: JobState::Ended(TurnEnd::Completed),
+        ..record
+    };
+    let session = |id: &rho_sdk::SessionId| {
+        JobRecord::new_session(JobId::generate(), workspace.clone(), id.clone())
+    };
+    let subagent = |parent: &JobRecord| {
+        ended(JobRecord::new_subagent(
+            parent.id.clone(),
+            workspace.clone(),
+            Some(rho_sdk::SessionId::new()),
+            "run".into(),
+            /*worktree*/ None,
+        ))
+    };
+    let deleted = rho_sdk::SessionId::new();
+    let deleted_job = ended(session(&deleted));
+    let run = subagent(&deleted_job);
+    let nested = subagent(&run);
+    let started = JobRecord {
+        parent: Some(deleted_job.id.clone()),
+        ..ended(session(&rho_sdk::SessionId::new()))
+    };
+    let drive = ended(JobRecord::new_workflow(
+        deleted_job.id.clone(),
+        workspace.clone(),
+        crate::workflow::RunId::new(),
+    ));
+    let node = subagent(&drive);
+    let stay = states(vec![started.clone(), drive.clone(), node.clone()]);
+    for record in [&deleted_job, &run, &nested, &started, &drive, &node] {
+        store.write(record).unwrap();
+    }
+    let registry = JobRegistry::open(store.clone());
+
+    registry.forget_session(&deleted).unwrap();
+
+    assert_eq!(states(registry.list()), stay);
+    assert_eq!(states(store.load().unwrap()), stay);
+}
+
+// Covers: the record of a deleted session kept for its worktree holds none of
+// the session's text, on disk too, but keeps the worktree and the limit.
+// Owner: daemon job registry.
+#[test]
+fn a_deleted_sessions_kept_job_holds_no_text() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let worktree = TempDir::new().unwrap();
+    let id = rho_sdk::SessionId::new();
+    let kept = JobRecord {
+        worktree: Some(rho_protocol::SessionWorktree {
+            path: worktree.path().to_owned(),
+            branch: "rho/worker".into(),
+            origin: PathBuf::from("/work"),
+        }),
+        grant_limit: Some(crate::caller_context::CallerContext::ROOT),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id.clone())
+    };
+    let starter = Addressed::Here(rho_sdk::SessionId::new());
+    store
+        .write(&JobRecord {
+            title: Some("needle".into()),
+            turn: Some(TurnRecord {
+                starter: Some(starter.clone()),
+                ..TurnRecord::starting(None)
+            }),
+            state: JobState::Ended(TurnEnd::Failed("needle".into())),
+            ..kept.clone()
+        })
+        .unwrap();
+    let registry = JobRegistry::open(store.clone());
+
+    registry.forget_session(&id).unwrap();
+
+    let expected = JobRecord {
+        presence: Presence::Deleted,
+        state: JobState::Ended(TurnEnd::Failed(String::new())),
+        ..kept
+    };
+    assert_eq!(store.load().unwrap(), [expected]);
+    assert!(registry.untold_ends(&starter, |_| false).is_empty());
 }

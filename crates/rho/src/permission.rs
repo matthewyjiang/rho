@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fmt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     str::FromStr,
     sync::{Arc, RwLock},
 };
@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
     CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
-    PolicyDecision, WorkspacePolicy,
+    PolicyDecision, Workspace, WorkspacePolicy,
 };
+
+use crate::git::Reader;
 
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";
@@ -99,6 +101,25 @@ impl PermissionMode {
             Self::AllowEdits => "allow_edits",
             Self::Plan => "plan",
             Self::Supervised => "supervised",
+        }
+    }
+
+    /// What it lets agents do, in a sentence for a person who picks one.
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Bypass => "Agents run commands and edit files without asking.",
+            Self::Auto => {
+                "Classifier reviews new files, processes, and outside-workspace reads; tracked and already-approved workspace edits are free."
+            }
+            Self::AllowEdits => {
+                "Tracked and already-approved workspace edits are free; ask before new files, processes, and outside-workspace reads."
+            }
+            Self::Plan => {
+                "Investigate the workspace; writes, processes, and outside-workspace reads are denied."
+            }
+            Self::Supervised => {
+                "Ask before writes, processes, and outside-workspace reads."
+            }
         }
     }
 
@@ -257,6 +278,18 @@ impl PermissionMode {
             },
             Self::Bypass | Self::Auto | Self::AllowEdits | Self::Supervised => {
                 self.decision_for(CapabilityKind::Network)
+            }
+        }
+    }
+
+    /// `workspace` as this mode's tools resolve paths in it: outside
+    /// [`Self::Bypass`], a network path is refused unless the workspace or an
+    /// added directory holds it.
+    pub(crate) fn tool_workspace(self, workspace: Workspace) -> Workspace {
+        match self {
+            Self::Bypass => workspace,
+            Self::Auto | Self::AllowEdits | Self::Plan | Self::Supervised => {
+                workspace.without_network_paths()
             }
         }
     }
@@ -666,13 +699,12 @@ fn git_status_check(path: &Path, args: &[&str]) -> bool {
     let Some(file_name) = path.file_name() else {
         return false;
     };
-    Command::new("git")
-        .args(args)
+    Reader::of_this_process(parent)
+        .names(args)
         .arg(file_name)
-        .current_dir(parent)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .as_std_mut()
         .status()
         .is_ok_and(|status| status.success())
 }

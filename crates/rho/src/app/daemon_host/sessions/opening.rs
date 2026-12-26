@@ -92,9 +92,6 @@ pub(super) fn opening_feed(
         runtime.agent_id().to_string(),
     );
     feed.seed_persistent_reasoning(runtime.persistent_reasoning());
-    feed.seed_started_session_defaults(options::started_session_defaults(
-        runtime.started_session_defaults(),
-    ));
     let saved = runtime.saved_history();
     let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
@@ -119,6 +116,7 @@ pub(super) fn opening_feed(
         ));
     }
     // An outcome is recorded with the turn it is of.
+    // NEXT_MAJOR(rho-protocol): stop replaying SessionEvent::TurnEnded for a saved turn, whose end SessionEvent::PastTurnEnd tells; it is there for clients that do not know that event.
     if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {
         feed.publish([
             rho_protocol::SessionEvent::TurnEnded { turn, outcome },

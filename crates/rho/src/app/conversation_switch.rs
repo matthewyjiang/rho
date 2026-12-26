@@ -11,9 +11,13 @@ use rho_providers::model::{ReasoningCapabilities, ReasoningRequestSource, Reason
 use rho_providers::reasoning::ReasoningLevel;
 use rho_sdk::{model::Message, provider::ModelProvider, Error, Session};
 
-use super::runtime_builder::{build_compaction, CompactionSetup};
+use super::{
+    next_system_prompt::NextSystemPrompt,
+    runtime_builder::{build_compaction, CompactionSetup},
+};
 use crate::{
     compaction::CompactionConfig,
+    config::ConversationModel,
     model_identity::PromptModel,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
@@ -55,12 +59,14 @@ pub(crate) struct ConversationSwitch<'a> {
     pub(crate) previous_provider: Arc<dyn ModelProvider>,
     pub(crate) new_provider: Arc<dyn ModelProvider>,
     pub(crate) new_reasoning: ReasoningLevel,
-    pub(crate) auth: &'a str,
+    /// The model and auth it switches to, for the agents it starts.
+    pub(crate) running_on: &'a ConversationModel,
     pub(crate) compaction: CompactionConfig,
     pub(crate) context_window: Option<u64>,
     pub(crate) previous_context_window: Option<u64>,
     pub(crate) usage_recording: rho_sdk::ProviderRequestUsageRecording,
     pub(crate) diagnostics: crate::diagnostics::RuntimeDiagnostics,
+    pub(crate) next_prompt: NextSystemPrompt,
 }
 
 pub(crate) fn apply_conversation_switch(switch: ConversationSwitch<'_>) -> Result<(), Error> {
@@ -125,11 +131,12 @@ pub(crate) fn apply_conversation_switch(switch: ConversationSwitch<'_>) -> Resul
 
     if let Some(manager) = switch.tools.subagents() {
         let identity = switch.new_provider.identity();
+        let ConversationModel {
+            auth, auth_origin, ..
+        } = switch.running_on;
         manager.update_selection(
-            &identity.provider,
-            &identity.model,
+            ConversationModel::new(identity.provider, identity.model, auth, *auth_origin),
             switch.new_reasoning,
-            switch.auth,
         );
     }
     Ok(())
@@ -169,6 +176,7 @@ fn refresh_session_compaction(switch: &ConversationSwitch<'_>) -> Result<(), Err
         usage_recording: switch.usage_recording.clone(),
         diagnostics: switch.diagnostics.clone(),
         recall: switch.tools.recall_store(),
+        next_prompt: switch.next_prompt.clone(),
         todo: Some(switch.tools.todo_state()),
         credentials: switch.tools.credentials(),
     });
@@ -212,6 +220,7 @@ fn restore_after_failed_step(
             usage_recording: switch.usage_recording.clone(),
             diagnostics: switch.diagnostics.clone(),
             recall: switch.tools.recall_store(),
+            next_prompt: switch.next_prompt.clone(),
             todo: Some(switch.tools.todo_state()),
             credentials: switch.tools.credentials(),
         });

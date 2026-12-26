@@ -21,7 +21,10 @@ Example:
 for r in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"pattern\": \"todo\"})]):
     print(r[\"content\"])
 - `call_tools([(name, args), ...])` runs calls concurrently and returns results in order; \
-`call_tool(name, args)` runs one. Use exact tool names; there is no `tools` namespace.
+`call_tool(name, args)` runs one. Use the names `list_tools()` returns, such as `bash` and \
+`read_file`, even if a tool is declared to you under a longer name like `mcp__x__y_bash`. \
+MCP tools, which are never declared to you, keep their full `mcp__<server>__<tool>` name. There \
+is no `tools` namespace.
 - A result is a dictionary with `\"is_error\"`, `\"content\"` (the text you would see) and \
 `\"data\"` (the structured value, or None). Use bracket indexing, and check `\"is_error\"` \
 before using a result: a call whose tool fails returns True there and the script goes on.
@@ -32,8 +35,8 @@ printed and the images its calls returned still reach you.
 - `list_tools()` and `search_tools(query)` return `[{name, description}]`; `describe_tool(name)` \
 adds the `parameters` and `returns` schemas. They cover every tool, declared or not, and a \
 script can call any tool it finds.
-- Starlark has `def`, `for`, `if`, comprehensions and f-strings, but no `while`, `try`, imports \
-or exceptions: loop with `for _ in range(N):` and `break`. At most 64 calls per script.
+- Starlark has `def`, `for`, `if`, comprehensions, f-strings, `json.decode` and `sum`, but \
+no `while`, `try` or imports: loop over `range(N)` and `break`. At most 64 calls per script.
 - Calls keep your permissions and pause for approvals. A script gets no process exit \
 notifications: poll a process result's `[\"data\"][\"next_cursor\"]` until \
 `[\"data\"][\"state\"]` is no longer running or starting.";
@@ -80,14 +83,16 @@ impl Tool for CodeModeTool {
             let script_thread = tokio::task::spawn_blocking(move || {
                 evaluate_code_mode(&script, script_bridge, EngineLimits::default())
             });
-            // Both evaluator ticks and native waits observe parent cancellation.
-            // Join the blocking worker rather than abandoning a still-running script.
-            let evaluation = script_thread
-                .await
+            // Evaluator ticks and native waits observe parent cancellation too, so a
+            // cancelled script ends by itself. Its call does not wait for that: the
+            // SDK takes a cancelled call's own result only if it is ready at once.
+            let evaluation = tokio::select! {
+                biased;
+                () = context.cancellation().cancelled() => return Err(bridge.cancelled()),
+                evaluation = script_thread => evaluation,
+            };
+            let evaluation = evaluation
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            if context.cancellation().is_cancelled() {
-                return Err(ToolError::cancelled());
-            }
             let (return_value, error) = match evaluation.result {
                 Ok(value) => (value, None),
                 Err(error) => (serde_json::Value::Null, Some(format!("{error:#}"))),
@@ -99,19 +104,17 @@ impl Tool for CodeModeTool {
                 error,
             };
             let failed = output.error.is_some();
+            let unsaid = bridge.unsaid().await;
             let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
             let asked = rho_tools::json_len(&output)
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            let text = format_engine_output(&output, &unsaid, limit);
+            // Only the model calls codemode, and it reads no data, so the
+            // text doesn't say when the data is dropped.
             let rendered = if asked > limit {
-                let notice = format!(
-                    "[structured data truncated: max_output_bytes {limit}, received {asked} bytes]"
-                );
-                // Reserve the omission notice before formatting, so trimming
-                // prints never cuts the failure diagnostic off the end.
-                let text = format_engine_output(&output, limit - notice.len() - 1);
-                rho_tools::Rendered::text_only(format!("{notice}\n{text}"))
+                rho_tools::Rendered::text_only(text)
             } else {
-                rho_tools::Rendered::new(format_engine_output(&output, limit), output)
+                rho_tools::Rendered::new(text, output)
             };
             let (shown, images) = bridge.take_shown().await;
             rendered

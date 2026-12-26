@@ -5,20 +5,30 @@
 //! `ui` call's messages go through once. [`tree`] reads one surface out of
 //! it as a typed [`tree::SurfaceTree`]: what to draw, and the controls the
 //! keyboard reaches, in order. [`render`] turns a tree into transcript
-//! lines, and [`focus`] is where the keyboard is. A [`SurfaceEntry`] holds
-//! a snapshot of its surface, so drawing the transcript stays a function
-//! of its entries; `app` takes a new snapshot after every change.
+//! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
+//! of the reader's choices still belong to the same control after an update,
+//! and [`unsent`] keeps what the user entered until it is sent. [`pictures`]
+//! reads the files that open `Image`s name and keeps them. [`search`] is the
+//! search the terminal adds to a long list.
+//! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
+//! transcript stays a function of its entries; `app` takes a new snapshot
+//! after every change.
 
 use rho_sdk::ToolCallId;
 
 mod app;
 mod focus;
+mod pictures;
+mod reconcile;
 mod render;
+mod search;
 mod store;
 mod tree;
+mod unsent;
 
 pub(super) use focus::SurfaceFocus;
-pub(super) use render::surface_lines;
+use pictures::{ShownPictures, SurfacePictures};
+pub(super) use render::surface_layout;
 use store::SurfaceStore;
 use tree::SurfaceTree;
 
@@ -43,7 +53,23 @@ pub(super) struct SurfaceEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
+    /// What the reader's searches leave of each of the tree's lists.
+    searches: Vec<search::Shown>,
     keyboard: Keyboard,
+    /// The pictures it draws. `None` where lines stand for all of them.
+    pictures: Option<Box<ShownPictures>>,
+    /// Boxed, since every transcript entry has room for a view.
+    stands_for: Box<StandsFor>,
+}
+
+/// The data behind the focused control, to notice when an update puts
+/// another item in its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StandsFor {
+    /// The list its template repeats for.
+    list: Option<serde_json::Value>,
+    /// What pressing it would send.
+    context: Option<serde_json::Value>,
 }
 
 /// What the keyboard does to a surface, as its view shows it.
@@ -71,35 +97,80 @@ struct Editing {
 /// The followed session's surfaces, and where the keyboard is on them.
 #[derive(Default)]
 pub(super) struct Surfaces {
+    session: Option<String>,
     store: SurfaceStore,
     /// Surfaces of calls still in the live tool batch, drawn under their
     /// live cards. A call that closes takes its surface to the transcript.
     live: Vec<SurfaceEntry>,
     focus: SurfaceFocus,
+    pictures: SurfacePictures,
+    /// Reveal the new stop once, without fighting subsequent manual scrolling.
+    reveal: bool,
+}
+
+impl SurfaceView {
+    /// Whether it draws a picture, or keeps room for one.
+    pub(super) fn has_pictures(&self) -> bool {
+        self.pictures.is_some()
+    }
 }
 
 impl Surfaces {
-    /// The surfaces of calls still running, as the rows under their live
-    /// cards, each followed by the blank row a transcript entry ends with.
-    pub(super) fn live_lines(&self, width: usize) -> Vec<ratatui::text::Line<'static>> {
+    pub(super) fn reads_pictures(&self) -> bool {
+        self.pictures.has_pending()
+    }
+
+    /// Surfaces follow live tool cards, even in zen mode where the cards
+    /// themselves are hidden. Their focus rows are relative to the feed.
+    pub(super) fn append_live(
+        &self,
+        live: &mut super::live_history::LiveHistory,
+        width: usize,
+        max_image_height: u16,
+    ) {
         use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
-        let mut lines = Vec::new();
+        let lines = &mut live.lines;
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
+            let block = surface_layout(view, inner_width, max_image_height);
+            if let Some(range) = block.focus {
+                live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
+            }
+            let top = lines.len();
+            live.pictures.extend(
+                block
+                    .pictures
+                    .into_iter()
+                    .map(|picture| picture.moved(top, gutter)),
+            );
             lines.extend(
-                surface_lines(view, inner_width)
+                block
+                    .lines
                     .into_iter()
                     .map(|line| pad_line_with_gutter(line, gutter)),
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
-        lines
+    }
+
+    /// `surface` as it is drawn: under its live card, or in `entries`, the
+    /// transcript.
+    fn view<'a>(&'a self, entries: &'a [super::Entry], surface: &str) -> Option<&'a SurfaceView> {
+        let settled = entries.iter().rev().filter_map(|entry| match entry {
+            super::Entry::Surface(shown) => Some(shown),
+            _ => None,
+        });
+        self.live
+            .iter()
+            .chain(settled)
+            .filter(|entry| entry.surface == surface)
+            .find_map(|entry| entry.view.as_ref())
     }
 
     /// Whether the keyboard is on a surface, not the composer.
     pub(super) fn has_keyboard(&self) -> bool {
-        !matches!(self.focus, SurfaceFocus::Idle)
+        self.focus.place().is_some()
     }
 
     /// The index in `entries`, the transcript, of the surface the keyboard
@@ -110,5 +181,56 @@ impl Surfaces {
             matches!(entry, super::Entry::Surface(shown)
                 if shown.surface == surface && shown.view.is_some())
         })
+    }
+}
+
+impl super::App {
+    pub(super) fn reveal_surface_focus(
+        &mut self,
+        live: &super::live_history::LiveHistory,
+        history_len: usize,
+        height: usize,
+        settings: super::history_cache::HistoryRenderSettings,
+    ) {
+        if !std::mem::take(&mut self.surfaces.reveal) {
+            return;
+        }
+        let (top, focus) = if let Some(range) = &live.surface_focus {
+            (history_len - live.lines.len(), range.clone())
+        } else {
+            let Some(index) = self.surfaces.operated_entry(self.history.entries()) else {
+                return;
+            };
+            let Some(rows) = self.history.lines().entry_line_range(index) else {
+                return;
+            };
+            let Some(super::Entry::Surface(SurfaceEntry {
+                view: Some(view), ..
+            })) = self.history.get(index)
+            else {
+                return;
+            };
+            let layout = surface_layout(
+                view,
+                super::render::padded_content_width(settings.width),
+                settings.max_image_height,
+            );
+            let Some(focus) = layout.focus else { return };
+            (
+                self.visible_session_header_len(settings.width) + rows.start,
+                focus,
+            )
+        };
+        // Move just far enough to show the opened part, never past its title.
+        let current = self
+            .history
+            .scroll_chrome()
+            .visible_start(history_len, height);
+        let start = current
+            .max((top + focus.end).saturating_sub(height))
+            .min(top + focus.start);
+        self.history
+            .scroll_chrome_mut()
+            .hold_top_line(history_len, height, start);
     }
 }

@@ -9,8 +9,11 @@ use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
 
 use super::{
     render::{display_width, truncate_one_line},
+    running_calls::RunningCalls,
     theme::Theme,
 };
+use crate::presentation::{compaction::compaction_call_id, view_model_event::ViewModelEvent};
+use crate::title::{THINKING, WRITING};
 
 /// Rows occupied by the spinner/jump activity rail.
 pub(super) const ACTIVITY_RAIL_ROWS: usize = 1;
@@ -207,14 +210,48 @@ pub(super) enum ActivityPhase {
 }
 
 impl ActivityPhase {
+    /// The phase `event` puts the turn in, or `None` when it stays in its own.
+    pub(super) fn after(event: &ViewModelEvent) -> Option<Self> {
+        match event {
+            ViewModelEvent::RunStarted => Some(Self::Starting),
+            // Compaction is tool-shaped; keep the dedicated activity phase via call id.
+            ViewModelEvent::ToolFinished { call_id, .. } if call_id == &compaction_call_id() => {
+                Some(Self::Starting)
+            }
+            ViewModelEvent::ToolFinished { .. } => None,
+            ViewModelEvent::StepStarted(_) => Some(Self::WaitingForProvider),
+            ViewModelEvent::ToolStarted { call_id, .. } if call_id == &compaction_call_id() => {
+                Some(Self::Compacting)
+            }
+            ViewModelEvent::ToolStarted { .. }
+            | ViewModelEvent::ToolUpdated { .. }
+            | ViewModelEvent::ToolDetached { .. } => Some(Self::RunningTool),
+            ViewModelEvent::ToolCallUpdated { .. } | ViewModelEvent::ToolCallProposed { .. } => {
+                Some(Self::PreparingTool)
+            }
+            ViewModelEvent::ProviderStreamReset(_) | ViewModelEvent::ProviderRetry => {
+                Some(Self::RetryingProvider)
+            }
+            ViewModelEvent::OutputDelta(_) => Some(Self::Responding),
+            ViewModelEvent::ReasoningDelta(_) => Some(Self::Thinking),
+            ViewModelEvent::LiveOutputText(_)
+            | ViewModelEvent::SteeringApplied(_)
+            | ViewModelEvent::SteeringDelivered(_)
+            | ViewModelEvent::ContextUsage(_)
+            | ViewModelEvent::Usage(_)
+            | ViewModelEvent::ModelCallCompleted(_) => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::WaitingForProvider => "waiting for provider",
-            Self::Thinking => "thinking",
-            Self::Responding => "responding",
+            Self::Thinking => THINKING,
+            Self::Responding => WRITING,
             Self::PreparingTool => "preparing tool",
-            Self::RunningTool => "running tool",
+            // The line names the calls that run instead ([`RunningCalls`]).
+            Self::RunningTool => "using a tool",
             Self::RetryingProvider => "retrying provider",
             Self::LoadingToolSources => "loading external tools",
             Self::Compacting => "compacting context",
@@ -226,15 +263,13 @@ impl ActivityPhase {
     }
 }
 
-/// The longest a run waits before a retry, whatever the provider asked for.
-/// Mirrors `MAX_DELAY` in rho-sdk's `orchestration/retry_delay.rs`, until the
-/// daemon sends how long the turn really waits.
-const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(5 * 60);
-
 /// Structured provider-retry context for spinner/status copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProviderRetryHint {
     pub(super) reason: ProviderStreamResetReason,
+    /// How long the turn waits before it asks again, when the daemon said.
+    /// The wait in `reason` is only what the provider asked for.
+    pub(super) wait: Option<Duration>,
 }
 
 impl ProviderRetryHint {
@@ -242,15 +277,14 @@ impl ProviderRetryHint {
     /// came from. `None` when the provider only sends a failed request
     /// again, which shows without a hint.
     pub(super) fn of(reason: RetryReason, retry_after_ms: Option<u64>) -> Option<Self> {
-        let retry_after = retry_after_ms.map(Duration::from_millis);
         let reason = match reason {
             RetryReason::RateLimit => ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::RateLimit,
-                retry_after,
+                retry_after: None,
             },
             RetryReason::ProviderError => ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::Other,
-                retry_after,
+                retry_after: None,
             },
             RetryReason::InvalidResponse => ProviderStreamResetReason::InvalidResponse,
             RetryReason::ContextOverflow => ProviderStreamResetReason::ContextOverflow,
@@ -259,19 +293,10 @@ impl ProviderRetryHint {
             // reason this TUI cannot say.
             _ => return None,
         };
-        Some(Self { reason })
-    }
-
-    /// How long the provider asked to wait, if it did, up to the longest a
-    /// run waits. The run waits longer when its own backoff is longer, which
-    /// the daemon tells only in a notice.
-    pub(super) fn wait(self) -> Option<Duration> {
-        match self.reason {
-            ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-                retry_after.map(|asked| asked.min(LONGEST_RETRY_WAIT))
-            }
-            _ => None,
-        }
+        Some(Self {
+            reason,
+            wait: retry_after_ms.map(Duration::from_millis),
+        })
     }
 
     /// The activity rail's text with `left` of the wait to go, in whole
@@ -418,6 +443,8 @@ pub(super) enum ActivityStatus {
     Parent {
         phase: ActivityPhase,
         retry: Option<PendingRetry>,
+        /// The calls under way while [`ActivityPhase::RunningTool`].
+        calls: RunningCalls,
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
@@ -429,14 +456,15 @@ pub(super) enum ActivityStatus {
 
 impl ActivityStatus {
     pub(super) fn from_parent_and_background(
-        parent: Option<(ActivityPhase, Option<PendingRetry>)>,
+        parent: Option<(ActivityPhase, Option<PendingRetry>, RunningCalls)>,
         background: BackgroundCounts,
         rail_occupied: bool,
     ) -> Option<Self> {
         match (parent, background.is_empty(), rail_occupied) {
-            (Some((phase, retry)), _, _) => Some(Self::Parent {
+            (Some((phase, retry, calls)), _, _) => Some(Self::Parent {
                 phase,
                 retry,
+                calls,
                 background,
             }),
             (None, false, _) => Some(Self::Background(background)),
@@ -456,13 +484,12 @@ impl ActivityStatus {
     }
 }
 
-fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>) -> String {
-    if matches!(phase, ActivityPhase::RetryingProvider) {
-        if let Some(retry) = retry {
-            return retry.label();
-        }
+fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>, calls: RunningCalls) -> String {
+    match (phase, retry) {
+        (ActivityPhase::RetryingProvider, Some(retry)) => retry.label(),
+        (ActivityPhase::RunningTool, _) => calls.label(),
+        _ => phase.label().to_string(),
     }
-    phase.label().to_string()
 }
 
 fn counted_noun(count: usize, singular: &str, plural: &str) -> String {
@@ -479,8 +506,9 @@ fn activity_status_labels(status: ActivityStatus) -> Vec<String> {
         ActivityStatus::Parent {
             phase,
             retry,
+            calls,
             background,
-        } => parent_background_rungs(spinner, &phase_label(phase, retry), background),
+        } => parent_background_rungs(spinner, &phase_label(phase, retry, calls), background),
         ActivityStatus::Background(background) => background_only_rungs(spinner, background),
         ActivityStatus::FinishedRowsOnly => vec![String::new()],
     }
@@ -678,16 +706,26 @@ impl JumpChipState {
     }
 }
 
+/// Names `binding`, the key that does it, when one does.
 pub(super) fn jump_to_bottom_text(
     width: usize,
-    binding: &str,
+    binding: Option<&str>,
     alongside_activity: bool,
     state: JumpChipState,
 ) -> String {
     let (full_action, compact_action) = state.labels();
-    let full = format!("↓ {full_action}  {binding}");
-    let compact = format!("↓ {compact_action} {binding}");
-    let shortcut = format!("↓ {binding}");
+    let (full, compact, shortcut) = match binding {
+        Some(binding) => (
+            format!("↓ {full_action}  {binding}"),
+            format!("↓ {compact_action} {binding}"),
+            format!("↓ {binding}"),
+        ),
+        None => (
+            format!("↓ {full_action}"),
+            format!("↓ {compact_action}"),
+            "↓".to_owned(),
+        ),
+    };
     // Compact activity after the timer has already dropped. The live label
     // degrades elapsed first, so the jump chip only needs this floor.
     let activity_width = usize::from(alongside_activity)

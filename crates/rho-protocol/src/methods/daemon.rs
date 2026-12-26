@@ -18,13 +18,8 @@ pub const DAEMON_STOP: &str = "rho/daemon/stop";
 pub const DAEMON_RESTART: &str = "rho/daemon/restart";
 /// Acknowledge, then stop the daemon for a client that has another daemon
 /// take its place, as [`DAEMON_STOP`] does but telling every client
-/// [`DaemonEnding::Replace`].
+/// [`super::DaemonEnding::Replace`].
 pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
-/// Notification: the daemon is closing every connection, and what it does
-/// next ([`DaemonStoppingParams`]). A daemon that names
-/// [`DaemonFeature::StoppingNotice`] sends it on every connection whose
-/// hello it accepted.
-pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
@@ -175,7 +170,7 @@ pub struct HelloResponse {
 pub struct HelloAnswer {
     #[serde(flatten)]
     pub response: HelloResponse,
-    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
@@ -224,9 +219,8 @@ impl HelloAnswer {
     }
 }
 
-/// Something a daemon does that a daemon of an earlier protocol minor may
-/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
-/// add features.
+/// Something a daemon does that one of an earlier release may not, which it
+/// names in [`HelloAnswer::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -247,7 +241,7 @@ pub enum DaemonFeature {
     /// daemon ignores the field, so a client sends one only to a daemon
     /// that names this.
     SystemPrompts,
-    /// It sends [`DAEMON_STOPPING`] on every connection whose hello it
+    /// It sends [`super::DAEMON_STOPPING`] on every connection whose hello it
     /// accepted before it closes them for a stop, a restart, or an upgrade,
     /// so a connection it closes while its client still sends and reads,
     /// without one, ended some other way, as by a crash. It also serves
@@ -257,7 +251,7 @@ pub enum DaemonFeature {
     StoppingNotice,
     /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
     /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
-    /// asked. An earlier daemon ignores both fields and answers every job
+    /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
     JobChanges,
     /// It opens a new session on its [`super::SessionSetup::model`]. An
@@ -530,6 +524,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
+    /// Child sessions follow their starter's choice live. Changes apply
+    /// immediately, including [`super::SESSION_STARTED_INHERIT`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.
+    ///
+    /// Earlier daemons copy the choice and defer changes until turn end.
+    StartedSessionsInherit,
     /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
@@ -700,6 +703,113 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
+    /// It says what a restore would allow ([`super::SharedSetup::restore`])
+    /// and which machines still have to stop
+    /// ([`super::SharedSetup::stopping`]), and checks what the person saw
+    /// ([`super::SharedStopParams::allows`],
+    /// [`super::SharedSetQuery::replaces`]). An earlier daemon leaves the
+    /// first two out and ignores the others.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.
+    SharedChecks,
+    /// It serves [`super::FORGE_DIFF`], which reads what a pull request
+    /// changes. A daemon that names [`Self::Forges`] but not this answers it
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client opens the
+    /// changes in a browser.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the ForgeDiff feature gate; every daemon serves rho/forge/diff.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    ForgeDiff,
+    /// It keeps triggers and serves `rho/triggers/*`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Triggers,
+    /// It keeps the machine's bot and serves `rho/bot/*`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Bot,
+    /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
+    /// with can use folders here.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.
+    LinkedBot,
+    /// It adds a worktree for a session whose `cwd` is in no repository but
+    /// holds some: one of each repository named, on one branch, under one
+    /// folder the session works in
+    /// ([`super::SessionNewQuery::worktree_repos`]). An
+    /// earlier daemon refuses such a `cwd` with
+    /// [`crate::ErrorCode::SessionOpenFailed`] and ignores
+    /// `worktree_repos`, so a client offers a worktree for a folder of
+    /// repositories only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.
+    ///
+    /// A daemon of an earlier minor refuses the folder, so a client tells
+    /// one that takes it by this name until then.
+    RepoWorktrees,
+    /// It serves [`super::GUEST_INSTALL`], so a client reaching it over a
+    /// bridge too can have it download the pack a guest link serves. An
+    /// earlier daemon only reads a pack something else put there.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    GuestPackInstall,
+    /// It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).
+    /// An earlier daemon ignores it and keeps the normal one, so a client
+    /// sends it only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a client tells one
+    /// that takes it by this name until then.
+    TriggerDailyLimit,
+    /// It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].
+    /// An earlier daemon ignores the field and takes the steer whatever the
+    /// session's mode, so a client that must hold a steer to a mode sends it
+    /// only to a daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.
+    ///
+    /// A daemon of an earlier minor takes the steer unchecked, so a client
+    /// tells one that checks it by this name until then.
+    SteerModeCaps,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -724,10 +834,11 @@ pub struct DaemonStatus {
     /// [`crate::JobState::WaitingForInput`].
     pub jobs: u64,
     /// How many things stopping or restarting the daemon would interrupt:
-    /// the jobs counted in `jobs`, logins and runtime installs
-    /// ([`super::RUNTIME_INSTALL`]) under way, and sessions with work of
-    /// their own, such as a background process. Zero is what the daemon
-    /// waits for before it upgrades in place.
+    /// the jobs counted in `jobs`, logins, runtime installs
+    /// ([`super::RUNTIME_INSTALL`]) and guest pack installs
+    /// ([`super::GUEST_INSTALL`]) under way, sessions being opened, and
+    /// sessions with work of their own, such as a background process. Zero
+    /// is what the daemon waits for before it upgrades in place.
     pub in_progress: u64,
     /// The socket the daemon listens on.
     pub socket: PathBuf,
@@ -747,7 +858,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -768,7 +879,7 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so the identity
     /// travels here, optional, until then. [`crate::serve_connection`]
@@ -776,6 +887,18 @@ pub struct DaemonStatusAnswer {
     /// [`crate::Service::answer_status`] left it empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
+    /// Where the daemon itself listens for other machines. Absent from a
+    /// daemon that was not set to, whose bridge and MCP server, if any, are
+    /// processes of their own, and from one that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    ///
+    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
+    /// until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<super::NetworkStatus>,
 }
 
 impl DaemonStatusAnswer {
@@ -786,6 +909,7 @@ impl DaemonStatusAnswer {
             status,
             clients,
             identity: None,
+            network: None,
         }
     }
 }
@@ -806,7 +930,7 @@ pub struct StopParams {}
 
 /// Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes
 /// in-flight responses, closes connections, each told
-/// [`DaemonEnding::Stop`] ([`DAEMON_STOPPING`]), interrupts running turns,
+/// [`super::DaemonEnding::Stop`] ([`super::DAEMON_STOPPING`]), interrupts running turns,
 /// and exits.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StopResponse {}
@@ -818,7 +942,7 @@ pub struct RestartParams {}
 /// Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches
 /// every attached client as [`crate::DetachReason::Restarting`], finishes
 /// in-flight responses, closes connections, each told how it restarts
-/// ([`DAEMON_STOPPING`]), records the turns it interrupts
+/// ([`super::DAEMON_STOPPING`]), records the turns it interrupts
 /// as interrupted, and re-executes its executable as the same process. A
 /// client that connects meanwhile waits until the restarted daemon answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -830,82 +954,10 @@ pub struct RestartResponse {}
 pub struct ReplaceParams {}
 
 /// Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for
-/// [`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].
+/// [`DAEMON_STOP`], telling each connection [`super::DaemonEnding::Replace`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ReplaceResponse {}
-
-/// Params of the [`DAEMON_STOPPING`] notification, the last notification on
-/// a connection the daemon closes: every session's
-/// [`super::SESSION_DETACHED`] comes before it, and only the answers to
-/// requests the daemon already read may follow it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct DaemonStoppingParams {
-    /// What the daemon does once its connections are closed.
-    pub ending: DaemonEnding,
-}
-
-impl DaemonStoppingParams {
-    /// The notice of a daemon that ends as `ending`.
-    pub fn new(ending: DaemonEnding) -> Self {
-        Self { ending }
-    }
-}
-
-/// What a daemon does once it closed its connections. Protocol minors may
-/// add endings, and fields to [`Self::Upgrade`], which
-/// [`Self::upgrade`] builds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum DaemonEnding {
-    /// It exits, as for [`DAEMON_STOP`] or a signal. No daemon answers on
-    /// its endpoint until something starts one, which a client that must
-    /// not start a daemon the user stopped leaves to the user.
-    Stop,
-    /// It re-executes its executable in place, as for [`DAEMON_RESTART`],
-    /// and answers on the same endpoint again: connect again. Where the
-    /// platform keeps the endpoint across a restart, as on Unix, a connect
-    /// waits until the restarted daemon answers; where it does not, as on
-    /// Windows, retry connecting, without starting a daemon, until one
-    /// answers. It had not found that executable replaced, though one
-    /// replaced since the daemon last checked may run all the same. A
-    /// restart that cannot re-execute ends as a stop, so a client that
-    /// connects again may find no daemon.
-    Restart,
-    /// It re-executes in place, as [`Self::Restart`] does, an executable
-    /// that was replaced and reports `version` ([`PendingUpgrade`]): an
-    /// upgrade it began once idle, or a restart while that upgrade waited.
-    #[non_exhaustive]
-    Upgrade {
-        /// The rho version the replacement reported.
-        version: String,
-    },
-    /// It exits for a client that has another daemon, possibly of another
-    /// version, take its place ([`DAEMON_REPLACE`]): that client starts it
-    /// at once, or leaves it to the next client that connects, as an update
-    /// that installed the new version at another path does. Retry
-    /// connecting, without starting a daemon, as after a restart where the
-    /// endpoint closes, so the client that asked starts the one it means
-    /// to; a client that starts daemons may start one once none answered.
-    Replace,
-    /// An ending a newer daemon sends that this crate does not know: treat
-    /// it as [`Self::Stop`] that may be followed by a daemon something else
-    /// starts.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
-
-impl DaemonEnding {
-    /// [`Self::Upgrade`] into the replacement that reported `version`.
-    pub fn upgrade(version: impl Into<String>) -> Self {
-        Self::Upgrade {
-            version: version.into(),
-        }
-    }
-}
 
 #[cfg(test)]
 #[path = "daemon_tests.rs"]

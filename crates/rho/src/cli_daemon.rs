@@ -4,7 +4,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use clap::Subcommand;
 
-use crate::app::automation_protocol::parse_duration;
+use super::parse_duration;
 
 /// The shortest `rho daemon run --unload-idle-after`. Shorter, a session
 /// could unload between one client's consecutive requests, as a reopen
@@ -237,7 +237,7 @@ pub struct DaemonServeArgs {
 pub enum DaemonTokenCommand {
     /// Create token NAME, or give it a new secret, and print the secret once.
     /// The old secret stops working at once: a running bridge closes its
-    /// open WebSockets within 6 seconds.
+    /// open WebSockets within 7 seconds.
     ///
     /// A daemon HTTP token grants full user-level daemon protocol access
     /// (opening sessions in any workspace, answering approvals, and editing
@@ -254,7 +254,7 @@ pub enum DaemonTokenCommand {
         json: bool,
     },
     /// Delete token NAME; new connections presenting it are refused at once.
-    /// A running bridge closes its open WebSockets within 6 seconds.
+    /// A running bridge closes its open WebSockets within 7 seconds.
     Revoke {
         #[arg(value_name = "NAME")]
         name: String,

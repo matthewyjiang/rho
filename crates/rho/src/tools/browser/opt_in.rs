@@ -4,13 +4,12 @@
 //! which hands the page files from the upload directory and nowhere else.
 
 use super::schema::SCRIPT_LIMIT;
-use super::tabs::{execution, Node, OpenTab};
+use super::tabs::{answer, execution, on_node, Node, OpenTab};
 use super::text::{self, READ_LIMIT};
 use rho_browser::cdp::dom::SetFileInputFiles;
-use rho_browser::cdp::runtime::{
-    CallArgument, CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject,
-};
-use rho_sdk::tool::ToolError;
+use rho_browser::cdp::runtime::{CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject};
+use rho_browser::frames::DocumentId;
+use rho_sdk::{tool::ToolError, Workspace};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -26,25 +25,36 @@ pub(super) fn uploads(dir: &Path, paths: &[PathBuf]) -> Result<Uploads, String> 
     if paths.is_empty() {
         return Err("paths must name at least one file".to_owned());
     }
-    let root = dir.canonicalize().map_err(|error| {
+    let unusable = |error: &dyn std::fmt::Display| {
         format!(
             "the upload directory {} (browser.upload_dir) is unusable: {error}",
             dir.display()
         )
-    })?;
+    };
+    let root = dir.canonicalize().map_err(|error| unusable(&error))?;
+    let within = Workspace::new(&root)
+        .map_err(|error| unusable(&error))?
+        // `..` and links are followed below, then held to `root`.
+        .with_unrestricted_file_access()
+        .without_network_paths();
     let files = paths
         .iter()
         .map(|path| {
-            let file = root
-                .join(path)
-                .canonicalize()
-                .map_err(|error| format!("could not upload {}: {error}", path.display()))?;
-            if !file.starts_with(&root) {
-                return Err(format!(
+            let outside = || {
+                format!(
                     "could not upload {}: only files in the upload directory {} can be uploaded",
                     path.display(),
                     root.display()
-                ));
+                )
+            };
+            // `dir` as configured may be spelled differently from `root`.
+            let file = within
+                .resolve(path.strip_prefix(dir).unwrap_or(path))
+                .map_err(|_| outside())?
+                .canonicalize()
+                .map_err(|error| format!("could not upload {}: {error}", path.display()))?;
+            if !file.starts_with(&root) {
+                return Err(outside());
             }
             if !file.is_file() {
                 return Err(format!("could not upload {}: not a file", path.display()));
@@ -68,13 +78,9 @@ struct FileInput {
 }
 
 /// Sets the files of the file input `node` to `files`.
-pub(super) async fn upload(
-    open: &mut OpenTab,
-    node: &Node<'_>,
-    files: &Uploads,
-) -> Result<String, ToolError> {
+pub(super) async fn upload(node: &Node<'_>, files: &Uploads) -> Result<String, ToolError> {
     let element = node.name;
-    let input: FileInput = serde_json::from_value(open.call_on(node, FILE_INPUT, vec![]).await?)
+    let input: FileInput = serde_json::from_value(node.call(FILE_INPUT, vec![]).await?)
         .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
     if !input.file {
         return Err(execution(format!(
@@ -88,14 +94,26 @@ pub(super) async fn upload(
             files.len()
         )));
     }
+    // Not the node's number, which the frame's next document may use again.
+    let object = on_node(node.frame().object(node.id))
+        .await?
+        .ok_or_else(|| node.stale())?;
     let set = SetFileInputFiles {
         files: files
             .iter()
             .map(|file| file.display().to_string())
             .collect(),
-        backend_node_id: node.id,
+        object_id: object.clone(),
     };
-    open.on_node(&set).await?.ok_or_else(|| node.stale())?;
+    let set = on_node(node.frame().session().call(&set)).await;
+    // Best effort: the handle goes with the document anyway.
+    let _ = answer(
+        node.frame()
+            .session()
+            .call(&ReleaseObject { object_id: object }),
+    )
+    .await;
+    set?.ok_or_else(|| node.stale())?;
     let names: Vec<String> = files
         .iter()
         .map(|file| {
@@ -112,8 +130,14 @@ pub(super) async fn upload(
 }
 
 /// Runs `script` in the page's own world and returns its value as text,
-/// framed as the page's.
-pub(super) async fn run_script(open: &mut OpenTab, script: &str) -> Result<String, ToolError> {
+/// framed as that of `page`, whose address is `url`. Fails when the tab showed
+/// another page by the time the script ran: nothing ties a script to a page.
+pub(super) async fn run_script(
+    open: &mut OpenTab,
+    script: &str,
+    page: &DocumentId,
+    url: &str,
+) -> Result<String, ToolError> {
     let evaluate = Evaluate {
         expression: script.to_owned(),
         context_id: None,
@@ -123,13 +147,23 @@ pub(super) async fn run_script(open: &mut OpenTab, script: &str) -> Result<Strin
         await_promise: true,
         timeout: Some(SCRIPT_LIMIT.as_millis() as u64),
     };
-    let evaluated = open.call(&evaluate).await.map_err(|error| {
+    // Sent in this order, so the page is looked at once the script has run,
+    // and before one that it leads to can show.
+    let (evaluated, now) = tokio::join!(open.call(&evaluate), open.page());
+    let evaluated = evaluated.map_err(|error| {
         execution(format!(
             "{} A script, or a promise it returns, has {} s.",
             error.message(),
             SCRIPT_LIMIT.as_secs()
         ))
     })?;
+    if now? != *page {
+        return Err(execution(
+            "The tab went to another page as the script was sent, so it may have run there. \
+             What it returned is not shown. Look at the page before you run it again."
+                .to_owned(),
+        ));
+    }
     let text = match script_value(&evaluated) {
         Ok(Shown::Text(text)) => text,
         Ok(Shown::Object(object)) => object_text(open, &object).await,
@@ -138,9 +172,8 @@ pub(super) async fn run_script(open: &mut OpenTab, script: &str) -> Result<Strin
             return Err(execution(format!("The script threw: {thrown}")));
         }
     };
-    let url = open.url().await;
     let narrower = "Return less, such as one property or a slice.";
-    Ok(text::framed(&url, &text::fit(text, READ_LIMIT, narrower)))
+    Ok(text::framed(url, &text::fit(text, READ_LIMIT, narrower)))
 }
 
 /// How a script's value is shown.
@@ -204,7 +237,7 @@ async fn object_text(open: &OpenTab, object: &RemoteObject) -> String {
         .call(&CallFunctionOn {
             function_declaration: OBJECT_TEXT.to_owned(),
             object_id: object_id.clone(),
-            arguments: Vec::<CallArgument>::new(),
+            arguments: Vec::new(),
             return_by_value: true,
             await_promise: false,
         })

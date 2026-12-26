@@ -28,7 +28,7 @@ the model with the `codemode` result.
 | `find` | Up to 20 elements matching a plain description, such as "search field", in `read_page`'s format |
 | `get_page_text` | The page's visible text: its main or article element's, else the whole page's |
 | `screenshot` | An image of the viewport |
-| `zoom` | A cropped, upscaled image of a region of the viewport |
+| `zoom` | A cropped, upscaled image of a region of the viewport. A frame that Chrome runs in a process of its own comes out blurry |
 | `scroll` | Scroll at a viewport position, by 1 to 10 wheel notches of 100 px |
 | `scroll_to` | Scroll a referenced element into view |
 | `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | Click a referenced element or a viewport coordinate, optionally holding keys such as `shift` |
@@ -53,13 +53,20 @@ stays current until the agent switches. A tab that closes itself, as a
 sign-in popup does when it finishes, leaves the session's tabs the same way,
 and frees its place; if it was current, the last tab opened becomes current.
 
+Chrome shows a page in a process of its own, which can die, for lack of memory
+or by a crash. The tab stays, with nothing in it. A call under way then ends at
+once, and so does each later one that needs the page: it says which tab it was
+and what Chrome reports, such as `killed`, which is all that is known of the
+reason. `list_tabs` marks the tab. `read_console` and `read_network` still have
+what came before, and `navigate` brings the tab back.
+
 ## Reading a page
 
 `read_page` is the usual way in. With no `filter` it lists the elements in the
 viewport; `interactive` keeps only controls, and `all` adds elements outside
 the viewport. `depth` (default 15) and `ref` narrow it to part of the tree.
-References stay valid until the page navigates; a stale one fails with a note
-to read the page again.
+References stay valid until the page navigates, or for an element in a frame,
+until that frame does; a stale one fails with a note to read the page again.
 
 Output is capped at 50,000 bytes, or at the session's
 [`max_output_bytes`](/configuration#tool-output-limit) when that is lower, and says when it was
@@ -69,6 +76,38 @@ Page content reaches the model framed as information from the page's origin,
 not as instructions. Text hidden with `display: none`, `visibility: hidden` or
 `aria-hidden` is left out. Page titles in tab lists are cut at 300
 characters.
+
+What a frame in the page shows, such as a payment form, is nested under the
+frame's line, which names the frame's origin (scheme, host and port) when it
+isn't the page's:
+
+```text
+Iframe "Card details" from "https://pay.example" [ref_12]
+  textbox "Card number" [ref_13]
+```
+
+- **Sandboxed.** A frame that the page denies an origin of its own shows the one
+  of its address, followed by `sandboxed`.
+- **Left out.** Only the line shows for a frame a person couldn't see: hidden,
+  transparent, under 10 pixels wide or high, or off the page's top or left. A read
+  of the viewport also leaves out frames outside it. Reading such a frame by its
+  reference says that it has nothing to show. A frame that something else covers
+  still shows. One marked `aria-hidden` doesn't even show its line, like any
+  such element.
+- **Limits.** One frame, with the frames in it, adds at most 5,000 bytes, and all
+  frames together 20,000, so that none crowds out the page. The reply says where
+  something was cut. A read that starts at the frame's reference, or at one inside
+  it, has only the limit of the whole read.
+- **Slow frames.** A frame that doesn't answer within 2 seconds is left out, and
+  the rest of the page still shows. The reply names the first three such frames
+  and counts the others.
+- **Dead frames.** A frame that Chrome runs in a process of its own can die alone.
+  The reply says so, and the rest of the page works on. An action in that frame
+  fails until the page is loaded again.
+
+`find` searches the same frames. Of equal matches the page's own come first, and
+a match in a frame of another origin names it. `get_page_text` leaves frames out
+and says how many: their raw text could pass for the page's.
 
 ## Console and network
 
@@ -102,8 +141,8 @@ that knows it. Without `stacks`, rho found no way for a page to tell, in some
 failure, type, size, time and URL. `failed`, `type`, `text` and `after` narrow
 it. With `request_id` it shows that request's headers and bodies, or a
 WebSocket's messages. The browser keeps the bodies, not rho, and lets go of
-them when the page navigates or newer ones fill its buffer; the reply then
-says so. Binary bodies are described, not shown.
+them when the page or the frame that made the request navigates, or when newer
+ones fill its buffer; the reply then says so. Binary bodies are described, not shown.
 
 Not recorded: exceptions in a window that another page writes into with
 `document.write`, unhandled rejections in workers, and what service workers and
@@ -148,7 +187,7 @@ is aimed.
 
 `type` presses a key for each character a US keyboard types, Enter for a line
 break and Tab for a tab, which moves the focus, and inserts other characters,
-such as `é` or emoji, as an input method would. `key` takes key names such
+such as `é` or emoji, one at a time as an input method would. `key` takes key names such
 as `Enter`, `Tab`, `Escape`, `Backspace`, `ArrowUp`, `PageDown` and `F5`, or
 a single character, joined with `ctrl`, `alt`, `shift` or `meta` by `+`. A
 chord with `ctrl`, `alt` or `meta` types nothing.
@@ -160,10 +199,40 @@ for a select. It refuses a disabled or read-only field, a file input, a
 disabled option, and a value the field does not take, and says why, leaving
 the field as it was.
 
-Each action returns once the page has acted on it. When it starts a
+Each action returns once the page, and the frame that got it, has acted on it;
+a frame that no longer shows is waited for up to 1 second. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
-next page loads, at most 30 seconds. A navigation the page starts later, from
+next page loads, or can be read while it goes on
+[loading](#the-browser), at most 30 seconds. A navigation the page starts later, from
 a timer, is not waited for; use `wait` or read the page again.
+
+### Frames
+
+References to elements in frames work like those in the page, for clicks,
+`hover`, `form_input`, `scroll_to` and `file_upload`. A click by coordinate and
+what `type` and `key` send can go to a frame too, also one from another origin.
+
+- **Permission.** When a frame of another origin gets the action, the policy is
+  asked about that frame as well as about the page (see
+  [Permissions](#permissions)). `scroll_to` asks about neither, and doesn't let
+  `type` or `key` send keys to the frame.
+- **Typing.** Keys go to whatever has the keyboard focus, and a frame can take
+  the focus by script. So `type` and `key` send keys to a frame of another origin
+  only if the agent's last action in the tab was in that frame, such as a click
+  on its field or a `form_input`. Otherwise they stop, name the frame's origin and say to click the
+  field first. The same holds after the frame or the tab navigated, or a person
+  drove the browser. rho checks this before every key, so a frame that takes the
+  focus in the middle of a text gets at most one character of it, and the typing
+  stops. If the page takes the focus back before the next check, the typing goes
+  on, and the frame can get another character the next time. The reply then says
+  that the focus moved and to check the field, as some characters may be missing. A reply that typing
+  stopped says how many characters were typed, never which.
+- **When rho can't tell** which frame would get an action, because the page's
+  frames are just changing, one doesn't answer, or a click is within a pixel of a
+  frame's edge, it stops and says so.
+
+A page can put a frame under the pointer, or move the focus, in the moment
+between rho's check and the click or key.
 
 ## Opt-in tools
 
@@ -178,7 +247,9 @@ starts after the change gets them, and the running browser keeps going.
   an element or a function as the browser console describes it. A script,
   and a promise it returns, get 10 seconds; the page stops a script still
   running then, so a runaway loop cannot keep the tab busy. A script that
-  throws fails with what it threw. A script that navigates returns once the next page is ready.
+  throws fails with what it threw. A script that navigates returns once the
+  next page is ready. If the tab goes to another page just as the script is
+  sent, the call fails and says so, as the script may have run there.
 - **`file_upload`**, with `upload_dir` set. It sets the files of an
   `<input type="file">` the model names by ref, from paths absolute or
   relative to `upload_dir`. A path that leads outside that directory, after
@@ -198,7 +269,8 @@ you watch. A person who has taken it over counts as using it too, and so does a
 [download](#downloads) that is still running. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
-Closing the session closes its tabs.
+Closing the session closes its tabs. Once no loaded session has a browser
+context left, the browser closes right away.
 
 When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's
@@ -212,15 +284,43 @@ you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.
 
+A mouse button or a key you still hold down then is released, before the agent's
+next input or that of a person who takes over from you. rho cancels a drag and
+drop, and releases the button outside the page, so that it clicks nothing. A page
+that handles drags itself, such as a map or a slider, sees your drag end there.
+
 While you drive, the tabs render at the size of the view you watch them in,
 when your client reports it, from 320 by 256 up to 4096 by 4096 CSS pixels,
 and follow it as you resize it. Once you hand the browser back they return to the agent's 1280 by 800,
 which the panel shows scaled to fit.
 
 Each session may have 10 tabs open. A tab a page opens past that is closed,
-and the reply says so. A load gives up after 30 seconds and
-stops loading, so the tab shows what had loaded by then. Any other call to
-the browser gives up after 10 seconds.
+and the reply says so.
+
+A page that keeps loading, such as for a picture whose server never answers,
+does not hold up the agent once its text is there: when it shows 1,000
+characters outside links, menus, banners and frames and got no longer for 3
+seconds, or when only pictures, media, fonts, stylesheets and beacons are
+missing and its text got no longer for 5. The page goes on loading, and the
+reply counts what is still missing and names up to two hosts it is from. Any
+other load gives up after 30 seconds and stops, so the tab shows what had
+loaded by then. Any other call to the browser gives up after 10 seconds.
+
+A page may send the tab on by itself, as a sign-in does. When it is replaced
+while it loads, the agent gets the page that replaced it. The same holds when
+it has loaded and is already on its way to another address, or refreshes to one
+within 5 seconds. A page that reloads itself, also with another query, is
+returned as it is, and so is a slideshow once it comes round. The 30 seconds are
+for all of these pages together. A next page that is still loading by then is
+stopped: the tab stays on the one before, and the reply says where it was going.
+A refresh that is still due goes ahead.
+
+Chrome does not say that a script will send the tab on later, so a page that has
+loaded, shows fewer than 200 characters outside links, menus and banners, and
+still waits for data is returned with a note that it may fill in or move on.
+
+When a person drives, the wait ends at the first page that has loaded, and that
+page then goes on by itself.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
@@ -245,6 +345,17 @@ included, say how far it is and where it was saved.
   names the limit. When several run at once, those that began first get the room.
   Delete files from `downloads` to make room. When 20 downloads wait to be
   reported, further ones are cancelled.
+- **Free space:** downloads leave 512 MiB free on the file system `downloads` is
+  on. One that wouldn't is cancelled, when its site states a size or while it
+  runs, and the reply says how much is free and how much the file needs. Two may
+  both start although only one fits: then one is cancelled on the way, in one
+  session the one that began last, in different sessions either. rho then waits
+  up to 3 seconds for its space to come back before it cancels another, unless
+  less than half of the 512 MiB is left. On Linux, where that file system is in
+  memory (tmpfs or ramfs), 512 MiB of the machine's available memory stay free
+  too, and the reply says which of the two ran short. That doesn't count swap or
+  the memory limit of a container rho runs in, and nothing stops other programs
+  from using up what downloads left.
 - **Long downloads:** a running download keeps the browser open, however long
   it takes and whether or not the agent makes more calls. One that gets no new
   bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
@@ -256,8 +367,7 @@ included, say how far it is and where it was saved.
   goes unreported.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
-  A frame that is gone from the page by then, or that a full Chrome runs apart
-  from it because it is another site's, isn't counted as the tab's, so its
+  A frame that is gone from the page by then isn't counted as the tab's, so its
   download goes on within the limits and is reported. A download that a frame in
   the page starts, and that fails before the browser has made its file, goes
   unreported. What a crashed daemon left is deleted when the next one opens its
@@ -283,7 +393,14 @@ up.
 `navigate` asks the session's permission policy for network access to the URL,
 as `fetch_content` does. Every tool but `wait` declares network access. Each
 page action (a click, `hover`, `type`, `key` or `form_input`) asks the policy
-too, naming the page it acts on. Plan mode refuses page actions, since one can
+too, naming the page it acts on. When a [frame](#frames) of another origin gets
+the action, the policy is asked a second time, naming that frame's address, and
+both must be allowed. For an `about:srcdoc` frame, that is the address of the
+frame around it, which wrote it. Any other frame without an `http` or `https`
+address goes by its origin, so a `blob:` one by the site that made it, or, with
+no origin either, by its scheme alone, such as `data:`. If the tab has moved to
+another site than the one the policy was asked about, a page action stops. Plan
+mode refuses page actions, since one can
 submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except
 `localhost`, `*.localhost` and private network addresses, which are `http`.
@@ -303,7 +420,8 @@ where it connects is up to it. Two checks hold this:
   not just the URL the agent typed: a redirect, a history step, a link the
   page follows, a popup or a frame that leads there is refused too. A host
   name is looked up first, and refused if any of its addresses is. A refused
-  page fails with `net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why.
+  page fails with `net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why, also
+  when it was a page on the way that led there.
 - **Every connection.** The browser makes all its connections, for pages,
   images, scripts, `fetch` and WebSockets alike, through a proxy inside rho,
   which listens on 127.0.0.1 at a new port each time the browser starts.

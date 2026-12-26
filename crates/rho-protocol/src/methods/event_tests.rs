@@ -13,8 +13,8 @@ use crate::{
         BrowserTab, ContextHandoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
         PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestMergeable,
         PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser,
-        SessionMark, SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind,
-        TurnOutcome,
+        SessionMark, SessionPullRequests, StartedSessionDefaults, TokenUsage, TurnError,
+        TurnErrorKind, TurnOutcome,
     },
 };
 
@@ -373,6 +373,22 @@ fn every_session_event_round_trips_through_its_wire_form() {
             json!({"type": "usage", "used_tokens": 10}),
         ),
         (
+            SessionEvent::TokenUsage(TokenUsage {
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cache_read_tokens: Some(300),
+                cache_write_tokens: None,
+                cache_prompt_tokens: Some(400),
+            }),
+            json!({
+                "type": "token_usage",
+                "input_tokens": 100,
+                "output_tokens": 20,
+                "cache_read_tokens": 300,
+                "cache_prompt_tokens": 400,
+            }),
+        ),
+        (
             SessionEvent::TitleChanged {
                 title: "Fix the parser".into(),
             },
@@ -420,6 +436,16 @@ fn every_session_event_round_trips_through_its_wire_form() {
                 )),
             },
             json!({"type": "browser", "browser": {"state": "unloaded", "tabs": [], "driver": "agent"}}),
+        ),
+        (
+            SessionEvent::Suggestion {
+                text: Some("run the tests".into()),
+            },
+            json!({"type": "suggestion", "text": "run the tests"}),
+        ),
+        (
+            SessionEvent::Suggestion { text: None },
+            json!({"type": "suggestion"}),
         ),
         (
             SessionEvent::Compaction {

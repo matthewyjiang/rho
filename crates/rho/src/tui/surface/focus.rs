@@ -1,9 +1,17 @@
 //! Where the keyboard is: the composer, a control of a surface, or the
 //! text of one of its fields.
 
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::tree::{Control, Focusable, SurfaceTree};
 use crate::tui::line_editor::LineEditor;
+
+/// A pause this long between two presses says the key was let go. Desktops
+/// wait at most a second before a held key repeats (Windows' longest delay;
+/// X11 starts with 660 ms), and repeat it far faster from then on.
+const LET_GO: Duration = Duration::from_secs(1);
 
 /// The keyboard's place among the surfaces. `index` counts the surface's
 /// focusable controls, in the order they are drawn.
@@ -12,6 +20,10 @@ pub(in crate::tui) enum SurfaceFocus {
     /// On the composer.
     #[default]
     Idle,
+    /// Back on the composer, but Enter and Space do nothing yet: the
+    /// control they were meant for took an answer, or is gone. Holds the
+    /// last such press, or `None` when even the first is still to come.
+    Disarmed { pressed: Option<Instant> },
     /// On a control: keys move among controls and operate them.
     Navigating { surface: String, index: usize },
     /// In a field: keys edit its text.
@@ -25,10 +37,68 @@ pub(in crate::tui) enum SurfaceFocus {
 }
 
 impl SurfaceFocus {
+    /// The control the keyboard was on is gone, or stands for something else.
+    pub(super) const LOST: Self = Self::Disarmed { pressed: None };
+
+    /// Whether a surface that waits for the user may take the keyboard: it
+    /// is on the composer, and no key held since an answer would press what
+    /// comes into view.
+    pub(super) fn is_free(&self, now: Instant) -> bool {
+        match self {
+            Self::Idle => true,
+            Self::Disarmed { pressed } => {
+                pressed.is_some_and(|last| now.duration_since(last) >= LET_GO)
+            }
+            Self::Navigating { .. } | Self::Editing { .. } => false,
+        }
+    }
+
+    /// Whether Enter or Space at `now` is still meant for a control that is
+    /// gone, and so must not send the composer's draft.
+    pub(super) fn ignores_press(&mut self, now: Instant) -> bool {
+        let Self::Disarmed { pressed } = self else {
+            return false;
+        };
+        pressed
+            .replace(now)
+            .is_none_or(|last| now.duration_since(last) < LET_GO)
+    }
+
+    /// An index only belongs to one tree. Never transfer it to the next
+    /// tree: Enter could approve a different answer after a row vanishes.
+    pub(super) fn follow(&mut self, previous: &Focusable, tree: Option<&SurfaceTree>) {
+        let same = |candidate: &Focusable| {
+            candidate.target == previous.target
+                && match (&previous.control, &candidate.control) {
+                    (Control::Collapsible { .. }, Control::Collapsible { .. })
+                    | (Control::Tabs { .. }, Control::Tabs { .. }) => true,
+                    (old, new) => old == new,
+                }
+        };
+        let Some((_, index)) = self.place() else {
+            return;
+        };
+        // A component drawn in two places has two stops: stay on this one.
+        let next = tree.and_then(|tree| {
+            let stays = tree.focusables.get(index).is_some_and(same);
+            stays
+                .then_some(index)
+                .or_else(|| tree.focusables.iter().position(same))
+        });
+        let Some(next) = next else {
+            *self = Self::LOST;
+            return;
+        };
+        match self {
+            Self::Navigating { index, .. } | Self::Editing { index, .. } => *index = next,
+            Self::Idle | Self::Disarmed { .. } => {}
+        }
+    }
+
     /// The surface and control the keyboard is on.
     pub(super) fn place(&self) -> Option<(&str, usize)> {
         match self {
-            Self::Idle => None,
+            Self::Idle | Self::Disarmed { .. } => None,
             Self::Navigating { surface, index } | Self::Editing { surface, index, .. } => {
                 Some((surface, *index))
             }
@@ -56,6 +126,16 @@ pub(super) enum NavKey {
 }
 
 impl NavKey {
+    /// Whether this key would change the value of `control`, or start to.
+    pub(super) fn changes(self, control: &Control) -> bool {
+        match self {
+            Self::Activate => true,
+            Self::Type(_) => matches!(control, Control::Field { .. }),
+            Self::Left | Self::Right => matches!(control, Control::Slider { .. }),
+            Self::Next | Self::Previous | Self::Leave => false,
+        }
+    }
+
     /// The request `key` makes while the keyboard is on a control, or
     /// `None` for a key the surface leaves to the rest of the TUI.
     pub(super) fn of(key: KeyEvent) -> Option<Self> {
@@ -80,8 +160,10 @@ impl NavKey {
 /// What a key asks of the field being edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditKey {
-    /// A change to the text or the caret, already applied.
+    /// A change to the text, already applied.
     Edited,
+    /// A key that leaves the text as it is: the caret moved at most.
+    Moved,
     /// Stop editing and stay on the field.
     Done,
     /// Stop editing and move to the next or previous control.
@@ -101,6 +183,7 @@ impl EditKey {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let before = editor.value.clone();
         match key.code {
             KeyCode::BackTab => return Some(Self::DoneThen(NavKey::Previous)),
             _ if !plain => return None,
@@ -117,6 +200,10 @@ impl EditKey {
             KeyCode::End => editor.move_cursor_end(),
             _ => return None,
         }
-        Some(Self::Edited)
+        Some(if editor.value == before {
+            Self::Moved
+        } else {
+            Self::Edited
+        })
     }
 }

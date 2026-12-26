@@ -8,6 +8,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
+use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -273,13 +274,40 @@ pub(crate) struct StoredDisplayMessage {
     /// Who wrote the row, a user message, when the person did not
     /// (`SessionNode::display_origins`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    pub(crate) message_origin: Option<MessageOrigin>,
     /// What the row, a tool result, showed that the model did not get
     /// (`SessionNode::display_outputs`). Only
     /// `SessionTree::projected_display_rows` fills it: a later node may hold
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+/// Who wrote `message`, for people.
+pub(crate) fn discord_writer(message: &DiscordMessage) -> String {
+    let bot = if message.bot { " (bot)" } else { "" };
+    format!("{}{bot}", message.name)
+}
+
+/// `message` for people. No text of it looks like another's line.
+pub(crate) fn discord_line(message: &DiscordMessage) -> String {
+    let text = message
+        .text
+        .replace("\r\n", "\n")
+        .replace(['\r', '\n'], "\n  ");
+    format!("{}: {text}", discord_writer(message))
+}
+
+/// What people wrote in a row from Discord, whose text is the model's.
+pub(super) fn discord_text(origin: Option<&MessageOrigin>) -> Option<String> {
+    match origin {
+        Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
+            let lines: Vec<_> = messages.iter().map(discord_line).collect();
+            // A blank line, so Markdown doesn't run them into one another.
+            Some(lines.join("\n\n"))
+        }
+        _ => None,
+    }
 }
 
 impl StoredDisplayMessage {
@@ -292,6 +320,17 @@ impl StoredDisplayMessage {
             subagent: None,
             message_origin: None,
             output: None,
+        }
+    }
+
+    /// What whoever asked wrote, if this is a user message. The model reads one
+    /// from Discord as data, with what others wrote before it.
+    pub(super) fn user_text(&self) -> Option<String> {
+        match &self.message_origin {
+            Some(MessageOrigin::Discord { messages, .. }) if !messages.is_empty() => {
+                messages.last().map(|asked| asked.text.clone())
+            }
+            _ => user_message_text(&self.message),
         }
     }
 }
@@ -354,13 +393,14 @@ pub(super) enum SessionEntry {
 }
 
 impl SessionEntry {
-    /// Event timestamp used for summary `updated_at` / `created_at` accumulation.
-    pub(crate) fn event_timestamp(&self) -> &str {
+    /// When the session was active, as this entry says, which its summary's
+    /// `updated_at` is the latest of.
+    pub(super) fn active_at(&self) -> Option<&str> {
         match self {
             SessionEntry::Session { timestamp, .. } | SessionEntry::SetLeaf { timestamp, .. } => {
-                timestamp
+                Some(timestamp)
             }
-            SessionEntry::Node { node } => node.timestamp.as_str(),
+            SessionEntry::Node { node } => node.active_at(),
         }
     }
 }
@@ -803,7 +843,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_subagents: Default::default(),
                 display_origins: Default::default(),
                 display_outputs: Default::default(),
-                turn_end: None,
+                turn: Default::default(),
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
                 },
@@ -883,7 +923,7 @@ pub(super) fn session_file_stats(path: &Path) -> (Option<i64>, Option<i64>) {
     (file_size, file_mtime)
 }
 
-pub(super) fn user_message_text(message: &Message) -> Option<String> {
+fn user_message_text(message: &Message) -> Option<String> {
     let rho_sdk::model::SemanticMessage::User(blocks) = message.semantic() else {
         return None;
     };

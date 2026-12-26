@@ -99,13 +99,9 @@ impl News {
             notification_item(outcome, tone(outcome), subject.clone(), text)
         };
         let commit = on_head(self);
-        let pushed = self.pushed.then(|| {
-            let head = self.head.as_deref().map_or("", short);
-            item(
-                NotificationOutcome::NewCommits,
-                format!("New commits: the head is now {head}"),
-            )
-        });
+        let pushed = self
+            .pushed
+            .then(|| item(NotificationOutcome::NewCommits, new_commits(self)));
         let changes = self.changes.iter().map(|change| {
             let (outcome, text) = change_item(change, &commit);
             item(outcome, text)
@@ -180,8 +176,23 @@ fn capitalized(text: &str) -> String {
     })
 }
 
+/// What new commits `news` comes after, for a `pushed` one: the new head,
+/// or that another repository of the pull request moved.
+fn new_commits(news: &News) -> String {
+    if news.pushed_elsewhere {
+        return "New commits: another repository of the pull request moved".to_owned();
+    }
+    let head = news.head.as_deref().map_or("", short);
+    format!("New commits: the head is now {head}")
+}
+
 /// Which head `news`'s checks ran on, as " on <short oid>", if it knows.
+/// Nothing after a push to another repository of the pull request only:
+/// its head here is not what changed.
 fn on_head(news: &News) -> String {
+    if news.pushed_elsewhere {
+        return String::new();
+    }
     news.head
         .as_deref()
         .map(|head| format!(" on {}", short(head)))
@@ -193,9 +204,9 @@ fn change_lines(news: &News) -> Vec<String> {
     let commit = on_head(news);
     let mut lines = Vec::new();
     if news.pushed {
-        let head = news.head.as_deref().map_or("", short);
         lines.push(format!(
-            "- New commits: the head is now {head}, so earlier check results no longer apply."
+            "- {}, so earlier check results no longer apply.",
+            new_commits(news)
         ));
     }
     for change in &news.changes {

@@ -82,6 +82,7 @@ impl App {
 
     async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
+        self.restore_draft();
         // After the replay the attach already delivered, so the note follows
         // a resumed conversation rather than opening it.
         if let Some(note) = self.info.services.config_upgrade_note.take() {
@@ -95,13 +96,14 @@ impl App {
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
         self.start_setup_screen(terminal);
-        // Setup that opened keeps the screen: a picker inside it would leave
+        // Setup that opened keeps the screen: a list inside it would leave
         // it over the session picked.
-        let open_resume_after_draw = std::mem::take(&mut self.info.session.open_resume_picker)
-            && self.setup_step().is_none();
-        // The picker needs a free composer; Esc in it runs the gate for the
+        let open_sessions_after_draw =
+            std::mem::take(&mut self.info.session.open_sessions_at_start)
+                && self.setup_step().is_none();
+        // The gate needs a free composer; closing the list runs it for the
         // new session, which then stays.
-        if !open_resume_after_draw {
+        if !open_sessions_after_draw {
             self.reconcile_auto_classifier_gate()?;
         }
         if self.tool_sources_pending() {
@@ -137,7 +139,6 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels(terminal)?;
-            needs_redraw |= self.read_jobs_unfollowed(terminal);
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -145,8 +146,8 @@ impl App {
                 needs_redraw = false;
                 if first_frame {
                     first_frame = false;
-                    if open_resume_after_draw {
-                        self.open_resume_picker()?;
+                    if open_sessions_after_draw {
+                        self.open_sessions_at_start();
                         // Nothing to pick, so the new session stays.
                         if matches!(self.input_ui.composer(), ComposerMode::Input) {
                             self.start_setup_screen(terminal);
@@ -156,7 +157,7 @@ impl App {
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste
                     // timing on ordinary launches.
-                    if open_resume_after_draw || self.info.session.startup_prompt.is_some() {
+                    if open_sessions_after_draw || self.info.session.startup_prompt.is_some() {
                         needs_redraw = true;
                         continue;
                     }
@@ -176,6 +177,7 @@ impl App {
                 || self.exclusive.wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
                 || self.history.images().has_pending()
+                || self.surfaces.reads_pictures()
                 || self.loading_active()
                 || self.side_chat_busy()
                 || self.input_ui.request_awaits_keys()
@@ -183,9 +185,11 @@ impl App {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
-                || self.jobs_view_open()
+                || self.sessions_view_open()
+                || self.pull_request_list_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
+                || self.triggers_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -220,15 +224,11 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
                     self.finish_media_attach(outcome);
-                    needs_redraw = true;
-                }
-                output = super::sessions_hub_tasks::next_sessions_task(&mut self.pending_sessions_task) => {
-                    self.finish_sessions_task(output)?;
                     needs_redraw = true;
                 }
                 _ = tokio::time::sleep(timeout) => {
@@ -239,9 +239,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
+        let kept_as_draft = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_report())
+        Ok(self.exit_report(kept_as_draft))
     }
 
     fn poll_background<'a>(
@@ -265,6 +266,7 @@ impl App {
             needs_redraw |= self.poll_command_refresh(terminal).await?;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
+            needs_redraw |= self.poll_surface_pictures();
             let shell_changed = self.finish_completed_inline_shells().await?;
             if !self.is_ui_busy() {
                 needs_redraw |= self.start_deferred_info_tree();
@@ -280,7 +282,8 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.observe_focus(&event);
+        self.notifier.observe_focus(&event);
+        self.give_up_wanted(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
@@ -345,11 +348,14 @@ impl App {
 
     pub(super) fn event_poll_timeout(&self, idle_timeout: Duration) -> Duration {
         // Each frame measures one slice of older rows; input still wins the race.
-        if self.transcript_search_indexing() {
+        if self.measuring_transcript() {
             return Duration::ZERO;
         }
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
+        let timeout = self
+            .pull_request_view_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
         let timeout = self
             .pull_requests_due_in(now)
             .map_or(timeout, |due| due.min(timeout));
@@ -379,7 +385,7 @@ impl App {
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
             || self.input_ui.request_awaits_keys()
-            || self.transcript_search_indexing()
+            || self.measuring_transcript()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
             || self.process_panel.is_active()
@@ -430,7 +436,7 @@ impl App {
 
     /// Notifies of the open session, unless the daemon says which sessions
     /// call, this one among them (`session_calls.rs`).
-    fn send_notification(&self, notification: Notification) {
+    pub(super) fn send_notification(&self, notification: Notification) {
         if !self.session_calls.followed() && self.notifies() {
             self.write_notification(notification, &self.session_name());
         }
@@ -581,6 +587,7 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };
@@ -614,22 +621,25 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
-            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
-                ActivityPhase::WaitingForInput
+        let (phase, retry) = match self.input_ui.request_or_composer() {
+            // The turn goes on beside one that waits there.
+            ComposerMode::Approval(approval) if !approval.waits_beside() => {
+                (ActivityPhase::WaitingForApproval, None)
             }
-            _ if self.turn.is_queued() => ActivityPhase::Queued,
-            _ => self.turn.activity_phase(),
-        };
-        let retry = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_)
-            | ComposerMode::Questionnaire(_)
-            | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry_at(Instant::now()),
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                (ActivityPhase::WaitingForInput, None)
+            }
+            _ => {
+                let phase = match self.turn.is_queued() {
+                    true => ActivityPhase::Queued,
+                    false => self.turn.activity_phase(),
+                };
+                (phase, self.turn.provider_retry_at(Instant::now()))
+            }
         };
         ActivityStatus::from_parent_and_background(
-            self.loading_active().then_some((phase, retry)),
+            self.loading_active()
+                .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
                 process_count: self.process_panel.live_count(),
@@ -672,9 +682,12 @@ impl App {
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
         changed |= self.refresh_background_view(terminal);
+        changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
+        changed |= self.refresh_pull_request_view();
         changed |= self.apply_finished_ui_tasks();
+        self.reveal_moved_pull_request(terminal);
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
             self.turn.start_loading_if_needed();
@@ -692,15 +705,10 @@ impl App {
     }
 
     pub(super) fn reset_usage(&mut self) {
-        self.usage.cumulative_usage = None;
-        self.usage.usage_cost_tracker.reset();
-        self.usage.usage_before_current_run = None;
-        self.usage.run_usage.clear();
+        self.usage.main_cost_usd_micros = None;
         self.usage.extra = Default::default();
         self.usage.daemon_spend = None;
-        self.usage.latest_usage = None;
-        self.usage.model_performance.clear();
-        self.usage.cache_stats.reset();
+        self.usage.tokens = None;
         self.usage.daemon_cache_warm = None;
     }
 }

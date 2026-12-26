@@ -16,6 +16,7 @@ use rho_sdk::{
 use crate::{
     cancellation::RunCancellation,
     host::HostFuture,
+    long_text::LongText,
     shell_process::{finished_content, timeout_error, ShellOutcome},
     tool::ToolError,
     Rendered,
@@ -210,6 +211,8 @@ pub(crate) async fn run(
             ),
         )
         .await;
+    // The host interleaves both streams in one output.
+    let no_stderr = LongText::whole("");
     let started = Instant::now();
     // A command that already exited keeps its status even when the timeout
     // is due at the same moment.
@@ -232,9 +235,12 @@ pub(crate) async fn run(
             let _ = terminal.kill().await;
             let output = terminal.output().await.unwrap_or_default();
             let timeout = timeout.unwrap_or_default();
-            let overhead = timeout_error(b"x", b"", timeout, usize::MAX).to_string().len() - 1;
+            let overhead = timeout_error(&LongText::whole("x"), &no_stderr, timeout, usize::MAX)
+                .to_string()
+                .len()
+                - 1;
             let (text, _) = retained(&output, max_output_bytes.saturating_sub(overhead));
-            return Err(timeout_error(text.as_bytes(), b"", timeout, max_output_bytes));
+            return Err(timeout_error(&LongText::whole(text), &no_stderr, timeout, max_output_bytes));
         }
     };
     let output = terminal
@@ -248,21 +254,36 @@ pub(crate) async fn run(
         (None, Some(signal)) => Some(signal.clone()),
         (None, None) => Some("signal".to_owned()),
     };
-    let overhead = finished_content(failure.as_deref(), "x", "", elapsed, usize::MAX).len() - 1;
+    let overhead = finished_content(
+        failure.as_deref(),
+        &LongText::whole("x"),
+        &no_stderr,
+        elapsed,
+        usize::MAX,
+    )
+    .len()
+        - 1;
     // The result for the newest `budget` bytes of output, and whether its
     // structured outcome fits too: its JSON escapes the same output, and an
     // outcome over `max_output_bytes` makes the result limit cut the newest
     // output instead.
     let render = |budget: usize| -> Result<(String, ShellOutcome, bool), ToolError> {
         let (text, truncated) = retained(&output, budget);
-        let content = finished_content(failure.as_deref(), &text, "", elapsed, max_output_bytes);
+        let content = finished_content(
+            failure.as_deref(),
+            &LongText::whole(text.as_str()),
+            &no_stderr,
+            elapsed,
+            max_output_bytes,
+        );
         let outcome = ShellOutcome {
             stdout: text.clone(),
             stderr: String::new(),
             exit_code: exit.exit_code,
             truncated,
             wall_time_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
-            process: ProcessResult::new(exit.exit_code, text, "").with_truncated(truncated),
+            process: Some(ProcessResult::new(exit.exit_code, text, "").with_truncated(truncated)),
+            still_running: None,
         };
         let fits = crate::json_len(&outcome)
             .map_err(|error| ToolError::Message(format!("could not encode the result: {error}")))?

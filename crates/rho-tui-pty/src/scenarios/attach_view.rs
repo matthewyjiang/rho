@@ -251,7 +251,7 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
     Step::Phase("spawn_subagent_in_held_turn"),
     Step::SubmitText("fixture attach then approval"),
     Step::WaitText {
-        text: "running in background",
+        text: "✓ worker  started in background",
         timeout: STREAM,
     },
     Step::Custom(wait_for_worker_row),
@@ -272,15 +272,12 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "left attach view; press ctrl-c again to quit",
+        text: "left attach view; press Ctrl+C again to quit",
         timeout: SETTLE,
     },
     Step::Phase("quit_after_turn_ends"),
     Step::Custom(release_parent_approval),
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Key(Key::Ctrl('c')),
     Step::WaitExit { timeout: SETTLE },
     Step::Phase("assert_restore"),

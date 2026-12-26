@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -11,6 +11,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use crate::credentials::CodexTokens;
 use crate::model::{ModelError, ModelEvent};
 use crate::provider_backend::stream_timeout::{wait_for_stream_activity_for, StreamIdleDeadline};
+use crate::providers::request_body::json_text;
 use rho_sdk::provider::ProviderSteeringReceiver;
 
 use super::codex_continuation::{
@@ -23,7 +24,7 @@ use super::codex_steer::{
 };
 use crate::protocol::openai_responses::{
     handle_codex_sse_value, is_codex_turn_complete, CodexSseResponse, CodexSseState,
-    CodexTransport, REASONING_DEADLINE_EXCEEDED,
+    CodexTransport, InputItem, ResponsesBody, REASONING_DEADLINE_EXCEEDED, RESPONSE_INCOMPLETE,
 };
 use rho_sdk::provider::PersistentReasoningTurn;
 
@@ -66,7 +67,7 @@ pub(super) enum CodexWsTurn {
         request_submitted: bool,
         /// The full Responses body the caller passed in, handed back so the
         /// SSE retry does not need a copy taken before every WebSocket turn.
-        body: Value,
+        body: ResponsesBody,
     },
 }
 
@@ -83,16 +84,16 @@ struct CodexWsCompleted {
 /// only if the turn fails. Either way the conversation history exists once, so
 /// no WebSocket turn pays for a fallback that almost never happens.
 struct CodexWsFrame {
-    frame: Value,
+    frame: ResponsesBody,
     /// Set only when the frame carries a delta rather than the full body.
-    full_body: Option<Value>,
+    full_body: Option<ResponsesBody>,
 }
 
 impl CodexWsFrame {
     fn new(
         continuation: &mut CodexContinuationState,
         candidate: &CodexContinuationCandidate,
-        body: Value,
+        body: ResponsesBody,
     ) -> Self {
         let delta = continuation.continuation_delta(candidate);
         match delta {
@@ -107,7 +108,7 @@ impl CodexWsFrame {
         }
     }
 
-    fn into_full_body(self) -> Value {
+    fn into_full_body(self) -> ResponsesBody {
         self.full_body
             .unwrap_or_else(|| response_body_from_frame(self.frame))
     }
@@ -126,7 +127,7 @@ enum CodexWsFailure {
 }
 
 impl CodexWsFailure {
-    fn into_turn(self, body: Value) -> Result<CodexWsTurn, ModelError> {
+    fn into_turn(self, body: ResponsesBody) -> Result<CodexWsTurn, ModelError> {
         match self {
             Self::BeforeRequest { .. } => Ok(CodexWsTurn::FullSseFallback {
                 request_submitted: false,
@@ -164,7 +165,7 @@ impl CodexWsTransport {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn send_responses_turn(
         &self,
-        body: Value,
+        body: ResponsesBody,
         tokens: &CodexTokens,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     ) -> Result<CodexWsTurn, ModelError> {
@@ -177,13 +178,13 @@ impl CodexWsTransport {
     /// stay silent; connecting and sending keep the transport's own timeout.
     pub(super) async fn send_responses_turn_steerable(
         &self,
-        body: Value,
+        body: ResponsesBody,
         tokens: &CodexTokens,
         turn: Option<&PersistentReasoningTurn>,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
     ) -> Result<CodexWsTurn, ModelError> {
-        let candidate = CodexContinuationCandidate::from_responses_body(&body)?;
+        let candidate = CodexContinuationCandidate::from_responses_body(&body);
         let mut cache = self.state.lock().await;
         // The future owns the active socket. Cancellation or expiry drops it
         // immediately; only a successful turn returns it to the cache.
@@ -232,10 +233,10 @@ impl CodexWsTransport {
 
     pub(super) async fn send_responses_turn_silent(
         &self,
-        body: Value,
+        body: ResponsesBody,
         tokens: &CodexTokens,
     ) -> Result<CodexWsTurn, ModelError> {
-        let candidate = CodexContinuationCandidate::from_responses_body(&body)?;
+        let candidate = CodexContinuationCandidate::from_responses_body(&body);
         let mut cache = self.state.lock().await;
         // The future owns the active socket. Cancellation or expiry drops it
         // immediately; only a successful turn returns it to the cache.
@@ -269,10 +270,10 @@ impl CodexWsTransport {
 
     pub(super) async fn record_full_request_success(
         &self,
-        body: &Value,
+        body: &ResponsesBody,
         response: &CodexSseResponse,
     ) -> Result<(), ModelError> {
-        let candidate = CodexContinuationCandidate::from_responses_body(body)?;
+        let candidate = CodexContinuationCandidate::from_responses_body(body);
         let continuation_response = CodexContinuationResponse::from_response(
             &response.response,
             response.response_id.clone(),
@@ -296,7 +297,7 @@ impl CodexWsState {
         &mut self,
         ws_url: &str,
         tokens: &CodexTokens,
-        frame: &Value,
+        frame: &ResponsesBody,
         send_timeout: std::time::Duration,
         turn: Option<&PersistentReasoningTurn>,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
@@ -313,7 +314,7 @@ impl CodexWsState {
         &mut self,
         ws_url: &str,
         tokens: &CodexTokens,
-        frame: &Value,
+        frame: &ResponsesBody,
         idle_timeout: std::time::Duration,
     ) -> Result<&mut CodexSocket, CodexWsFailure> {
         let routing_hint = codex_routing_hint(frame).map_err(CodexWsFailure::Model)?;
@@ -338,17 +339,15 @@ impl CodexWsState {
             .as_mut()
             .expect("connection was just set")
             .socket;
-        wait_for_stream_activity_for(
-            socket.send(Message::Text(frame.to_string().into())),
-            idle_timeout,
-        )
-        .await
-        .map_err(|err| CodexWsFailure::BeforeRequest {
-            _message: err.to_string(),
-        })?
-        .map_err(|err| CodexWsFailure::BeforeRequest {
-            _message: format!("websocket send failed: {err}"),
-        })?;
+        let text = json_text(frame).map_err(|error| CodexWsFailure::Model(error.into()))?;
+        wait_for_stream_activity_for(socket.send(Message::Text(text.into())), idle_timeout)
+            .await
+            .map_err(|err| CodexWsFailure::BeforeRequest {
+                _message: err.to_string(),
+            })?
+            .map_err(|err| CodexWsFailure::BeforeRequest {
+                _message: format!("websocket send failed: {err}"),
+            })?;
 
         Ok(socket)
     }
@@ -383,7 +382,7 @@ impl CodexWsState {
         &mut self,
         ws_url: &str,
         tokens: &CodexTokens,
-        frame: &Value,
+        frame: &ResponsesBody,
         idle_timeout: std::time::Duration,
     ) -> Result<CodexWsCompleted, CodexWsFailure> {
         let socket = self
@@ -558,13 +557,13 @@ async fn recv_steering(
 struct SteerCollect {
     held: Vec<rho_sdk::provider::ProviderSteeringRequest>,
     in_flight: Option<InFlightSteer>,
-    accepted_items: Vec<Value>,
+    accepted_items: Vec<InputItem>,
     required_input: bool,
 }
 
 struct InFlightSteer {
     request: rho_sdk::provider::ProviderSteeringRequest,
-    items: Vec<Value>,
+    items: Vec<InputItem>,
 }
 
 impl SteerCollect {
@@ -593,19 +592,17 @@ impl SteerCollect {
             let items = steer_items(request.content()).map_err(CodexWsFailure::Model)?;
             let frame =
                 steer_frame(response_id, request.content()).map_err(CodexWsFailure::Model)?;
-            wait_for_stream_activity_for(
-                socket.send(Message::Text(frame.to_string().into())),
-                idle_timeout,
-            )
-            .await
-            .map_err(|err| CodexWsFailure::Transport {
-                message: err.to_string(),
-                events_emitted: true,
-            })?
-            .map_err(|err| CodexWsFailure::Transport {
-                message: format!("websocket steer send failed: {err}"),
-                events_emitted: true,
-            })?;
+            let text = json_text(&frame).map_err(|error| CodexWsFailure::Model(error.into()))?;
+            wait_for_stream_activity_for(socket.send(Message::Text(text.into())), idle_timeout)
+                .await
+                .map_err(|err| CodexWsFailure::Transport {
+                    message: err.to_string(),
+                    events_emitted: true,
+                })?
+                .map_err(|err| CodexWsFailure::Transport {
+                    message: format!("websocket steer send failed: {err}"),
+                    events_emitted: true,
+                })?;
             self.in_flight = Some(InFlightSteer { request, items });
             break;
         }
@@ -680,7 +677,7 @@ fn pending_from_collect(
     response_id: Option<String>,
     steered: bool,
     required_input: bool,
-    steer_items: Vec<Value>,
+    steer_items: Vec<InputItem>,
     response: &crate::model::ModelResponse,
 ) -> Option<PendingSteer> {
     let candidate = candidate?;
@@ -712,7 +709,7 @@ fn finish_ws_turn(
     cache: &mut CodexWsState,
     mut state: CodexWsState,
     candidate: CodexContinuationCandidate,
-    body: Value,
+    body: ResponsesBody,
     output: Result<CodexWsCompleted, CodexWsFailure>,
     reuse: bool,
 ) -> Result<CodexWsTurn, ModelError> {
@@ -830,9 +827,13 @@ fn classify_model_error(error: ModelError, events_emitted: bool) -> CodexWsFailu
     // SSE. After output, the SDK decides whether to retry the turn.
     match error {
         // A persistent turn that ran out of time fails as itself: retrying
-        // would renew the deadline without the person asking.
+        // would renew the deadline without the person asking. Nor is an answer
+        // the provider chose to end early sent again, on either transport.
         ModelError::ProviderReported { ref error_type, .. }
-            if error_type == REASONING_DEADLINE_EXCEEDED =>
+            if matches!(
+                error_type.as_str(),
+                REASONING_DEADLINE_EXCEEDED | RESPONSE_INCOMPLETE
+            ) =>
         {
             CodexWsFailure::Model(error)
         }
@@ -923,17 +924,15 @@ fn collect_server_output_item(payload: &Value, output_items: &mut Vec<Value>) {
 /// keys turns a frame back into the body the caller passed in.
 const FRAME_ONLY_KEYS: [&str; 1] = ["type"];
 
-fn response_create_frame(mut body: Value) -> Value {
-    body["type"] = json!("response.create");
+fn response_create_frame(mut body: ResponsesBody) -> ResponsesBody {
+    body.set("type", "response.create");
     body
 }
 
 /// Recovers the Responses body from a frame this transport built.
-fn response_body_from_frame(mut frame: Value) -> Value {
-    if let Some(object) = frame.as_object_mut() {
-        for key in FRAME_ONLY_KEYS {
-            object.remove(key);
-        }
+fn response_body_from_frame(mut frame: ResponsesBody) -> ResponsesBody {
+    for key in FRAME_ONLY_KEYS {
+        frame.remove(key);
     }
     frame
 }

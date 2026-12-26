@@ -128,22 +128,23 @@ impl Express {
             Vec::new()
         };
         let mut sections = vec![rules(options.framing, teach, &callable)];
-        if self.is_multi_catalog() && (teach.components() || teach.data()) {
+        if self.default_catalog().is_none() && (teach.components() || teach.data()) {
             sections.push(self.multi_catalog_rules());
         }
         if teach.components() {
             sections.push(self.system_functions());
-            for (index, catalog) in self.catalogs.iter().enumerate() {
-                let mut section = String::new();
-                if self.is_multi_catalog() {
-                    let _ = writeln!(section, "# Catalog `{}`\n", catalog.id());
+            if self.default_catalog().is_some() {
+                sections.push(describe_catalog(&self.signatures));
+            }
+            for (catalog, signatures) in self.catalogs.iter().zip(&self.signatures) {
+                if self.default_catalog().is_none() {
+                    let body = describe_catalog(std::slice::from_ref(signatures));
+                    sections.push(format!("# Catalog `{}`\n\n{body}", catalog.id()));
                 }
-                section.push_str(&describe_catalog(&self.signatures[index]));
                 if let Some(instructions) = catalog.instructions() {
                     let instructions = self.express_examples(instructions, options.framing);
-                    let _ = write!(section, "\n\n## Catalog instructions\n\n{instructions}");
+                    sections.push(format!("## Catalog instructions\n\n{instructions}"));
                 }
-                sections.push(section);
             }
         } else if !callable.is_empty() {
             sections.push(self.callable_signatures(&callable));
@@ -374,7 +375,15 @@ fn rules(framing: Framing, teach: Teach<'_>, callable: &[&str]) -> String {
 }
 
 /// A catalog's components and functions.
-fn describe_catalog(signatures: &Signatures) -> String {
+fn describe_catalog(signatures: &[Signatures]) -> String {
+    let components: Vec<_> = signatures
+        .iter()
+        .flat_map(|s| {
+            s.component_order
+                .iter()
+                .map(|name| (name.as_str(), &s.components[name]))
+        })
+        .collect();
     let shared = shared_params(signatures);
     let mut sections = Vec::new();
     if !shared.is_empty() {
@@ -382,13 +391,11 @@ fn describe_catalog(signatures: &Signatures) -> String {
             "## Shared arguments\n\nThese optional arguments are described once here. Pass them by name.",
         );
         for param in &shared {
-            let holders: Vec<&str> = signatures
-                .component_order
+            let holders: Vec<&str> = components
                 .iter()
-                .filter(|name| signatures.components[*name].params.contains(&param.name))
-                .map(String::as_str)
+                .filter_map(|(name, sig)| sig.params.contains(&param.name).then_some(*name))
                 .collect();
-            let scope = if holders.len() == signatures.components.len() {
+            let scope = if holders.len() == components.len() {
                 "every component".to_owned()
             } else {
                 holders.join(", ")
@@ -401,34 +408,34 @@ fn describe_catalog(signatures: &Signatures) -> String {
         }
         sections.push(text);
     }
-    if !signatures.component_order.is_empty() {
+    if !components.is_empty() {
         let mut text = String::from(
             "## Components\n\nWrite each as a call with these positional arguments.\n",
         );
-        for name in &signatures.component_order {
-            text.push_str(&component_entry(
-                name,
-                &signatures.components[name],
-                &shared,
-            ));
+        for (name, sig) in components {
+            text.push_str(&component_entry(name, sig, &shared));
         }
         sections.push(text);
     }
-    let (checks, functions): (Vec<&String>, Vec<&String>) = signatures
-        .function_order
+    let (checks, functions): (Vec<_>, Vec<_>) = signatures
         .iter()
-        .partition(|name| signatures.functions[*name].returns_check());
+        .flat_map(|s| {
+            s.function_order
+                .iter()
+                .map(|name| (name, &s.functions[name]))
+        })
+        .partition(|(_, sig)| sig.returns_check());
     if !functions.is_empty() {
         let lines: Vec<String> = functions
             .iter()
-            .map(|name| function_line(name, &signatures.functions[*name], Call::Plain))
+            .map(|(name, sig)| function_line(name, sig, Call::Plain))
             .collect();
         sections.push(format!("## Functions\n\n{}", lines.join("\n")));
     }
     if !checks.is_empty() {
         let lines: Vec<String> = checks
             .iter()
-            .map(|name| function_line(name, &signatures.functions[*name], Call::Check))
+            .map(|(name, sig)| function_line(name, sig, Call::Check))
             .collect();
         sections.push(format!(
             "## Checks\n\nWrite these with `?`. Each checks the component's bound value, which it \
@@ -449,9 +456,9 @@ struct SharedParam {
 
 /// The optional properties at least two components share with the same
 /// schema and a description, which a prompt describes once.
-fn shared_params(signatures: &Signatures) -> Vec<SharedParam> {
+fn shared_params(signatures: &[Signatures]) -> Vec<SharedParam> {
     let mut seen: BTreeMap<&str, (Option<&Value>, usize, bool)> = BTreeMap::new();
-    for sig in signatures.components.values() {
+    for sig in signatures.iter().flat_map(|s| s.components.values()) {
         for param in &sig.params {
             let schema = sig.schema(param);
             let optional = !sig.required.contains(param);

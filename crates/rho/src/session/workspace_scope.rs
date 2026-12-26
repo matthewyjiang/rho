@@ -1,6 +1,6 @@
 //! Git workspace identity for session paths: which checkout and which
-//! repository a directory belongs to. Shared by session search scopes and the
-//! `/sessions` hub grouping.
+//! repository a directory belongs to. Shared by session search scopes and
+//! `rho/fs/look`.
 
 use std::path::{Path, PathBuf};
 
@@ -23,8 +23,7 @@ impl Workspace {
     /// Resolve Git administrative paths without running project configuration,
     /// hooks or subprocesses. A non-Git directory is its own local scope. A
     /// `.git` file naming no Git directory there is passed over for the
-    /// checkout above it. `rho/fs/look` names a folder's project from this
-    /// too, so it groups folders as sessions are grouped.
+    /// checkout above it.
     pub(crate) fn resolve(cwd: &Path) -> Self {
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
         for ancestor in cwd.ancestors() {

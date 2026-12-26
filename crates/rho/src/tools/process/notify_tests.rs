@@ -19,6 +19,7 @@ fn failed_process_card_shows_outcome_command_and_verbatim_output() {
         exit_code: Some(101),
         output: "```rust\npanic!()\n```\n".into(),
         terminal_detail: None,
+        note: None,
         elapsed: Duration::from_secs(65),
     }
     .row();
@@ -62,4 +63,20 @@ fn failed_process_card_shows_outcome_command_and_verbatim_output() {
             ],
         }
     );
+}
+
+// Covers: a long output's excerpt holds its end, where a failed build says why,
+// and says that the start is left out, within the budget.
+// Owner: process notification presentation.
+#[test]
+fn long_output_excerpt_keeps_the_end_and_says_so() {
+    let output = format!("{}error: é", "compiling\n".repeat(1000));
+    let excerpt = excerpt_output(output.clone(), output_excerpt_budget());
+    assert!(excerpt.len() <= output_excerpt_budget());
+    let (note, end) = excerpt.split_once('\n').unwrap();
+    assert!(note.contains(&output.len().to_string()), "{note}");
+    assert!(end.starts_with("compiling\n"));
+    assert!(end.ends_with("\nerror: é"));
+
+    assert_eq!(excerpt_output("all".into(), 3), "all");
 }

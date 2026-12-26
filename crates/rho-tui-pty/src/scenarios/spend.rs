@@ -34,10 +34,7 @@ const SPEND_OVERLAY_STEPS: &[Step] = &[
         text: "fixture response: spend seed",
         timeout: STREAM,
     },
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Phase("open_spend"),
     Step::SubmitText("/spend"),
     Step::WaitText {

@@ -32,6 +32,11 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         child: None,
         seen: Default::default(),
         prompted_by: None,
+        waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
+        bot_channel: None,
     }
 }
 

@@ -1,5 +1,298 @@
 # Changelog
 
+## [3.35.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.34.0...rho-coding-agent-v3.35.0) (2026-12-25)
+
+
+### Features
+
+* **auth:** use a signed-in subscription before an API key ([#3029](https://github.com/matthewyjiang/rho/issues/3029)) ([f3850b8](https://github.com/matthewyjiang/rho/commit/f3850b84911d242264b7b44df6d248d9c25b4a98))
+* **bot:** keep a bot to talk to in Rho and on Discord ([#3070](https://github.com/matthewyjiang/rho/issues/3070)) ([4a6d651](https://github.com/matthewyjiang/rho/commit/4a6d651b68ccbb5e97c3a0a2b13a151a7bb6e2a2))
+* **browser:** follow a page that sends the tab on by itself ([#3040](https://github.com/matthewyjiang/rho/issues/3040)) ([370cd75](https://github.com/matthewyjiang/rho/commit/370cd754b838cffdce80272a40b943071b16b0cb))
+* **browser:** read only the part of the page in view ([af2018e](https://github.com/matthewyjiang/rho/commit/af2018eb0c312d02e6ea227198bd10eaf356fc0a))
+* **browser:** say at once that a page's process died ([#3057](https://github.com/matthewyjiang/rho/issues/3057)) ([af158ad](https://github.com/matthewyjiang/rho/commit/af158ada337df6ea21359c7c0872e00c0d1f5893))
+* **codemode:** give scripts json and sum ([#2982](https://github.com/matthewyjiang/rho/issues/2982)) ([d470341](https://github.com/matthewyjiang/rho/commit/d47034140e757f0ed488e6ef8109bc1a450a3506))
+* **daemon:** download the guest page's pack for a frontend ([#2951](https://github.com/matthewyjiang/rho/issues/2951)) ([2898e6d](https://github.com/matthewyjiang/rho/commit/2898e6d0c823519db555a824464ae43250fcfb29))
+* **daemon:** log what keeps a session loaded for an hour ([#3034](https://github.com/matthewyjiang/rho/issues/3034)) ([177317d](https://github.com/matthewyjiang/rho/commit/177317d459a8c89a36ede57186df838e584a9ecb))
+* **daemon:** name the session to the commands Rho runs for it ([#2974](https://github.com/matthewyjiang/rho/issues/2974)) ([3be9f7b](https://github.com/matthewyjiang/rho/commit/3be9f7b45569a5af60dfc2aa9253c324de1d70ef))
+* **daemon:** say when something on a session's surfaces waits for the person ([#2828](https://github.com/matthewyjiang/rho/issues/2828)) ([3014cf4](https://github.com/matthewyjiang/rho/commit/3014cf4860d52567919ac9ded64931b1f9a598c3))
+* **daemon:** serve MCP on the network itself ([#2950](https://github.com/matthewyjiang/rho/issues/2950)) ([1a1d077](https://github.com/matthewyjiang/rho/commit/1a1d0778d8fe3822e8f913da4262a79447e00f4d))
+* **machines:** say what a restore allows and check what the person saw ([#2997](https://github.com/matthewyjiang/rho/issues/2997)) ([90ac7ae](https://github.com/matthewyjiang/rho/commit/90ac7aed4b6857799dac1cb1883ed4af11cf2780))
+* **protocol:** read what a pull request changes ([#2940](https://github.com/matthewyjiang/rho/issues/2940)) ([dec4ea7](https://github.com/matthewyjiang/rho/commit/dec4ea7f745a6baa44646e3a6b034da6d7866abe))
+* **protocol:** say which side a review thread's line is on ([#3014](https://github.com/matthewyjiang/rho/issues/3014)) ([a42b2cd](https://github.com/matthewyjiang/rho/commit/a42b2cd2369e308beeac029e9740e43c07e4b9f9))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+* **sessions:** limit a session search by date and show when a match was saved ([#2977](https://github.com/matthewyjiang/rho/issues/2977)) ([92048b5](https://github.com/matthewyjiang/rho/commit/92048b5690da440f12985c86db3fc623986b07ad))
+* **sessions:** search linked machines ([#2996](https://github.com/matthewyjiang/rho/issues/2996)) ([711e659](https://github.com/matthewyjiang/rho/commit/711e6593c1fa0b2a1d9c93c3ab2968b96c92ae75))
+* **todo:** change single items without resending the list ([#2981](https://github.com/matthewyjiang/rho/issues/2981)) ([fedec95](https://github.com/matthewyjiang/rho/commit/fedec958484928ab371f215af81de1de75c15600))
+* **triggers:** count a trigger added from a session's shell as its agent's ([#2979](https://github.com/matthewyjiang/rho/issues/2979)) ([7256b51](https://github.com/matthewyjiang/rho/commit/7256b515ee93af613893dff15d1978e4036193b9))
+* **triggers:** keep failed runs in view and retry sessions that don't open ([#3036](https://github.com/matthewyjiang/rho/issues/3036)) ([47eff95](https://github.com/matthewyjiang/rho/commit/47eff9582ca8fd8cee53b2fa54cb9d8ad0ba791f))
+* **triggers:** keep rho's words and the agent's apart in a trigger's approval ([#3042](https://github.com/matthewyjiang/rho/issues/3042)) ([5063d1f](https://github.com/matthewyjiang/rho/commit/5063d1ffc7bf2487b1c34439ed1b27e2d63fda20))
+* **triggers:** let a person set a trigger's daily limit ([#2988](https://github.com/matthewyjiang/rho/issues/2988)) ([6471b1c](https://github.com/matthewyjiang/rho/commit/6471b1c4d1920ba945fe67d8fe8c6d39e480d83f))
+* **triggers:** say what a trigger does when it asks for approval ([#3009](https://github.com/matthewyjiang/rho/issues/3009)) ([9075152](https://github.com/matthewyjiang/rho/commit/9075152f89fbbda1818b551d2cf6d9999c56d7c0))
+* **tui:** draw a surface's picture from a file ([#2969](https://github.com/matthewyjiang/rho/issues/2969)) ([bbbc27c](https://github.com/matthewyjiang/rho/commit/bbbc27c5eed417b9ba7ff621bdcdddb89b03bb04))
+* **tui:** keep what the user entered on a surface until it is sent ([#2966](https://github.com/matthewyjiang/rho/issues/2966)) ([36d4f01](https://github.com/matthewyjiang/rho/commit/36d4f013a0edb696becb71f04681101fd1f3b4b8))
+* **tui:** put choices beside a title in the button block, and lock them once sent ([#2976](https://github.com/matthewyjiang/rho/issues/2976)) ([c7f3ba4](https://github.com/matthewyjiang/rho/commit/c7f3ba44f6a805910e0b6806b735dd30d6b8af29))
+* **tui:** search a long A2UI list ([#3008](https://github.com/matthewyjiang/rho/issues/3008)) ([07eb945](https://github.com/matthewyjiang/rho/commit/07eb945cb466126b2e413f0f5244dc94fb1a843b))
+* **tui:** show a session's token counts and cache hit rate in /info ([#2949](https://github.com/matthewyjiang/rho/issues/2949)) ([c298bdc](https://github.com/matthewyjiang/rho/commit/c298bdcec5ce7ae17cba78ab8cd13336b13667c1))
+* **ui:** say in the transcript what was answered on a surface ([#2968](https://github.com/matthewyjiang/rho/issues/2968)) ([3d077c6](https://github.com/matthewyjiang/rho/commit/3d077c6f75dede148da59b01131972c7c09ac8c9))
+* **worktree:** give a session in a folder of repositories a worktree of each named ([#2831](https://github.com/matthewyjiang/rho/issues/2831)) ([9963238](https://github.com/matthewyjiang/rho/commit/9963238c78b7a021bdf69e3b57971a7e5b97a14b))
+* **worktree:** treat a session's folder of worktrees like the folder it came from ([#3018](https://github.com/matthewyjiang/rho/issues/3018)) ([3d3ae7c](https://github.com/matthewyjiang/rho/commit/3d3ae7cb5472f81a6091f62529df3be9c13d474b))
+
+
+### Bug Fixes
+
+* **browser:** finish what site isolation breaks in the browser tools ([#2963](https://github.com/matthewyjiang/rho/issues/2963)) ([6625628](https://github.com/matthewyjiang/rho/commit/662562834680d75d482e7a211a87154463f3e39a))
+* **daemon:** end a stopped daemon past work that does not finish ([#3046](https://github.com/matthewyjiang/rho/issues/3046)) ([26475c8](https://github.com/matthewyjiang/rho/commit/26475c8babe921c91e3ed0fea95ce3c4d02ba3ce))
+* **daemon:** forget a session's job when the session is deleted ([#2896](https://github.com/matthewyjiang/rho/issues/2896)) ([8a46fef](https://github.com/matthewyjiang/rho/commit/8a46fef349ad2a566b0c6d1b00665bd6dc9e92aa))
+* **daemon:** give tools that touch no file and run no command the kind other ([#2946](https://github.com/matthewyjiang/rho/issues/2946)) ([013f72a](https://github.com/matthewyjiang/rho/commit/013f72af05410c89fb64fb5240c9c77939914a4d))
+* **daemon:** have an update wait for sessions being opened ([#3032](https://github.com/matthewyjiang/rho/issues/3032)) ([a737f41](https://github.com/matthewyjiang/rho/commit/a737f418160b301ef4dceef4042944571c1829a5))
+* **daemon:** let the next question push when the last one reached no device ([#2967](https://github.com/matthewyjiang/rho/issues/2967)) ([90df3c0](https://github.com/matthewyjiang/rho/commit/90df3c03d4e156db5f10f35fb1cef88cef5d905b))
+* **daemon:** let the next request push when the last one reached no device ([#3006](https://github.com/matthewyjiang/rho/issues/3006)) ([cc6c5cf](https://github.com/matthewyjiang/rho/commit/cc6c5cff18fb262702f1dfdcba6148278d37ee6b))
+* **daemon:** limit how much waits for a client that doesn't read ([#2942](https://github.com/matthewyjiang/rho/issues/2942)) ([9ca360c](https://github.com/matthewyjiang/rho/commit/9ca360c8df65b881a9c5ab36fcec39719af8376e))
+* **git:** list a bare repository's worktrees in place of the repository ([#3010](https://github.com/matthewyjiang/rho/issues/3010)) ([d5ec6ec](https://github.com/matthewyjiang/rho/commit/d5ec6ec2449bfb095ed4f24a88c2ebdfdb1f45b8))
+* **git:** run git through one place ([#3068](https://github.com/matthewyjiang/rho/issues/3068)) ([71cab34](https://github.com/matthewyjiang/rho/commit/71cab341dea31a1e18b88d39b291960c9149cf2f))
+* **hooks:** skip only the wrong entry of a hooks file and tell the person ([#3022](https://github.com/matthewyjiang/rho/issues/3022)) ([5026d58](https://github.com/matthewyjiang/rho/commit/5026d58625c28175c1233edce1c58fcde6eb742b))
+* **hooks:** take prompts in a session Rho reopened without hooks trust ([#2973](https://github.com/matthewyjiang/rho/issues/2973)) ([68ca9f6](https://github.com/matthewyjiang/rho/commit/68ca9f6e22f38ad10ada0dd6d6432bd4409cad0e))
+* **mcp:** load a server whose tools table lists read_only ([#3038](https://github.com/matthewyjiang/rho/issues/3038)) ([af47021](https://github.com/matthewyjiang/rho/commit/af470212f2d84581ff2425a6bee6909ec8e96231))
+* **mesh:** show a stopped machine as stopped though it was still connecting ([#2998](https://github.com/matthewyjiang/rho/issues/2998)) ([e440341](https://github.com/matthewyjiang/rho/commit/e440341d20eaef5801814a0b3d491331a7297393))
+* **process:** answer a stop with the process's end ([#2972](https://github.com/matthewyjiang/rho/issues/2972)) ([c27bcf3](https://github.com/matthewyjiang/rho/commit/c27bcf305ebe26fdaf69f12f1aa63e963d29076c))
+* **process:** tell an agent which background processes the daemon's end took ([#3015](https://github.com/matthewyjiang/rho/issues/3015)) ([c15dd28](https://github.com/matthewyjiang/rho/commit/c15dd280a7fd258bbd45d1bff4a5cf6d8e96e0a0))
+* **pull-requests:** don't take a git that didn't answer for no repository ([#2975](https://github.com/matthewyjiang/rho/issues/2975)) ([5bdfc61](https://github.com/matthewyjiang/rho/commit/5bdfc6124fbedfd6d9641ee286e39475ab9735ad))
+* **sessions:** clear a deleted session's text from the machine ([#3026](https://github.com/matthewyjiang/rho/issues/3026)) ([e074fc1](https://github.com/matthewyjiang/rho/commit/e074fc1f88e065052bd6532470bd33365ab27c6a))
+* **sessions:** list every session when one folder's disk doesn't answer ([#2939](https://github.com/matthewyjiang/rho/issues/2939)) ([8bffae6](https://github.com/matthewyjiang/rho/commit/8bffae6d6c55ca57d852cd1f07929183928eb42a))
+* **sessions:** say in the question which worktrees a new session gets ([#3033](https://github.com/matthewyjiang/rho/issues/3033)) ([9444161](https://github.com/matthewyjiang/rho/commit/94441611eb315f547034ba811269beb3ea4f6a18))
+* **sessions:** search the repositories a session outside Git works in ([#2960](https://github.com/matthewyjiang/rho/issues/2960)) ([170a578](https://github.com/matthewyjiang/rho/commit/170a578edd6b4eb96361775c173f73f9dfebc0d8))
+* **tools:** keep the end and exit code of long command output ([#2953](https://github.com/matthewyjiang/rho/issues/2953)) ([08edcc1](https://github.com/matthewyjiang/rho/commit/08edcc1d86fb0feb307835bf4fc42d8ef55eb4cf))
+* **tools:** keep uploads and fetched repositories inside their folders ([#3000](https://github.com/matthewyjiang/rho/issues/3000)) ([f4b742c](https://github.com/matthewyjiang/rho/commit/f4b742ca587aab28916592513460ac5ddda81800))
+* **tools:** refuse network paths outside the workspace in file tools ([#2986](https://github.com/matthewyjiang/rho/issues/2986)) ([5983d79](https://github.com/matthewyjiang/rho/commit/5983d7919accfceebab6684fc56ce061ec2b8184))
+* **tui:** keep taking keys when the daemon dies as a message is sent ([#3053](https://github.com/matthewyjiang/rho/issues/3053)) ([6e7b4dc](https://github.com/matthewyjiang/rho/commit/6e7b4dc671ce8cb86981028bcec9e97c09bff690))
+* **tui:** leave a config row that changed unselected ([#2993](https://github.com/matthewyjiang/rho/issues/2993)) ([2f41c74](https://github.com/matthewyjiang/rho/commit/2f41c74ae53ec18a79d5cd5adeeee91ce1dd5964))
+* **tui:** say why sync can't be read, and keep a row selected ([#2954](https://github.com/matthewyjiang/rho/issues/2954)) ([13d3cc2](https://github.com/matthewyjiang/rho/commit/13d3cc2f5ec839557b6fd12c9af1a05e609f1d45))
+* **web:** don't create a cloned repository's links on Windows ([#3007](https://github.com/matthewyjiang/rho/issues/3007)) ([4fe2234](https://github.com/matthewyjiang/rho/commit/4fe223434ac397dfe41646a3e364037f1e3b5e24))
+* **windows:** keep rho's state files readable while they are replaced ([#3024](https://github.com/matthewyjiang/rho/issues/3024)) ([d30023a](https://github.com/matthewyjiang/rho/commit/d30023af7ae0a336f2654c875a08e88a53db2d57))
+* **worktree:** keep a folder any session worked in lately from unasked cleanup ([#2978](https://github.com/matthewyjiang/rho/issues/2978)) ([b517a3c](https://github.com/matthewyjiang/rho/commit/b517a3cb671dc87a222bfa61b856992991b43d97))
+* **worktree:** keep commits on no branch from unasked cleanup ([#3012](https://github.com/matthewyjiang/rho/issues/3012)) ([a0f92b2](https://github.com/matthewyjiang/rho/commit/a0f92b2b7be57ac95fd9a4f8bf4856d65755c5bd))
+* **worktree:** keep what a half-added checkout may hold ([#3030](https://github.com/matthewyjiang/rho/issues/3030)) ([07b78a5](https://github.com/matthewyjiang/rho/commit/07b78a53bbd26342596a68da682895b097a7f98d))
+* **worktree:** start from the remote's commit when another fetch wins the ref ([#2999](https://github.com/matthewyjiang/rho/issues/2999)) ([1ad6476](https://github.com/matthewyjiang/rho/commit/1ad6476127e77593dbd415132a86abcc4366edfa))
+
+
+### Performance Improvements
+
+* **browser:** return on a page that keeps loading once it can be read ([#2970](https://github.com/matthewyjiang/rho/issues/2970)) ([30d02f3](https://github.com/matthewyjiang/rho/commit/30d02f31b8a31d3397067ce7ba8259325a506cc6))
+* **search:** upgrade a version 7 search index in place ([#3002](https://github.com/matthewyjiang/rho/issues/3002)) ([8c2144b](https://github.com/matthewyjiang/rho/commit/8c2144b65c1360cb8c5e4dbd59c0f0367ab4d834))
+* **sessions:** make a search's refresh cost what changed ([#2931](https://github.com/matthewyjiang/rho/issues/2931)) ([c26909b](https://github.com/matthewyjiang/rho/commit/c26909b073429598ef295878a3f529ca53f62fff))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.21.0 to 3.22.0
+    * rho-a2ui bumped from 0.2.0 to 0.3.0
+
+## [3.34.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.33.0...rho-coding-agent-v3.34.0) (2026-12-25)
+
+
+### Features
+
+* **agents:** compact quiet leads before their prompt cache runs out ([#2908](https://github.com/matthewyjiang/rho/issues/2908)) ([54f648b](https://github.com/matthewyjiang/rho/commit/54f648b9f4cf176241ad2f0e5d545b63b6cdd174))
+* **browser:** read and act by ref in a page's frames ([#2899](https://github.com/matthewyjiang/rho/issues/2899)) ([ea0a238](https://github.com/matthewyjiang/rho/commit/ea0a2381bd29fa52e11b11a2411b55a4fca0dbfc))
+* **compaction:** choose when to compact from the model's context window ([#2918](https://github.com/matthewyjiang/rho/issues/2918)) ([14b7324](https://github.com/matthewyjiang/rho/commit/14b7324188d837290f8c01d2259b9b254230e04f))
+* **daemon:** listen on the network itself, from a private record ([#2893](https://github.com/matthewyjiang/rho/issues/2893)) ([2005fa5](https://github.com/matthewyjiang/rho/commit/2005fa5592a0aa86e2e6f266f283650ca38ddab0))
+* **daemon:** name every session job's agent, engine and title ([#2816](https://github.com/matthewyjiang/rho/issues/2816)) ([b37b710](https://github.com/matthewyjiang/rho/commit/b37b7105fb9237f5b2f737ccd5754a2b37050e0c))
+* **daemon:** suggest the next message ([#2916](https://github.com/matthewyjiang/rho/issues/2916)) ([a667257](https://github.com/matthewyjiang/rho/commit/a667257728d37906dd15780085548c2f9d6d855c))
+* **lead:** keep a small brief in BRIEF.md ([#2938](https://github.com/matthewyjiang/rho/issues/2938)) ([b3c6bc3](https://github.com/matthewyjiang/rho/commit/b3c6bc3ef9a54c1fca08bb42c8a0725228eae1b4))
+* **tui:** choose settings for new child sessions during a turn ([#2756](https://github.com/matthewyjiang/rho/issues/2756)) ([67e62b1](https://github.com/matthewyjiang/rho/commit/67e62b138645a93d10e174b8e3afd8538a9280ed))
+* **tui:** make A2UI forms easier to read and navigate ([#2866](https://github.com/matthewyjiang/rho/issues/2866)) ([32e8503](https://github.com/matthewyjiang/rho/commit/32e8503f58ffc7b8c29ee2684c802a5122e682ed))
+* **tui:** open /pr on a list when a session has many pull requests ([#2935](https://github.com/matthewyjiang/rho/issues/2935)) ([7236051](https://github.com/matthewyjiang/rho/commit/72360513b39c88e5e47842966ca0524a8c994e38))
+* **tui:** show how a turn ended only when it was cut short ([#2936](https://github.com/matthewyjiang/rho/issues/2936)) ([01bade4](https://github.com/matthewyjiang/rho/commit/01bade477de0a3c3103001f1fc9161bb558cebfa))
+* **tui:** show the pull requests of the repositories a folder holds ([#2898](https://github.com/matthewyjiang/rho/issues/2898)) ([e38754f](https://github.com/matthewyjiang/rho/commit/e38754fda016e8ac6a0debaa1520f4d0c255ab24))
+* **tui:** show the suggested next message in the empty message box ([#2928](https://github.com/matthewyjiang/rho/issues/2928)) ([99e06f6](https://github.com/matthewyjiang/rho/commit/99e06f6535c3ca3fda3d27cbfb4cac35476951a8))
+* **tui:** trust projects' hooks from /hooks and /config ([#2901](https://github.com/matthewyjiang/rho/issues/2901)) ([8560c0f](https://github.com/matthewyjiang/rho/commit/8560c0f60856522dbebb2f13b8be2b90e464b6e6))
+* **worktree:** clean up, delete and bring back a folder of worktrees as one ([#2861](https://github.com/matthewyjiang/rho/issues/2861)) ([f47f106](https://github.com/matthewyjiang/rho/commit/f47f106d0c647a6792abbf34b15655d8a7150b90))
+
+
+### Bug Fixes
+
+* **auth:** name the place of a damaged sign-in instead of the parser's message ([#2926](https://github.com/matthewyjiang/rho/issues/2926)) ([011c2b3](https://github.com/matthewyjiang/rho/commit/011c2b3388c10f2c03c391b511d5c4f304ef6da0))
+* **codemode:** tell the model which tool names a script takes ([#2927](https://github.com/matthewyjiang/rho/issues/2927)) ([733abb4](https://github.com/matthewyjiang/rho/commit/733abb4bdd8b650d565dde9cc561e0a1994d6a1c))
+* **daemon:** keep a session's saves from holding up an async worker ([#2830](https://github.com/matthewyjiang/rho/issues/2830)) ([902bd04](https://github.com/matthewyjiang/rho/commit/902bd04f367b2be7886fe14f70f6059669d4dc0c))
+* **daemon:** leave no job behind when a session is only looked at ([#2813](https://github.com/matthewyjiang/rho/issues/2813)) ([3ee05bb](https://github.com/matthewyjiang/rho/commit/3ee05bbc99278dd8e653298cfcabe34327aae57b))
+* **daemon:** reopen a session another session prompts with the setup it had ([#2914](https://github.com/matthewyjiang/rho/issues/2914)) ([ffa77fd](https://github.com/matthewyjiang/rho/commit/ffa77fd38e6aaca3736d0a48311f6f6de214fbc0))
+* **daemon:** restart while a client waits on a session ([#2904](https://github.com/matthewyjiang/rho/issues/2904)) ([7eb7748](https://github.com/matthewyjiang/rho/commit/7eb774852600580dbd3367ac8203cc99f7e81fdd))
+* **daemon:** stop waiting minutes for a slow read at a restart ([#2806](https://github.com/matthewyjiang/rho/issues/2806)) ([54f97d0](https://github.com/matthewyjiang/rho/commit/54f97d0478fe15fa13b825658986cfb9ed5f8774))
+* **pull-requests:** name the repositories the daemon knows when a folder's search is cut short ([#2933](https://github.com/matthewyjiang/rho/issues/2933)) ([75142e4](https://github.com/matthewyjiang/rho/commit/75142e435c87dccca43cf9bef3e99d2db5f4e477))
+* **sessions:** count rho attach and editors as having seen a session ([#2890](https://github.com/matthewyjiang/rho/issues/2890)) ([ed27776](https://github.com/matthewyjiang/rho/commit/ed27776a65d2658881086ca82376154e108c8394))
+* **tui:** load a reply's pictures only from this machine ([#2948](https://github.com/matthewyjiang/rho/issues/2948)) ([877c21c](https://github.com/matthewyjiang/rho/commit/877c21c3c0273947b1cd13db51aaee5b68cdbaca))
+* **tui:** remove the cache_miss_notices setting, which did nothing ([#2925](https://github.com/matthewyjiang/rho/issues/2925)) ([13cf5d1](https://github.com/matthewyjiang/rho/commit/13cf5d1a288759400fe3564fac4077f72590e28c))
+* **tui:** say a search's count once and drop running-only lines from stopped cards ([#2889](https://github.com/matthewyjiang/rho/issues/2889)) ([e52958a](https://github.com/matthewyjiang/rho/commit/e52958a46de70067df134b5e2610962c38d36734))
+* **tui:** share only the permission mode the row showed ([#2945](https://github.com/matthewyjiang/rho/issues/2945)) ([dc5c48d](https://github.com/matthewyjiang/rho/commit/dc5c48d314e082e84ded895919a63098670cee72))
+
+
+### Performance Improvements
+
+* **daemon:** read a saved session once to show it ([#2913](https://github.com/matthewyjiang/rho/issues/2913)) ([905dc02](https://github.com/matthewyjiang/rho/commit/905dc0270e1d9da3fcf9db8138085178f11988e2))
+* **session:** share repeated content in sessions opened from disk ([#2912](https://github.com/matthewyjiang/rho/issues/2912)) ([9dc54ee](https://github.com/matthewyjiang/rho/commit/9dc54ee48d39895093a5fd12f73bccefc16688cc))
+* **tui:** show a long session at once and lay out older rows after ([#2897](https://github.com/matthewyjiang/rho/issues/2897)) ([7a8d0f4](https://github.com/matthewyjiang/rho/commit/7a8d0f41ca1e15cac5b1092d72a51a3b4abc6af4))
+* **usage:** read only new ledger rows for a session's cost ([#2900](https://github.com/matthewyjiang/rho/issues/2900)) ([cfcd4e5](https://github.com/matthewyjiang/rho/commit/cfcd4e5dad18f16aa54da91e99d97d207f9fb63e))
+* **usage:** sort routes, not the ledger, for usage reports ([#2911](https://github.com/matthewyjiang/rho/issues/2911)) ([252ae81](https://github.com/matthewyjiang/rho/commit/252ae814b86cc3ff29cf511d6fa32fdaeb87e5ab))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.20.0 to 3.21.0
+
+## [3.33.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.32.0...rho-coding-agent-v3.33.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** tell a pr-worker what wakes it and that done needs its own validation ([#2797](https://github.com/matthewyjiang/rho/issues/2797)) ([e8739a4](https://github.com/matthewyjiang/rho/commit/e8739a4c285b7292ac0a0e892ecdcab1cc0e3f19))
+* **browser:** always show the live view where a page came to rest ([#2817](https://github.com/matthewyjiang/rho/issues/2817)) ([b0c482f](https://github.com/matthewyjiang/rho/commit/b0c482f8c110806c9ccdc24cd7ba3b47fc0a888a))
+* **browser:** ask the policy about the frame that gets a click or a key ([#2869](https://github.com/matthewyjiang/rho/issues/2869)) ([a6601d2](https://github.com/matthewyjiang/rho/commit/a6601d275c6d2cadd91cf0b3110127daa815d2a8))
+* **browser:** keep free space while downloads run ([#2824](https://github.com/matthewyjiang/rho/issues/2824)) ([8abd9b4](https://github.com/matthewyjiang/rho/commit/8abd9b43349b8ed2cbf8b859e8bb39d23eacc9d9))
+* **codemode:** keep the surfaces a script shows ([#2804](https://github.com/matthewyjiang/rho/issues/2804)) ([35da279](https://github.com/matthewyjiang/rho/commit/35da2795a3df5e9f9ec8172eb231ef3d240daa3e))
+* **daemon:** compact a quiet session before its prompt cache runs out ([#2854](https://github.com/matthewyjiang/rho/issues/2854)) ([c217041](https://github.com/matthewyjiang/rho/commit/c217041ad9e4add9a92ae0ef2d6b074da3d3489c))
+* **daemon:** limit connections that have not signed in ([#2864](https://github.com/matthewyjiang/rho/issues/2864)) ([d0c21c0](https://github.com/matthewyjiang/rho/commit/d0c21c0d632d6eaa77de7a91ccc57fe2b5ac0109))
+* **daemon:** open a closed session for news with no client connected ([#2814](https://github.com/matthewyjiang/rho/issues/2814)) ([1a95dea](https://github.com/matthewyjiang/rho/commit/1a95deabf19b14bf4bc3829fc8a65da11ccfe0ed))
+* **daemon:** tell how each saved turn ended after a reopen ([#2867](https://github.com/matthewyjiang/rho/issues/2867)) ([7d2767b](https://github.com/matthewyjiang/rho/commit/7d2767b6a459020847fa63afacd20f8747dbd3ee))
+* **forge:** let adapters find a checkout's pull request by its commit ([#2788](https://github.com/matthewyjiang/rho/issues/2788)) ([c857ec2](https://github.com/matthewyjiang/rho/commit/c857ec207972cf19ac44b59e186957dcc125c910))
+* **forge:** let one pull request span several repositories ([#2785](https://github.com/matthewyjiang/rho/issues/2785)) ([1b52edb](https://github.com/matthewyjiang/rho/commit/1b52edb08877c2d3560589a8703a49f64c3f6d00))
+* **hooks:** let a Rho setting decide whether projects' hooks run ([#2872](https://github.com/matthewyjiang/rho/issues/2872)) ([1454e3f](https://github.com/matthewyjiang/rho/commit/1454e3f1b85238bf23ba491773f0ae095b0f69c4))
+* **lead:** condense the brief rarely and keep an archive ([#2812](https://github.com/matthewyjiang/rho/issues/2812)) ([5cab35f](https://github.com/matthewyjiang/rho/commit/5cab35f80ff5d26e59227be313475db7f5e02409))
+* **lead:** keep what needs the user on a board ([#2674](https://github.com/matthewyjiang/rho/issues/2674)) ([91d38e8](https://github.com/matthewyjiang/rho/commit/91d38e81a391edbd5c211ec03939a60c59bb5f92))
+* **machines:** sync settings from the command line ([#2766](https://github.com/matthewyjiang/rho/issues/2766)) ([1b255ee](https://github.com/matthewyjiang/rho/commit/1b255eef36badb2dfb21092db0c018259a597960))
+* **mesh:** pass shared settings on between linked machines ([#2744](https://github.com/matthewyjiang/rho/issues/2744)) ([4ff277c](https://github.com/matthewyjiang/rho/commit/4ff277cea2309a8810ba2a3146b25575ac9b2f10))
+* **providers:** let a custom host take its credential from a command ([#2792](https://github.com/matthewyjiang/rho/issues/2792)) ([f080f2b](https://github.com/matthewyjiang/rho/commit/f080f2b4c77db5da6d2b009f9dbbf30ca13e67f3))
+* **pull-requests:** follow the repositories a session folder holds ([#2783](https://github.com/matthewyjiang/rho/issues/2783)) ([4661e76](https://github.com/matthewyjiang/rho/commit/4661e767b1769565fb687aca4b3ca1e322d28cb4))
+* **session:** move compacted sessions to their agent's current instructions ([#2820](https://github.com/matthewyjiang/rho/issues/2820)) ([b421705](https://github.com/matthewyjiang/rho/commit/b4217052d3eacf2ea0c1dcff2608e4c5449768eb))
+* **sessions:** apply child settings to the next start across the session tree ([#2727](https://github.com/matthewyjiang/rho/issues/2727)) ([8e7d924](https://github.com/matthewyjiang/rho/commit/8e7d924c961b1ae174fa64b854efc0fa655d5dd8))
+* **settings:** preserve local edits when sharing settings across machines ([#2743](https://github.com/matthewyjiang/rho/issues/2743)) ([6ebe532](https://github.com/matthewyjiang/rho/commit/6ebe532aab11b805a74fff91beb37aa4e5f8d36a))
+* **triggers:** run a prompt on a schedule or when a check prints something new ([#2846](https://github.com/matthewyjiang/rho/issues/2846)) ([be8ccce](https://github.com/matthewyjiang/rho/commit/be8cccefa90979c2512a6851cab5665743d2e496))
+* **tui:** add a pull request view to read, merge and comment from ([#2769](https://github.com/matthewyjiang/rho/issues/2769)) ([b8ede14](https://github.com/matthewyjiang/rho/commit/b8ede14e3e41bf357b00daa6aba4b11452e20d28))
+* **tui:** leave a session while its turn runs and keep unsent text ([#2776](https://github.com/matthewyjiang/rho/issues/2776)) ([401eed5](https://github.com/matthewyjiang/rho/commit/401eed57f3bb20eb74af56dd536c2bf58e14fd01))
+* **tui:** link machines and change their access from /machines ([#2844](https://github.com/matthewyjiang/rho/issues/2844)) ([69eae36](https://github.com/matthewyjiang/rho/commit/69eae36b3b73e21e20152b121dcb29c7aefbed46))
+* **tui:** list every session with its state on Ctrl+T ([#2780](https://github.com/matthewyjiang/rho/issues/2780)) ([2c9bfba](https://github.com/matthewyjiang/rho/commit/2c9bfba4dd111104ebd7e69d989e18bb95b1b29c))
+* **tui:** list the pull requests of every session a session started ([#2885](https://github.com/matthewyjiang/rho/issues/2885)) ([7545a8a](https://github.com/matthewyjiang/rho/commit/7545a8ae105d7a2dd929435d856c92c35db0b2b1))
+* **tui:** move through messages and cards from the keyboard ([#2767](https://github.com/matthewyjiang/rho/issues/2767)) ([5ba3f00](https://github.com/matthewyjiang/rho/commit/5ba3f00275515547f0e5548d8b32c59e976587cf))
+* **tui:** open the list of sessions from /sessions, /jobs and /resume ([#2845](https://github.com/matthewyjiang/rho/issues/2845)) ([601da0a](https://github.com/matthewyjiang/rho/commit/601da0a0a1e6a3845fae66653c11afbca2e395a8))
+* **tui:** show the end of long command output and find text in folded cards ([#2865](https://github.com/matthewyjiang/rho/issues/2865)) ([dbfe0f0](https://github.com/matthewyjiang/rho/commit/dbfe0f0b67d25889788058d03fbe0b6ab8b82a6b))
+* **tui:** sync settings from /config and /machines ([#2871](https://github.com/matthewyjiang/rho/issues/2871)) ([954f14f](https://github.com/matthewyjiang/rho/commit/954f14f24ecd25a618297c01d1669bafb7e3b003))
+* **ui:** expand details in place and keep answers on the right item ([#2808](https://github.com/matthewyjiang/rho/issues/2808)) ([52428f0](https://github.com/matthewyjiang/rho/commit/52428f0d0f25e39c1579b60cdd7f051014996b9a))
+
+
+### Bug Fixes
+
+* **agents:** report each ready pull request without waiting for the rest ([#2795](https://github.com/matthewyjiang/rho/issues/2795)) ([ed042fb](https://github.com/matthewyjiang/rho/commit/ed042fb6685bc1a897d83c0f4f0ce773eb2d1b91))
+* **codemode:** say why a silent script's calls failed ([#2840](https://github.com/matthewyjiang/rho/issues/2840)) ([6580d9e](https://github.com/matthewyjiang/rho/commit/6580d9ed42ec688f0a9a7d091319a7e305778204))
+* **config:** start with a 2.x config rho cannot write, and wait for a broken one's mode ([#2826](https://github.com/matthewyjiang/rho/issues/2826)) ([7364889](https://github.com/matthewyjiang/rho/commit/73648899e0dcd2d8f497b010f171f56da6691f8d))
+* **config:** use a one-minute prompt cache lifetime for the ChatGPT sign-in ([#2839](https://github.com/matthewyjiang/rho/issues/2839)) ([55427e2](https://github.com/matthewyjiang/rho/commit/55427e243333f8771c03324e195a5c160f3d79fe))
+* **credentials:** keep the old credential store choice until config has it ([#2849](https://github.com/matthewyjiang/rho/issues/2849)) ([d6ebfa1](https://github.com/matthewyjiang/rho/commit/d6ebfa126601ee4736746e493f6896ead3f9c43e))
+* **daemon:** find the user's systemd manager when its variables are empty or unset ([#2829](https://github.com/matthewyjiang/rho/issues/2829)) ([2c20ddc](https://github.com/matthewyjiang/rho/commit/2c20ddc5f1b1d589dd1c2a22cb2bcea97b538f6e))
+* **daemon:** keep a restart in place when a request is slow and sessions are loaded ([#2782](https://github.com/matthewyjiang/rho/issues/2782)) ([c8cb7f5](https://github.com/matthewyjiang/rho/commit/c8cb7f53d81d51479c56e7d4d4f83d3dcd901265))
+* **daemon:** keep accepted messages and drop refused ones when the daemon stops ([#2822](https://github.com/matthewyjiang/rho/issues/2822)) ([f0505ac](https://github.com/matthewyjiang/rho/commit/f0505ac73b8ced02a150b3235678e3a6778f29c6))
+* **daemon:** keep an edit of AGENTS.md and other text files saved while rho writes them ([#2842](https://github.com/matthewyjiang/rho/issues/2842)) ([b45ebbc](https://github.com/matthewyjiang/rho/commit/b45ebbc1f5963381e21fecb202fc41b615c40932))
+* **daemon:** keep an edit of the hooks saved while rho writes them ([#2856](https://github.com/matthewyjiang/rho/issues/2856)) ([ba8121a](https://github.com/matthewyjiang/rho/commit/ba8121a573c0f14b834d005b3f12d0615f0d479b))
+* **daemon:** keep running when the unit of a client without XDG_RUNTIME_DIR stops ([#2770](https://github.com/matthewyjiang/rho/issues/2770)) ([68a06a1](https://github.com/matthewyjiang/rho/commit/68a06a127d13a7174f75d5366e30cc95de2e1fba))
+* **daemon:** start the daemon without the client's terminal ([#2851](https://github.com/matthewyjiang/rho/issues/2851)) ([cf6e858](https://github.com/matthewyjiang/rho/commit/cf6e8580106058c1a39b079d661e4a38a1a98dc0))
+* **daemon:** tell clients how long a retry really waits ([#2838](https://github.com/matthewyjiang/rho/issues/2838)) ([853f1de](https://github.com/matthewyjiang/rho/commit/853f1de22f3b531584a50bdd7f744694ecc33f1d))
+* **forge:** keep a hanging adapter from holding up the pull request list ([#2858](https://github.com/matthewyjiang/rho/issues/2858)) ([c4be72a](https://github.com/matthewyjiang/rho/commit/c4be72a6acdc71bf02d0593b51822562555f98c7))
+* **machines:** name machines whose rho can't sync, and don't wait for them ([#2886](https://github.com/matthewyjiang/rho/issues/2886)) ([46748bd](https://github.com/matthewyjiang/rho/commit/46748bd6bf99124463c51087635581e87805dcf3))
+* **machines:** say that a restore may bring Bypass back ([#2895](https://github.com/matthewyjiang/rho/issues/2895)) ([050971e](https://github.com/matthewyjiang/rho/commit/050971eda444549b2f122e230746805181a31b1d))
+* **providers:** say when a content filter stopped the answer ([#2841](https://github.com/matthewyjiang/rho/issues/2841)) ([d5be836](https://github.com/matthewyjiang/rho/commit/d5be8367d246e6c7ccd56a5e31e8b98dfc21e1cc))
+* **sdk:** keep a steer the model took when its response fails ([#2837](https://github.com/matthewyjiang/rho/issues/2837)) ([50da5c5](https://github.com/matthewyjiang/rho/commit/50da5c50d6a5d260d06daeec3eca399d4abcf53b))
+* **sessions:** limit linked starts to the chosen child permission mode ([#2760](https://github.com/matthewyjiang/rho/issues/2760)) ([d16bd43](https://github.com/matthewyjiang/rho/commit/d16bd435eaa544f0d80dda09ab3942d8ba0fdeac))
+* **sessions:** show a steer after the tool card a cancel interrupts ([#2850](https://github.com/matthewyjiang/rho/issues/2850)) ([2d9332e](https://github.com/matthewyjiang/rho/commit/2d9332e9fd86d25e8404400dcccd6710bc9e870d))
+* **settings:** let a signed-in machine follow a shared model to another provider ([#2857](https://github.com/matthewyjiang/rho/issues/2857)) ([2340357](https://github.com/matthewyjiang/rho/commit/23403574ea3e3ed89763065586402c791180595d))
+* **tui:** ask before a value kept here is shared with its group ([#2887](https://github.com/matthewyjiang/rho/issues/2887)) ([d0dfc75](https://github.com/matthewyjiang/rho/commit/d0dfc757b6270b7b2447f8073985936dddf4b828))
+* **tui:** clear up five small terminal leftovers ([#2859](https://github.com/matthewyjiang/rho/issues/2859)) ([049788d](https://github.com/matthewyjiang/rho/commit/049788df147fe4cbf11a651e384736afc82e40e0))
+* **tui:** give every item of a column the same button block ([#2860](https://github.com/matthewyjiang/rho/issues/2860)) ([a64a8f4](https://github.com/matthewyjiang/rho/commit/a64a8f47818a5930a59b387591fb4167a716f43f))
+* **tui:** go on with an open session once a stopped daemon runs again ([#2745](https://github.com/matthewyjiang/rho/issues/2745)) ([ae76431](https://github.com/matthewyjiang/rho/commit/ae76431776e27bdbaeca5f724b7161032c42ee2a))
+* **tui:** keep a change elsewhere from putting Enter on Bypass ([#2906](https://github.com/matthewyjiang/rho/issues/2906)) ([2f7e739](https://github.com/matthewyjiang/rho/commit/2f7e739c9687ea0ad108669ed6d464237a850e5e))
+* **tui:** keep unsent text when the drafts file fails for a moment ([#2863](https://github.com/matthewyjiang/rho/issues/2863)) ([464241e](https://github.com/matthewyjiang/rho/commit/464241e23445a95c8d3fae88eb14cc43935263a7))
+* **tui:** make tool cards say what happened ([#2728](https://github.com/matthewyjiang/rho/issues/2728)) ([f67fcc9](https://github.com/matthewyjiang/rho/commit/f67fcc93166116cef31a43f595b9b5da3f828827))
+* **tui:** say what a session on another runtime can't do ([#2729](https://github.com/matthewyjiang/rho/issues/2729)) ([2857fc6](https://github.com/matthewyjiang/rho/commit/2857fc653df3f96c6d794c7d03c86542c351d518))
+* **tui:** send the next message after an answer and an abort ([#2855](https://github.com/matthewyjiang/rho/issues/2855)) ([fc6c564](https://github.com/matthewyjiang/rho/commit/fc6c564ee4018626938401566886498346cd0620))
+* **tui:** show the right lines and files in edit cards ([#2833](https://github.com/matthewyjiang/rho/issues/2833)) ([3bf8679](https://github.com/matthewyjiang/rho/commit/3bf86791acf4a330a2a9d8bcd568c4bd21c36820))
+* **tui:** skip a saved draft that does not read and keep the others ([#2868](https://github.com/matthewyjiang/rho/issues/2868)) ([7c89147](https://github.com/matthewyjiang/rho/commit/7c891476611dfae3a55b17be39e20869cbc8736f))
+
+
+### Performance Improvements
+
+* **a2ui:** compile a catalog's schemas once for all its clones ([#2862](https://github.com/matthewyjiang/rho/issues/2862)) ([e2b69c5](https://github.com/matthewyjiang/rho/commit/e2b69c5eb66b53633b2ff13f9069fc2766354669))
+* **process:** start children without forking a host that has no terminal ([#2796](https://github.com/matthewyjiang/rho/issues/2796)) ([3676372](https://github.com/matthewyjiang/rho/commit/367637242ae8fec0987d21634b7e394414bf2669))
+* **sessions:** look a session up by id through an index ([#2801](https://github.com/matthewyjiang/rho/issues/2801)) ([c8d2086](https://github.com/matthewyjiang/rho/commit/c8d2086b1a4d4bf288ae09d456254b440f68da2e))
+* **tools:** start rtk and process tool children without forking ([#2836](https://github.com/matthewyjiang/rho/issues/2836)) ([e23dd21](https://github.com/matthewyjiang/rho/commit/e23dd219ce65f9317b274639b3153ce03ae332d7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.10.0 to 6.10.1
+    * rho-providers bumped from 3.19.0 to 3.20.0
+
+## [3.32.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.31.1...rho-coding-agent-v3.32.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** run Kiro as a preview runtime ([#2641](https://github.com/matthewyjiang/rho/issues/2641)) ([d6285f7](https://github.com/matthewyjiang/rho/commit/d6285f704ec7ceb2c30b1cec997b932ce33b7a4e))
+* **browser:** let agents download files into a private session directory ([#2754](https://github.com/matthewyjiang/rho/issues/2754)) ([c7121f7](https://github.com/matthewyjiang/rho/commit/c7121f729aaf589d93ae3b5c879be644f7c19baf))
+* **browser:** show agents why a page failed to load ([#2741](https://github.com/matthewyjiang/rho/issues/2741)) ([ef04d52](https://github.com/matthewyjiang/rho/commit/ef04d5214d777abd5e42b73b9295f7daa350f120))
+* **daemon:** list a session's turns while it works ([#2706](https://github.com/matthewyjiang/rho/issues/2706)) ([88c68db](https://github.com/matthewyjiang/rho/commit/88c68dba57e9eacef052f9d4d0db7730fb534132))
+* **daemon:** list the turns of a session that is not loaded ([#2800](https://github.com/matthewyjiang/rho/issues/2800)) ([71c2f22](https://github.com/matthewyjiang/rho/commit/71c2f221efb0f47b0fa527a21fcc23e5a4f4f437))
+* **daemon:** say in the pull request list what conflicts and what is ready to merge ([#2807](https://github.com/matthewyjiang/rho/issues/2807)) ([5d56f55](https://github.com/matthewyjiang/rho/commit/5d56f5518ed162f3ed829ee07df3dd20f9b834c7))
+* **mesh:** let a machine vouch for an app on its own socket ([#2708](https://github.com/matthewyjiang/rho/issues/2708)) ([d1a1811](https://github.com/matthewyjiang/rho/commit/d1a1811492a41677d116cf264185b29f2cb60269))
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **session:** keep diffs and script call counts for resumed sessions ([#2764](https://github.com/matthewyjiang/rho/issues/2764)) ([ab52783](https://github.com/matthewyjiang/rho/commit/ab52783d238ceb85097bd806284d70781c3c4168))
+* **tools:** refuse to overwrite a file that changed since the agent read it ([#2779](https://github.com/matthewyjiang/rho/issues/2779)) ([57d5b5a](https://github.com/matthewyjiang/rho/commit/57d5b5ab282b41c6624d9f035a45f0549524f3ea))
+* **tui:** center A2UI surfaces in the transcript ([#2707](https://github.com/matthewyjiang/rho/issues/2707)) ([75d9b6c](https://github.com/matthewyjiang/rho/commit/75d9b6c8b82f0fba96444fa56882a3d7a7094ccb))
+* **tui:** list, read and stop background work from the keyboard ([#2763](https://github.com/matthewyjiang/rho/issues/2763)) ([430f648](https://github.com/matthewyjiang/rho/commit/430f648ddea07ae8dbcb3107d94594694a1a4ffd))
+* **tui:** read a whole plan and step out of questions ([#2762](https://github.com/matthewyjiang/rho/issues/2762)) ([f1ed1e5](https://github.com/matthewyjiang/rho/commit/f1ed1e5a4733d7bfb44ae5e1f11b32b63a7649f9))
+* **tui:** say how a turn ended and when a retry comes ([#2765](https://github.com/matthewyjiang/rho/issues/2765)) ([90a0a67](https://github.com/matthewyjiang/rho/commit/90a0a673786a919074efbf0ffa79643ccf11f410))
+* **tui:** tell when another session needs you, failed or finished ([#2772](https://github.com/matthewyjiang/rho/issues/2772)) ([acd966c](https://github.com/matthewyjiang/rho/commit/acd966c52dbef676b0c81fa1d01dff5b78e4ebf5))
+
+
+### Bug Fixes
+
+* **bridge:** never list a paired device without the client id it sent ([#2794](https://github.com/matthewyjiang/rho/issues/2794)) ([636e5b0](https://github.com/matthewyjiang/rho/commit/636e5b0f7d3526a0e5c31ab3dde63390ebdb0acd))
+* **browser:** keep a request's kind when network capture restarts ([#2803](https://github.com/matthewyjiang/rho/issues/2803)) ([97ded64](https://github.com/matthewyjiang/rho/commit/97ded64b68f8af976aae906ce6e3b626e78a0b0a))
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+* **config:** keep and notice edits made while rho runs ([#2784](https://github.com/matthewyjiang/rho/issues/2784)) ([e5378fd](https://github.com/matthewyjiang/rho/commit/e5378fd82cb9afffc719001e1f9a2c6415637f43))
+* **config:** wait for a permission mode a starting rho may not see yet ([#2805](https://github.com/matthewyjiang/rho/issues/2805)) ([c6e158b](https://github.com/matthewyjiang/rho/commit/c6e158b2964dc953c9044d97a5b0b64f15f67a32))
+* **daemon:** a report to a starter is no longer replaced by a later message ([#2759](https://github.com/matthewyjiang/rho/issues/2759)) ([c2a2ece](https://github.com/matthewyjiang/rho/commit/c2a2ece7b9db5c83863e5e84ade9ee080f62a556))
+* **daemon:** leave auto out of rho's listed modes without a classifier ([#2747](https://github.com/matthewyjiang/rho/issues/2747)) ([1e0bbc0](https://github.com/matthewyjiang/rho/commit/1e0bbc00ed7c6c50b7704e1d5983a09f22f2305d))
+* **daemon:** listen before waiting for a config being saved ([#2810](https://github.com/matthewyjiang/rho/issues/2810)) ([e9d56ec](https://github.com/matthewyjiang/rho/commit/e9d56ec5d4cf9bbd6e51223804de2caa6a90ae2f))
+* **daemon:** show surfaces created before the part of a session a client loads ([#2799](https://github.com/matthewyjiang/rho/issues/2799)) ([7c755b0](https://github.com/matthewyjiang/rho/commit/7c755b02b8fe35ca3a5859d5dd400fc22259dbc0))
+* **machines:** find rho over ssh and explain which links --all checks ([#2749](https://github.com/matthewyjiang/rho/issues/2749)) ([2d21120](https://github.com/matthewyjiang/rho/commit/2d21120bd9fe4741799bd5ba10c79e023d54c0b0))
+* **tui:** keep the end of a long field in view in /jobs ([#2798](https://github.com/matthewyjiang/rho/issues/2798)) ([8f80b7c](https://github.com/matthewyjiang/rho/commit/8f80b7c5fa8eccb787b712e4bf95f6664b804d4c))
+* **tui:** keep typed text out of requests and unknown commands ([#2730](https://github.com/matthewyjiang/rho/issues/2730)) ([501b10a](https://github.com/matthewyjiang/rho/commit/501b10a67340f939428979647d9bf3ff0ff09c97))
+* **tui:** make /config and /theme do what they say ([#2740](https://github.com/matthewyjiang/rho/issues/2740)) ([4845e90](https://github.com/matthewyjiang/rho/commit/4845e9075db2d55f348ae38cb60ae19bfefaf23f))
+* **tui:** make /tree and /rewind readable ([#2725](https://github.com/matthewyjiang/rho/issues/2725)) ([2df1bbb](https://github.com/matthewyjiang/rho/commit/2df1bbb20ff049336c21a1acda2a91a0c2dad3b3))
+* **tui:** return to the provider list when a sign-in fails in setup ([#2738](https://github.com/matthewyjiang/rho/issues/2738)) ([1982d9c](https://github.com/matthewyjiang/rho/commit/1982d9c9b23bcfa8e33112e0580639f1fc9c6d4c))
+* **tui:** say how a turn ended, name the session, and mark it seen ([#2721](https://github.com/matthewyjiang/rho/issues/2721)) ([1be8c14](https://github.com/matthewyjiang/rho/commit/1be8c1402b6ba934145611cb2418e10e863c2f24)), refs [#2712](https://github.com/matthewyjiang/rho/issues/2712)
+* **tui:** show agents and turns that wait as waiting ([#2722](https://github.com/matthewyjiang/rho/issues/2722)) ([1b8412d](https://github.com/matthewyjiang/rho/commit/1b8412d74bc204a6bfb8dfbeaad42636f60c8b5a))
+* **tui:** show failed hooks and skipped agent files where they are listed ([#2735](https://github.com/matthewyjiang/rho/issues/2735)) ([4fb806f](https://github.com/matthewyjiang/rho/commit/4fb806fb5c5af27570b4c45fe4b5304cb738c234))
+* **tui:** show failed jobs, a stopped daemon and a refused start in /jobs ([#2720](https://github.com/matthewyjiang/rho/issues/2720)) ([995e21a](https://github.com/matthewyjiang/rho/commit/995e21abbf90b0c9949f6036100440fe1259aaba))
+* **tui:** show the daemon's pull request on the status line ([#2726](https://github.com/matthewyjiang/rho/issues/2726)) ([e7baafc](https://github.com/matthewyjiang/rho/commit/e7baafcdbaa0649bfa5abb5cf38eb0da02fd5158))
+* **update:** find the newest release without GitHub's limited API ([#2771](https://github.com/matthewyjiang/rho/issues/2771)) ([ad26427](https://github.com/matthewyjiang/rho/commit/ad26427910e6d0e30c584652494e679344792384))
+* **worktrees:** compare files with hidden edits by content ([#2757](https://github.com/matthewyjiang/rho/issues/2757)) ([9aae000](https://github.com/matthewyjiang/rho/commit/9aae0004fec6c519e443c217a40c6d151387943d))
+
+
+### Performance Improvements
+
+* **browser:** merge wheel events so fast scrolling keeps up ([#2768](https://github.com/matthewyjiang/rho/issues/2768)) ([a96ef4b](https://github.com/matthewyjiang/rho/commit/a96ef4bdcbd06cb15213698976eaa15a594493b5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.18.2 to 3.19.0
+
 ## [3.31.1](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.31.0...rho-coding-agent-v3.31.1) (2026-12-23)
 
 
