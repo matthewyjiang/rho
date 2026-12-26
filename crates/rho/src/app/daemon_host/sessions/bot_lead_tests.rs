@@ -237,29 +237,7 @@ async fn overlap(cancelling: bool) {
         return;
     };
     let notes = tempfile::tempdir().unwrap();
-    let lead = Box::pin(sessions.open_new(SessionNewQuery::from(SessionNewParams {
-        cwd: notes.path().to_owned(),
-        environment: Default::default(),
-        agent: Some(LEAD_AGENT_ID.to_owned()),
-        setup: rho_protocol::SessionSetup {
-            idle_wake: rho_protocol::IdleWake::Turn,
-            ..Default::default()
-        },
-        parent: None,
-        grant: None,
-        worktree: false,
-    })))
-    .await
-    .unwrap()
-    .session;
-    let recipient = sessions
-        .loaded()
-        .get(&parse_session(&lead).unwrap())
-        .cloned()
-        .unwrap();
-    sessions.check_lead(&lead).await.unwrap();
-    bots.set_lead(CHANNEL, Some(lead)).unwrap();
-    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    let recipient = designate(&sessions, &bots, notes.path()).await;
     let required = !cancelling;
     fake.require_work_approval(&bots, required);
     let chat = sessions.open_bot_chat(&bots).await.unwrap();
@@ -327,4 +305,87 @@ async fn overlap(cancelling: bool) {
     Box::pin(sessions.show_bot_approvals_now(&bots)).await;
     assert_eq!(count(), 1);
     recipient.cancel_turn();
+}
+
+async fn designate(
+    sessions: &Arc<Sessions>,
+    bots: &crate::app::bot::Bots,
+    notes: &std::path::Path,
+) -> Arc<super::LoadedSession> {
+    let lead = Box::pin(sessions.open_new(SessionNewQuery::from(SessionNewParams {
+        cwd: notes.to_owned(),
+        environment: Default::default(),
+        agent: Some(LEAD_AGENT_ID.to_owned()),
+        setup: rho_protocol::SessionSetup {
+            idle_wake: rho_protocol::IdleWake::Turn,
+            ..Default::default()
+        },
+        parent: None,
+        grant: None,
+        worktree: false,
+    })))
+    .await
+    .unwrap()
+    .session;
+    let recipient = sessions
+        .loaded()
+        .get(&parse_session(&lead).unwrap())
+        .cloned()
+        .unwrap();
+    sessions.check_lead(&lead).await.unwrap();
+    bots.set_lead(CHANNEL, Some(lead)).unwrap();
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    recipient
+}
+
+// Covers: a settled, locked lead causing endless immediate dispatch wakes, including after closure.
+// Owner: daemon lead availability
+#[tokio::test]
+async fn a_settled_lead_waits_for_its_engine_and_a_closed_one_never_dispatches() {
+    use futures_util::FutureExt;
+    let Some((sessions, bots, fake)) = fixture().await else {
+        return;
+    };
+    let notes = tempfile::tempdir().unwrap();
+    let lead = designate(&sessions, &bots, notes.path()).await;
+    fake.require_work_approval(&bots, /*required*/ false);
+    sessions.open_bot_chat(&bots).await.unwrap();
+    Box::pin(fake.propose(&bots, 201, "check")).await;
+    let lock = lead.engine.lock().await;
+    assert_eq!(lead.feed.until_settled().now_or_never(), Some(true));
+    let waiting = Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    assert_eq!(waiting.len(), 1);
+    assert!(waiting[0].feed.until_settled().now_or_never().is_none());
+    lead.feed.close(rho_protocol::DetachReason::DaemonStopping);
+    drop(lock);
+    assert!(Box::pin(sessions.show_bot_approvals_now(&bots))
+        .await
+        .is_empty());
+    assert_eq!(prompts_shown(&lead), 0);
+}
+
+// Covers: an OFF request waiting indefinitely after the private chat could not open.
+// Owner: daemon approval dispatcher
+#[tokio::test]
+async fn a_ready_request_survives_chat_open_failure() {
+    let Some((sessions, bots, fake)) = fixture().await else {
+        return;
+    };
+    let notes = tempfile::tempdir().unwrap();
+    let lead = designate(&sessions, &bots, notes.path()).await;
+    fake.require_work_approval(&bots, /*required*/ false);
+    Box::pin(fake.propose(&bots, 201, "check")).await;
+    let folder = bots.chat_folder();
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, "blocked").unwrap();
+    assert!(sessions.open_bot_chat(&bots).await.is_err());
+    tokio::time::pause();
+    let mut dispatch = Box::pin(sessions.show_bot_approvals(&bots));
+    assert!(futures_util::poll!(&mut dispatch).is_pending());
+    std::fs::remove_file(folder).unwrap();
+    tokio::select! {
+        ()=&mut dispatch=>panic!("dispatcher stopped"),
+        ()=async {tokio::time::advance(std::time::Duration::from_secs(61)).await;tokio::time::resume();until(||prompts_shown(&lead)==1,"ready request stalled").await;}=>{}
+    }
+    lead.cancel_turn();
 }

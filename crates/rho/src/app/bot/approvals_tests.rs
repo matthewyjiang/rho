@@ -143,3 +143,42 @@ impl Channel {
         });
     }
 }
+
+// Covers: v3.35.0 losing an unanswered question or running it without a fresh source.
+// Owner: the published Discord record and requester outbox
+#[tokio::test]
+async fn upgrade_expires_published_requests_once() {
+    use serde_json::{json, Value};
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    fake.at(201, JOHN, CHANNEL);
+    fake.at(202, JOHN, CHANNEL);
+    let mut old: Value = serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("id");
+    let channel = &mut old["bot"]["discord"]["channels"][CHANNEL.to_string()];
+    for key in ["work_approval", "pending", "lead"] {
+        channel.as_object_mut().unwrap().remove(key);
+    }
+    let at = |message: &str| json!({"message":message,"asker":"3","level":"work"});
+    let approval = |id: &str| json!({"id":id,"ask":at("201"),"work":{"folder":"/code/shop","mode":"supervised","task":"fix it"}});
+    channel["noticed"] = json!("202");
+    channel["approvals"] = json!([
+        approval("63605797-c84b-481e-a375-422f1d1b2840"),
+        approval("24450d15-a955-4f90-a327-80a71b7e773a")
+    ]);
+    channel["answering"] = json!({"ask":at("202"),"session":"channel","owed":false,"wanted":[{"folder":"/code/shop","task":"fix it"}]});
+    std::fs::write(fake.file(), serde_json::to_vec(&old).unwrap()).unwrap();
+    for _ in 0..2 {
+        let loaded = fake.bots();
+        loaded.no_turn_runs();
+        fake.connect(&loaded);
+        assert!(
+            loaded.open_approvals().is_empty()
+                && loaded.requests(/*waiting*/ false).is_empty()
+                && loaded.works().is_empty()
+        );
+        loaded.say_owed(CHANNEL).await.unwrap();
+        assert_eq!(fake.said(), ["Request expired.", "Request expired."]);
+    }
+}
