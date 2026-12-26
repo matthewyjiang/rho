@@ -6,12 +6,15 @@
 use std::path::Path;
 
 use rho_protocol as wire;
-use rho_sdk::ReasoningLevel;
+use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::super::{started_agent::ClaudeModel, LoadedSession};
 use crate::{
     agent::AgentRuntime,
-    app::{agent_binding::ExternalAgent, session_events::external_options},
+    app::{
+        agent_binding::ExternalAgent,
+        session_events::{external_options, runtime_model},
+    },
     claude_runtime::models::EFFORT_CONFIG_ID,
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
@@ -159,6 +162,16 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
         options,
         starters_effort,
     })
+}
+
+/// The model the session's file records its turns on.
+pub(super) fn model_of(agent: &ExternalAgent) -> ModelIdentity {
+    let identity = agent.agent().artifact_identity();
+    ModelIdentity::new(
+        identity.provider.clone(),
+        identity.runtime.as_str(),
+        runtime_model(identity.model.as_deref()),
+    )
 }
 
 /// The settings a client changes on the session, each kept in its folder
@@ -310,7 +323,7 @@ impl super::AcpTurns {
     /// take never runs.
     fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
         write(&self.artifacts, &agent)?;
-        self.model = super::model_of(&agent);
+        self.model = model_of(&agent);
         self.agent = agent;
         Ok(())
     }

@@ -62,7 +62,7 @@ use crate::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
-        session_events::{runtime_model, ExternalEvents},
+        session_events::ExternalEvents,
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         starter_report::StarterReport,
@@ -224,7 +224,7 @@ impl AcpTurns {
             agent.permission_mode().into(),
         )?;
         Ok(Self {
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             id,
             workspace,
             agent,
@@ -299,7 +299,7 @@ impl AcpTurns {
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
@@ -993,14 +993,4 @@ fn failed(message: String) -> wire::TurnError {
         kind: wire::TurnErrorKind::Other,
         message,
     }
-}
-
-/// The model the session's file records its turns on.
-fn model_of(agent: &ExternalAgent) -> ModelIdentity {
-    let identity = agent.agent().artifact_identity();
-    ModelIdentity::new(
-        identity.provider.clone(),
-        identity.runtime.as_str(),
-        runtime_model(identity.model.as_deref()),
-    )
 }
