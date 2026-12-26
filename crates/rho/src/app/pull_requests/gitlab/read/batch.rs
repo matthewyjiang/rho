@@ -7,7 +7,7 @@ use tokio::time::{timeout_at, Instant};
 
 use super::super::super::{
     checkout::RESOLVES_AT_ONCE,
-    model::{Batch, BranchId, FetchPlan, RepoId},
+    model::{Batch, BranchId, FetchPlan, RepoId, Viewer},
 };
 use super::super::{encode, project, timed_out, User, DEADLINE};
 use super::{
@@ -60,17 +60,7 @@ pub(in super::super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Bat
         slots: tokio::sync::Semaphore::new(RESOLVES_AT_ONCE),
         end: Instant::now() + DEADLINE,
     };
-    let viewer = budget
-        .run(async {
-            api.get::<User>("user")
-                .await?
-                .map(|user| user.username)
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| {
-                    ReadError::Failed("GitLab could not find the current account.".into())
-                })
-        })
-        .shared();
+    let viewer = budget.run(api.get::<User>("user")).shared();
     let mut batch = Batch::default();
     let mut running: FuturesUnordered<BoxFuture<'_, Answer<'_>>> = FuturesUnordered::new();
     let mut projects: HashMap<_, Vec<_>> = HashMap::new();
@@ -212,10 +202,17 @@ pub(in super::super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Bat
                 running.push(
                     async move {
                         let result = async {
-                            let username = viewer.await?;
                             let path =
                                 format!("{}/merge_requests/{}", project(&pr.repo)?, pr.number);
-                            budget.run(mr.detail(api, &path, *summary, username)).await
+                            let (detail, account) =
+                                tokio::join!(budget.run(mr.detail(api, &path, *summary)), viewer,);
+                            let mut detail = detail?;
+                            if let Ok(Some(user)) = account {
+                                if !user.username.is_empty() {
+                                    detail.viewer = Viewer::Login(user.username);
+                                }
+                            }
+                            Ok(detail)
                         }
                         .await;
                         Answer::Detail(pr, result.map(Box::new))

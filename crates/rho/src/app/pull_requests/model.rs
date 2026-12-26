@@ -369,6 +369,23 @@ pub(crate) struct CheckRun {
     pub(crate) required: Option<bool>,
 }
 
+/// Only providers that omit identity by design use the author as a fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Viewer {
+    Login(String),
+    Unspecified,
+    Unavailable,
+}
+
+impl Viewer {
+    pub(crate) fn login(&self) -> Option<&str> {
+        match self {
+            Self::Login(name) => Some(name),
+            Self::Unspecified | Self::Unavailable => None,
+        }
+    }
+}
+
 /// Everything a full read tells of a PR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrDetail {
@@ -405,8 +422,8 @@ pub(crate) struct PrDetail {
     /// How its repository lets it merge, the viewer's default first.
     pub(crate) merge_methods: Vec<MergeMethod>,
     /// The login of the account that read it, whose own posts are not news
-    /// to it; `None` when the read didn't say.
-    pub(crate) viewer: Option<String>,
+    /// to it.
+    pub(crate) viewer: Viewer,
     /// Who merged it, once merged.
     pub(crate) merged_by: Option<String>,
     /// The commit its merge made on the base branch, once merged.

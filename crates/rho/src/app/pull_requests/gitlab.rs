@@ -70,7 +70,7 @@ fn failed(error: ReadError) -> RpcError {
     RpcError::new(ErrorCode::HostCallFailed, error.to_string())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct User {
     username: String,
 }

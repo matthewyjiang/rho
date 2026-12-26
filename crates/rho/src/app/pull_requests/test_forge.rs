@@ -112,7 +112,7 @@ impl ScriptedForge {
             threads: Vec::new(),
             older_threads: 0,
             merge_methods: vec![MergeMethod::Squash],
-            viewer: Some("me".into()),
+            viewer: super::model::Viewer::Login("me".into()),
             merged_by: None,
             merge_commit: None,
             actions: GH_ACTIONS.to_vec(),

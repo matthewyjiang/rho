@@ -166,7 +166,6 @@ impl MergeRequest {
         api: &GitLab,
         path: &str,
         summary: PrSummary,
-        viewer: String,
     ) -> Result<PrDetail, ReadError> {
         let methods = async {
             if summary.state == PrState::Open && summary.mergeable == Some(Mergeable::Yes) {
@@ -215,7 +214,7 @@ impl MergeRequest {
             threads,
             older_threads,
             merge_methods,
-            viewer: Some(viewer),
+            viewer: super::super::model::Viewer::Unavailable,
             merged_by: self.merge_user.map(|user| user.username),
             merge_commit: self.merge_commit_sha,
             actions,

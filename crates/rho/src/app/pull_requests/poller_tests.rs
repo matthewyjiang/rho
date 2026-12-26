@@ -132,7 +132,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: vec![MergeMethod::Squash],
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),

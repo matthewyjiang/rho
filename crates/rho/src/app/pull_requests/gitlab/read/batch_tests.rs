@@ -86,9 +86,9 @@ esac
         tokio::time::advance(DEADLINE).await;
         let batch = result.await.unwrap();
         assert!(matches!(&batch.links[..], [(id, Found::Pr(_))] if *id == pr(2)));
-        let mut failed = batch.failed_prs;
-        failed.sort_by_key(|(pr, _)| pr.number);
-        assert_eq!(failed, [(pr(1), timed_out()), (pr(2), timed_out())]);
+        assert_eq!(batch.failed_prs, [(pr(1), timed_out())]);
+        let detail = batch.details[0].1.as_ref().unwrap();
+        assert_eq!(detail.viewer, Viewer::Unavailable);
     }
 
     // Covers: watches need the signed-in viewer, not the author, on each MR.
@@ -108,7 +108,7 @@ esac
         let viewers: Vec<_> = batch
             .details
             .iter()
-            .map(|(_, detail)| detail.as_ref().unwrap().viewer.as_deref())
+            .map(|(_, detail)| detail.as_ref().unwrap().viewer.login())
             .collect();
         assert_eq!(viewers, [Some("reviewer"), Some("reviewer")]);
         assert_eq!(

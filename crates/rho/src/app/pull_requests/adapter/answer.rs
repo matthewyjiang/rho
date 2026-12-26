@@ -314,7 +314,7 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: Vec::new(),
-        viewer: None,
+        viewer: super::super::model::Viewer::Unspecified,
         merged_by: None,
         merge_commit: None,
         actions: offers.actions.clone(),
@@ -384,7 +384,10 @@ pub(crate) fn detail(
                 OrLater::Known(_) | OrLater::Later(_) => None,
             })
             .collect(),
-        viewer: answer.viewer,
+        viewer: answer.viewer.map_or(
+            super::super::model::Viewer::Unspecified,
+            super::super::model::Viewer::Login,
+        ),
         merged_by: answer.merged_by,
         merge_commit: answer.merge_commit.map(String::from),
         actions: offers.actions.clone(),

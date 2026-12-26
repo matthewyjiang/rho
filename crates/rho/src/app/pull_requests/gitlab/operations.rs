@@ -31,7 +31,8 @@ pub(super) async fn act(
             .await
             .map(|_| ()),
         Action::Ready | Action::Draft => {
-            actions::set_draft(api, pr, matches!(action, Action::Draft)).await
+            let draft = matches!(action, Action::Draft);
+            actions::set_draft(api, pr, draft).await
         }
         Action::Merge { method, head_oid } => {
             actions::merge(api, pr, &path, method, &head_oid).await
