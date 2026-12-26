@@ -7,9 +7,10 @@
 //! lookups, cheap summaries, and the full detail of those that need it. A
 //! watched or shown PR whose summary shows it changed since its last detail,
 //! the PR a shown branch's lookup found included, gets its detail in a
-//! second query. Every watch is then evaluated against what was read
-//! of its host, and only then are sessions told, so one wake carries all of
-//! a session's news from the host.
+//! second query. It goes in batches ([`Pass`]), each kept, and every watch
+//! evaluated against it, before the next starts. A session is told once no
+//! batch left holds a pull request it watches, so one wake carries all of its
+//! news from the host.
 //!
 //! With no client asking, a PR linked and not watched is still read, at
 //! [`LINKED_POLL`], until a read finds it merged or closed: the session
@@ -20,7 +21,7 @@
 //! ([`link_branch_pull_requests`]).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -33,9 +34,9 @@ use super::{
     due::{self, Due},
     gh::ReadError,
     line::Want,
-    model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId, PrSummary},
+    model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
-    reads::{keep, read_into, Read, Reads},
+    reads::{keep, read_into, Read, Reads, SILENT_READS},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
     service::{AllMerged, Applied, Detailed, Shared, ShowRead, State, Told, Trouble},
     state::{CheckTally, News},
@@ -60,7 +61,7 @@ pub(crate) const WATCH_POLL: Duration = Duration::from_secs(60);
 /// 100 links cost 1 point (`gh_query::SUMMARIES_PER_QUERY`), and a
 /// host's linked reads go together (see `due::due`), so every open link on
 /// a host costs 12 points an hour together, 0.24% of GitHub's 5,000, and
-/// 12 more for each further 100, which `reads::read_into` logs. A new link
+/// 12 more for each further 100, which [`Shared::start_pass`] logs. A new link
 /// is read at the next tick, the host's others with it: one more query. A
 /// merge is marked at most this long after it happens.
 pub(crate) const LINKED_POLL: Duration = Duration::from_secs(300);
@@ -91,6 +92,21 @@ pub(crate) const WATCHES_PER_SESSION: usize = 25;
 /// more than when it was measured, or that GitHub counts anew: the receipts
 /// above are wrong, so measure them again.
 pub(super) const DEAREST_MEASURED_COST: u32 = 23;
+
+/// One pass of the poll over a host, planned once, read a batch at a time.
+pub(super) struct Pass {
+    /// The batches still to read.
+    rest: VecDeque<FetchPlan>,
+    /// See [`Due::wants_detail`] and [`Due::shown_branches`].
+    wants_detail: HashSet<PrId>,
+    shown_branches: HashSet<BranchId>,
+    /// The sessions with news that aren't told yet.
+    told: Vec<Told>,
+    /// The batches since the host last answered anything, and the
+    /// repositories they asked about.
+    silent_batches: usize,
+    silent: HashSet<RepoId>,
+}
 
 /// Each host's budget as its last answer told it. [`super::reader::Reader`]
 /// is its one writer; anything may read it without waiting on a read in
@@ -154,79 +170,162 @@ impl Shared {
         join_all(hosts.iter().map(|host| self.poll(host, now))).await;
     }
 
-    /// Reads what is due at `now` of `reader`'s host, applies it and tells
-    /// what it found.
-    pub(super) async fn tick_host(&self, reader: &mut Reader, now: u64) {
-        let host = &reader.host().to_owned();
+    /// Plans a pass over what is due at `now` of `reader`'s host; `None` when
+    /// it reads nothing.
+    pub(super) async fn start_pass(&self, reader: &Reader, now: u64) -> Option<Pass> {
+        let host = reader.host();
         if reader.paused(now).is_some() {
-            return;
+            return None;
         }
         // Asked only now: a read this one waited on may have answered it.
-        let Some(mut due) = due::due(&self.state(), now).remove(host) else {
-            return;
-        };
-        let mut reads = Reads::default();
+        let mut due = due::due(&self.state(), now).remove(host)?;
         if due.plan.goes_by_commit() {
             match reader.goes_by_branch().await {
                 Ok(false) => {}
                 // Planned again before anything is asked: the branches are
                 // looked up by name, each once and only if that is due.
                 Ok(true) => {
-                    let by_branch = self.update(|state| {
+                    due = self.update(|state| {
                         state.interest.go_by_branch(host);
                         due::due(state, now).remove(host)
-                    });
-                    let Some(by_branch) = by_branch else {
-                        return;
-                    };
-                    due = by_branch;
+                    })?;
                 }
                 // The read would ask `describe` again, and may hang on it.
                 Err(error) => {
+                    let mut reads = Reads::default();
                     reads.fail(host, &due.plan, &error);
-                    due = Due::default();
+                    let applied = self.update(|state| self.apply(state, &reads, now));
+                    self.tell(applied);
+                    return None;
                 }
             }
         }
         let Due {
             plan,
-            mut wants_detail,
+            wants_detail,
             shown_branches,
         } = due;
-        read_into(reader, plan, now, &mut reads).await;
+        let rest = VecDeque::from(reader.batches(plan).await);
+        if rest.len() > 1 {
+            tracing::info!(
+                host,
+                batches = rest.len(),
+                "reading what is due of this host's pull requests takes more than one batch"
+            );
+        }
+        Some(Pass {
+            rest,
+            wants_detail,
+            shown_branches,
+            told: Vec::new(),
+            silent_batches: 0,
+            silent: HashSet::new(),
+        })
+    }
+
+    /// Reads the next batch of `pass` at `now` and applies it. Whether there
+    /// is another. It tells the sessions whose watches are all read by then,
+    /// and with the last batch all that have news.
+    pub(super) async fn poll_batch(&self, reader: &mut Reader, pass: &mut Pass, now: u64) -> bool {
+        let host = reader.host().to_owned();
+        let mut reads = Reads::default();
+        if let Some(plan) = pass.rest.pop_front() {
+            let asked: Vec<RepoId> = plan.repos().cloned().collect();
+            read_into(reader, plan, now, &mut reads).await;
+            match reads.out_of_reach.take() {
+                None => {
+                    pass.silent_batches = 0;
+                    pass.silent.clear();
+                }
+                Some(error) => {
+                    pass.silent_batches += 1;
+                    pass.silent.extend(asked);
+                    let none_left = pass
+                        .rest
+                        .iter()
+                        .flat_map(FetchPlan::repos)
+                        .all(|repo| pass.silent.contains(repo));
+                    if none_left || pass.silent_batches >= SILENT_READS {
+                        for plan in pass.rest.drain(..) {
+                            reads.fail(&host, &plan, &error);
+                        }
+                    }
+                }
+            }
+            let plan = FetchPlan {
+                details: self.moved(pass, &reads),
+                ..FetchPlan::default()
+            };
+            read_into(reader, plan, now, &mut reads).await;
+        }
+        let Applied { told, all_merged } = self.update(|state| self.apply(state, &reads, now));
+        for told in told {
+            if !pass.told.iter().any(|kept| kept.session == told.session) {
+                pass.told.push(told);
+            }
+        }
+        let more = !pass.rest.is_empty() && reader.paused(now).is_none();
+        let told = if more {
+            self.all_read(pass)
+        } else {
+            std::mem::take(&mut pass.told)
+        };
+        self.tell(Applied { told, all_merged });
+        more
+    }
+
+    /// Takes from `pass` the sessions with news of which it reads no watched
+    /// pull request any more.
+    fn all_read(&self, pass: &mut Pass) -> Vec<Told> {
+        let to_come: HashSet<&PrId> = pass
+            .rest
+            .iter()
+            .flat_map(|plan| plan.links.iter().chain(&plan.details))
+            .collect();
+        let state = self.state();
+        let waits = |told: &Told| {
+            let Some(entry) = state.sessions.get(&told.session) else {
+                return false;
+            };
+            let mut links = entry.record.links().iter();
+            links.any(|link| link.watch.is_some() && to_come.contains(&link.pr))
+        };
+        let (later, now) = std::mem::take(&mut pass.told).into_iter().partition(waits);
+        pass.told = later;
+        now
+    }
+
+    /// Those of `reads` whose summary says that their detail, which `pass`
+    /// wants, moved.
+    fn moved(&self, pass: &Pass, reads: &Reads) -> Vec<PrId> {
         // The PR a shown branch's lookup found wants its detail as a
         // shown PR does, though the planner may not have known it.
-        wants_detail.extend(shown_branches.iter().filter_map(|branch| {
-            match reads.branches.get(branch)? {
-                Ok(Found::Pr(summary)) => Some(summary.id.clone()),
+        let shown: HashSet<&PrId> = pass
+            .shown_branches
+            .iter()
+            .filter_map(|branch| match reads.branches.get(branch)? {
+                Ok(Found::Pr(summary)) => Some(&summary.id),
                 Ok(Found::None | Found::OnlyForks(_)) | Err(_) => None,
-            }
-        }));
-        let moved = {
-            let state = self.state();
-            let mut moved: Vec<PrId> = reads
-                .prs
-                .iter()
-                .filter(|(pr, _)| wants_detail.contains(*pr))
-                .filter_map(|(pr, read)| match read {
-                    Read::Summary(summary)
-                        if due::moved_since_detail(state.snapshots.get(pr), summary) =>
-                    {
-                        Some(pr.clone())
-                    }
-                    Read::Summary(_) | Read::Detail(_) | Read::Refused(_) | Read::Failed(_) => None,
-                })
-                .collect();
-            moved.sort_by(due::by_number);
-            moved
-        };
-        let plan = FetchPlan {
-            details: moved,
-            ..FetchPlan::default()
-        };
-        read_into(reader, plan, now, &mut reads).await;
-        let applied = self.update(|state| self.apply(state, &reads, now));
-        self.tell(applied);
+            })
+            .collect();
+        let to_come: HashSet<&PrId> = pass.rest.iter().flat_map(|plan| &plan.details).collect();
+        let state = self.state();
+        let mut moved: Vec<PrId> = reads
+            .prs
+            .iter()
+            .filter(|(pr, _)| pass.wants_detail.contains(*pr) || shown.contains(pr))
+            .filter(|(pr, _)| !to_come.contains(pr))
+            .filter_map(|(pr, read)| match read {
+                Read::Summary(summary)
+                    if due::moved_since_detail(state.snapshots.get(pr), summary) =>
+                {
+                    Some(pr.clone())
+                }
+                Read::Summary(_) | Read::Detail(_) | Read::Refused(_) | Read::Failed(_) => None,
+            })
+            .collect();
+        moved.sort_by(due::by_number);
+        moved
     }
 
     /// Reads `pr` in full, asked for at `now`, in its host's line and through
@@ -352,7 +451,7 @@ impl Shared {
         });
     }
 
-    /// Keeps what a tick read in `state`, evaluates every watch against
+    /// Keeps what a batch of a tick read in `state`, evaluates every watch against
     /// it, queues and saves each session's news, and keeps how each linked
     /// pull request stands as the newest read of it says, a read outside a
     /// tick included. Returns what to tell.
@@ -457,8 +556,8 @@ impl Shared {
 }
 
 /// Links to each session in a worktree of its own ([`Worktree::Own`]), or a
-/// folder of them, the pull request a lookup of its branch in `reads`,
-/// this tick's, found at `now`, as [`LinkOrigin::Branch`]: one open, or one merged that opened after the
+/// folder of them, the pull request a lookup of its branch in `reads`, a
+/// tick's batch, found at `now`, as [`LinkOrigin::Branch`]: one open, or one merged that opened after the
 /// daemon added the worktree, which is the session's own work whose merge
 /// no read saw coming, as when no client listed the session while it was
 /// open. Its merge then settles the session as any link's does (see
@@ -468,7 +567,7 @@ impl Shared {
 /// while, nor does one whose workspace holds repositories
 /// ([`Checkout::Repos`]) and isn't its own: every session there shares them,
 /// so their pull requests are shown and only the agent's link tool or a
-/// person links one. Only this tick's own lookup counts, which runs only
+/// person links one. Only this batch's own lookup counts, which runs only
 /// while a client lists or shows the session: an older one, or one shared with a
 /// session listed since, may show open a pull request that has merged. A
 /// merged pull request that opened before the worktree, as an old branch

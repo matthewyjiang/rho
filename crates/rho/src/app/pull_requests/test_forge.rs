@@ -1,7 +1,7 @@
 //! [`ScriptedForge`], the [`Forge`] the PR service's tests read from.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::{self, Future},
     pin::Pin,
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -53,6 +53,8 @@ struct World {
     failures: VecDeque<ReadError>,
     budget: Option<Budget>,
     signed_out: bool,
+    /// See [`ScriptedForge::silence`].
+    silent: HashSet<u32>,
 }
 
 impl ScriptedForge {
@@ -207,6 +209,12 @@ impl ScriptedForge {
         self.steps.get().expect("it steps").go.add_permits(reads);
     }
 
+    /// A read of a pull request with one of these `numbers` says that the
+    /// forge is out of reach.
+    pub(crate) fn silence(&self, numbers: &[u32]) {
+        self.world().silent = numbers.iter().copied().collect();
+    }
+
     /// It holds no sign-in from now on.
     pub(crate) fn sign_out(&self) {
         self.world().signed_out = true;
@@ -273,6 +281,8 @@ impl ScriptedForge {
             .iter()
             .map(|pr| (pr.clone(), world.prs.get(pr).cloned()))
             .collect();
+        let mut prs = plan.links.iter().chain(&plan.details);
+        let silent = prs.any(|pr| world.silent.contains(&pr.number));
         Ok(Batch {
             budget: world.budget.clone(),
             default_branches,
@@ -282,7 +292,7 @@ impl ScriptedForge {
             missing: Vec::new(),
             failed_branches: Vec::new(),
             failed_prs: Vec::new(),
-            out_of_reach: None,
+            out_of_reach: silent.then(|| ReadError::Failed("out of reach".into())),
         })
     }
 }
@@ -297,6 +307,19 @@ impl From<Arc<ScriptedForge>> for ForgeRegistry {
 impl Forge for ScriptedForge {
     fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
         gh_query::split(plan)
+    }
+
+    /// One thing each, pull requests by number, while it steps.
+    fn batches(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        if self.steps.get().is_none() {
+            return self.split(plan);
+        }
+        let mut batches = plan.chunks(1);
+        batches.sort_by_key(|plan| {
+            let mut prs = plan.links.iter().chain(&plan.details);
+            prs.next().map(|pr| pr.number)
+        });
+        batches
     }
 
     fn read<'a>(
