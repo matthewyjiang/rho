@@ -391,7 +391,7 @@ pub(super) struct UncachedOsCredentialStore;
 
 impl CredentialStore for UncachedOsCredentialStore {
     fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
-        Ok(super::gate(super::StoreKey::Os, account))
+        super::renewal::persistent_gate(super::StoreKey::Os, account, Self)
     }
 
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
@@ -409,7 +409,7 @@ impl CredentialStore for UncachedOsCredentialStore {
 
 impl CredentialStore for OsCredentialStore {
     fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
-        Ok(super::gate(super::StoreKey::Os, account))
+        super::renewal::persistent_gate(super::StoreKey::Os, account, Self)
     }
 
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {

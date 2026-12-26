@@ -10,7 +10,9 @@
 //!
 //! - As a turn starts, what waits rides ahead of its prompt, as a content
 //!   block of its own ([`TurnMailbox`]), the children's informational
-//!   notices with it.
+//!   notices with it. A command of the agent's goes alone, and nothing
+//!   is sent into its turn: what waits then, or arrives, stays for the next
+//!   turn.
 //! - While the turn runs, each result is sent into it as it arrives, through
 //!   the run's message inbox, which steers it into the turn in flight, or
 //!   sends it as the agent's next turn once the turn ends (see
@@ -73,8 +75,12 @@ use crate::{
         session_runtime::BackgroundWait,
         starter_report::StarterReport,
     },
-    cli_runtime::parent_messages::{
-        message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle, ParentMessageInbox,
+    cli_runtime::{
+        parent_messages::{
+            message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle,
+            ParentMessageInbox,
+        },
+        PromptKind,
     },
     display_transcript::{DisplayRow, DisplayTranscript},
     run_artifacts::AttachmentEvent,
@@ -282,17 +288,22 @@ pub(super) struct TurnDelivery {
     /// Where the turn makes its reports, for a session that reports to its
     /// starter.
     report: Option<StarterReport>,
+    /// How the agent reads the turn's prompt: nothing is delivered into a
+    /// command's turn.
+    prompt: PromptKind,
 }
 
 impl TurnDelivery {
     /// Starts delivering `delivery` into a turn whose agent's use of the
     /// served tools `activity` tells, and which makes its reports, if any,
     /// in `report`: the turn's side, and what its run takes, with what
-    /// waits rendered for its prompt.
+    /// waits rendered for its prompt. Nothing goes ahead of a `prompt` that
+    /// is a command, or into its turn.
     pub(super) fn start(
         delivery: BackgroundDelivery,
         activity: AgentActivity,
         report: Option<StarterReport>,
+        prompt: PromptKind,
     ) -> (Self, TurnMailbox) {
         let (messages, mut inbox) = message_channel();
         if let Some(report) = report.clone() {
@@ -304,11 +315,15 @@ impl TurnDelivery {
             in_flight: None,
             activity,
             report,
+            prompt,
         };
-        let prompt_results = turn.due(Moment::TurnStart).map(|(message, in_flight)| {
-            turn.in_flight = Some(in_flight);
-            message
-        });
+        let prompt_results = match prompt {
+            PromptKind::Message => turn.due(Moment::TurnStart).map(|(message, in_flight)| {
+                turn.in_flight = Some(in_flight);
+                message
+            }),
+            PromptKind::Command => None,
+        };
         (
             turn,
             TurnMailbox {
@@ -322,9 +337,13 @@ impl TurnDelivery {
     /// Sends each result into the turn as it arrives, one at a time, each
     /// committed once the run delivered it, and none while the served tools
     /// are busy. Returns once the run takes no more, or the turn marked a
-    /// report, which what arrives from then on waits behind; cancel-safe, since a
-    /// delivery in flight stays for [`Self::finish`].
+    /// report, which what arrives from then on waits behind, and at once in a
+    /// command's turn: a message sent into a `/compact` can interrupt it.
+    /// Cancel-safe, since a delivery in flight stays for [`Self::finish`].
     async fn deliver(&mut self) {
+        if self.prompt == PromptKind::Command {
+            return;
+        }
         loop {
             if let Some(in_flight) = &mut self.in_flight {
                 let delivered = (&mut in_flight.delivered).await.is_ok();

@@ -76,6 +76,12 @@ impl Asker {
     }
 }
 
+/// A channel can name a project, but never a session.
+pub(crate) enum WorkTarget {
+    Project(String),
+    Lead,
+}
+
 /// The turn under way, or the last one.
 #[derive(Default)]
 struct Turn {
@@ -403,9 +409,12 @@ impl ChannelSession {
         Ok(format!("Posted{whole}. This turn can post {left} more."))
     }
 
-    /// Asks for `task` to be done in `folder`, for the account that @ed the
-    /// bot. Says what came of it, for the model.
-    pub(crate) async fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
+    /// Proposes exactly one task to the owner for the current @.
+    pub(crate) async fn start_work(
+        &self,
+        target: WorkTarget,
+        task: &str,
+    ) -> Result<String, String> {
         let task = task.trim();
         match task.chars().count() {
             0 => return Err("The task is empty.".to_owned()),
@@ -420,10 +429,25 @@ impl ChannelSession {
         self.may_post(&asker)?;
         let Inner { bots, channel, .. } = &*self.0;
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
-        bots.want_work(*channel, ask, folder.trim(), task)
+        let folder = match target {
+            WorkTarget::Lead => {
+                let required = bots.propose(*channel, ask, /*project*/ None, task).map_err(|_| "Cannot propose this message. It needs a live direct request from a person with work access and a designated lead.".to_owned())?;
+                self.turn().wants_work = true;
+                if !required {
+                    return Ok("Message requested. Only delivery status will be posted.".to_owned());
+                }
+                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. The channel gets delivery status, not the lead's reply.".to_owned());
+            }
+            WorkTarget::Project(folder) => folder,
+        };
+        let required = bots
+            .want_work(*channel, ask, folder.trim(), task)
             .await
             .map_err(|why| format!("Not asked for: {why}."))?;
         self.turn().wants_work = true;
+        if !required {
+            return Ok("Requested supervised work. Tell the channel it is pending.".to_owned());
+        }
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
 

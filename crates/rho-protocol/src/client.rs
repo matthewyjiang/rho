@@ -93,6 +93,8 @@ pub enum DaemonNotification {
     /// follows the job list ([`crate::JobListQuery::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
+    /// The linked sessions in the detailed session list changed.
+    RemoteSessionsChanged(RemoteSessionsChangedParams),
     /// `rho/triggers/changed`: every trigger, for a connection that listed
     /// them.
     TriggersChanged(TriggerList),
@@ -568,6 +570,17 @@ impl Client {
         observe: Option<ObserveResult>,
     ) -> Result<Value, ClientError> {
         let method = M::NAME;
+        if let Some(feature) =
+            M::required_feature(params).filter(|feature| !self.daemon_features().contains(feature))
+        {
+            return Err(ClientError::Rpc {
+                method,
+                error: RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("this daemon lacks {feature:?}; upgrade or restart it"),
+                ),
+            });
+        }
         let params = serde_json::to_value(params)
             .map_err(|source| ClientError::EncodeParams { method, source })?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -867,6 +880,9 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<ModelChangedNotification>(params).map(DaemonNotification::ModelsChanged)
     } else if method == JOB_CHANGED {
         decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
+    } else if method == REMOTE_SESSIONS_CHANGED {
+        decode_params::<RemoteSessionsChangedNotification>(params)
+            .map(DaemonNotification::RemoteSessionsChanged)
     } else if method == TRIGGERS_CHANGED {
         decode_params::<TriggersChangedNotification>(params)
             .map(DaemonNotification::TriggersChanged)

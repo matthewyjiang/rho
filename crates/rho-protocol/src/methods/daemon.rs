@@ -254,6 +254,9 @@ pub enum DaemonFeature {
     /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
     JobChanges,
+    /// A linked machine may follow the jobs of sessions it started. Local
+    /// job followers hear [`super::REMOTE_SESSIONS_CHANGED`].
+    LinkedJobChanges,
     /// It opens a new session on its [`super::SessionSetup::model`]. An
     /// earlier daemon ignores the field and opens the session on the
     /// conversation model, so a client sends the model as a
@@ -753,6 +756,11 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Bot,
+    /// Bot snapshots carry stable machine-local IDs. Send those IDs on
+    /// management requests; older daemons would ignore them.
+    ///
+    /// NEXT_MAJOR(rho-protocol): require bot IDs without a capability check.
+    MultipleBots,
     /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
     /// with can use folders here.
     ///
@@ -798,6 +806,12 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a client tells one
     /// that takes it by this name until then.
     TriggerDailyLimit,
+    /// It accepts [`super::TriggerTime::Once`]. Earlier daemons do not.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerOnce gate when all daemons accept one-time schedules.
+    TriggerOnce,
     /// It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].
     /// An earlier daemon ignores the field and takes the steer whatever the
     /// session's mode, so a client that must hold a steer to a mode sends it
@@ -810,6 +824,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor takes the steer unchecked, so a client
     /// tells one that checks it by this name until then.
     SteerModeCaps,
+    /// It takes the agent and the permission mode of a trigger's new sessions
+    /// ([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An
+    /// earlier daemon ignores both, so a client sends either only once the
+    /// daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.
+    ///
+    /// A daemon of an earlier minor ignores the fields, so a client tells one
+    /// that takes them by this name until then.
+    TriggerAgentAndMode,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

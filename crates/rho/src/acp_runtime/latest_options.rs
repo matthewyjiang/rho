@@ -1,9 +1,12 @@
-//! The select options of the agent's v1 session, as it last told them.
+//! The select options of the agent's v1 session, as it last told them, and
+//! its slash commands.
 //!
 //! The agent tells all of them each time, in the answers to setup requests
 //! and in `config_option_update`s that can come between them. So they are
 //! taken in as the dispatch loop reads them, in the order the agent sent
-//! them, and setup checks each choice against the latest.
+//! them, and setup checks each choice against the latest. An
+//! `available_commands_update` too can come before the session's setup is
+//! answered, when nothing reads its updates yet.
 
 use std::{
     collections::HashMap,
@@ -13,9 +16,9 @@ use std::{
 use agent_client_protocol::{
     v1::{
         schema::{
-            LoadSessionResponse, NewSessionResponse, ResumeSessionResponse, SessionConfigId,
-            SessionConfigOption, SessionNotification, SessionUpdate,
-            SetSessionConfigOptionResponse,
+            AvailableCommandsUpdate, LoadSessionResponse, NewSessionResponse,
+            ResumeSessionResponse, SessionConfigId, SessionConfigOption, SessionNotification,
+            SessionUpdate, SetSessionConfigOptionResponse,
         },
         Dispatch,
     },
@@ -37,6 +40,7 @@ struct Sessions {
     own: Option<String>,
     /// By session: an agent can speak of others, such as a sub-agent's.
     options: HashMap<String, Vec<SessionConfigOption>>,
+    commands: HashMap<String, AvailableCommandsUpdate>,
 }
 
 impl LatestOptions {
@@ -47,13 +51,14 @@ impl LatestOptions {
             sessions: Arc::new(Mutex::new(Sessions {
                 own: reopening.map(str::to_owned),
                 options: HashMap::new(),
+                commands: HashMap::new(),
             })),
             changed: watch::Sender::new(()),
         }
     }
 
     /// Takes in what `message` tells of them, and says whether it told the
-    /// run's session's. Called for every message the connection reads, in
+    /// run's session's options. Called for every message the connection reads, in
     /// order.
     pub(super) fn hear(&self, message: &Dispatch) -> bool {
         let mut sessions = self.sessions.lock().expect("ACP session options");
@@ -71,6 +76,21 @@ impl LatestOptions {
                     }) => Some((session_id.to_string(), update.config_options)),
                     _ => None,
                 }
+            }
+            Dispatch::Notification(update)
+                if update.method() == "session/update"
+                    && update.params()["update"]["sessionUpdate"]
+                        == "available_commands_update" =>
+            {
+                if let Ok(SessionNotification {
+                    session_id,
+                    update: SessionUpdate::AvailableCommandsUpdate(update),
+                    ..
+                }) = serde_json::from_value(update.params().clone())
+                {
+                    sessions.commands.insert(session_id.to_string(), update);
+                }
+                None
             }
             Dispatch::Response(Ok(answer), answered) => {
                 let (new, options) = answered_options(answered.method(), answer);
@@ -104,6 +124,12 @@ impl LatestOptions {
         let own = sessions.own.as_ref();
         let current = own.and_then(|own| sessions.options.get(own));
         read(current.map(Vec::as_slice).unwrap_or_default())
+    }
+
+    /// The slash commands of the run's session, once the agent named them.
+    pub(super) fn commands(&self) -> Option<AvailableCommandsUpdate> {
+        let sessions = self.sessions.lock().expect("ACP session options");
+        sessions.commands.get(sessions.own.as_ref()?).cloned()
     }
 
     /// Waits until the agent offers `id`.

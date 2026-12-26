@@ -25,23 +25,50 @@ use crate::{
 pub(crate) fn time_of(
     every: Option<&str>,
     at: Option<&str>,
+    once: Option<Option<&str>>,
 ) -> Result<Option<TriggerTime>, String> {
-    match (every, at) {
+    let seconds = every
+        .map(|every| {
+            humantime::parse_duration(every.trim())
+                .map(|duration| duration.as_secs())
+                .map_err(|_| format!("`{every}` is not a time like 30m, 2h or 1day"))
+        })
+        .transpose()?;
+    if let Some(once) = once {
+        if at.is_some() {
+            return Err("use either `once` or `at`".into());
+        }
+        let at = once
+            .map(|value| {
+                DateTime::parse_from_rfc3339(value)
+                    .ok()
+                    .filter(|time| time.timestamp_subsec_nanos() == 0)
+                    .and_then(|time| u64::try_from(time.timestamp()).ok())
+                    .ok_or_else(|| {
+                        "use a timestamp with offset, such as 2026-12-27T09:00:00-08:00".to_owned()
+                    })
+            })
+            .transpose()?;
+        return Ok(Some(TriggerTime::Once {
+            at,
+            every_seconds: seconds,
+        }));
+    }
+    match (seconds, at) {
         (None, None) => Ok(None),
         (None, Some(at)) => Ok(Some(TriggerTime::Daily {
             at: at.trim().to_owned(),
         })),
-        (Some(every), None) => humantime::parse_duration(every.trim())
-            .map(|every| {
-                Some(TriggerTime::Every {
-                    seconds: every.as_secs(),
-                })
-            })
-            .map_err(|_| format!("`{every}` is not a time like 30m, 2h or 1day")),
+        (Some(seconds), None) => Ok(Some(TriggerTime::Every { seconds })),
         (Some(_), Some(_)) => {
             Err("a trigger runs either every so often or at a time of day".into())
         }
     }
+}
+
+fn local_time(at: u64) -> Option<DateTime<chrono::Local>> {
+    DateTime::from_timestamp(i64::try_from(at).ok()?, 0)
+        .map(|time| time.with_timezone(&chrono::Local))
 }
 
 /// `Every hour`, `Every 5 minutes`, `Every day at 09:00` or `By hand`.
@@ -50,14 +77,45 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
         None => "By hand".into(),
         Some(TriggerTime::Every { seconds }) => every(*seconds),
         Some(TriggerTime::Daily { at }) => format!("Every day at {at}"),
+        Some(TriggerTime::Once { at, every_seconds }) => {
+            let date = at
+                .and_then(local_time)
+                .map(|time| time.format("%b %-d, %-I:%M %p").to_string());
+            match (date, every_seconds) {
+                (Some(date), None) => format!("Once · {date}"),
+                (Some(date), Some(seconds)) => {
+                    format!("First result · {} · Start at {date}", every(*seconds))
+                }
+                (None, Some(seconds)) => format!("First result · {}", every(*seconds)),
+                (None, None) => "Once".into(),
+            }
+        }
         Some(_) => "At a time this Rho does not know".into(),
     }
 }
 
-/// When `trigger` runs, and which it is: `Every hour, as trigger ci-main`.
+/// When `trigger` runs, which it is, and what its new sessions open as if it
+/// says so: `Every hour, as trigger ci-main, with agent reviewer, in Plan`.
 pub(crate) fn as_trigger(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
-    format!("{time}, as trigger {}", trigger.name)
+    let agent = agent(trigger).map(|agent| format!("with {agent}"));
+    let opens = [agent, mode(trigger)].into_iter().flatten();
+    let opens: String = opens.map(|part| format!(", {part}")).collect();
+    format!("{time}, as trigger {}{opens}", trigger.name)
+}
+
+/// `agent reviewer`, for one that names the agent of its new sessions.
+fn agent(trigger: &Trigger) -> Option<String> {
+    let agent = trigger.agent.as_ref()?;
+    Some(format!("agent {agent}"))
+}
+
+/// `in Plan`, for one that names the mode of its new sessions.
+fn mode(trigger: &Trigger) -> Option<String> {
+    Some(match PermissionMode::try_from(trigger.permission_mode?) {
+        Ok(mode) => format!("in {}", mode.label()),
+        Err(_) => "in a mode this Rho does not know".to_owned(),
+    })
 }
 
 /// [`as_trigger`] with the prompt, for a request that has no other place for
@@ -194,7 +252,7 @@ fn daily_limit(trigger: &Trigger) -> Option<String> {
 }
 
 /// When a trigger runs next and did last, when an earlier run failed, its own
-/// limit, where, and whose agent added it. What a narrow list may cut comes
+/// limit, agent and mode, where, and whose agent added it. What a narrow list may cut comes
 /// last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
@@ -221,11 +279,20 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .added_by
         .as_ref()
         .map(|session| format!("added by session {}", short(session)));
+    let start = match listed.trigger.when {
+        Some(TriggerTime::Once { at: Some(at), .. }) => {
+            local_time(at).map(|time| time.to_rfc3339())
+        }
+        _ => None,
+    };
     [
+        start,
         next,
         last,
         failed,
         daily_limit(&listed.trigger),
+        agent(&listed.trigger),
+        mode(&listed.trigger),
         Some(place),
         added_by,
     ]
@@ -238,12 +305,18 @@ fn short(session: &SessionId) -> String {
     session.as_str().chars().take(8).collect()
 }
 
-/// `Added trigger ci-main · Every hour`, and its own limit if it has one.
+/// `Added trigger ci-main · Every hour`, and its own limit, agent and mode if
+/// it has them.
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    let limit = daily_limit(trigger).map_or_else(String::new, |limit| format!(" · {limit}"));
-    format!("Added trigger {} · {time}{limit}{paused}", trigger.name)
+    let own = [daily_limit(trigger), agent(trigger), mode(trigger)];
+    let own: String = own
+        .iter()
+        .flatten()
+        .map(|own| format!(" · {own}"))
+        .collect();
+    format!("Added trigger {} · {time}{own}{paused}", trigger.name)
 }
 
 /// That `trigger` was added, with what its new check `printed`.
@@ -252,6 +325,9 @@ pub(crate) fn added(trigger: &Trigger, printed: Option<&str>) -> String {
     match printed.map(str::trim_end) {
         None => added,
         Some("") => format!("{added}\nIts check printed nothing."),
+        Some(printed) if matches!(trigger.when, Some(TriggerTime::Once { .. })) => {
+            format!("{added}\nFirst result:\n{printed}")
+        }
         Some(printed) => {
             format!("{added}\nIts check printed this, which counts as seen:\n{printed}")
         }

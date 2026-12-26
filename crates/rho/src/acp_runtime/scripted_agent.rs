@@ -6,10 +6,11 @@
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
-        AgentCapabilities, AuthenticateRequest, AuthenticateResponse, CancelNotification,
-        InitializeRequest, InitializeResponse, LoadSessionRequest, McpCapabilities,
-        NewSessionRequest, NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest,
-        PromptResponse, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
+        AgentCapabilities, AuthenticateRequest, AuthenticateResponse, AvailableCommand,
+        AvailableCommandsUpdate, CancelNotification, InitializeRequest, InitializeResponse,
+        LoadSessionRequest, McpCapabilities, NewSessionRequest, NewSessionResponse,
+        PermissionOption, PromptCapabilities, PromptRequest, PromptResponse,
+        RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
         SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionConfigOption,
         SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
         SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
@@ -80,6 +81,10 @@ pub(crate) struct Script {
     /// protocol version, as a signed-out agent does.
     #[serde(default)]
     pub(crate) wants_sign_in_at: Option<String>,
+    /// Name these slash commands before `session/new` is answered, as local
+    /// Devin does.
+    #[serde(default)]
+    pub(crate) commands: Vec<AvailableCommand>,
     pub(crate) turns: Vec<Vec<Step>>,
     /// Advertise `sessionCapabilities.resume`, and play these turns, instead
     /// of `turns`, in a process that resumed its session.
@@ -326,6 +331,7 @@ impl ScriptedAgent {
             wants_sign_in,
         );
         let setup_mcp = script.setup_mcp;
+        let commands = script.commands;
         let modes = script.modes;
         let mode_record = Arc::clone(&record);
         let mode_error = script.set_mode_error;
@@ -452,6 +458,14 @@ impl ScriptedAgent {
                     let (stdio, stdio_script) = (Arc::clone(&new_stdio), new_stdio_script.clone());
                     let servers = request.mcp_servers.clone();
                     let connection = cx.clone();
+                    if !commands.is_empty() {
+                        cx.send_notification(SessionNotification::new(
+                            "scripted-session",
+                            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+                                commands.clone(),
+                            )),
+                        ))?;
+                    }
                     cx.spawn(async move {
                         if let Some(script) = stdio_script {
                             stdio_mcp::start(&stdio, &record, &servers, script).await?;

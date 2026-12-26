@@ -194,7 +194,7 @@ fn a_run_nothing_takes_any_more_is_told_at_once() {
     ci.run(Ok(""));
     let first = SessionId::new("first");
     assert!(ci.open(Opened::Session(first.clone())).is_empty());
-    ci.book.forget(&first);
+    ci.book.forget(&first, NOW);
     assert_eq!(ci.told(), ["not_opened"]);
 
     ci.run(Ok(""));

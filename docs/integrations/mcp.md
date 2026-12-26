@@ -225,6 +225,25 @@ Rho checks its own tools before they act. It does not check an MCP server's tool
 
 [OpenAPI tools](/integrations/openapi) send only `GET` and `HEAD` requests. An MCP tool can do whatever its server can, so list the tools an agent must not call under that server's `deny`, or turn the server off. A hook can't name either kind in its `tools` yet.
 
+### Tools that only read
+
+You can say which tools of a server only read. **In this version the mark holds nothing back yet:** every tool still runs as the table above says. Later versions let only marked tools run where only reading is allowed, such as in Plan.
+
+In the TUI, open `/mcp`, press `Enter` on a connected server and turn single tools or **Whole server** on or off. In the config, `read_only` lists them by the names the server gives them:
+
+```toml
+[mcp.servers.tracker.tools]
+deny = ["delete_issue"]
+read_only = ["search", "get_issue"]
+```
+
+`read_only = ["*"]` marks the whole server, tools it adds later included. A `*` beside names means the same. A name the server doesn't have marks nothing and is no error. A mark counts at once, also in sessions that are open, and doesn't restart the server.
+
+- **The mark is yours.** A server can say of a tool that it only reads (`readOnlyHint`). `/mcp` shows that and offers to mark those tools while you have marked none, but it marks nothing without your yes.
+- **Only a server in your own config can be marked.** A plugin's server, or one a client brings to a session, can't be, so a plugin can't mark its own tools. Add the server to your config to mark its tools.
+- **It is no sandbox.** A marked tool can still do whatever its server does. An agent with a shell can edit the config file, and the marks in it.
+- **Rho 3.34.0 and older don't start a server whose config has `read_only`.** Update Rho on every machine that shares the config before you mark tools. Taking the last mark away in `/mcp` removes `read_only` again.
+
 ### Tool declarations
 
 Rho reads more than the name, description, and input schema:
@@ -410,7 +429,7 @@ Rho 2.x answered sampling for a server set to `sampling = "ask"`. Rho 3 still ac
 
 There is no marketplace in Rho. Configure servers in the selected config file, then inspect config or live load status:
 
-- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first, and `/mcp login <server>` [signs one in](#oauth). `/doctor` includes an MCP health row.
+- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. `Enter` on a connected server opens its tools, where you mark [those that only read](#tools-that-only-read). A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first, and `/mcp login <server>` [signs one in](#oauth). `/doctor` includes an MCP health row.
 - **CLI:** `rho mcp secret set` and `rho mcp secret delete` store and delete a server's [stored secrets](#stored-secrets). `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
 - **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session. It also shows how the last session on that daemon to start each server found it. A loaded session's live status is in `rho/session/mcp`. `rho/session/mcp/reload` reloads its servers. `rho/mcp/probe` starts one saved or draft server once to test it, without writing `config.toml` or a stored secret.
 

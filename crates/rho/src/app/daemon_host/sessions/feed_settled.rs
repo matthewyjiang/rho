@@ -6,6 +6,10 @@ use rho_protocol::SessionActivity;
 use super::Feed;
 
 impl Feed {
+    pub(in super::super) fn is_closed(&self) -> bool {
+        self.state().closed.is_some()
+    }
+
     /// Resolves once the session is settled, as its clients are told; `false`
     /// if the feed is closed first, as by its deletion or the daemon's stop.
     pub(in super::super) async fn until_settled(&self) -> bool {

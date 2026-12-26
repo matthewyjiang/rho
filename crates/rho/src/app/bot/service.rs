@@ -79,6 +79,8 @@ pub(crate) enum Refused {
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
+    #[error("the channel or work approval changed; refresh Settings and try again")]
+    WorkApprovalChanged,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
     #[error("that account can't start work there")]
@@ -241,7 +243,7 @@ pub(super) struct Reading {
     /// The @s the connection brought since the history was asked for, which
     /// come after those in it, as [`At::replaces`] says; `None` once it is
     /// read.
-    pub(super) heard: Option<Vec<At>>,
+    pub(super) heard: Option<Vec<(At, Option<super::handoff::LiveRequest>)>>,
     /// The messages the history had, which the connection may bring too.
     pub(super) read: HashSet<MessageId>,
 }
@@ -478,7 +480,7 @@ impl Bots {
         }
     }
 
-    pub(super) fn tell_changed(&self) {
+    pub(crate) fn tell_changed(&self) {
         self.0.changed.notify_waiters();
     }
 

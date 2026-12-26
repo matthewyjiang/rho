@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ClientEnvironment, McpSecretSlot, SecretValue};
+use super::{ClientEnvironment, McpSecretSlot, McpToolInfo, SecretValue};
 
 /// Start one MCP server as a session would, list its tools, then stop it.
 /// The server is one `config.toml` holds, or a draft not saved yet. It never
@@ -133,12 +133,34 @@ impl McpProbeSecret {
 #[non_exhaustive]
 pub struct McpProbeResponse {
     pub outcome: McpProbeOutcome,
+    /// The tools [`McpProbeOutcome::Connected`] names, in the same order, each
+    /// with the mark the started server's `tools` table gives it. Absent for
+    /// any other outcome, and from a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.
+    ///
+    /// A variant's field cannot change its type or gain a sibling in a minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<McpToolInfo>>,
 }
 
 impl McpProbeResponse {
     /// Builds it from each of its fields.
     pub fn new(outcome: McpProbeOutcome) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            tools: None,
+        }
+    }
+
+    /// This answer, with the connected server's `tools`.
+    pub fn with_tools(self, tools: Vec<McpToolInfo>) -> Self {
+        Self {
+            tools: Some(tools),
+            ..self
+        }
     }
 }
 

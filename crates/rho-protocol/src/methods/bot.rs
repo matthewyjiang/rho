@@ -1,4 +1,4 @@
-//! `rho/bot/*`: the machine's bot. Its person talks to it in a private chat,
+//! `rho/bot/*`: the machine's bots. Its person talks to it in a private chat,
 //! a session of its own, and it can also be on Discord, where people @ it in
 //! a channel: the daemon signs in there as it, and keeps its channels and
 //! what each account may do in them.
@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
 
-/// Read the bot, and follow it: from then on the connection hears
+/// Read the bots, and follow them: from then on the connection hears
 /// [`BOT_CHANGED`].
 pub const BOT_GET: &str = "rho/bot/get";
 
 /// Add a bot that lives in Rho alone, until [`BOT_DISCORD_ADD`] puts it on
-/// Discord. A machine has one bot, so one that has a bot refuses.
+/// Discord. Use [`BotAddParams::additional`] to allow more than one.
 pub const BOT_ADD: &str = "rho/bot/add";
 
 /// Change the bot's name, its face, or both.
@@ -65,6 +65,11 @@ pub const BOT_CHANNEL_WRITERS: &str = "rho/bot/channel/writers";
 /// Set what an account may do in an added channel.
 pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 
+/// Show or change the local lead designated for an added channel.
+pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
+/// Set whether the owner approves each work request in this channel.
+pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
+
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
 
@@ -76,23 +81,74 @@ pub const BOT_CHANNEL_OPEN: &str = "rho/bot/channel/open";
 /// [`BOT_GET`].
 pub const BOT_CHANGED: &str = "rho/bot/changed";
 
-/// The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]
-/// and [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].
+/// Stable opaque identity on one machine, independent of the bot's name and Discord app.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct BotId(String);
+
+impl BotId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BotId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A bot or the unfinished deletion of one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotEntry {
+    pub id: BotId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<Bot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal_waits: Option<String>,
+}
+
+impl BotEntry {
+    pub fn new(id: BotId, bot: Option<Bot>, removal_waits: Option<String>) -> Self {
+        Self {
+            id,
+            bot,
+            removal_waits,
+        }
+    }
+}
+
+/// With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.
+/// Otherwise use the legacy `bot` and `removal_waits` fields.
+///
+/// NEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotState {
+    /// The full roster for [`BOT_GET`] and [`BOT_CHANGED`]. Exactly the affected
+    /// entry for [`BOT_ADD`] and [`BOT_DISCORD_ADD`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bots: Vec<BotEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<Bot>,
-    /// Why Rho couldn't delete all of the bot, or of a part of it, yet, for
-    /// the person. While it is there, no bot, Discord or channel can be added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removal_waits: Option<String>,
 }
 
 impl BotState {
-    /// Builds it from each of its fields.
+    /// Builds the singleton projection for older clients.
     pub fn new(bot: Option<Bot>, removal_waits: Option<String>) -> Self {
-        Self { bot, removal_waits }
+        Self {
+            bot,
+            removal_waits,
+            bots: Vec::new(),
+        }
     }
 }
 
@@ -222,6 +278,43 @@ impl BotServer {
     }
 }
 
+/// Whether each new work request needs its own private owner decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotWorkApproval {
+    pub required: bool,
+    /// Opaque, valid only for this bot, channel link and preference.
+    pub revision: String,
+}
+
+impl BotWorkApproval {
+    pub fn new(required: bool, revision: String) -> Self {
+        Self { required, revision }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_WORK_APPROVAL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelWorkApprovalParams {
+    pub bot_id: BotId,
+    pub channel: String,
+    /// The current revision from [`BotChannel::work_approval`].
+    pub revision: String,
+    pub required: bool,
+}
+
+impl BotChannelWorkApprovalParams {
+    pub fn new(bot_id: BotId, channel: String, revision: String, required: bool) -> Self {
+        Self {
+            bot_id,
+            channel,
+            revision,
+            required,
+        }
+    }
+}
+
 /// A channel the bot answers in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -231,6 +324,9 @@ pub struct BotChannel {
     pub server: BotServer,
     /// The channel's own folder on the daemon's machine.
     pub folder: PathBuf,
+    /// Absent on older daemons: approval is required and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_approval: Option<BotWorkApproval>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -263,6 +359,7 @@ impl BotChannel {
             name: name.into(),
             server,
             folder,
+            work_approval: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,
@@ -359,16 +456,26 @@ pub struct BotGetParams {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotAddParams {
+    /// Permit creation even when the machine already has a bot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub additional: bool,
     pub name: String,
     pub face: BotFace,
 }
 
 impl BotAddParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`].
+    pub fn additional(mut self) -> Self {
+        self.additional = true;
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(name: impl Into<String>, face: BotFace) -> Self {
         Self {
             name: name.into(),
             face,
+            additional: false,
         }
     }
 }
@@ -377,6 +484,9 @@ impl BotAddParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotSetParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,9 +494,19 @@ pub struct BotSetParams {
 }
 
 impl BotSetParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(name: Option<String>, face: Option<BotFace>) -> Self {
-        Self { name, face }
+        Self {
+            bot_id: None,
+            name,
+            face,
+        }
     }
 }
 
@@ -412,7 +532,19 @@ impl BotSetResponse {
 /// Params of [`BOT_OPEN`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotOpenParams {}
+pub struct BotOpenParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
+}
+
+impl BotOpenParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+}
 
 /// Result of [`BOT_OPEN`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -435,15 +567,38 @@ impl BotOpenResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotDiscordAddParams {
+    /// Create only on an empty machine. Mutually exclusive with `bot_id`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub create_only: bool,
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     /// The bot's token, which the daemon keeps in its credential store and
     /// never returns.
     pub token: SecretValue,
 }
 
 impl BotDiscordAddParams {
+    /// Refuse if another client added a bot while the token was being entered.
+    /// Requires [`super::DaemonFeature::MultipleBots`].
+    pub fn create_only(mut self) -> Self {
+        self.create_only = true;
+        self
+    }
+
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(token: SecretValue) -> Self {
-        Self { token }
+        Self {
+            bot_id: None,
+            create_only: false,
+            token,
+        }
     }
 }
 
@@ -464,13 +619,22 @@ pub enum BotPart {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotRemovalParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     pub part: BotPart,
 }
 
 impl BotRemovalParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(part: BotPart) -> Self {
-        Self { part }
+        Self { bot_id: None, part }
     }
 }
 
@@ -518,15 +682,38 @@ impl BotRemoval {
 /// Params of [`BOT_DISCORD_REMOVE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotDiscordRemoveParams {}
+pub struct BotDiscordRemoveParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
+}
+
+impl BotDiscordRemoveParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+}
 
 /// Params of [`BOT_REMOVE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotRemoveParams {}
+pub struct BotRemoveParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
+}
 
-/// Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes
-/// something.
+impl BotRemoveParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+}
+
+/// Empty result of bot removals, channel additions and access changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChangeResponse {}
@@ -534,7 +721,19 @@ pub struct BotChangeResponse {}
 /// Params of [`BOT_CHANNELS`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotChannelsParams {}
+pub struct BotChannelsParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
+}
+
+impl BotChannelsParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+}
 
 /// Result of [`BOT_CHANNELS`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -576,14 +775,24 @@ impl BotVisibleChannel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     /// The channel's id.
     pub channel: String,
 }
 
 impl BotChannelParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(channel: impl Into<String>) -> Self {
         Self {
+            bot_id: None,
             channel: channel.into(),
         }
     }
@@ -622,6 +831,9 @@ impl BotChannelWritersResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelLevelParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     /// The channel's id.
     pub channel: String,
     /// The account's id.
@@ -632,9 +844,16 @@ pub struct BotChannelLevelParams {
 }
 
 impl BotChannelLevelParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// Builds it from each of its fields.
     pub fn new(channel: impl Into<String>, account: impl Into<String>, level: BotLevel) -> Self {
         Self {
+            bot_id: None,
             channel: channel.into(),
             account: account.into(),
             level,
@@ -642,10 +861,47 @@ impl BotChannelLevelParams {
     }
 }
 
+/// Params of [`BOT_CHANNEL_LEAD`]. Only the owner may see the destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotChannelLeadParams {
+    Status {
+        bot_id: BotId,
+        channel: String,
+    },
+    Set {
+        bot_id: BotId,
+        channel: String,
+        session: SessionId,
+    },
+    Remove {
+        bot_id: BotId,
+        channel: String,
+    },
+}
+
+/// The designated lead after [`BOT_CHANNEL_LEAD`], if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelLeadResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl BotChannelLeadResponse {
+    pub fn new(session: Option<SessionId>) -> Self {
+        Self { session }
+    }
+}
+
 /// Params of [`BOT_CHANNEL_CAN_READ`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelCanReadParams {
+    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<BotId>,
     /// The channel's id.
     pub channel: String,
     /// An absolute path. A folder of Rho's own is refused, except a lead's.
@@ -660,9 +916,16 @@ pub struct BotChannelCanReadParams {
 }
 
 impl BotChannelCanReadParams {
+    /// Target exactly this bot on the connected machine.
+    pub fn for_bot(mut self, id: BotId) -> Self {
+        self.bot_id = Some(id);
+        self
+    }
+
     /// For a folder on the daemon's own machine.
     pub fn new(channel: impl Into<String>, path: PathBuf, allowed: bool) -> Self {
         Self {
+            bot_id: None,
             channel: channel.into(),
             path,
             machine: None,

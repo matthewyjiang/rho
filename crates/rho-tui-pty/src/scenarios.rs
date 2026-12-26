@@ -45,6 +45,7 @@ mod daemon_login;
 mod daemon_mcp;
 #[cfg(unix)]
 mod daemon_mcp_login;
+mod daemon_mcp_marks;
 mod daemon_mcp_owner;
 mod daemon_new_session_config;
 mod daemon_openapi_startup;
@@ -621,6 +622,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_login::SCENARIO,
     #[cfg(unix)]
     daemon_mcp_login::SCENARIO,
+    daemon_mcp_marks::SCENARIO,
     #[cfg(unix)]
     daemon_reports::SCENARIO,
     #[cfg(unix)]

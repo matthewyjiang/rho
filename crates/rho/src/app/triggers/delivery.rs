@@ -4,7 +4,7 @@
 //! A run goes the way every result of a session's background work does (see
 //! `app::boundary_sources`): the turn under way takes it at its next step,
 //! and an idle session gets a turn started for it. It leaves the state file
-//! once a turn read it, so a crash before then delivers it again.
+//! once a turn read it, except one-time runs, which need a saved receipt.
 
 use std::{fmt, future::Future};
 
@@ -89,6 +89,35 @@ impl TriggerInbox {
         if !batch.is_empty() {
             self.triggers
                 .taken(&self.session, &std::mem::take(&mut batch.0));
+        }
+    }
+
+    /// Only persisted notification cards are receipts. The input channel's
+    /// acknowledgement can precede the next session checkpoint.
+    pub(crate) fn saved<'a>(&self, rows: impl IntoIterator<Item = &'a rho_sdk::model::Message>) {
+        use crate::display_transcript::{DisplayRow, DisplayTranscript};
+        use rho_sdk::model::Message;
+        if !self.triggers.book().has_once() {
+            return;
+        }
+        for row in rows {
+            let Message::System(text) = row else { continue };
+            let Some(display) = DisplayTranscript::from_display(text) else {
+                continue;
+            };
+            let ids: Vec<_> = display
+                .0
+                .iter()
+                .filter_map(|row| match row {
+                    DisplayRow::Notification(row) if row.card.sender == "trigger" => {
+                        row.card.reference.as_deref()
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !ids.is_empty() {
+                self.triggers.saved_runs(&self.session, &ids);
+            }
         }
     }
 
@@ -177,7 +206,7 @@ impl Run {
             tone: NotificationTone::Accent,
             preview: NotificationPreview::Truncated,
             visibility: NotificationVisibility::Conversation,
-            reference: Some(name.clone()),
+            reference: Some(self.once.clone().unwrap_or_else(|| name.clone())),
             subtitle: self.late(),
             body: prompt.clone(),
             output: (!text.is_empty()).then(|| text.trim_end().to_owned()),

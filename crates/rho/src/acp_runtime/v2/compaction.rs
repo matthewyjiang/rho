@@ -42,10 +42,10 @@ pub(super) struct Compactions<'a> {
 
 impl<'a> Compactions<'a> {
     /// For a run about to send its first prompt, which carries the message
-    /// if it is owed.
+    /// if it is owed and the prompt is no command.
     pub(super) fn new(after: Option<&'a mut AfterCompaction>) -> Self {
         Self {
-            rereading: after.as_ref().is_some_and(|after| after.is_owed()),
+            rereading: after.as_ref().is_some_and(|after| after.is_going_out()),
             after,
             completed: HashSet::new(),
             due: false,
@@ -115,7 +115,7 @@ impl<'a> Compactions<'a> {
         }
         if let Some(after) = &self.after {
             after.owe();
-            self.due = !self.rereading;
+            self.due = !self.rereading && !after.defer_to_next_run;
         }
         Some(AgentEvent::Notice(COMPACTED.into()))
     }

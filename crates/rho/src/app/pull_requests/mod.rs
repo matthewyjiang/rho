@@ -29,11 +29,11 @@
 // The daemon resolves each session's checkout as a client asks.
 pub(crate) mod adapter;
 pub(crate) mod checkout;
+mod cli_forge;
 mod due;
 mod forge;
 mod gh;
 mod gh_query;
-mod gitcafe;
 mod gitlab;
 mod inbox;
 mod interest;
