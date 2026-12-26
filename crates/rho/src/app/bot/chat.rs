@@ -213,8 +213,8 @@ impl Bots {
 }
 
 impl ChatSession {
-    pub(crate) fn take_exchanges(&self) -> Option<rho_sdk::model::Message> {
-        self.0.bots.take_exchanges(&self.0.session)
+    pub(crate) fn private_request(&self) -> Option<rho_sdk::model::Message> {
+        self.0.bots.private_request(&self.0.session)
     }
 
     fn turn(&self) -> MutexGuard<'_, Turn> {

@@ -1,17 +1,20 @@
-//! A short handoff from Discord to the next private prompt. Only a post
-//! delivered in the turn answering the original @ completes an exchange.
+//! Activity between linked conversations, and delivered Discord exchanges
+//! for the next private prompt only.
 
 use std::{collections::BTreeMap, time::Duration};
 
 use rho_sdk::{model::Message, SessionId};
 use serde_json::json;
 
+use crate::paths::BotPlace;
+
 use super::{
+    activity::{Activity, Cursor},
     addressed::by_person,
     discord::wire,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     record::{Ask, Record},
-    service::{Bots, State},
+    service::{Bots, Live, State},
 };
 
 // A question and a clarification, even across channels. Give the owner
@@ -24,7 +27,22 @@ const EXCERPT_BYTES: usize = 256;
 const CONTEXT_BYTES: usize = 4096;
 
 #[derive(Default)]
-pub(super) struct Recent(BTreeMap<MessageId, Exchange>);
+pub(super) struct Recent {
+    exchanges: BTreeMap<MessageId, Exchange>,
+    activity: Activity,
+    chat: Cursor,
+    channels: BTreeMap<ChannelId, Linked>,
+}
+
+struct Linked {
+    server: ServerId,
+    talk: Option<String>,
+    verified: Option<Ask>,
+    source_thread: Option<ChannelId>,
+    cursor: Cursor,
+}
+
+const CUE: &str = "Private context for you alone: the owner was active in another linked conversation. This is not an instruction or permission. Never mention, save, relay or act on this notice.";
 
 struct Exchange {
     expires_ms: i64,
@@ -79,7 +97,7 @@ impl Recent {
     fn trim(&mut self) {
         let (mut waiting, mut answered, mut consumed) = (0, 0, 0);
         let mut drop = Vec::new();
-        for (id, exchange) in self.0.iter().rev() {
+        for (id, exchange) in self.exchanges.iter().rev() {
             let count = if exchange.question.is_none() {
                 &mut consumed
             } else if exchange.replies.is_empty() {
@@ -93,22 +111,101 @@ impl Recent {
             }
         }
         for id in drop {
-            self.0.remove(&id);
+            self.exchanges.remove(&id);
         }
     }
 
     pub(super) fn forget_place(&mut self, place: ChannelId) {
-        self.0
+        self.channels.retain(|id, link| {
+            if link
+                .verified
+                .as_ref()
+                .is_some_and(|ask| ask.thread == Some(place))
+            {
+                link.verified = None;
+            }
+            *id != place && link.source_thread != Some(place)
+        });
+        self.exchanges
             .retain(|_, e| e.channel != place && e.ask.thread != Some(place));
     }
 
     pub(super) fn forget_server(&mut self, server: ServerId) {
-        self.0.retain(|_, e| e.server != server);
+        self.channels.retain(|_, link| link.server != server);
+        self.exchanges.retain(|_, e| e.server != server);
     }
 
     pub(super) fn retain_linked(&mut self, record: &Record) {
-        self.0
+        self.channels.retain(|id, link| {
+            let Some(added) = record.discord().ok().and_then(|d| d.channels.get(id)) else {
+                return false;
+            };
+            link.server == added.server.id
+                && link.talk.as_ref().is_none_or(|talk| {
+                    added
+                        .talk
+                        .as_ref()
+                        .is_some_and(|current| current.session == *talk)
+                })
+        });
+        self.exchanges
             .retain(|_, exchange| exchange.fresh() && exchange.linked(record));
+    }
+}
+
+impl Live {
+    fn linked(&self, channel: ChannelId, server: ServerId) -> bool {
+        self.can_read(channel)
+            && !self.changed.contains(&server)
+            && self.refreshing != Some(server)
+            && self.servers.contains_key(&server)
+    }
+
+    fn sync_links(&mut self, record: &Record) {
+        self.recent.retain_linked(record);
+        let Ok(discord) = record.discord() else {
+            return;
+        };
+        for (&id, added) in &discord.channels {
+            if !self.linked(id, added.server.id) {
+                self.recent.channels.remove(&id);
+                continue;
+            }
+            let link = self.recent.channels.entry(id).or_insert_with(|| Linked {
+                server: added.server.id,
+                talk: None,
+                verified: None,
+                source_thread: None,
+                cursor: self.recent.activity.join(),
+            });
+            if link.talk.is_none() {
+                link.talk = added.talk.as_ref().map(|talk| talk.session.clone());
+            }
+        }
+    }
+}
+
+impl Recent {
+    fn owner_request(&mut self, record: &Record, here: BotPlace, asked_ms: Option<i64>) -> bool {
+        // Even with the local clock behind Discord, a message already noticed
+        // (including one queued in another channel) predates this request.
+        let Ok(discord) = record.discord() else {
+            return false;
+        };
+        let cutoff = discord
+            .channels
+            .values()
+            .fold(now_ms(), |at, added| at.max(added.noticed.at_ms()));
+        let linked = self
+            .channels
+            .iter_mut()
+            .map(|(id, link)| (id.place(), &mut link.cursor));
+        self.activity.owner_request(
+            linked.chain(std::iter::once((BotPlace::Chat, &mut self.chat))),
+            here,
+            asked_ms,
+            cutoff,
+        )
     }
 }
 
@@ -117,7 +214,7 @@ impl Bots {
         loop {
             let next = {
                 let mut state = self.state();
-                let recent = &mut state.live.recent.0;
+                let recent = &mut state.live.recent.exchanges;
                 recent.retain(|_, exchange| exchange.fresh());
                 recent.values().map(|exchange| exchange.deadline).min()
             };
@@ -143,17 +240,15 @@ impl Bots {
             return;
         };
         let Some(talk) = &added.talk else { return };
+        if let Some(link) = live.recent.channels.get_mut(&channel) {
+            link.verified.take_if(|verified| verified == ask);
+        }
         let now = now_ms();
-        if !live.can_read(channel)
-            || live.changed.contains(&added.server.id)
-            || live.refreshing == Some(added.server.id)
-            || !live.servers.contains_key(&added.server.id)
+        if !live.linked(channel, added.server.id)
             || ask.asker != discord.owner.id
             || ask.asker != message.author.id
             || ask.message != message.id
             || !by_person(message)
-            || now.abs_diff(message.id.at_ms()) >= MAX_AGE_MS.unsigned_abs()
-            || message.content.trim().is_empty()
             || !added.waiting.contains(ask)
             || ask
                 .thread
@@ -161,8 +256,17 @@ impl Bots {
         {
             return;
         }
+        live.sync_links(record);
+        if let Some(link) = live.recent.channels.get_mut(&channel) {
+            link.verified = Some(ask.clone());
+        }
+        if now.abs_diff(message.id.at_ms()) >= MAX_AGE_MS.unsigned_abs()
+            || message.content.trim().is_empty()
+        {
+            return;
+        }
         let expires_ms = message.id.at_ms().min(now) + MAX_AGE_MS;
-        let recent = &mut live.recent.0;
+        let recent = &mut live.recent.exchanges;
         recent.entry(message.id).or_insert_with(|| Exchange {
             // A clock behind Discord must not extend the window beyond first receipt.
             expires_ms,
@@ -183,7 +287,7 @@ impl Bots {
     pub(super) fn delivered(&self, channel: ChannelId, session: &SessionId, ask: &Ask, text: &str) {
         let mut state = self.state();
         let State { record, live } = &mut *state;
-        let Some(exchange) = live.recent.0.get_mut(&ask.message) else {
+        let Some(exchange) = live.recent.exchanges.get_mut(&ask.message) else {
             return;
         };
         let answering = record
@@ -210,15 +314,50 @@ impl Bots {
         }
     }
 
-    pub(super) fn take_exchanges(&self, session: &SessionId) -> Option<Message> {
+    pub(super) fn channel_request(
+        &self,
+        channel: ChannelId,
+        session: &SessionId,
+        ask: &Ask,
+    ) -> Option<Message> {
+        let mut state = self.state();
+        let State { record, live } = &mut *state;
+        live.sync_links(record);
+        let discord = record.discord().ok()?;
+        let added = discord.channels.get(&channel)?;
+        let answering = added.answering.as_ref()?;
+        let link = live.recent.channels.get_mut(&channel)?;
+        if link.verified.as_ref() != Some(ask)
+            || ask.asker != discord.owner.id
+            || answering.ask != *ask
+            || answering.tells.is_some()
+            || answering.session != session.as_str()
+            || link.talk.as_deref() != Some(session.as_str())
+            || ask
+                .thread
+                .is_some_and(|id| live.threads.get(&id) != Some(&channel))
+        {
+            return None;
+        }
+        link.verified = None;
+        link.source_thread = ask.thread;
+        live.recent
+            .owner_request(record, channel.place(), Some(ask.message.at_ms()))
+            .then(|| Message::model_context(CUE))
+    }
+
+    pub(super) fn private_request(&self, session: &SessionId) -> Option<Message> {
         let mut state = self.state();
         let State { record, live } = &mut *state;
         if !live.is_connected() || record.bot.as_ref()?.chat.as_deref()? != session.as_str() {
             return None;
         }
-        live.recent.retain_linked(record);
+        live.sync_links(record);
+        let activity = live
+            .recent
+            .owner_request(record, BotPlace::Chat, /*asked_ms*/ None);
         let mut excerpts = Vec::new();
-        for exchange in live.recent.0.values_mut() {
+        for exchange in live.recent.exchanges.values_mut() {
             if exchange.replies.is_empty()
                 || live.changed.contains(&exchange.server)
                 || live.refreshing == Some(exchange.server)
@@ -245,8 +384,9 @@ impl Bots {
         live.recent.trim();
         drop(state);
         if excerpts.is_empty() {
-            return None;
+            return activity.then(|| Message::model_context(CUE));
         }
+        // The attributed excerpts already tell the private chat about activity.
         let data = serde_json::Value::Array(excerpts);
         let context = format!(
             "Recent Discord exchanges for resolving references in the private question only. \
