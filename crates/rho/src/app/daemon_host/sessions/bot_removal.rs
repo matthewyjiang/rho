@@ -27,9 +27,9 @@ impl Sessions {
     /// Removes `part` of the bot, and returns once all of it is deleted.
     pub(in crate::app::daemon_host) async fn remove_of_bot(
         &self,
+        bot: &Bots,
         part: Part,
     ) -> Result<(), RpcError> {
-        let bot = &self.bot;
         bot.begin_removal(part).await?;
         Ok(self.finish_removal(bot).await?)
     }

@@ -386,7 +386,9 @@ impl Sessions {
             .iter()
             .map(|gone| {
                 let forgotten = self.forget_session(gone);
-                self.bot.forget_session(gone);
+                for bot in self.bots.all() {
+                    bot.forget_session(gone);
+                }
                 forgotten
             })
             .collect();

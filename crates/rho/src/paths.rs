@@ -313,27 +313,50 @@ pub(crate) enum BotPlace {
     Channel(u64),
 }
 
-/// The place of the bot whose folder in `rho_home` `cwd` is. A session that
-/// works there talks in that place, and nothing else opens one there: the
-/// folder is all that marks it. `cwd` is resolved.
-pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
-    let (bot, place) = match cwd.file_name()? == BOT {
-        true => (cwd, BotPlace::Chat),
-        false => {
-            let channel = cwd.file_name()?.to_str()?.parse().ok()?;
+/// The original bot stays in place. A new bot's workspace is named by
+/// its permanent id, never by a display name or Discord account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum BotRoot {
+    Legacy,
+    Named(uuid::Uuid),
+}
+
+impl BotRoot {
+    pub(crate) fn folder(self, home: &Path) -> PathBuf {
+        match self {
+            Self::Legacy => home.join(BOT),
+            Self::Named(id) => home.join("bots").join(id.to_string()),
+        }
+    }
+}
+
+/// `cwd` is resolved. Only the home may have moved and left a link.
+pub(crate) fn bot_address(cwd: &Path, rho_home: &Path) -> Option<(BotRoot, BotPlace)> {
+    let (folder, place) = match cwd.file_name()?.to_str()?.parse::<u64>() {
+        Ok(channel) if cwd.file_name()? == channel.to_string().as_str() => {
             (cwd.parent()?, BotPlace::Channel(channel))
         }
+        _ => (cwd, BotPlace::Chat),
     };
-    if bot.file_name()? != BOT {
-        return None;
-    }
-    // Both as they lead now: a saved session names the home it began in,
-    // which may have moved and left a link.
-    same(
-        &home_as_it_leads(bot.parent()?),
-        &home_as_it_leads(rho_home),
-    )
-    .then_some(place)
+    let parent = folder.parent()?;
+    let (home, root) = if folder.file_name()? == BOT {
+        (parent, BotRoot::Legacy)
+    } else {
+        if parent.file_name()? != "bots" {
+            return None;
+        }
+        let name = folder.file_name()?.to_str()?;
+        let id = uuid::Uuid::parse_str(name).ok()?;
+        if name != id.to_string() {
+            return None;
+        }
+        (parent.parent()?, BotRoot::Named(id))
+    };
+    same(&home_as_it_leads(home), &home_as_it_leads(rho_home)).then_some((root, place))
+}
+
+pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
+    bot_address(cwd, rho_home).map(|(_, place)| place)
 }
 
 fn home_as_it_leads(home: &Path) -> PathBuf {
@@ -342,8 +365,9 @@ fn home_as_it_leads(home: &Path) -> PathBuf {
 
 /// Whether `cwd` is below the bot's folder in `rho_home`. `cwd` is resolved.
 pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
-    let bot = home_as_it_leads(rho_home).join(BOT);
-    is_within(cwd, &bot) && !same(cwd, &bot)
+    let home = home_as_it_leads(rho_home);
+    let bot = home.join(BOT);
+    (is_within(cwd, &bot) && !same(cwd, &bot)) || is_within(cwd, &home.join("bots"))
 }
 
 /// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
