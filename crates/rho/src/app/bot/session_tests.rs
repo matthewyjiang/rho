@@ -245,14 +245,14 @@ async fn it_mentions_verified_accounts_where_addressed() {
     let cases = [
         (
             "John, thanks. @Matt, ready?",
-            vec!["Matt"],
+            vec!["matt"],
             "John, thanks. <@1>, ready?",
             vec![OWNER],
         ),
         (
-            "@Matthew? @Matt.smith",
+            "@Matthew? @Matt.smith @Matt-Lee",
             vec!["Matt"],
-            "<@1> @Matthew? @Matt.smith",
+            "<@1> @Matthew? @Matt.smith @Matt-Lee",
             vec![OWNER],
         ),
         (

@@ -591,8 +591,7 @@ impl ChannelSession {
         {
             return Err("Those are too many accounts for one message.".to_owned());
         }
-        placements.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-        *text = super::post::place_names(text, &placements);
+        *text = super::post::place_names(text, placements);
         Ok(known
             .into_iter()
             .filter(|(id, _)| named.contains(id))

@@ -20,7 +20,7 @@ use super::{
 use crate::{
     app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
-    tools::message_channel::{whole_name, REACT, TOOL_NAME},
+    tools::message_channel::{inline_parts, REACT, TOOL_NAME},
 };
 
 /// Something said in a talk by another than the person here.
@@ -147,12 +147,11 @@ impl BotTalk {
             let mention = input("mention").and_then(Value::as_array);
             let names = mention.into_iter().flatten().filter_map(Value::as_str);
             let names = names.map(|name| name.trim().trim_start_matches('@'));
-            let inline = text.match_indices('@').filter_map(|(at, _)| {
-                let matches = |name: &&str| whole_name(&text[..at], &text[at + 1..], name);
-                names.clone().filter(matches).max_by_key(|name| name.len())
-            });
-            let inline: Vec<_> = inline.collect();
-            let names = names.filter(|name| !inline.contains(name));
+            let listed = names.clone().map(|name| (name, name)).collect();
+            let mut inline = Vec::new();
+            inline_parts(text, listed, |_, name| inline.extend(name));
+            let names =
+                names.filter(|name| !inline.iter().any(|seen| seen.eq_ignore_ascii_case(name)));
             let names = names.map(|name| format!("@{name} "));
             pending.said.text = names.chain([text.to_owned()]).collect();
         }
