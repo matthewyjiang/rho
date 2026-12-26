@@ -10,7 +10,7 @@ use rho_sdk::{
 use rusqlite::{Connection, OpenFlags};
 use tempfile::TempDir;
 
-use super::*;
+use super::{sqlite::insert, *};
 
 fn recorder() -> (TempDir, SqliteUsageRecorder) {
     let directory = tempfile::tempdir().unwrap();
@@ -371,6 +371,59 @@ fn retries_are_distinct_but_persistence_retries_are_idempotent() {
         .query_row("SELECT count(*) FROM usage_events", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 2);
+}
+
+// Covers: requests recorded while the ledger is busy must be written together,
+// a repeat among them counted once, and one that can't be stored must fail
+// alone.
+// Owner: usage ledger
+#[test]
+fn waiting_requests_are_recorded_together() {
+    let (_directory, recorder) = recorder();
+    let mut too_large = event("too-large", RequestOutcome::Completed);
+    too_large.usage.input_tokens = Some(u64::MAX);
+    let first = recorder
+        .waiting
+        .join(event("first", RequestOutcome::Completed));
+
+    let outcomes = std::thread::scope(|scope| {
+        let mut recording = Vec::new();
+        for event in [
+            event("repeated", RequestOutcome::Completed),
+            event("repeated", RequestOutcome::Completed),
+            too_large,
+            event("last", RequestOutcome::Completed),
+        ] {
+            let recorder = &recorder;
+            recording.push(scope.spawn(move || recorder.record(&event)));
+            while recorder.waiting.len() <= recording.len() {
+                assert!(
+                    !recording.iter().any(|record| record.is_finished()),
+                    "recorded without the requests that wait"
+                );
+                std::thread::yield_now();
+            }
+        }
+        recorder.waiting.write_waiting(recorder.db.writer(), insert);
+        recording
+            .into_iter()
+            .map(|record| record.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(
+        first.result.recv().unwrap().unwrap(),
+        RecordOutcome::Inserted
+    );
+    assert!(matches!(
+        outcomes.as_slice(),
+        [
+            Ok(RecordOutcome::Inserted),
+            Ok(RecordOutcome::Duplicate),
+            Err(UsageLedgerError::IntegerOverflow { .. }),
+            Ok(RecordOutcome::Inserted),
+        ]
+    ));
 }
 
 #[test]

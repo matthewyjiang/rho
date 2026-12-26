@@ -83,6 +83,11 @@ impl OwnerOnlySqlite {
         connect(&self.path)
     }
 
+    /// The shared write connection, for a writer with transactions of its own.
+    pub(crate) fn writer(&self) -> &Mutex<Connection> {
+        &self.writer
+    }
+
     /// Hands the write connection to a caller that manages its own sharing.
     /// Only for a handle fresh from [`Self::open`], before any clone.
     pub(crate) fn into_connection(self) -> Connection {
