@@ -18,6 +18,7 @@ pub mod ollama_device;
 pub mod openrouter_oauth;
 pub mod provider_credentials;
 pub(crate) mod renewal;
+pub use renewal::{finish_renewals, set_renewal_process_kind, RENEWAL_TIMEOUT};
 pub mod single_flight;
 pub mod xai_oauth;
 pub mod xai_token;

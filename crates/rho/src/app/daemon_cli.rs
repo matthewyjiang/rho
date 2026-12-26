@@ -610,6 +610,14 @@ async fn run_foreground(
     if let Some(upgrades) = upgrades {
         upgrades.abort();
     }
+    // Keep the lock until the rotated sign-in is saved. An in-place restart
+    // has a separate client deadline and hands the lock to its successor.
+    #[cfg(not(windows))]
+    let renewal_timeout = if shutdown.ending() != Ending::Restart {
+        crate::credential_store::renewals::finish().await.err()
+    } else {
+        None
+    };
     signal_task.abort();
     // A cancelled task resolves only once its future is dropped, and with
     // it what the daemon listens for stops on. A successor that started
@@ -628,6 +636,12 @@ async fn run_foreground(
         (served, ..) => served.release().map_err(Into::into),
     };
     exit_past_unfinished_work(paths, i32::from(ended.is_err()));
+    #[cfg(windows)]
+    let renewal_timeout = crate::credential_store::renewals::finish().await.err();
+    if let Some(elapsed) = renewal_timeout {
+        tracing::warn!(limit = ?crate::credential_store::renewals::GRACE, "sign-in renewal did not finish before exit; you may need to sign in again");
+        return Err(elapsed.into());
+    }
     ended
 }
 

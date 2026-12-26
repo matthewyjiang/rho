@@ -95,7 +95,11 @@ pub(super) async fn search(
                 let client_for_refresh = client.clone();
                 let store = config.credentials.clone();
                 let previous = tokens.clone();
+                let pending = crate::credential_store::renewals::begin().ok_or_else(|| {
+                    search_error("OpenAI web search token refresh stopped".into(), &[])
+                })?;
                 let refreshed = tokio::task::spawn_blocking(move || {
+                    let _pending = pending;
                     tokio::runtime::Handle::current().block_on(refresh_codex_token(
                         &client_for_refresh,
                         store.as_ref(),
