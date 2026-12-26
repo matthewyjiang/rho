@@ -748,38 +748,17 @@ impl JobRegistry {
     /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
     /// jobs are not, since the turn that started them, or the workflow's
     /// own recovery, decides what becomes of them. A stop asked for after a
-    /// restart marks no more; the marks a restart already made are cleared
-    /// by the next start, which is not a restart's.
+    /// restart marks no more, and clears the marks the restart already made.
     pub(in crate::app::daemon_host) fn stopping_for(&self, ending: Ending) {
-        let _jobs = self.lock();
+        let mut jobs = self.lock();
         let restarting = match ending {
             Ending::Stop | Ending::Replace => false,
             Ending::Restart => true,
         };
         self.restarting.store(restarting, Ordering::Relaxed);
-    }
-
-    /// The sessions whose turn the last daemon's restart in place
-    /// interrupted, as their jobs' marks say. Clears every mark, on disk
-    /// too, before the caller continues any turn, so a daemon that dies
-    /// continuing them never continues them again. Call once, as the daemon
-    /// starts: every start clears the marks, a restart's or not.
-    pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> Vec<rho_sdk::SessionId> {
-        let mut jobs = self.lock();
-        let mut sessions = Vec::new();
-        for record in jobs.values_mut() {
-            if !record.resume_after_restart {
-                continue;
-            }
-            record.resume_after_restart = false;
-            persist(&self.store, record);
-            match &record.subject {
-                JobSubject::Session { session } => sessions.push(session.clone()),
-                // Only a session job is ever marked.
-                JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => {}
-            }
+        if !restarting {
+            self.take_marks(&mut jobs);
         }
-        sessions
     }
 
     /// Records every job in `jobs` with a turn under way as interrupted.
@@ -896,6 +875,9 @@ pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
 #[path = "registry_reports.rs"]
 mod reports;
 pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
+
+#[path = "registry_restart.rs"]
+mod restart;
 
 #[path = "registry_seen.rs"]
 mod seen;

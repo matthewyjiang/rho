@@ -260,7 +260,7 @@ pub(super) struct JobRecord {
     pub(super) worktrees_removed: Vec<RemovedInFolder>,
     /// Whether the daemon's restart in place interrupted this session job's
     /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
-    /// the restarted daemon then continues (see
+    /// the next daemon then continues (see
     /// `sessions/restart_resume.rs`). Only that interruption sets it; the
     /// job's next transition clears it, and so does every daemon start,
     /// which takes it (see [`JobRegistry::take_restart_interrupted`]).

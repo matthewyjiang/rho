@@ -16,10 +16,11 @@
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
 //! that had a limit, stays interrupted. The daemon the restart re-executes
-//! takes the marks as it starts, and every daemon start clears them, so a
-//! turn is continued at most once and only right after the restart that
-//! cut it short: a stop, a crash, a signal, or a client's cancel never
-//! continues one. A session session control opened has no client to
+//! takes the marks as it starts, or the one started anew just after a
+//! restart that ran out of time and exited. Every daemon start clears them,
+//! and so does a stop asked for during the restart, so a turn is continued at
+//! most once and only right after the restart that cut it short: a stop, a
+//! crash, a signal, or a client's cancel never continues one. A session session control opened has no client to
 //! attach, so its turn stays interrupted, even one the daemon takes turns
 //! for since it reports to its starter; the session that started that
 //! turn is told so (see `peer_wake`). A turn of a session a prompt

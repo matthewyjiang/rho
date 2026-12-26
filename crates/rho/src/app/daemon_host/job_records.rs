@@ -11,7 +11,8 @@ use crate::daemon::DaemonLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Startup {
     /// Anew: after a stop, a crash, or a restart that exited instead of
-    /// re-executing, as one whose turns did not save in time does.
+    /// re-executing, as one whose turns did not save in time does. Continues
+    /// what such a restart interrupted, if it was just now.
     Fresh,
     /// Run by its predecessor's restart in place, `rho daemon restart` or
     /// an upgrade, which handed it the daemon lock (`--exec-handoff`).
@@ -23,7 +24,7 @@ pub(in crate::app) enum Startup {
 pub(in crate::app) struct JobRecords {
     pub(super) jobs: Arc<JobRegistry>,
     /// The sessions whose turn the restart that ran this daemon interrupted,
-    /// which it continues; none for a [`Startup::Fresh`] daemon.
+    /// which it continues.
     pub(super) interrupted_by_restart: Vec<rho_sdk::SessionId>,
 }
 
@@ -40,13 +41,9 @@ impl JobRecords {
     ) -> io::Result<Self> {
         let store = JobStore::open(state_dir)?;
         let jobs = JobRegistry::open(store);
-        // Taken at every start, so only the daemon a restart re-executed
+        // Taken at every start, so only the first daemon after a restart
         // continues what that restart interrupted, and only once.
-        let marked = jobs.take_restart_interrupted();
-        let interrupted_by_restart = match startup {
-            Startup::Fresh => Vec::new(),
-            Startup::RestartedInPlace => marked,
-        };
+        let interrupted_by_restart = jobs.take_restart_interrupted(startup);
         Ok(Self {
             jobs: Arc::new(jobs),
             interrupted_by_restart,
