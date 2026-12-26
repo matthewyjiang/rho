@@ -619,7 +619,8 @@ fn not_asked_for(why: Refused) -> String {
         | Refused::NotAdded
         | Refused::Folder(_) => why.to_string(),
         Refused::ApprovalChanged => {
-            "the owner changed this channel's settings meanwhile; it takes a new message".to_owned()
+            "the owner's approval setting for work here changed meanwhile; it takes a new message"
+                .to_owned()
         }
         Refused::NoBot
         | Refused::ChooseBot

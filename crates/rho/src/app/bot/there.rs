@@ -114,9 +114,9 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
 }
 
 /// The live link to `machine` for work approved to run in `mode` in `folder`
-/// there, which that machine resolved. That machine says now whether it still can start: a path here
-/// can't tell, and one that fell asleep without a word looks connected for a
-/// minute or more.
+/// there, which that machine resolved. That machine says now whether it still
+/// can start: a path here can't tell, and one that fell asleep without a word
+/// looks connected for a minute or more.
 pub(crate) async fn link_for_work(
     There { machine, shown }: &There,
     folder: &Path,
