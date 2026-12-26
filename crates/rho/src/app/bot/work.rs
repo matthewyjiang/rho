@@ -46,21 +46,6 @@ pub(super) struct Project {
     pub(super) mode: Option<PermissionMode>,
 }
 
-/// The mode of new work where its person's sessions open in `opens_in`: Auto,
-/// or Supervised where `runs_auto` is false. In Plan none starts.
-pub(crate) fn mode_of_work(opens_in: PermissionMode, runs_auto: bool) -> PermissionMode {
-    match opens_in {
-        PermissionMode::Plan => PermissionMode::Plan,
-        PermissionMode::Supervised
-        | PermissionMode::AllowEdits
-        | PermissionMode::Auto
-        | PermissionMode::Bypass => match runs_auto {
-            true => PermissionMode::Auto,
-            false => PermissionMode::Supervised,
-        },
-    }
-}
-
 /// The modes that sessions the private chat starts open in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Modes {
@@ -73,14 +58,29 @@ pub(crate) struct Modes {
 }
 
 impl Modes {
+    /// The mode of new work where its person's sessions open in `opens_in`: Auto,
+    /// or Supervised where `runs_auto` is false. In Plan none starts.
+    pub(crate) fn mode_of_work(opens_in: PermissionMode, runs_auto: bool) -> PermissionMode {
+        match opens_in {
+            PermissionMode::Plan => PermissionMode::Plan,
+            PermissionMode::Supervised
+            | PermissionMode::AllowEdits
+            | PermissionMode::Auto
+            | PermissionMode::Bypass => match runs_auto {
+                true => PermissionMode::Auto,
+                false => PermissionMode::Supervised,
+            },
+        }
+    }
+
     /// The mode of new work, on a linked machine if that says `there` for it.
     fn of_work(self, there: Option<PermissionMode>) -> PermissionMode {
         match there {
             _ if self.chosen == Some(PermissionMode::Plan) => PermissionMode::Plan,
             // An older Rho there doesn't say whether it has a classifier: in
             // Bypass that is open, and Auto is its word that it runs that.
-            Some(there) => mode_of_work(there, there == PermissionMode::Auto),
-            None => mode_of_work(self.chosen.unwrap_or(self.otherwise), self.runs_auto),
+            Some(there) => Self::mode_of_work(there, there == PermissionMode::Auto),
+            None => Self::mode_of_work(self.chosen.unwrap_or(self.otherwise), self.runs_auto),
         }
     }
 }

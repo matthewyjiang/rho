@@ -82,6 +82,4 @@ pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused,
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
-pub(crate) use work::{
-    mode_of_work, FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK,
-};
+pub(crate) use work::{FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};

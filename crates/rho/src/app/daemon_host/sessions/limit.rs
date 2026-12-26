@@ -13,7 +13,7 @@ use super::{
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
-    app::{bot::mode_of_work, mesh::addressed::Addressed},
+    app::{bot::Modes, mesh::addressed::Addressed},
     caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
     permission::PermissionMode,
 };
@@ -128,7 +128,7 @@ impl Sessions {
         // As that machine opens it, with no variables.
         let runs_auto = opens_in.allows(PermissionMode::Auto)
             && opens_in_auto(&config, &ClientEnvironment::default()).await?;
-        Ok(mode_of_work(opens_in.0, runs_auto))
+        Ok(Modes::mode_of_work(opens_in.0, runs_auto))
     }
 
     /// The most text a tool answers with on this machine.
