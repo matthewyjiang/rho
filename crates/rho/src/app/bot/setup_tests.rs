@@ -192,3 +192,15 @@ async fn a_bot_is_what_its_person_makes_it() {
     assert_eq!((bot.name.as_str(), bot.face), ("Pip", BotFace::Cloud));
     assert!(bot.discord.is_some());
 }
+
+// Covers: a successful Discord setup leaving a bot without a picture
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_fills_an_empty_discord_picture() {
+    let fake = Fake::start().await;
+    fake.world().app["bot"]["avatar"] = json!(null);
+    let bots = fake.bots();
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+    let world = fake.world();
+    assert!(world.asked.iter().any(|call| call == "patch /users/@me"), "{:?}", world.asked);
+}

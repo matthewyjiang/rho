@@ -413,6 +413,7 @@ impl World {
                 }
                 self.app.clone()
             }
+            ["users", "@me"] => self.app["bot"].clone(),
             ["users", "@me", "guilds"] => json!([{ "id": SERVER, "name": "Lunar" }]),
             ["users", id] => json!({ "id": id, "username": "john" }),
             ["guilds", SERVER] => json!({ "id": SERVER, "name": "Lunar" }),
