@@ -91,6 +91,8 @@ rho triggers add morning "Summarize what changed in this repository since yester
 
 Both are only for a trigger whose runs get a new session, and the list shows them, such as `in Plan`. An agent that a project defines itself can't be named. A mode holds Rho's own tools, not [those of MCP servers](/integrations/mcp#what-holds-these-tools): Plan doesn't keep a server's tool from changing something.
 
+Older versions of Rho can't run or edit **any** triggers while one names an agent or mode, or was added by an agent for new sessions. Pausing it keeps this protection. Use the newer Rho to remove or replace those triggers before downgrading.
+
 ## Watch them
 
 `/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started, `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list. A trigger an agent added says so last, such as `added by session 3f2a91c0`. One that an agent added from its shell before Rho recorded this shows nothing, as yours do.

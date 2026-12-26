@@ -107,7 +107,66 @@ pub(super) enum Placed {
     Nowhere { last: Option<SessionId> },
 }
 
+#[derive(Default)]
+pub(crate) struct Activity {
+    pub(crate) active: BTreeSet<SessionId>,
+    pub(crate) uncertain: BTreeSet<SessionId>,
+    pub(crate) messages: Vec<(u64, SessionId, Option<SessionId>)>,
+}
+
 impl Book {
+    /// Older daemons ignore explicit choices and the ceiling on new sessions,
+    /// including the one inferred for triggers saved before `max_mode`.
+    pub(super) fn requires_v2(&self) -> bool {
+        self.triggers.iter().any(|record| {
+            record.trigger.agent.is_some()
+                || record.trigger.permission_mode.is_some()
+                || (matches!(record.trigger.target, TriggerTarget::Workspace { .. })
+                    && (record.added_by.is_some() || record.max_mode.is_some()))
+        })
+    }
+
+    pub(super) fn has_unknown_kind(&self) -> bool {
+        self.triggers.iter().any(|record| {
+            matches!(
+                record.trigger.when,
+                Some(rho_protocol::TriggerTime::Unknown)
+            ) || matches!(record.trigger.target, TriggerTarget::Unknown)
+        })
+    }
+
+    /// While an older writer refuses v2, it cannot record who forwarded
+    /// work. Only ambiguous participants overlapping an active restricted
+    /// source inherit the restriction without a positive sender record.
+    pub(super) fn recover(&mut self, mut activity: Activity) {
+        if !self.triggered.is_disjoint(&activity.active) {
+            self.triggered.extend(activity.uncertain);
+        }
+        activity.messages.sort_by_key(|event| event.0);
+        for group in activity.messages.chunk_by(|a, b| a.0 == b.0) {
+            // Session rows have second precision. Resolve links within a
+            // second independently of the order the jobs were enumerated.
+            loop {
+                let before = self.triggered.len();
+                for (_, session, sender) in group {
+                    if let Some(from) = sender {
+                        self.spoke(By::Agent(from), session);
+                    }
+                }
+                if before == self.triggered.len() {
+                    break;
+                }
+            }
+            for (_, session, sender) in group {
+                self.spoke(sender.as_ref().map_or(By::Person, By::Agent), session);
+            }
+        }
+    }
+
+    pub(super) fn has_restricted_sessions(&self) -> bool {
+        !self.triggered.is_empty()
+    }
+
     /// The book as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
         self.triggers = self

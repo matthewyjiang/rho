@@ -45,6 +45,9 @@ const ARRIVALS: usize = 64;
 /// What the triggers ask of the daemon that runs them. An implementor
 /// answers from what it holds, without waiting on a session's turn.
 pub(crate) trait TriggerHost: Send + Sync {
+    /// Restore forwarded work before the scheduler starts.
+    fn recover(&self, _triggers: &Triggers, _since: std::time::SystemTime) {}
+
     /// How `session`'s last turn stands; `None` for one it does not know.
     fn state(&self, session: &SessionId) -> Option<JobState>;
 
@@ -112,22 +115,30 @@ impl Triggers {
     /// The triggers saved in the daemon's `state_dir`.
     pub(crate) fn open(state_dir: &Path, host: Arc<dyn TriggerHost>) -> Self {
         let store = Store::new(state_dir);
-        let (book, store) = match store.load() {
-            Ok(book) => (book, Ok(store)),
+        let (book, store, since) = match store.load() {
+            Ok((book, since)) => (book, Ok(store), since),
             Err(error) => {
                 let why = format!("could not read {}: {error}", store.path().display());
                 tracing::error!("{why}; no trigger runs until it is repaired or deleted");
-                (Book::default(), Err(why))
+                (Book::default(), Err(why), None)
             }
         };
-        Self(Arc::new(Shared {
+        let triggers = Self(Arc::new(Shared {
             book: Mutex::new(book),
             store,
             host,
             changed: Arc::default(),
             arrivals: broadcast::Sender::new(ARRIVALS),
             list: watch::Sender::default(),
-        }))
+        }));
+        if let Some(since) = since.filter(|_| triggers.book().has_restricted_sessions()) {
+            triggers.0.host.recover(&triggers, since);
+        }
+        triggers
+    }
+
+    pub(crate) fn recover_messages(&self, activity: super::Activity) {
+        self.record(|book| book.recover(activity));
     }
 
     /// `session`'s side of the triggers.

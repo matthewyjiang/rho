@@ -38,7 +38,7 @@ pub(crate) mod test_support;
 mod told;
 mod wording;
 
-pub(crate) use book::{Destination, NewSession, Undelivered, START_GAP};
+pub(crate) use book::{Activity, Destination, NewSession, Undelivered, START_GAP};
 pub(crate) use delivery::{RunBatch, TriggerInbox};
 pub(crate) use record::{By, HeldTrigger, Refused, Saved};
 pub(crate) use rights::{Act, Rights};

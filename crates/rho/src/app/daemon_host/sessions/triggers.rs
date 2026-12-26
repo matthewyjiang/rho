@@ -77,6 +77,61 @@ struct Host {
 }
 
 impl TriggerHost for Host {
+    fn recover(&self, triggers: &Triggers, since: std::time::SystemTime) {
+        use crate::{
+            app::{session_events::persons_blocks, triggers::Activity},
+            session::Session,
+        };
+
+        let mut activity = Activity::default();
+        let boundary = since
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        for job in self.jobs.list() {
+            let Some(session) = job.subject.session() else {
+                continue;
+            };
+            let id = wire::SessionId::new(session.to_string());
+            let ran =
+                job.updated_at >= boundary && job.turn.as_ref().is_some_and(|turn| turn.began);
+            if !ran {
+                continue;
+            }
+            let rows = match Session::display_by_id(&job.workspace, id.as_str(), Some(since)) {
+                Ok(Some(rows)) => rows,
+                Ok(None) => continue,
+                Err(_) => {
+                    activity.active.insert(id.clone());
+                    activity.uncertain.insert(id);
+                    continue;
+                }
+            };
+            let before = activity.messages.len();
+            for row in rows {
+                let Some(at) = row.saved_at.filter(|at| *at / 1000 >= boundary) else {
+                    continue;
+                };
+                activity.active.insert(id.clone());
+                let from = match &row.message_origin {
+                    Some(wire::MessageOrigin::Session {
+                        id,
+                        machine: None,
+                        address: None,
+                        ..
+                    }) => Some(id.clone()),
+                    None if persons_blocks(&row).is_some() => None,
+                    _ => continue,
+                };
+                activity.messages.push((at, id.clone(), from));
+            }
+            if activity.active.contains(&id) && activity.messages.len() == before {
+                activity.uncertain.insert(id);
+            }
+        }
+        triggers.recover_messages(activity);
+    }
+
     fn state(&self, session: &wire::SessionId) -> Option<wire::JobState> {
         let id = parse_session(session).ok()?;
         let job = match self.jobs.session_job(&id) {
