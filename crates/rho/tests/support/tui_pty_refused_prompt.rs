@@ -3,13 +3,14 @@
 
 use std::{
     ffi::CString, fs, os::unix::ffi::OsStrExt as _, os::unix::fs::OpenOptionsExt as _,
-    path::PathBuf, time::Instant,
+    path::PathBuf, time::Duration,
 };
 
 use rho_protocol::{methods::SessionCancel, SessionCancelParams};
 use rho_tui_pty::{
     IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, ScreenModel, WaitTimeout,
 };
+use tokio::time::timeout;
 
 use super::seen_state::OtherClient;
 
@@ -61,18 +62,20 @@ async fn a_refused_prompt_and_a_newer_draft_both_stay() {
         tui.wait_for_text("> refused prompt", WAIT).unwrap();
         // In one write, so the terminal has it all as it sends the prompt.
         tui.inject_bytes(format!("\r{typed}").as_bytes()).unwrap();
-        let since = Instant::now();
-        let reader = loop {
-            let opened = fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(config);
-            match opened {
-                Ok(reader) => break reader,
-                Err(error) => assert!(since.elapsed().as_secs() < 30, "no turn: {error}"),
+        let reader = async {
+            loop {
+                let opened = fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(config);
+                if let Ok(reader) = opened {
+                    break reader;
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
         };
+        let reader = timeout(Duration::from_secs(30), reader).await;
+        let reader = reader.expect("a turn reads the config");
         let finished = config.with_file_name("config.finished");
         fs::write(&finished, &whole).unwrap();
         fs::rename(&finished, config).unwrap();
