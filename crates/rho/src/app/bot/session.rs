@@ -267,8 +267,8 @@ impl ChannelSession {
         };
     }
 
-    pub(super) fn owner_activity(&self) -> Option<rho_sdk::model::Message> {
-        let ask = self.turn().asker.ask()?.for_continuity();
+    pub(crate) fn owner_activity(&self) -> Option<rho_sdk::model::Message> {
+        let ask = super::continuity::identity(self.turn().asker.ask()?);
         self.0
             .bots
             .channel_request(self.0.channel, &self.0.session, &ask)

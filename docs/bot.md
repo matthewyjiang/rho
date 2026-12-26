@@ -43,7 +43,7 @@ Rho keeps the two latest eligible questions across channels for up to ten minute
 
 While connected, the bot can also tell that you were active elsewhere. When an ordinary private prompt or an @ from your Discord owner account reaches the model, your next such turn in each other linked conversation gets one private note. Several turns count together. Other bots get no note, even if they share the channel. In your private chat the excerpts above take the place of the note when available.
 
-The note says only that you were active elsewhere, not where, when or what you said. Rho adds it to the first model request only, even if that request fails. It doesn't post anything, start a turn, grant permission or save the note in history. The model is told not to mention or act on it, but could still reveal the fact in its answer. Disconnecting, changing access or restarting can clear pending notes.
+The note says only that you were active elsewhere, not where, when or what you said. Rho adds it to the first model request only, even if that request fails. It doesn't post anything, start a turn, grant permission or save the note in history. The model is told not to mention or act on it, but could still reveal the fact in its answer. Disconnecting, changing access or restarting can clear pending notes. Queued requests and clock skew can make a note arrive early, late or not at all.
 
 You see what the bot sent you. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent nothing shows its last text, marked "not sent as a message".
 

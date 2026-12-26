@@ -174,18 +174,20 @@ impl Bots {
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
-                live.recent.forget_server(server);
+                live.recent.forget_server(server, discord);
                 live.servers.remove(&server);
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }
             }
             Event::ThreadGone(thread) => {
-                live.threads.remove(&thread);
+                if let Some(parent) = live.threads.remove(&thread) {
+                    live.recent.last.remove(&parent.place());
+                }
                 live.recent.forget_place(thread);
             }
             Event::ServerChanged(server) => {
-                live.recent.forget_server(server);
+                live.recent.forget_server(server, discord);
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }

@@ -34,7 +34,6 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
-mod activity;
 mod addressed;
 mod answering;
 mod approvals;
