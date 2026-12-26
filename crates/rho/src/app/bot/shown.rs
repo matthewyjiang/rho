@@ -58,7 +58,7 @@ pub(super) fn shown_account(id: AccountId, account: &Account) -> BotAccount {
 
 impl Bots {
     /// The bot as it stands.
-    pub(super) fn shown(&self) -> BotState {
+    pub(crate) fn shown(&self) -> BotState {
         let state = self.state();
         let State { record, live } = &*state;
         let on_discord = |discord| self.shown_discord(discord, live);

@@ -95,7 +95,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
-| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. A [command](#commands) is never queued. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
 | `alt-up` | Pull the most recent queued prompt back into the composer for editing |
 | `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
@@ -159,6 +159,8 @@ A single `/` as the first character opens the command palette. Any later `/` cha
 
 A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. So does a command such as `/fast maybe`, whose argument is none of those it takes, and its usage shows. A command the session or a running turn cannot run stays there too.
 
+Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/init`, `/prompt:<name>` and `/skill:<name>`, don't wait behind a running turn. Sent during one, with `enter` or `alt-enter`, the command stays in the message box and Rho says to wait for the agent to finish; then `enter` sends it. Commands that only open something here, such as `/side`, `/config` and `/pr`, work during a turn with either key.
+
 | Command | Action |
 | --- | --- |
 | `/add-dir [path]` | Add a directory to this session's workspace scope. See [additional workspace directories](/tools-workspace#additional-workspace-directories). Without a path, lists the added directories. Unavailable during a running turn. |
@@ -213,7 +215,7 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/help` | Show keyboard shortcuts and composer controls in a searchable overlay. |
 | `/exit` | Quit the TUI. |
 
-Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. Submitting a template during a running turn queues it as a follow-up, as any command the session runs is queued: the session expands it once the turn ends and runs it as its next prompt. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
+Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. A template submitted during a running turn stays in the message box, as [any such command](#commands) does; press `enter` once the turn ends. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
 
 ### Session usage in `/info` {#session-usage-in-info}
 

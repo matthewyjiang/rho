@@ -361,7 +361,10 @@ impl Sessions {
                 return Ok(self.end_work(bot, session, end).await?);
             }
         };
-        if let Err(error) = bot.work_moved(session, another.as_str()) {
+        let moved = self.bots.start_work(another.as_str(), || {
+            bot.work_moved(session, another.as_str())
+        });
+        if let Err(error) = moved {
             self.discard_work(&work, &another).await;
             return Err(error.into());
         }
@@ -452,7 +455,11 @@ impl Sessions {
     /// work, so no message is kept that would run in its place after a
     /// restart, or that would end the record.
     pub(super) fn work_waits_to_begin(&self, session: &LoadedSession) -> bool {
-        let has_work = self.bot.first_message(session.id.as_str()).is_ok();
+        let has_work = self
+            .bots
+            .all()
+            .iter()
+            .any(|bot| bot.has_work_of(session.id.as_str()));
         let turn = || self.jobs.get(&session.job)?.turn;
         has_work && !turn().is_some_and(|turn| turn.began)
     }
@@ -461,7 +468,11 @@ impl Sessions {
     /// work of the bot.
     pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
         *session.works_for() = None;
-        self.bot.person_wrote_in(session.id.as_str());
+        for bot in self.bots.all() {
+            if bot.has_work_of(session.id.as_str()) {
+                bot.person_wrote_in(session.id.as_str());
+            }
+        }
     }
 }
 

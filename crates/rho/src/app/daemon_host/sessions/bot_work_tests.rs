@@ -384,9 +384,10 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
     let worktrees = || git(&shop, &["worktree", "list"]).lines().count();
 
     let fake = Fake::start_in(home.clone()).await;
-    let bots = fake.in_channel().await;
+    fake.in_channel().await;
     let (bypass, supervised) = (PermissionMode::Bypass, PermissionMode::Supervised);
     for (chat_in, approved) in [(bypass, supervised), (supervised, bypass)] {
+        let bots = fake.bots();
         let config = format!(
             r#"
                 [model]
