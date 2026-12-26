@@ -152,7 +152,7 @@ impl Sessions {
     /// Whether a session is open, or opens, in the folder at `path`.
     pub(super) fn is_open_in(&self, path: &Path) -> bool {
         // In this order: a session is loaded before it stops opening.
-        is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path)
+        is_opening_in(path) || self.worktrees_in_use(&self.jobs.list_in(path)).holds(path)
     }
 
     /// Takes away what is left at `worktree`, removed at `commit`, of adding it

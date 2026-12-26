@@ -294,7 +294,7 @@ async fn an_approval_says_what_the_trigger_does() {
         let mut asked = Vec::new();
         for every in ["1h", "5m"] {
             let mut trigger = Trigger::new("q", prompt, target.clone());
-            trigger.when = time_of(Some(every), /*at*/ None).unwrap();
+            trigger.when = time_of(Some(every), /*at*/ None, /*once*/ None).unwrap();
             trigger.check = check.map(str::to_owned);
             trigger.agent = agent.map(str::to_owned);
             trigger.permission_mode = mode.map(Into::into);

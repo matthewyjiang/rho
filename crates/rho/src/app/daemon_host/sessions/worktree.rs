@@ -348,7 +348,7 @@ impl Sessions {
         }
     }
 
-    /// The workspaces `records`, every job, use now (see [`InUse`]).
+    /// The workspaces the jobs in `records` use now (see [`InUse`]).
     pub(in crate::app::daemon_host) fn worktrees_in_use(&self, records: &[JobRecord]) -> InUse {
         let loaded = self.loaded();
         InUse(
@@ -540,7 +540,7 @@ impl Sessions {
         if matches!(present, Ok(false)) {
             return None;
         }
-        let in_use = self.worktrees_in_use(&self.jobs.list());
+        let in_use = self.worktrees_in_use(&self.jobs.list_in(&worktree.path));
         let verdict = match present {
             Err(error) => failed(error),
             Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
@@ -738,7 +738,7 @@ impl Sessions {
             (None, Folder::Worktree(..) | Folder::Worktrees(_)) => {}
             (Some(_), _) | (None, Folder::Leftover) => return None,
         }
-        let records = self.jobs.list();
+        let records = self.jobs.list_in(path);
         if self.worktrees_in_use(&records).holds(path) {
             return Some(WorktreeVerdict::InUse);
         }

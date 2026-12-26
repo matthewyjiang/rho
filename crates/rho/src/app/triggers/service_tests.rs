@@ -290,7 +290,7 @@ async fn an_unreadable_state_file_is_left_alone() {
     let mut empty = base.clone();
     empty["requires"] = serde_json::json!([]);
     let mut newer = base.clone();
-    newer["requires"] = serde_json::json!(["trigger_limits", "trigger_once"]);
+    newer["requires"] = serde_json::json!(["trigger_limits", "future_requirement"]);
     let mut unknown = base;
     unknown["triggers"] = serde_json::json!([{"trigger":trigger(None),"folder":"/work","since":1,"seen":[],"runs":[]}]);
     unknown["triggers"][0]["trigger"]["when"] = serde_json::json!({"kind":"future","at":123});
@@ -391,4 +391,130 @@ async fn forwarded_work_follows_durable_senders_across_sessions() {
         restarted.book().admit(&trigger(None), By::Agent(&middle)),
         Ok(false)
     );
+}
+
+// Covers: losing a one-time result on downgrade, replaying after a crash,
+// and lifting the session restriction when a saved receipt frees the slot
+// Owner: service
+#[tokio::test]
+async fn only_the_saved_session_receipt_retires_a_one_time_trigger() {
+    use crate::display_transcript::{DisplayRow, DisplayTranscript};
+    let daemon = Daemon::new();
+    let version = || {
+        let state = std::fs::read(daemon.state_file()).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&state).unwrap()["version"].clone()
+    };
+    let mut once = trigger(None);
+    once.when = Some(rho_protocol::TriggerTime::Once {
+        at: Some(super::unix_now_secs() + 3600),
+        every_seconds: None,
+    });
+    let triggers = daemon.start();
+    triggers.save(once.clone(), By::Person).await.unwrap();
+    assert_eq!(version(), serde_json::json!(2));
+    assert_eq!(triggers.run("ci", Some("first")).await, started());
+    let inbox = daemon.start().inbox(home());
+    let mut batch = inbox.take();
+    assert!(batch.prompt().contains("first"));
+    let receipt = DisplayTranscript(
+        batch
+            .rows()
+            .map(|row| DisplayRow::Notification(Box::new(row)))
+            .collect(),
+    )
+    .display_message();
+    inbox.commit(&mut batch);
+    let recovered = daemon.start();
+    assert!(recovered.get("ci").is_ok());
+    assert!(!recovered.inbox(home()).has_runs());
+    assert!(recovered.undelivered().is_empty());
+    assert_eq!(
+        recovered.run("ci", None).await,
+        Err(Refused::AlreadyWaiting)
+    );
+    let state = daemon.state_file();
+    let backup = state.with_extension("backup");
+    std::fs::rename(&state, &backup).unwrap();
+    std::fs::create_dir(&state).unwrap();
+    recovered.inbox(home()).saved([&receipt]);
+    std::fs::remove_dir(&state).unwrap();
+    std::fs::rename(&backup, &state).unwrap();
+    assert!(matches!(recovered.get("ci"), Err(Refused::NotFound(_))));
+    recovered.save(trigger(None), By::Person).await.unwrap();
+    recovered.remove("ci").unwrap();
+    assert_eq!(version(), serde_json::json!(1));
+    let retired = daemon.start();
+    assert!(matches!(retired.get("ci"), Err(Refused::NotFound(_))));
+    assert_eq!(
+        retired.save(trigger(None), By::Agent(&home())).await,
+        Err(Refused::Triggered)
+    );
+    retired.save(once, By::Person).await.unwrap();
+    retired.run("ci", None).await.unwrap();
+    let inbox = retired.inbox(home());
+    assert!(!inbox.take().is_empty());
+    inbox.saved([&receipt]);
+    assert!(daemon.start().get("ci").is_ok());
+}
+
+// Covers: delivering the entire check despite the output limit and sending
+// an existing result again after conversion to a repeating check
+// Owner: service
+#[tokio::test]
+async fn setup_fits_the_first_result_and_replacement_establishes_a_new_baseline() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    let mut check = trigger(Some("cat lines"));
+    check.when = Some(rho_protocol::TriggerTime::Once {
+        at: None,
+        every_seconds: Some(60),
+    });
+    std::fs::write(daemon.0.path().join("lines"), "z".repeat(2000)).unwrap();
+    let output = triggers
+        .save(check.clone(), By::Person)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.len() <= triggers.0.host.max_output_bytes());
+    assert!(output.contains(rho_sdk::TRUNCATION_MARKER));
+    check.when = Some(rho_protocol::TriggerTime::Every { seconds: 60 });
+    assert!(triggers.save(check, By::Person).await.unwrap().is_some());
+    assert_eq!(
+        triggers.run("ci", None).await,
+        Ok(TriggerRunAnswer::NothingNew)
+    );
+}
+
+// Covers: an earlier v2 writer dropping a once schedule or a permission limit
+// Owner: service
+#[tokio::test]
+async fn the_file_requires_only_the_features_still_in_use() {
+    use serde_json::{json, Value};
+    let daemon = Daemon::new();
+    let state =
+        || serde_json::from_slice::<Value>(&std::fs::read(daemon.state_file()).unwrap()).unwrap();
+    let mut clock = trigger(None);
+    clock.when = Some(rho_protocol::TriggerTime::Once {
+        at: Some(super::unix_now_secs() + 3600),
+        every_seconds: None,
+    });
+    let mut limited = Trigger::new(
+        "limited",
+        "Check.",
+        TriggerTarget::Workspace {
+            path: daemon.0.path().to_owned(),
+        },
+    );
+    limited.permission_mode = Some(PermissionMode::Plan);
+    daemon.start().save(clock, By::Person).await.unwrap();
+    assert_eq!(state()["requires"], json!(["trigger_once"]));
+    daemon.start().save(limited, By::Person).await.unwrap();
+    assert_eq!(
+        state()["requires"],
+        json!(["trigger_limits", "trigger_once"])
+    );
+    daemon.start().remove("ci").unwrap();
+    assert_eq!(state()["requires"], json!(["trigger_limits"]));
+    daemon.start().remove("limited").unwrap();
+    assert_eq!(state(), json!({"version":1,"triggers":[]}));
 }

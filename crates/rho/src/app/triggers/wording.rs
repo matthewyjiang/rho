@@ -25,23 +25,50 @@ use crate::{
 pub(crate) fn time_of(
     every: Option<&str>,
     at: Option<&str>,
+    once: Option<Option<&str>>,
 ) -> Result<Option<TriggerTime>, String> {
-    match (every, at) {
+    let seconds = every
+        .map(|every| {
+            humantime::parse_duration(every.trim())
+                .map(|duration| duration.as_secs())
+                .map_err(|_| format!("`{every}` is not a time like 30m, 2h or 1day"))
+        })
+        .transpose()?;
+    if let Some(once) = once {
+        if at.is_some() {
+            return Err("use either `once` or `at`".into());
+        }
+        let at = once
+            .map(|value| {
+                DateTime::parse_from_rfc3339(value)
+                    .ok()
+                    .filter(|time| time.timestamp_subsec_nanos() == 0)
+                    .and_then(|time| u64::try_from(time.timestamp()).ok())
+                    .ok_or_else(|| {
+                        "use a timestamp with offset, such as 2026-12-27T09:00:00-08:00".to_owned()
+                    })
+            })
+            .transpose()?;
+        return Ok(Some(TriggerTime::Once {
+            at,
+            every_seconds: seconds,
+        }));
+    }
+    match (seconds, at) {
         (None, None) => Ok(None),
         (None, Some(at)) => Ok(Some(TriggerTime::Daily {
             at: at.trim().to_owned(),
         })),
-        (Some(every), None) => humantime::parse_duration(every.trim())
-            .map(|every| {
-                Some(TriggerTime::Every {
-                    seconds: every.as_secs(),
-                })
-            })
-            .map_err(|_| format!("`{every}` is not a time like 30m, 2h or 1day")),
+        (Some(seconds), None) => Ok(Some(TriggerTime::Every { seconds })),
         (Some(_), Some(_)) => {
             Err("a trigger runs either every so often or at a time of day".into())
         }
     }
+}
+
+fn local_time(at: u64) -> Option<DateTime<chrono::Local>> {
+    DateTime::from_timestamp(i64::try_from(at).ok()?, 0)
+        .map(|time| time.with_timezone(&chrono::Local))
 }
 
 /// `Every hour`, `Every 5 minutes`, `Every day at 09:00` or `By hand`.
@@ -50,6 +77,19 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
         None => "By hand".into(),
         Some(TriggerTime::Every { seconds }) => every(*seconds),
         Some(TriggerTime::Daily { at }) => format!("Every day at {at}"),
+        Some(TriggerTime::Once { at, every_seconds }) => {
+            let date = at
+                .and_then(local_time)
+                .map(|time| time.format("%b %-d, %-I:%M %p").to_string());
+            match (date, every_seconds) {
+                (Some(date), None) => format!("Once · {date}"),
+                (Some(date), Some(seconds)) => {
+                    format!("First result · {} · Start at {date}", every(*seconds))
+                }
+                (None, Some(seconds)) => format!("First result · {}", every(*seconds)),
+                (None, None) => "Once".into(),
+            }
+        }
         Some(_) => "At a time this Rho does not know".into(),
     }
 }
@@ -239,7 +279,14 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .added_by
         .as_ref()
         .map(|session| format!("added by session {}", short(session)));
+    let start = match listed.trigger.when {
+        Some(TriggerTime::Once { at: Some(at), .. }) => {
+            local_time(at).map(|time| time.to_rfc3339())
+        }
+        _ => None,
+    };
     [
+        start,
         next,
         last,
         failed,
@@ -278,6 +325,9 @@ pub(crate) fn added(trigger: &Trigger, printed: Option<&str>) -> String {
     match printed.map(str::trim_end) {
         None => added,
         Some("") => format!("{added}\nIts check printed nothing."),
+        Some(printed) if matches!(trigger.when, Some(TriggerTime::Once { .. })) => {
+            format!("{added}\nFirst result:\n{printed}")
+        }
         Some(printed) => {
             format!("{added}\nIts check printed this, which counts as seen:\n{printed}")
         }

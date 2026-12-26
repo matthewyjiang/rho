@@ -477,9 +477,19 @@ Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
 The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
 
-For git.cafe, rho reads the GitCafe API directly without a CLI or a `[forges]` entry. Public repositories need no token. For private repositories, set `GITCAFE_TOKEN` in the daemon's login environment and restart the daemon. On Windows, run `rho daemon stop` and then `rho daemon run` from the shell with that token. Automatic startup on Windows does not forward it. An explicit `[forges."git.cafe"]` entry takes precedence.
+For GitCafe, Gitea and Forgejo on Codeberg, install the CLI on the daemon machine and sign in once as the user running rho. No `[forges]` entry or token export is needed. Explicit entries take precedence.
 
-Rho finds pull requests from branches in the same repository. For a fork, link the pull request by its `https://git.cafe/owner/repo/pull/42` URL. Rho reads PR state, description, branches and change counts. It doesn't fetch GitCafe checks, comments or diffs, or make changes.
+| Host | CLI | Sign in |
+| --- | --- | --- |
+| git.cafe | `cafe` | `cafe auth login` |
+| gitea.com | `tea` with `tea api` | `tea login add` and select `https://gitea.com` |
+| codeberg.org | `tea` with `tea api` | `tea login add` and select `https://codeberg.org` |
+
+On Windows, rho looks for `cafe.exe` on the daemon’s `PATH`. Check that `cafe --version` prints a version. The standalone Windows 0.14.1 executable returned no output in testing, so GitCafe support on Windows is unverified.
+
+Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. Other Gitea and Forgejo servers still use [forge adapters](/integrations/forge-adapters).
+
+These three providers read PR state, description, branches and change counts. They don't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on Gitea and Codeberg). Branch discovery on Gitea and Codeberg checks up to 100 open and then 100 closed PRs. If the search is incomplete, link the PR by URL.
 
 For GitLab.com, run `glab auth login --hostname gitlab.com`. Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 

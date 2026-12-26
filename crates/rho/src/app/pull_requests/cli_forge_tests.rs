@@ -1,23 +1,20 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::super::model::Head;
 use super::*;
 
-#[tokio::test]
-async fn the_default_branch_never_links_a_release_pull() {
-    let branch = BranchId {
-        repo: RepoId::from_url("https://git.cafe/team/project").unwrap(),
-        head: Head::Branch("trunk".into()),
-    };
-    let api = Api {
-        client: crate::web_client::no_redirect_builder()
-            .proxy(reqwest::Proxy::all("http://127.0.0.1:0").unwrap())
-            .build()
-            .unwrap(),
-        token: None,
-    };
-    assert_eq!(api.branch(&branch, "trunk").await.unwrap(), Found::None);
+#[test]
+fn shorthand_and_links_stay_on_the_saved_login_host() {
+    for site in [Site::Gitea, Site::Codeberg] {
+        let forge = CliForge(site, Arc::new(UserLogin::new(None)));
+        let repo = RepoId::from_url(&format!("git@{}:team/app.git", site.host())).unwrap();
+        let url = format!("https://{}/other/lib/pulls/7", site.host());
+        let linked = forge
+            .reference(&format!("{url}/files?tab=1"), None)
+            .unwrap();
+        assert_eq!(linked.url, url);
+        assert_eq!(forge.reference("other/lib#7", Some(&repo)).unwrap(), linked);
+    }
 }
 
 #[tokio::test(start_paused = true)]
