@@ -189,7 +189,7 @@ fn a_removed_hook_no_longer_counts_as_written() {
     };
     let remove = HookConfigChange::Remove { id: "a".to_owned() };
     let written = [vec![put.clone()], vec![put, remove]]
-        .map(|changes| apply_hook_changes(None, &changes).unwrap().written);
+        .map(|changes| apply_hook_changes(/*text*/ None, &changes).unwrap().written);
     assert_eq!(written, [BTreeSet::from(["a".to_owned()]), BTreeSet::new()]);
 }
 
