@@ -5,7 +5,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
 };
 
 use rho_protocol::{BotConnection, BotState, ErrorCode, RpcError};
@@ -18,18 +18,15 @@ use super::{
         Hosts,
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
-    record::{Channel, Discord, Record},
+    record::{self, Channel, Discord, Identity, Record},
+    registry::Directory,
     reminder::Tallies,
     shown::NAME_CHARS,
     work::MOST_OPEN_APPROVALS,
 };
-use crate::{
-    app::{mesh::state_file, self_questions::QuestionId},
-    paths::BotPlace,
-};
+use crate::{app::self_questions::QuestionId, paths::BotRoot};
 
-/// The file's name in the daemon's state directory.
-const FILE: &str = "bot.json";
+pub(crate) use super::record::{bot_sessions, is_saved_chat, saved_talk, SavedTalk};
 
 /// What Discord calls the permission to read what was written before.
 pub(super) const HISTORY: &str = "Read Message History";
@@ -42,6 +39,14 @@ pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 pub(crate) enum Refused {
     #[error("this Rho has no bot; add one with `rho bot add`")]
     NoBot,
+    #[error("choose a bot with `rho bot --id <id>`; `rho bot list` shows their IDs")]
+    ChooseBot,
+    #[error("a bot is being added; try again in a moment")]
+    Creating,
+    #[error("that bot is gone or unknown; check `rho bot list`")]
+    UnknownBot,
+    #[error("another bot on this machine uses that Discord application")]
+    ApplicationInUse,
     #[error("a bot needs a name")]
     NoName,
     #[error("a bot's name can have {NAME_CHARS} characters; this one has {0}")]
@@ -148,56 +153,6 @@ impl From<Refused> for RpcError {
     }
 }
 
-/// What is saved of the bot of `rho_home`: nothing where that is gone or
-/// can't be read.
-fn saved(rho_home: &Path) -> Record {
-    let file = crate::daemon::state_dir(rho_home).join(FILE);
-    state_file::read(&file, "a bot's record").unwrap_or_default()
-}
-
-/// A session in which the machine's bot talks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SavedTalk {
-    /// What the bot is called.
-    pub(crate) bot: String,
-    /// The name of the channel it answers in; none in the private chat.
-    pub(crate) channel: Option<String>,
-}
-
-/// The talk that `session` is, which works in `workspace`.
-pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
-    let rho_home = crate::paths::rho_dir().ok()?;
-    // The folder first, which spares other sessions the read.
-    let place = crate::paths::bot_place(workspace, &rho_home)?;
-    saved(&rho_home).talk(session, place)
-}
-
-/// Whether `session`, which works in `workspace`, is the private chat of this
-/// machine's bot.
-pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
-    let Ok(rho_home) = crate::paths::rho_dir() else {
-        return false;
-    };
-    // The folder first, which spares other sessions the read.
-    crate::paths::bot_place(workspace, &rho_home) == Some(BotPlace::Chat)
-        && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
-}
-
-/// The sessions of the bot of `rho_home`, its private chat's, each that
-/// answers in a channel and those being deleted, as its record names them now:
-/// none without one, so that a list which leaves them out hides none for good.
-pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
-    let record = saved(rho_home);
-    let channels = record.discord().ok().into_iter();
-    let channels = channels.flat_map(|discord| discord.channels.values());
-    let talks = channels.filter_map(|channel| channel.talk.as_ref());
-    let talks = talks.map(|talk| talk.session.clone());
-    let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
-    let removed = record.removal.iter();
-    let removed = removed.flat_map(|removal| removal.sessions().cloned());
-    talks.chain(chat).chain(removed).collect()
-}
-
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
 #[derive(Clone)]
 pub(crate) struct Bots(pub(super) Arc<Shared>);
@@ -205,12 +160,13 @@ pub(crate) struct Bots(pub(super) Arc<Shared>);
 pub(super) struct Shared {
     /// The rho home, symlinks followed.
     pub(super) rho_home: PathBuf,
-    file: PathBuf,
+    pub(super) identity: Identity,
+    pub(super) directory: OnceLock<Weak<Directory>>,
     /// Why the state file could not be read, which then takes no change.
     unreadable: Option<String>,
     pub(super) hosts: Hosts,
     pub(super) credentials: Arc<dyn CredentialStore>,
-    pub(super) lead_name: LeadName,
+    pub(super) lead_name: Arc<LeadName>,
     state: Mutex<State>,
     /// Held while the bot is added, and while what was removed is deleted, so
     /// its token and its record are of one bot.
@@ -385,20 +341,53 @@ impl Bots {
         credentials: Arc<dyn CredentialStore>,
         lead_name: LeadName,
     ) -> Self {
-        let file = state_dir.join(FILE);
-        let (record, unreadable) = match state_file::read(&file, "a bot's record") {
+        let mut identity = Identity::new(state_dir, BotRoot::Legacy);
+        let (record, unreadable) = match identity.read() {
             Ok(record) => (record, None),
             Err(error) => {
-                let why = format!("could not read {}: {error:#}", file.display());
+                let why = format!("could not read {}: {error:#}", identity.file.display());
                 tracing::error!("{why}; the bot stays offline until it is repaired or deleted and Rho starts again");
                 (Record::default(), Some(why))
             }
         };
+        let home = crate::paths::canonicalize(rho_home).unwrap_or_else(|_| rho_home.to_path_buf());
+        Self::new(
+            hosts,
+            home,
+            credentials,
+            Arc::new(lead_name),
+            identity,
+            record,
+            unreadable,
+        )
+    }
+
+    pub(super) fn named(&self, identity: Identity, record: Record) -> Self {
+        Self::new(
+            self.0.hosts.clone(),
+            self.0.rho_home.clone(),
+            self.0.credentials.clone(),
+            self.0.lead_name.clone(),
+            identity,
+            record,
+            None,
+        )
+    }
+
+    fn new(
+        hosts: Hosts,
+        rho_home: PathBuf,
+        credentials: Arc<dyn CredentialStore>,
+        lead_name: Arc<LeadName>,
+        identity: Identity,
+        record: Record,
+        unreadable: Option<String>,
+    ) -> Self {
         let live = Live::default();
         Self(Arc::new(Shared {
-            rho_home: crate::paths::canonicalize(rho_home)
-                .unwrap_or_else(|_| rho_home.to_path_buf()),
-            file,
+            rho_home,
+            identity,
+            directory: OnceLock::new(),
             unreadable,
             hosts,
             credentials,
@@ -439,12 +428,18 @@ impl Bots {
     ) -> Result<T, Refused> {
         self.readable()?;
         let mut state = self.state();
+        if self.0.directory.get().is_some() && (self.retired() || self.directory().is_none()) {
+            return Err(Refused::UnknownBot);
+        }
         let State { record, live } = &mut *state;
         let before = record.clone();
         let changed = change(record, live).and_then(|answer| {
             if *record != before {
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                if record.bot.is_none() && record.removal.is_none() {
+                    self.retire();
+                }
                 let previous = before.bot.as_ref().and_then(|bot| bot.chat.as_ref());
                 if previous.is_some()
                     && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref())
@@ -475,7 +470,7 @@ impl Bots {
     }
 
     fn save(&self, record: &Record) -> io::Result<()> {
-        state_file::write_over_leftover(&self.0.file, record).map_err(io::Error::other)
+        record::save(&self.0.identity.file, self.id(), record).map_err(io::Error::other)
     }
 
     /// Saves how far the channels were read as the daemon stops, which a
@@ -499,10 +494,7 @@ impl Bots {
 
     /// The folder of `channel`'s session.
     pub(crate) fn folder(&self, channel: ChannelId) -> PathBuf {
-        self.0
-            .rho_home
-            .join(crate::paths::BOT)
-            .join(channel.to_string())
+        self.chat_folder().join(channel.to_string())
     }
 
     /// The bot as it stands, and each later change.
@@ -515,10 +507,11 @@ impl Bots {
 
     /// Tells the followers how the bot stands, if that changed.
     pub(super) fn publish(&self) {
-        if self.0.shown.receiver_count() == 0 {
+        let directory = self.directory();
+        if self.0.shown.receiver_count() == 0 && directory.is_none() {
             return;
         }
-        self.0.shown.send_if_modified(|current| {
+        let changed = self.0.shown.send_if_modified(|current| {
             let next = self.shown();
             let differs = **current != next;
             if differs {
@@ -526,5 +519,10 @@ impl Bots {
             }
             differs
         });
+        if changed {
+            if let Some(directory) = directory {
+                directory.notify();
+            }
+        }
     }
 }

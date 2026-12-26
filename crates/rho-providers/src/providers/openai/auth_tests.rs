@@ -177,12 +177,30 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
     }
 }
 
+// Covers: shutdown with no caller left must save a spent grant's replacement.
+// Owner: provider renewal lifetime.
+#[tokio::test]
+async fn shutdown_saves_the_rotated_grant_after_cancellation() {
+    let home = tempfile::tempdir().unwrap();
+    save_codex_tokens(session(&home).as_ref(), &old()).unwrap();
+    let (url, accepted, release) = one_use("fresh").await;
+    let mut caller = Box::pin(renew(session(&home), url));
+    tokio::select! { _ = &mut caller => panic!("missing renewal"), r = accepted => r.unwrap() }
+    drop(caller);
+    let mut saves = Box::pin(crate::auth::renewal::wait_for_saves());
+    assert!(futures_util::poll!(&mut saves).is_pending());
+    release.send(()).unwrap();
+    saves.await;
+    let saved = load_codex_tokens(session(&home).as_ref()).unwrap().unwrap();
+    assert_eq!(saved.refresh_token.as_deref(), Some("next"));
+}
+
 // Covers: the turn times out, but its retry still gets the one-use grant's reply.
 // Owner: provider renewal wait and public error mapping.
 #[tokio::test]
 async fn slow_codex_renewal_survives_the_turn_deadline() {
     use std::time::Duration;
-    use tokio::time::{pause, resume, timeout};
+    use tokio::time::{advance, pause, resume};
 
     let home = tempfile::tempdir().unwrap();
     save_codex_tokens(session(&home).as_ref(), &old()).unwrap();
@@ -190,8 +208,9 @@ async fn slow_codex_renewal_survives_the_turn_deadline() {
     let mut first = Box::pin(renew(session(&home), url.clone()));
     tokio::select! { _ = &mut first => panic!("missing renewal"), r = accepted => r.unwrap() }
     pause();
-    let error = timeout(Duration::from_secs(30), first)
-        .await
+    // Auto-advance is disabled while the renewal holds a blocking worker.
+    advance(Duration::from_secs(30)).await;
+    let error = futures_util::FutureExt::now_or_never(first)
         .expect("turn still waiting after 30 seconds")
         .unwrap_err();
     resume();

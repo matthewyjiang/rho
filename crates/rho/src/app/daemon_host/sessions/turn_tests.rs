@@ -549,6 +549,33 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
     );
 }
 
+// Covers: removing a trigger while its delivery waits leaves a job to
+// complete, but nothing to send to the model (which would hang here).
+// Owner: daemon session turn task.
+#[tokio::test]
+async fn an_empty_delivery_completes_without_calling_the_model() {
+    let root = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let job = started_job(&jobs);
+    let session = loaded_session_under(Host::Waking, root.path(), &jobs, job.clone()).await;
+    let (turn, _start) = started_turn(&session, rho_sdk::CancellationToken::new());
+    let task = TurnTask {
+        session,
+        turn,
+        stopping: rho_sdk::CancellationToken::new(),
+        pull_requests: test_pull_requests(home.path()),
+    };
+    let delivery = super::TurnInput::Daemon(super::DaemonTurn::delivery());
+    tokio::time::timeout(TEST_BUDGET, task.run(delivery))
+        .await
+        .expect("nothing to deliver");
+    assert_eq!(
+        jobs.get(&job).unwrap().state,
+        JobState::Ended(TurnEnd::Completed)
+    );
+}
+
 // Covers: a prompt the client sends on the person's behalf runs only as a
 // workflow start; any other, a model prompt or a host-woken session's
 // `/rho-wake` wait, ends the turn as a configuration failure before it
