@@ -63,3 +63,28 @@ async fn only_the_original_direct_message_can_be_consumed_once() {
     assert!(reopened.open_approvals().is_empty());
     assert_eq!(reopened.lead(CHANNEL).unwrap(), Some(lead));
 }
+
+// Covers: a live request during reconnect vanishes or goes to the public model.
+// Owner: Discord gateway dispatch
+#[tokio::test]
+async fn reconnect_keeps_live_handoffs_out_of_normal_channel_turns() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_lead(CHANNEL, Some(SessionId::new("local")))
+        .unwrap();
+    fake.connect(&bots);
+    fake.at(201, JOHN, CHANNEL);
+    fake.handoff(&bots, 202, "live");
+    fake.read(&bots).await;
+    let live = bots.open_approvals().len();
+    bots.hear(fake.wrote(203, JOHN, CHANNEL, &format!("<@!{BOT}> handoff: alternate")));
+    let next = bots
+        .next_ask(CHANNEL)
+        .unwrap()
+        .map(|ask| ask.message.to_string());
+    assert_eq!(
+        (live, bots.open_approvals().len(), next),
+        (1, 2, Some("201".to_owned()))
+    );
+}

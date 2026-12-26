@@ -279,10 +279,11 @@ impl Fake {
 
     /// `who` writes `text`, as [`Self::at`] an @.
     pub(super) fn wrote(&self, id: u64, who: AccountId, place: ChannelId, text: &str) -> Event {
-        let mentions = match text.contains(&format!("<@{BOT}>")) {
-            true => json!([{ "id": BOT, "username": name_of(BOT) }]),
-            false => json!([]),
-        };
+        let mentions =
+            match text.contains(&format!("<@{BOT}>")) || text.contains(&format!("<@!{BOT}>")) {
+                true => json!([{ "id": BOT, "username": name_of(BOT) }]),
+                false => json!([]),
+            };
         let message = json!({
             "id": id.to_string(), "channel_id": place, "type": 0,
             "author": { "id": who, "username": name_of(who), "bot": who == ROBOT },
