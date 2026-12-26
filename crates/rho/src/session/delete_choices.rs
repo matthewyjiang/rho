@@ -44,7 +44,7 @@ impl BatchDelete<'_> {
         }
         let mut by_id = HashMap::<String, Vec<ResolvedSession>>::new();
         let mut starters = HashMap::new();
-        for row in index::list_all_sessions(self.session_root)? {
+        for row in index::list_all_when(self.session_root, index::WhenBusy::Wait)? {
             self.synced_workspaces.insert(workspace_key(&row.cwd));
             let session = ResolvedSession {
                 id: row.id,

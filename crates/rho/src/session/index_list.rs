@@ -3,15 +3,19 @@
 //! Reconciliation mechanics live in the index module; this module owns the
 //! canonical global summary queries.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_spelled, reconcile_all_workspaces, still_saved, summary_from_row, workspace_key,
-    RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH,
-    SUMMARY_COLUMNS,
+    indexed_file, open_spelled,
+    reconcile::{reconcile_to_list, ReconcileScope, RowsBehind, WhenBusy},
+    still_saved, summary_from_row, workspace_key, RootSpelling, SessionSummary, SessionTarget,
+    StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Where a saved session works, and which session it works for.
@@ -77,6 +81,67 @@ pub(super) fn read_unsorted(
     summaries
 }
 
+/// As [`read_unsorted`], with the rows of `behind` as they would read once
+/// written. `filter` must select the rows `behind` was looked for in.
+///
+/// A row that changed since it was scanned has been written by its session or
+/// by an earlier list, so it is listed as it is.
+pub(super) fn read_with_behind(
+    connection: &Connection,
+    spelling: &RootSpelling,
+    filter: &str,
+    params: impl rusqlite::Params,
+    behind: Option<&RowsBehind>,
+) -> rusqlite::Result<Vec<SessionSummary>> {
+    let Some(behind) = behind else {
+        return read_unsorted(connection, spelling, filter, params);
+    };
+    // One snapshot, so each row compared below is the one listed.
+    let connection = &connection.unchecked_transaction()?;
+    let mut summaries = read_unsorted(connection, spelling, filter, params)?;
+    // By what tells a listed row from the others: `None` for one to leave out.
+    let mut listed_as = HashMap::new();
+    let changed = behind
+        .changed
+        .iter()
+        .map(|(key, record)| (key, Some(&record.summary)));
+    let stale = behind.stale.iter().map(|key| (key, None));
+    for (key, summary) in changed.chain(stale) {
+        let row = indexed_file(connection, &key.0, &key.1)?;
+        if row.as_ref() != behind.scanned.get(key) {
+            continue;
+        }
+        let summary = summary.map(|summary| SessionSummary {
+            path: spelling.to_own(summary.path.to_string_lossy().into_owned()),
+            ..summary.clone()
+        });
+        match row {
+            Some(row) => {
+                let place = (key.1.clone(), spelling.to_own(row.path), row.cwd.into());
+                listed_as.insert(place, summary);
+            }
+            None => summaries.extend(summary),
+        }
+    }
+    summaries.retain_mut(|listed| {
+        let place = (listed.id.clone(), listed.path.clone(), listed.cwd.clone());
+        match listed_as.remove(&place) {
+            None => true,
+            Some(None) => false,
+            Some(Some(read)) => {
+                // Only the row holds a title a person gave and a mark.
+                *listed = SessionSummary {
+                    title: listed.title.take().or(read.title),
+                    mark: listed.mark.take(),
+                    ..read
+                };
+                true
+            }
+        }
+    });
+    Ok(summaries)
+}
+
 #[cfg(test)]
 thread_local! {
     /// How often each [`read_unsorted`] of this thread sorted in SQL.
@@ -110,21 +175,30 @@ pub(super) fn sort_newest_first(summaries: &mut [SessionSummary]) {
     });
 }
 
+/// [`list_all_when`], for a list a person looks at.
+#[cfg(test)]
+pub(in crate::session) fn list_all_sessions(
+    session_root: &Path,
+) -> anyhow::Result<Vec<SessionSummary>> {
+    list_all_when(session_root, WhenBusy::Answer)
+}
+
 /// Lists sessions across every workspace under `session_root`.
 ///
 /// Reconciles the global index against on-disk units in one pass, then reads
 /// summaries from SQLite. This avoids the per-workspace sync loop that made
 /// cross-project listing scale with workspace count instead of change count.
-pub(in crate::session) fn list_all_sessions(
+pub(in crate::session) fn list_all_when(
     session_root: &Path,
+    when_busy: WhenBusy,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    reconcile_all_workspaces(session_root)?;
+    let behind = reconcile_to_list(session_root, ReconcileScope::All, when_busy)?;
     let index = open_spelled(session_root)?;
     let connection = index
         .reader
         .lock()
         .expect("session index connection poisoned");
-    let summaries = read_unsorted(&connection, &index.spelling, "", [])?;
+    let summaries = read_with_behind(&connection, &index.spelling, "", [], behind.as_deref())?;
     let summaries = still_saved(connection, summaries, |summary| &summary.path);
     Ok(one_row_per_file(summaries))
 }
