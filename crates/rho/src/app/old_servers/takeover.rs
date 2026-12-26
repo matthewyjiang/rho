@@ -506,6 +506,16 @@ fn for_older(
     closed
 }
 
+/// Before a caller that holds [`replaced_services::hold`]'s lock looks for a
+/// saved service to start: removes those that a person closed. Blocking.
+pub(in crate::app) fn settle_closed(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let moves = replaced_services::read(paths)?.moves;
+    if moves.iter().all(|there| there.stage != Stage::Closed) {
+        return Ok(());
+    }
+    remove_closed(paths, &OwnService::of(paths)?)
+}
+
 /// Removes the services that are [`Stage::Closed`], and forgets them.
 fn remove_closed(paths: &DaemonPaths, service: &OwnService) -> anyhow::Result<()> {
     let mut closed = replaced_services::read(paths)?.moves;
@@ -571,6 +581,7 @@ pub(super) fn break_off(
     unit: &str,
 ) -> anyhow::Result<(Held, Option<BrokenOff>)> {
     let held = replaced_services::hold(paths)?;
+    settle_closed(paths)?;
     let replaced = replaced_services::read(paths)?;
     let Some(there) = replaced.unfinished().find(|there| there.service == unit) else {
         return Ok((held, None));

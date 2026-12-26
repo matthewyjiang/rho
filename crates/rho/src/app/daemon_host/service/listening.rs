@@ -43,6 +43,7 @@ use crate::{
             NetworkHandle,
         },
         mcp_server::mcp_served_apart,
+        old_servers,
     },
     credential_store,
     daemon::{
@@ -162,8 +163,12 @@ impl Listening {
     ) -> Result<MeshListenResponse, ListenFailed> {
         let _one = self.turning.lock().await;
         // A bridge whose service rho is about to replace is stopped meanwhile,
-        // which would read as one to start.
+        // which would read as one to start, as would one a person closed.
         let _held = self.hold_moves().await?;
+        let paths = self.paths.clone();
+        off_workers(move || old_servers::settle_closed(&paths))
+            .await
+            .map_err(failed)??;
         if let Some(listening) = listen::existing(&self.paths.home).await? {
             return Ok(listening);
         }

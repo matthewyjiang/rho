@@ -38,7 +38,7 @@ use self::{
 };
 pub(super) use self::{
     note::Note,
-    takeover::{count_start, decline, Ready},
+    takeover::{count_start, decline, settle_closed, Ready},
 };
 use crate::{
     app::{
