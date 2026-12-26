@@ -24,15 +24,25 @@ fn asked(bots: &Bots) -> Asker {
 
 /// The channel's session, and its own tools under its own policy, for a
 /// model that does whatever it is told.
-async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
+pub(in crate::app::bot) async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
     let bots = fake.in_channel().await;
     fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), SESSION);
     let folder = bots.folder(CHANNEL);
     let id = SessionId::from_string(SESSION).unwrap();
     let session = bots.channel_session(CHANNEL, &id);
     session.turn_began(asked(&bots));
+    let (host, _) = tools_of(&session, &folder);
+    (bots, session, host)
+}
+
+/// The tools of `session`, which works in `folder`, for an agent of their
+/// own, and what it saw of files.
+pub(in crate::app::bot) fn tools_of(
+    session: &ChannelSession,
+    folder: &Path,
+) -> (ToolHost, SeenFiles) {
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(&session, 64 * 1024);
+    tools.add_channel_tools(session, 64 * 1024);
     tools.bind_session_search(SESSION);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
@@ -40,21 +50,25 @@ async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
         PermissionMode::Bypass,
         Default::default(),
         /*search_path*/ None,
-        Some(&session),
+        Some(session),
     );
     let host = host
         .workspace(
-            Workspace::new(&folder)
+            Workspace::new(folder)
                 .unwrap()
                 .with_unrestricted_file_access(),
         )
         .workspace_policy(policy)
         .build()
         .unwrap();
-    (bots, session, host)
+    (host, tools.seen_files().clone())
 }
 
-async fn call(host: &ToolHost, tool: &str, arguments: Value) -> Result<String, String> {
+pub(in crate::app::bot) async fn call(
+    host: &ToolHost,
+    tool: &str,
+    arguments: Value,
+) -> Result<String, String> {
     host.invoke(ToolHostCall::new(tool, arguments))
         .await
         .map(|output| output.content().to_owned())
@@ -123,20 +137,53 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
             );
         }
     }
-    let rules = bots.folder(CHANNEL).join("MEMORY.md");
-    write(rules.clone(), "be brief");
     write(bots.folder(CHANNEL).join("AGENTS.md"), "be loud");
-    let told = session.host_prompt().text;
-    assert!(told.contains("be brief") && !told.contains("be loud"));
-    #[cfg(unix)]
-    {
-        std::fs::remove_file(&rules).unwrap();
-        std::os::unix::fs::symlink(fake.file(), &rules).unwrap();
-        assert!(!session.host_prompt().text.contains("noticed"));
-    }
+    assert!(!session
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("be loud"));
     bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
         .unwrap();
     assert!(read(&shared.join("notes.md")).await.is_err());
+}
+
+// Covers: a channel's session, in bypass here, that goes to a share nobody
+// allowed it to read or write, or can't read one its owner did
+// Owner: the session's tools, as the daemon builds them
+#[cfg(windows)]
+#[tokio::test]
+async fn it_goes_to_a_share_only_to_read_a_channels_folder() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "a needle").unwrap();
+    let real = crate::paths::canonicalize(dir.path()).unwrap();
+    let (drive, rest) = real.to_str().unwrap().split_once(':').unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{drive}$")).join(rest.trim_start_matches('\\'));
+    let notes = share.join("notes.md");
+    let is_refused = || {
+        let workspace = session.workspace(&bots.folder(CHANNEL)).unwrap();
+        // Before the share is contacted.
+        workspace.resolve_for_read(&notes).is_err() && workspace.resolve_for_write(&notes).is_err()
+    };
+    let read = || call(&host, "read_file", json!({ "path": notes }));
+    let writes = || async {
+        let write = json!({ "path": notes, "content": "changed" });
+        let edit = json!({ "path": notes, "old_string": "needle", "new_string": "changed" });
+        [
+            call(&host, "write", write).await,
+            call(&host, "str_replace", edit).await,
+        ]
+    };
+
+    assert!(is_refused() && read().await.is_err());
+    assert!(writes().await.iter().all(Result::is_err));
+    bots.set_can_read(CHANNEL, &share, /*allowed*/ true)
+        .unwrap();
+    assert!(!is_refused());
+    assert!(read().await.unwrap().contains("a needle"));
+    assert!(writes().await.iter().all(Result::is_err));
+    assert!(read().await.unwrap().contains("a needle"));
 }
 
 // Covers: an obeying model that posts elsewhere, pings everyone, floods the

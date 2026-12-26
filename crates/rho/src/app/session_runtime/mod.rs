@@ -76,6 +76,7 @@ mod prompt_gate;
 mod prompt_turn;
 mod providers;
 mod pump;
+mod ran_on;
 mod saved_settings;
 mod session_tools;
 mod settings;
@@ -517,6 +518,11 @@ impl SessionRuntime {
     /// (see [`BackgroundWait::of`]).
     pub(crate) fn background_wait(&self) -> BackgroundWait {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+    }
+
+    /// The processes an earlier daemon's end took from the session.
+    pub(crate) fn lost_processes(&self) -> Option<&crate::app::lost_processes::LostInbox> {
+        self.build.host.lost_processes.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

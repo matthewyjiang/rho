@@ -20,6 +20,9 @@ use super::code_mode::ContextExposure;
 use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 use crate::session::tree::ShownSurface;
 
+mod answer_card;
+mod answers;
+mod carry;
 mod host;
 mod notation;
 mod reach;
@@ -31,10 +34,13 @@ pub(crate) use notation::notation_note;
 #[cfg(test)]
 pub(crate) use notation::notation_part;
 
+pub(crate) use answer_card::answered_row;
+pub(crate) use answers::SurfaceAnswer;
 pub(crate) use host::{
     children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
     SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
+pub(crate) use reach::Components;
 pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";

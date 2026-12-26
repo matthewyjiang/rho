@@ -48,14 +48,18 @@ impl RepoId {
     /// subgroups do: the owner is all of the path before the name.
     pub(crate) fn from_url_nested(url: &str) -> Option<Self> {
         let location = crate::git::remote::location(url)?;
-        let (owner, name) = location.path.rsplit_once('/')?;
+        Self::nested(location.host, &location.path)
+    }
+
+    pub(super) fn nested(host: String, path: &str) -> Option<Self> {
+        let (owner, name) = path.rsplit_once('/')?;
         if owner.is_empty() || name.is_empty() {
             return None;
         }
         Some(Self {
             owner: owner.to_owned(),
             name: name.to_owned(),
-            host: location.host,
+            host,
         })
     }
 }
@@ -142,13 +146,13 @@ impl std::fmt::Display for PrId {
 }
 
 impl PrId {
-    /// Where the PR shows on its forge: `https://host/owner/name/pull/12`.
+    /// Where the PR shows on a GitHub host: `https://host/owner/name/pull/12`.
     pub(crate) fn url(&self) -> String {
         let RepoId { host, owner, name } = &self.repo;
         format!("https://{host}/{owner}/{name}/pull/{}", self.number)
     }
 
-    /// The PR `text` names: its URL (`https://github.com/owner/name/pull/12`),
+    /// The GitHub PR `text` names: its URL (`https://github.com/owner/name/pull/12`),
     /// `owner/name#12`, or `#12` or `12` in `repo`, the workspace's origin.
     ///
     /// # Errors
@@ -156,7 +160,6 @@ impl PrId {
     /// When `text` names no PR, or only a number with no `repo`: why.
     pub(crate) fn parse(text: &str, repo: Option<&RepoId>) -> Result<Self, &'static str> {
         const FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
-        // Such as a GitLab merge request's or a GitHub issue's URL.
         const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's, such as \
                                     https://github.com/owner/name/pull/12. For another forge, \
                                     name an adapter under its host in [forges] in config.toml.";
@@ -366,6 +369,23 @@ pub(crate) struct CheckRun {
     pub(crate) required: Option<bool>,
 }
 
+/// Only providers that omit identity by design use the author as a fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Viewer {
+    Login(String),
+    Unspecified,
+    Unavailable,
+}
+
+impl Viewer {
+    pub(crate) fn login(&self) -> Option<&str> {
+        match self {
+            Self::Login(name) => Some(name),
+            Self::Unspecified | Self::Unavailable => None,
+        }
+    }
+}
+
 /// Everything a full read tells of a PR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrDetail {
@@ -402,8 +422,8 @@ pub(crate) struct PrDetail {
     /// How its repository lets it merge, the viewer's default first.
     pub(crate) merge_methods: Vec<MergeMethod>,
     /// The login of the account that read it, whose own posts are not news
-    /// to it; `None` when the read didn't say.
-    pub(crate) viewer: Option<String>,
+    /// to it.
+    pub(crate) viewer: Viewer,
     /// Who merged it, once merged.
     pub(crate) merged_by: Option<String>,
     /// The commit its merge made on the base branch, once merged.
@@ -500,14 +520,27 @@ pub(crate) struct Thread {
     /// The forge's own name for it.
     pub(crate) id: String,
     pub(crate) path: String,
-    /// The line it is on, which an outdated thread no longer has.
+    /// The line it is on. Absent for one on a whole file, or on a line that
+    /// is gone.
     pub(crate) line: Option<u32>,
+    /// Which version of the file the line counts in, when the forge says.
+    /// Clients are told it only with a line.
+    pub(crate) side: Option<ThreadSide>,
     pub(crate) state: ThreadState,
     /// The first comments, which start it, and the newest, oldest first
     /// and each once.
     pub(crate) comments: Vec<Post>,
     /// Comments between those, not read.
     pub(crate) more_comments: u32,
+}
+
+/// A version of a file that a pull request changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThreadSide {
+    /// Before the pull request.
+    Old,
+    /// As the pull request makes it.
+    New,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

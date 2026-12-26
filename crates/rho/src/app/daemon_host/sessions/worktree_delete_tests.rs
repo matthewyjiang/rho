@@ -24,6 +24,7 @@ use crate::{
     },
     caller_context::CallerContext,
     git::test_git::git,
+    workspace::ProjectTrust,
     worktree::Start,
 };
 
@@ -77,10 +78,14 @@ impl Fixture {
 
     /// The name and path of a worktree added for a session, not loaded.
     async fn worktree(&self) -> (String, PathBuf) {
-        let added =
-            crate::worktree::add(&self.sessions.worktrees.root, &self.repository, Start::Head)
-                .await
-                .unwrap();
+        let added = crate::worktree::add(
+            &self.sessions.worktrees.root,
+            &self.repository,
+            Start::Head,
+            crate::worktree::Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let path = added.worktree.path.clone();
         self.sessions
             .jobs
@@ -847,7 +852,7 @@ async fn a_delete_cut_short_at_any_step_recovers() {
             "{dies_at:?}"
         );
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
         assert_eq!(
@@ -894,7 +899,7 @@ async fn a_deleted_worktree_comes_back_on_the_branch_it_had() {
         let restarted = fixture.restarted().await;
         let mut job = restarted.job_of(&path).unwrap();
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
 
@@ -1007,7 +1012,7 @@ async fn a_leftover_folder_goes_once_seen_as_it_is() {
     let mut job = fixture.sessions.job_of(&path).unwrap();
     let restored = fixture
         .sessions
-        .restore_worktree(&mut job, Restore::Turns)
+        .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
         .await
         .unwrap();
     assert_eq!(

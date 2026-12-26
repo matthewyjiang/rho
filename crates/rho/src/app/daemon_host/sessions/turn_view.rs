@@ -13,15 +13,15 @@ use super::{
         inputs::{Asker, Inputs},
         options::available_auths,
         prompt_keys::PromptMessage,
-        LoadedSession,
+        titling, LoadedSession,
     },
-    failed, spawn_title, PromptStart, UNEXPECTED_STOP,
+    failed, PromptStart, UNEXPECTED_STOP,
 };
 use crate::{
     app::{
         session_events::FeedEvent,
         session_runtime::{
-            PlanReport, SessionEvent, SessionRuntime, TurnControl, TurnIo, TurnView,
+            PlanReport, SessionEvent, SessionRuntime, TitleJob, TurnControl, TurnIo, TurnView,
         },
     },
     config::Config,
@@ -66,6 +66,11 @@ impl DaemonView {
             stopping,
             ended: false,
         }
+    }
+
+    /// Runs `title`, the request for the session's name, beside the turn.
+    pub(in crate::app::daemon_host::sessions) fn name_session(&self, title: TitleJob) {
+        titling::spawn(&self.session, title, &self.stopping);
     }
 
     /// Notes the prompt's user message among `shown`, the events the turn
@@ -250,7 +255,7 @@ impl DaemonView {
             };
             let event = match event {
                 Some(SessionEvent::TitleRequested(title)) => {
-                    spawn_title(&self.session, *title);
+                    self.name_session(*title);
                     continue;
                 }
                 Some(event) => event,

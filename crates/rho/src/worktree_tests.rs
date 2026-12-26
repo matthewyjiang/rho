@@ -4,9 +4,39 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{
-    add, merge_of, remove, restore, Added, Checkout, Merge, Start, Started, WorktreeError,
+    add, is_whole_project, merge_of, restore, Added, Allowed, Checkout, Merge, Start, Started,
+    WorktreeError,
 };
 use crate::git::test_git::git;
+
+// Covers: a worktree that gets more than the folder a person was asked about:
+// all of the repository around it, or another one a `.git` there leads to.
+// Owner: session worktrees.
+#[tokio::test]
+async fn only_a_checkout_that_needs_nothing_outside_is_a_whole_project() {
+    let home = TempDir::new().unwrap();
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let top = home.join("top");
+    for folder in ["top/docs/.git", "top/notes", "top/file", "real"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    for repository in [&top, &home.join("real")] {
+        git(repository, &["init", "--quiet"]);
+        let base = ["commit", "--quiet", "--allow-empty", "-m", "base"];
+        git(repository, &base);
+    }
+    git(&top, &["worktree", "add", "--quiet", "../linked"]);
+    let elsewhere = format!("gitdir: {}", home.join("real/.git").display());
+    std::fs::write(top.join("file/.git"), elsewhere).unwrap();
+
+    let mut whole = Vec::new();
+    for folder in ["top", "real", "top/docs", "top/notes", "top/file", "linked"] {
+        if is_whole_project(&home.join(folder)).await {
+            whole.push(folder);
+        }
+    }
+    assert_eq!(whole, ["top", "real"]);
+}
 
 // Covers: a session asked to work in a repository's subdirectory gets a
 // worktree under the root, on a new branch from HEAD that the worktree has
@@ -25,7 +55,9 @@ async fn a_worktree_branches_from_head_and_keeps_the_workspace_place() {
     let workspace = crate::paths::canonicalize(&repository.join("src")).unwrap();
     let root = home.path().join("rho-home/worktrees");
 
-    let added = add(&root, &workspace, Start::Head).await.unwrap();
+    let added = add(&root, &workspace, Start::Head, Allowed::Nothing)
+        .await
+        .unwrap();
 
     let path = &added.worktree.path;
     assert_eq!(
@@ -67,12 +99,50 @@ async fn a_workspace_outside_git_is_refused() {
     let home = TempDir::new().unwrap();
     let workspace = crate::paths::canonicalize(home.path()).unwrap();
 
-    let refused = add(&home.path().join("worktrees"), &workspace, Start::Head).await;
+    let refused = add(
+        &home.path().join("worktrees"),
+        &workspace,
+        Start::Head,
+        Allowed::Nothing,
+    )
+    .await;
 
     assert!(
         matches!(&refused, Err(WorktreeError::NotARepository(path)) if path == &workspace),
         "{refused:?}"
     );
+}
+
+// Covers: a worktree whose `post-checkout` hook fails, which git leaves, is
+// gone again with its branch once adding it failed. Otherwise each try leaves
+// a checkout that nothing names.
+// Owner: session worktrees.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_that_could_not_be_added_is_not_left() {
+    let home = TempDir::new().unwrap();
+    let origin = crate::paths::canonicalize(&repository(home.path())).unwrap();
+    let root = home.path().join("worktrees");
+    let hook = origin.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    crate::executable::write_program(&hook, "#!/bin/sh\nexit 1\n");
+
+    let refused = add(&root, &origin, Start::Head, Allowed::All).await;
+
+    assert!(matches!(refused, Err(WorktreeError::Git { .. })));
+    assert_eq!(
+        (
+            std::fs::read_dir(&root).unwrap().count(),
+            git(&origin, &["branch", "--format=%(refname:short)"]),
+        ),
+        (0, "main".to_owned())
+    );
+}
+
+/// Removes `worktree`, and keeps its branch.
+fn remove(worktree: &rho_protocol::SessionWorktree) {
+    let path = worktree.path.to_str().unwrap();
+    git(&worktree.origin, &["worktree", "remove", path]);
 }
 
 /// A repository in `home` whose one commit on `main` has `shared.txt`.
@@ -146,13 +216,17 @@ async fn a_worktree_is_merged_once_its_origin_has_its_changes() {
         ),
     ];
     for (case, arrange, reads) in cases {
-        let added = add(&root, &origin, Start::Head).await.unwrap();
+        let added = add(&root, &origin, Start::Head, Allowed::Nothing)
+            .await
+            .unwrap();
         arrange(&added.worktree.path);
         found.push((case, merge(&added).await));
         expected.push((case, reads));
     }
     git(&origin, &["checkout", "--quiet", "--detach"]);
-    let detached = add(&root, &origin, Start::Head).await.unwrap();
+    let detached = add(&root, &origin, Start::Head, Allowed::Nothing)
+        .await
+        .unwrap();
     found.push(("detached origin", merge(&detached).await));
     let short = git(&origin, &["rev-parse", "--short", "HEAD"]);
     expected.push(("detached origin", merged(&short)));
@@ -272,9 +346,14 @@ async fn squash_and_rebase_merges_read_as_merged() {
         let home = TempDir::new().unwrap();
         let origin = repository(home.path());
         edit_line(&origin, 1, "1");
-        let added = add(&home.path().join("worktrees"), &origin, Start::Head)
-            .await
-            .unwrap();
+        let added = add(
+            &home.path().join("worktrees"),
+            &origin,
+            Start::Head,
+            Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let path = &added.worktree.path;
         let commits = [(10, "ten"), (12, "twelve")].map(|(line, text)| {
             edit_line(path, line, text);
@@ -306,9 +385,14 @@ async fn squash_and_rebase_merges_read_as_merged() {
 async fn a_squash_of_oddly_named_files_reads_as_merged() {
     let home = TempDir::new().unwrap();
     let origin = repository(home.path());
-    let added = add(&home.path().join("worktrees"), &origin, Start::Head)
-        .await
-        .unwrap();
+    let added = add(
+        &home.path().join("worktrees"),
+        &origin,
+        Start::Head,
+        Allowed::Nothing,
+    )
+    .await
+    .unwrap();
     let path = &added.worktree.path;
     for (name, text) in [(" leading.txt", "one"), ("a\tb.txt", "two")] {
         std::fs::write(path.join(name), text).unwrap();
@@ -340,9 +424,14 @@ async fn a_squash_without_the_branchs_submodule_commit_is_no_merge() {
         git(dir, &["commit", "--quiet", "-m", "link sub"]);
     };
     link(&origin, &"1".repeat(40));
-    let added = add(&home.path().join("worktrees"), &origin, Start::Head)
-        .await
-        .unwrap();
+    let added = add(
+        &home.path().join("worktrees"),
+        &origin,
+        Start::Head,
+        Allowed::Nothing,
+    )
+    .await
+    .unwrap();
     let path = &added.worktree.path;
     edit_line(path, 10, "ten");
     let without = git(path, &["rev-parse", "HEAD"]);
@@ -392,9 +481,11 @@ async fn a_removed_worktree_comes_back_at_the_commit_it_was_removed_at() {
         ("branch deleted", true, Checkout::Branch),
         ("detached", false, Checkout::Detached),
     ] {
-        let added = add(&root, &origin, Start::Head).await.unwrap();
+        let added = add(&root, &origin, Start::Head, Allowed::Nothing)
+            .await
+            .unwrap();
         let worktree = &added.worktree;
-        remove(worktree).await.unwrap();
+        remove(worktree);
         let branch_kept = !git(&origin, &["branch", "--list", worktree.branch.as_str()]).is_empty();
         if delete_branch {
             git(
@@ -408,7 +499,7 @@ async fn a_removed_worktree_comes_back_at_the_commit_it_was_removed_at() {
         git(&origin, &["commit", "--quiet", "-m", case]);
         let cwd = worktree.path.join("untracked/dir");
 
-        restore(worktree, &removed_at, &cwd, checkout)
+        restore(worktree, &removed_at, &cwd, checkout, Allowed::Nothing)
             .await
             .unwrap();
 
@@ -441,9 +532,14 @@ async fn a_removed_worktree_whose_commit_git_collected_comes_back_at_head() {
     for checkout in [Checkout::Branch, Checkout::Detached] {
         let home = TempDir::new().unwrap();
         let origin = repository(home.path());
-        let added = add(&home.path().join("worktrees"), &origin, Start::Head)
-            .await
-            .unwrap();
+        let added = add(
+            &home.path().join("worktrees"),
+            &origin,
+            Start::Head,
+            Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let worktree = &added.worktree;
         edit_line(&worktree.path, 10, "ten");
         let removed_at = git(&worktree.path, &["rev-parse", "HEAD"]);
@@ -452,7 +548,7 @@ async fn a_removed_worktree_whose_commit_git_collected_comes_back_at_head() {
             &["merge", "--quiet", "--squash", worktree.branch.as_str()],
         );
         git(&origin, &["commit", "--quiet", "-m", "squash"]);
-        remove(worktree).await.unwrap();
+        remove(worktree);
         git(
             &origin,
             &["branch", "--quiet", "-D", worktree.branch.as_str()],
@@ -462,9 +558,15 @@ async fn a_removed_worktree_whose_commit_git_collected_comes_back_at_head() {
         let objects = ["cat-file", "--batch-check", "--batch-all-objects"];
         let collected = !git(&origin, &objects).contains(removed_at.as_str());
 
-        restore(worktree, &removed_at, &worktree.path, checkout)
-            .await
-            .unwrap();
+        restore(
+            worktree,
+            &removed_at,
+            &worktree.path,
+            checkout,
+            Allowed::Nothing,
+        )
+        .await
+        .unwrap();
 
         found.push((
             checkout,
@@ -507,14 +609,24 @@ fn path(path: &Path) -> &str {
 // Covers: a worktree started from the remote starts at the branch the
 // remote names its default now, fetched: whether the clone recorded it, a
 // remote added by hand was never fetched, the recorded one is gone from the
-// remote, or the remote's default moved while the old one stays; its branch
-// tracks nothing, and the checkout's own branch does not move.
+// remote, the remote's default moved while the old one stays, or, as when
+// several sessions start at once, another fetch holds the refs' locks or
+// another worktree is half added; its branch tracks nothing, and the
+// checkout's own branch does not move.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    for case in ["recorded", "unrecorded", "unfetched", "gone", "moved"] {
+    for case in [
+        "recorded",
+        "unrecorded",
+        "unfetched",
+        "gone",
+        "moved",
+        "locked",
+        "half added",
+    ] {
         let home = TempDir::new().unwrap();
         let (mut repo, newer) = behind_its_remote(home.path());
         let remote = home.path().join("remote.git");
@@ -541,13 +653,36 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
                 git(&remote, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
                 label = "origin/trunk";
             }
+            "locked" => {
+                for name in ["main.lock", "HEAD.lock"] {
+                    std::fs::write(repo.join(".git/refs/remotes/origin").join(name), "").unwrap();
+                }
+            }
+            "half added" => {
+                let admin = repo.join(".git/worktrees/other");
+                std::fs::create_dir_all(&admin).unwrap();
+                let checkout = home.path().join("other/.git");
+                for (name, text) in [
+                    ("HEAD", "1".repeat(40)),
+                    ("commondir", "../..".to_owned()),
+                    ("gitdir", path(&checkout).to_owned()),
+                    ("locked", "initializing".to_owned()),
+                ] {
+                    std::fs::write(admin.join(name), text + "\n").unwrap();
+                }
+            }
             _ => {}
         }
         let before = git(&repo, &["rev-parse", "HEAD"]);
 
-        let added = add(&home.path().join("worktrees"), &repo, Start::Remote)
-            .await
-            .unwrap();
+        let added = add(
+            &home.path().join("worktrees"),
+            &repo,
+            Start::Remote,
+            Allowed::Nothing,
+        )
+        .await
+        .unwrap();
 
         let tracking = format!("branch.{}.remote", added.worktree.branch);
         found.push((
@@ -574,30 +709,54 @@ async fn a_worktree_from_the_remote_starts_at_its_default_branch() {
 
 // Covers: a worktree asked to start from the remote starts from HEAD when
 // the repository has no `origin`, and says it fell back when `origin`
-// cannot be fetched.
+// cannot be fetched, or names a commit it can't send
+// whole, though the repository has a part of it.
 // Owner: session worktrees.
 #[tokio::test]
 async fn a_worktree_from_the_remote_falls_back_to_head() {
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    for remote in [None, Some("/nonexistent/remote.git")] {
+    for case in ["no origin", "unreachable", "broken"] {
         let home = TempDir::new().unwrap();
-        let repo = repository(home.path());
-        if let Some(url) = remote {
-            git(&repo, &["remote", "add", "origin", url]);
-        }
+        let repo = match case {
+            "no origin" => repository(home.path()),
+            "unreachable" => {
+                let repo = repository(home.path());
+                git(
+                    &repo,
+                    &["remote", "add", "origin", "/nonexistent/remote.git"],
+                );
+                repo
+            }
+            _ => {
+                let (repo, newer) = behind_its_remote(home.path());
+                let remote = home.path().join("remote.git");
+                let tree = git(&remote, &["rev-parse", &format!("{newer}^{{tree}}")]);
+                let object = |id: &str| Path::new("objects").join(&id[..2]).join(&id[2..]);
+                // The commit alone, as a fetch cut off may leave it.
+                let commit = repo.join(".git").join(object(&newer));
+                std::fs::create_dir_all(commit.parent().unwrap()).unwrap();
+                std::fs::copy(remote.join(object(&newer)), commit).unwrap();
+                // Git's objects are read-only, which Windows may not delete.
+                std::fs::rename(remote.join(object(&tree)), remote.join("gone")).unwrap();
+                repo
+            }
+        };
 
-        let added = add(&home.path().join("worktrees"), &repo, Start::Remote)
-            .await
-            .unwrap();
+        let added = add(
+            &home.path().join("worktrees"),
+            &repo,
+            Start::Remote,
+            Allowed::Nothing,
+        )
+        .await
+        .unwrap();
 
         let fell_back = matches!(added.started, Started::FellBack(_));
-        found.push((
-            remote,
-            fell_back,
-            git(&added.worktree.path, &["rev-parse", "HEAD"]),
-        ));
-        expected.push((remote, remote.is_some(), git(&repo, &["rev-parse", "HEAD"])));
+        let at = git(&added.worktree.path, &["rev-parse", "HEAD"]);
+        found.push((case, fell_back, at));
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        expected.push((case, case != "no origin", head));
     }
 
     assert_eq!(found, expected);
@@ -613,8 +772,12 @@ async fn a_worktree_the_remote_has_reads_as_merged() {
     let home = TempDir::new().unwrap();
     let (repo, _) = behind_its_remote(home.path());
     let root = home.path().join("worktrees");
-    let clean = add(&root, &repo, Start::Remote).await.unwrap();
-    let ahead = add(&root, &repo, Start::Remote).await.unwrap();
+    let clean = add(&root, &repo, Start::Remote, Allowed::Nothing)
+        .await
+        .unwrap();
+    let ahead = add(&root, &repo, Start::Remote, Allowed::Nothing)
+        .await
+        .unwrap();
     edit_line(&ahead.worktree.path, 3, "three");
 
     assert_eq!(

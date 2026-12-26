@@ -15,6 +15,7 @@ use crate::{
     app::{
         boundary_results::BoundaryResults,
         boundary_sources::{any_arrived, Arrival, BoundarySource, Reserved},
+        lost_processes::{LostInbox, ReadEnds},
         notification_delivery::DeliveryLock,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
@@ -34,6 +35,8 @@ use crate::{
 pub(crate) struct BackgroundSources<'a> {
     pub(crate) subagents: Option<&'a SubagentManager>,
     pub(crate) processes: Option<&'a ProcessManager>,
+    /// Those an earlier daemon's end took from the session.
+    pub(crate) lost_processes: Option<&'a LostInbox>,
     pub(crate) workflows: &'a WorkflowRunTracker,
     pub(crate) surfaces: Option<&'a SurfaceHost>,
     pub(crate) pull_requests: Option<&'a PullRequestInbox>,
@@ -43,12 +46,22 @@ pub(crate) struct BackgroundSources<'a> {
 }
 
 impl<'a> BackgroundSources<'a> {
+    /// Where the agent reads how its processes ended.
+    pub(crate) fn read_ends(&self) -> ReadEnds {
+        ReadEnds {
+            processes: self.processes.cloned(),
+            lost: self.lost_processes.cloned(),
+        }
+    }
+
     /// The work of the session's `tools`; a turn adds its host's notices of
-    /// the turns it started in other sessions.
+    /// the turns it started in other sessions, and the processes an earlier
+    /// daemon lost.
     pub(crate) fn of(tools: &'a AppToolSet) -> Self {
         Self {
             subagents: tools.subagents(),
             processes: tools.processes(),
+            lost_processes: None,
             workflows: tools.workflow_tracker(),
             surfaces: tools.surfaces(),
             pull_requests: tools.pull_requests(),
@@ -64,8 +77,8 @@ impl<'a> BackgroundSources<'a> {
     /// finished task's result. A finished service's result does not count:
     /// it waits only for a next prompt, so it must not keep an idle
     /// session loaded or a daemon upgrade waiting. Neither do pull
-    /// request news and triggers' runs: they are saved, so an unloaded
-    /// session or a restarted daemon still delivers them.
+    /// request news, triggers' runs and lost processes: they are saved, so
+    /// an unloaded session or a restarted daemon still delivers them.
     pub(crate) fn has_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_active_or_pending_notification(session_id))
@@ -224,6 +237,7 @@ pub(crate) struct BackgroundDelivery {
     /// pull requests, triggers' runs, and notices of turns the session started in other
     /// sessions.
     sources: Vec<BoundarySource>,
+    read_ends: ReadEnds,
 }
 
 impl BackgroundDelivery {
@@ -250,6 +264,7 @@ impl BackgroundDelivery {
             })
         });
         sources.workflows.bind_parent_session(session_id.clone());
+        let read_ends = sources.read_ends();
         let sources = [
             // Results come from the manager the notices are bound to, even a
             // binding held over from the last prompt.
@@ -262,6 +277,10 @@ impl BackgroundDelivery {
                 session: session_id.clone(),
             }),
             sources.processes.cloned().map(BoundarySource::Processes),
+            sources
+                .lost_processes
+                .cloned()
+                .map(BoundarySource::LostProcesses),
             sources.surfaces.cloned().map(BoundarySource::Surfaces),
             sources
                 .pull_requests
@@ -278,7 +297,13 @@ impl BackgroundDelivery {
             session_id,
             subagents,
             sources,
+            read_ends,
         }
+    }
+
+    /// The conversation was saved with all that was delivered so far.
+    pub(crate) fn conversation_saved(&self) {
+        self.read_ends.conversation_saved();
     }
 
     /// Ends the delivery but keeps its notice binding, with every notice not
@@ -302,6 +327,7 @@ impl BackgroundDelivery {
             BoundarySource::Subagents { .. } => None,
             BoundarySource::Workflows { .. }
             | BoundarySource::Processes(_)
+            | BoundarySource::LostProcesses(_)
             | BoundarySource::Surfaces(_)
             | BoundarySource::PullRequests(_)
             | BoundarySource::Triggers(_)

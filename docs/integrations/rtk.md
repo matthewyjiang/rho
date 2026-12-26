@@ -28,7 +28,15 @@ When RTK is available and enabled:
 
 The tool card and the transcript keep the command the agent wrote. [Hooks](/hooks/protocol) get both: `shell_command` is the rewritten command that runs, and `requested_command` is the one the agent wrote, present only when RTK rewrote it. A deny hook that anchors on `^git push` should check `requested_command` when it is set, so it still blocks `rtk git push`. The [Auto](/configuration/permissions#auto) classifier also sees both, judges the agent's intent by the command it wrote, and denies a rewrite that does more than run that command with compacted output. Approval, including **Allow for session**, still applies to the rewritten command that runs.
 
-Commands that already start with `rtk ` are left unchanged. Empty commands are not rewritten. Rewrite is skipped when the environment the command runs in sets `RTK_DISABLED=1`: your shell's, or for a [daemon](/daemon#environment) session the environment of the client that last prompted it.
+RTK leaves lines out of what it prints. When it did, or when Rho can't tell, the result the agent reads starts with a line that says so and how to get all of it:
+
+```text
+[rtk may have shortened this; for all of it, start the command with `RTK_DISABLED=1;`]
+```
+
+With RTK 1.x the line is absent from file reads (`cat`, `head` and `tail`), which RTK doesn't shorten unless it can't decode the file, from `grep` results it didn't shorten, from a few commands it only reformats or hands on (`git status --short`, `wc -l` of one file, `gh api`, `gh release`), and from a failed command whose output RTK itself ends with a `[full output: …]` line. `rtk grep` also skips binary files without saying so; the line is there when the command prints nothing at all, but not when the search found something in other files or another command printed, as in `grep … || echo none`. A command that [takes long](/tools-workspace/background-processes#commands-that-take-long) has it on what the call returns and again on its end. The tool card doesn't show it, and in [codemode](/tools-workspace/codemode) it is in a result's text, not in `data.stdout`.
+
+Commands that already start with `rtk ` or `RTK_DISABLED=1` (`$env:RTK_DISABLED=1;` in PowerShell) are left unchanged as a whole. Empty commands are not rewritten. Rewrite is skipped when the environment the command runs in sets `RTK_DISABLED=1`: your shell's, or for a [daemon](/daemon#environment) session the environment of the client that last prompted it.
 
 Rho does not rewrite:
 
@@ -66,7 +74,7 @@ rtk = true
 
 Set `rtk = false` to leave shell commands unchanged even when the binary is installed. Toggle it under `/config` → **Tools** → **RTK**, edit `config.toml`, or set `RTK_DISABLED=1`. See [configuration](/configuration#rtk).
 
-For a one-off disable without editing config, set `RTK_DISABLED=1` in the environment.
+For a one-off disable without editing config, set `RTK_DISABLED=1` in the environment, or start one command with it.
 
 ## Analytics and discover
 

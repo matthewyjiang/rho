@@ -14,11 +14,20 @@ use serde::{Deserialize, Serialize};
 /// they are: a session runs the hooks it loaded when it opened, or when its
 /// hooks were last reloaded. Each hook's [`HookStatus`] says whether the
 /// session runs it as its file now defines it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): mark SessionHooksReport #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.
+///
+/// Its fields are public and it is not `#[non_exhaustive]`, so `missing`,
+/// added in a minor, breaks Rust code that builds it with a struct literal,
+/// as a client's fake daemon does, or destructures it without `..`; the wire
+/// only gained an optional field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionHooksReport {
     /// Whether the session runs hooks: false when it started without them,
-    /// because none were configured, they failed to load, or a hook started
-    /// the session. Its report still lists what its files define.
+    /// because none were configured or a hook started the session. Its
+    /// report still lists what its files define.
     pub enabled: bool,
     /// The hooks files that load, in load order: the user's, then the
     /// project's. While a file is [`Self::invalid`], the files the session
@@ -28,12 +37,20 @@ pub struct SessionHooksReport {
     /// does not trust the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_untrusted: Option<SkippedHooksFile>,
-    /// A hooks file that loads but could not be read or validated now. A
-    /// session runs no part of a policy it cannot read whole, so while it is
-    /// invalid the session keeps the hooks it runs, and the report lists
-    /// those.
+    /// A hooks file that now may miss a blocking hook: it could not be read,
+    /// or an entry of it that blocks tools, or may, is wrong. A reload is
+    /// refused while it is, so the session keeps the hooks it runs, and the
+    /// report lists those.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid: Option<InvalidHooksFile>,
+    /// What the session runs without because a hooks file is wrong, as of
+    /// when it loaded its hooks, and what the sessions and subagents it
+    /// started do. A person should see it for as long as it is listed:
+    /// [`MissingHook::may_block`] says whether a tool may run that a hook
+    /// would have stopped. Reloading the hooks once the file is right clears
+    /// it. Empty from a daemon of an earlier minor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<MissingHook>,
     /// Every hook the files define: those that load in the order they run,
     /// the user's file then the project's, each in file order; then the
     /// [`HookStatus::Off`] ones their files turn off, in the same order;
@@ -53,13 +70,43 @@ pub struct SessionHooksReport {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkippedHooksFile {
     pub path: PathBuf,
-    /// Why the file could not be read or parsed, when it could not, without
-    /// its `path`. Its hooks are then not listed.
+    /// What is wrong in the file, without its `path`: why it could not be
+    /// read or parsed, so none of its hooks are listed, or else its first
+    /// wrong entry, which alone is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// A hooks file that loads but could not be read or validated.
+/// An entry of a hooks file, or a whole file, that does not run because
+/// something in it is wrong. Every other entry and file still does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MissingHook {
+    /// The hooks file.
+    pub path: PathBuf,
+    /// The entry's id, as its file gives it. Absent for a file that could
+    /// not be read, and for an entry whose id is what is wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<String>,
+    /// What is wrong, as rho words it, naming the entry but not the `path`.
+    pub error: String,
+    /// Whether it blocks tools, or may: rho cannot always tell.
+    pub may_block: bool,
+}
+
+impl MissingHook {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, hook: Option<String>, error: String, may_block: bool) -> Self {
+        Self {
+            path,
+            hook,
+            error,
+            may_block,
+        }
+    }
+}
+
+/// A hooks file a reload refuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InvalidHooksFile {
     pub path: PathBuf,
@@ -101,8 +148,10 @@ pub enum HookStatus {
     /// not run.
     Untrusted,
     /// Its file loads, but another hooks file a session would load is
-    /// invalid, so a session runs no hooks at all. Only
-    /// [`crate::HOOKS_LIST`] sends it.
+    /// invalid, so a session runs no hooks at all. Only a daemon of an
+    /// earlier minor sends it, in [`crate::HOOKS_LIST`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove HookStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.
     Disabled,
     /// Its file defines it, but the session does not run it as defined: the
     /// file changed since the session loaded its hooks. Reloading them loads

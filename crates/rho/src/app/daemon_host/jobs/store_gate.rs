@@ -24,6 +24,8 @@ enum Disk {
     /// Changes of this job wait, or of every job with `None`.
     Hangs(Option<JobId>),
     Fails,
+    /// The next change fails, those after it don't.
+    FailsOnce,
 }
 
 /// A disk that hangs until this drops. Declare it after the registry, whose
@@ -67,6 +69,10 @@ impl StoreGate {
         self.set(Disk::Fails);
     }
 
+    pub(in crate::app::daemon_host) fn fail_once(&self) {
+        self.set(Disk::FailsOnce);
+    }
+
     pub(in crate::app::daemon_host) fn mend(&self) {
         self.set(Disk::Works);
     }
@@ -92,6 +98,10 @@ impl StoreGate {
             match &*disk {
                 Disk::Works => return Ok(()),
                 Disk::Fails => return Err(io::Error::other("the disk is broken")),
+                Disk::FailsOnce => {
+                    *disk = Disk::Works;
+                    return Err(io::Error::other("the disk failed once"));
+                }
                 Disk::Hangs(only) if only.as_ref().is_some_and(|only| only != id) => return Ok(()),
                 Disk::Hangs(_) => {
                     disk = self

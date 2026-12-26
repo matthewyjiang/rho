@@ -1,10 +1,14 @@
 //! The `trigger` tool: an agent's way to the daemon's triggers
 //! (`app::triggers`), reached through `codemode`.
 //!
-//! A check asks for exactly what running it through the shell tool would.
-//! Sending to another session, or to new ones, asks for what the `sessions`
-//! tool's `prompt` and `new` do, by the same rules. So does pausing or
-//! removing a trigger that is none of this session's.
+//! A check asks for what running it through the shell tool would. Sending to
+//! another session, or to new ones, asks for what the `sessions` tool's
+//! `prompt` and `new` do, by the same rules. Either request says when the
+//! trigger runs and its name, so that allowing the command or the prompt alone
+//! never allows the trigger. The prompt is the text a session is sent; a check
+//! sends none, so its reason ends with the prompt. Pausing or removing a
+//! trigger that is none of this session's asks to act on its session, with
+//! nothing to send.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -23,7 +27,9 @@ use serde_json::{json, Value};
 use super::{sdk_registry::StaticToolBundle, sessions};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::triggers::{added, added_line, ran, time_of, when, Act, By, Refused, TriggerInbox},
+    app::triggers::{
+        added, added_line, as_trigger, in_full, ran, time_of, when, Act, By, Refused, TriggerInbox,
+    },
     config::Config,
     session_environment::SessionEnvironment,
 };
@@ -238,10 +244,9 @@ impl TriggerTool {
             ));
         }
         if let Some(execution) = triggers.check_of(trigger, &folder, added_by).await {
-            capabilities.push(CapabilityRequest::process(
-                execution,
-                CapabilitySource::built_in_tool(NAME),
-            ));
+            let source = CapabilitySource::built_in_tool(NAME);
+            let check = CapabilityRequest::process(execution, source);
+            capabilities.push(check.with_purpose(in_full(trigger)));
         }
         let own = self.inbox.session();
         if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
@@ -259,7 +264,7 @@ impl TriggerTool {
             &trigger.target,
             &trigger.prompt,
         );
-        Ok(session_request(to.await?))
+        Ok(session_request(to.await?).with_purpose(as_trigger(trigger)))
     }
 
     /// Pausing or removing, as `verb` says, a `trigger` that is none of this
@@ -278,9 +283,8 @@ impl TriggerTool {
             self.inbox.session(),
             &self.environment,
             &trigger.target,
-            &act,
         );
-        Ok(session_request(to.await?))
+        Ok(session_request(to.await?).with_purpose(act))
     }
 
     /// Refuses, before anyone is asked, what the triggers would.
@@ -316,7 +320,7 @@ impl TriggerTool {
                 let listed = serde_json::to_string_pretty(&listed);
                 (listed.unwrap_or_default(), None)
             }
-            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None).await?), None),
+            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None, by).await?), None),
             Call::Pause(trigger) => {
                 triggers.pause(&trigger.name, /*paused*/ true, by)?;
                 done(format!("Paused trigger {}", trigger.name))

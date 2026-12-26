@@ -22,7 +22,7 @@ pub(in crate::tui) struct HistoryUi {
     images: markdown_image::MarkdownImageCache,
     images_dirty_from: Option<usize>,
     /// Lowest index whose entry was removed or moved since it was last
-    /// taken; see [`Self::remove_entries`].
+    /// taken; see [`Self::change_entries`].
     removed_from: Option<usize>,
     scroll: HistoryScrollChrome,
     hovered_code_block_copy: Option<usize>,
@@ -42,20 +42,20 @@ impl HistoryUi {
         &self.transcript
     }
 
-    /// Entries to edit in place. Removing entries goes through
-    /// [`Self::remove_entries`], which minimal mode's feed watches.
+    /// Entries to edit in place. Removing or inserting some goes through
+    /// [`Self::change_entries`], which minimal mode's feed watches.
     pub(in crate::tui) fn entries_mut(&mut self) -> &mut [Entry] {
         &mut self.transcript
     }
 
-    /// Removes entries with `remove`, which returns the first index whose
-    /// entry it removed or moved, or `None` when it changed nothing, and
+    /// Removes or inserts entries with `change`, which returns the first index
+    /// whose entry it removed or moved, or `None` when it changed nothing, and
     /// invalidates the caches from there. Returns whether anything changed.
-    pub(in crate::tui) fn remove_entries(
+    pub(in crate::tui) fn change_entries(
         &mut self,
-        remove: impl FnOnce(&mut Vec<Entry>) -> Option<usize>,
+        change: impl FnOnce(&mut Vec<Entry>) -> Option<usize>,
     ) -> bool {
-        let Some(first) = remove(&mut self.transcript) else {
+        let Some(first) = change(&mut self.transcript) else {
             return false;
         };
         self.removed_from = Some(
@@ -66,7 +66,7 @@ impl HistoryUi {
         true
     }
 
-    /// The lowest index [`Self::remove_entries`] reported since the last call.
+    /// The lowest index [`Self::change_entries`] reported since the last call.
     pub(in crate::tui) fn take_removed_from(&mut self) -> Option<usize> {
         self.removed_from.take()
     }

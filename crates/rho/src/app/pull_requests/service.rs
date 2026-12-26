@@ -375,6 +375,12 @@ pub(crate) enum ShowTarget {
 }
 
 impl Snapshot {
+    pub(super) fn viewer_unavailable(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|read| matches!(read.detail.viewer, super::model::Viewer::Unavailable))
+    }
+
     pub(super) fn saw_summary(&mut self, summary: PrSummary, now: u64) {
         self.summary = Some(summary);
         self.read_at = Some(now);
@@ -756,7 +762,7 @@ impl PullRequests {
                 .map(|detail| Detailed { detail, at: now }),
             (Shown::Branch | Shown::Repo(_), Some(own)) if reads => {
                 let by_commit_on = own.by_commit_on().map(str::to_owned);
-                let detail = self.0.read_branch(own, read, now).await;
+                let detail = self.0.read_branch(own, read, now).await.ok().flatten();
                 // Its host's adapter goes by branch.
                 if let (Some(host), None) = (by_commit_on, own.by_commit_on()) {
                     look.checkout.go_by_branch(&host);

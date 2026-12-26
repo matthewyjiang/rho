@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -8,7 +8,7 @@ use super::{
     WorkLeft,
 };
 use crate::app::daemon_host::jobs::{
-    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
+    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, TurnEnd, TurnRecord,
 };
 use crate::app::mesh::addressed::Addressed;
 
@@ -939,10 +939,53 @@ async fn a_deleted_session_takes_its_job_and_its_subagents() {
     for record in [&deleted_job, &run, &nested, &started, &drive, &node] {
         store.write(record).unwrap();
     }
-    let registry = JobRegistry::open(store.clone());
+    let registry = Arc::new(JobRegistry::open(store.clone()));
 
-    registry.forget_session(&deleted).await;
+    registry.forget_session(&deleted).await.unwrap();
 
     assert_eq!(states(registry.list()), stay);
     assert_eq!(states(store.load().unwrap()), stay);
+}
+
+// Covers: the record of a deleted session kept for its worktree holds none of
+// the session's text, on disk too, but keeps the worktree and the limit.
+// Owner: daemon job registry.
+#[tokio::test]
+async fn a_deleted_sessions_kept_job_holds_no_text() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let worktree = TempDir::new().unwrap();
+    let id = rho_sdk::SessionId::new();
+    let kept = JobRecord {
+        worktree: Some(rho_protocol::SessionWorktree {
+            path: worktree.path().to_owned(),
+            branch: "rho/worker".into(),
+            origin: PathBuf::from("/work"),
+        }),
+        grant_limit: Some(crate::caller_context::CallerContext::ROOT),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id.clone())
+    };
+    let starter = Addressed::Here(rho_sdk::SessionId::new());
+    store
+        .write(&JobRecord {
+            title: Some("needle".into()),
+            turn: Some(TurnRecord {
+                starter: Some(starter.clone()),
+                ..TurnRecord::starting(None)
+            }),
+            state: JobState::Ended(TurnEnd::Failed("needle".into())),
+            ..kept.clone()
+        })
+        .unwrap();
+    let registry = Arc::new(JobRegistry::open(store.clone()));
+
+    registry.forget_session(&id).await.unwrap();
+
+    let expected = JobRecord {
+        presence: Presence::Deleted,
+        state: JobState::Ended(TurnEnd::Failed(String::new())),
+        ..kept
+    };
+    assert_eq!(store.load().unwrap(), [expected]);
+    assert!(registry.untold_ends(&starter, |_| false).is_empty());
 }

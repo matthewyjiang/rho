@@ -1,6 +1,8 @@
 //! Draws a surface as transcript lines: a function of its tree, where the
 //! keyboard is, and the width.
 
+use std::cell::Cell;
+
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -12,6 +14,8 @@ mod field;
 mod icons;
 mod ink;
 mod layout;
+mod media;
+mod search;
 mod tabs;
 
 pub(super) use icons::icon_glyph;
@@ -19,10 +23,11 @@ use ink::{accent, danger, secondary, warning};
 use layout::{block_width, frame_inner, Titled, MARGIN, MIN_FRAMED};
 
 use super::{
-    tree::{Align, Button, ButtonVariant, Control, FieldKind, MediaKind, Node, TextRole},
+    tree::{Align, Button, ButtonVariant, Control, FieldKind, Node, TextRole},
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
+    feed_image::RenderedImagePlacement,
     markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
@@ -37,25 +42,31 @@ const SENT_KEYS: &str = "Answer sent  Tab move  Esc leave";
 /// The widest a surface draws, so a form stays readable on a wide terminal.
 pub(super) const MAX_WIDTH: usize = 80;
 
-/// The lines of `view`, each at most `width` columns wide: the surface in a
-/// frame, then the keys that apply to it.
-pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Line<'static>> {
-    surface_layout(view, width).lines
-}
-
-/// A block carries the rows to keep visible with its keyboard stop.
-#[derive(Default)]
-pub(super) struct Block {
-    pub(super) lines: Vec<Line<'static>>,
+/// A block carries the rows to keep visible with its keyboard stop, and the
+/// cells of its lines that its pictures are drawn over.
+#[derive(Clone, Default)]
+pub(in crate::tui) struct Block {
+    pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
+    pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
 }
 
-pub(super) fn surface_layout(view: &SurfaceView, width: usize) -> Block {
+/// Lays out `view`, at most `width` columns wide: the surface in a frame, then
+/// the keys that apply to it. `max_image_height` is the most rows a picture in
+/// a reply may take. One on a surface takes two thirds of them, which leaves
+/// room for the question above it and the buttons below.
+pub(in crate::tui) fn surface_layout(
+    view: &SurfaceView,
+    width: usize,
+    max_image_height: u16,
+) -> Block {
     let width = width.clamp(1, MAX_WIDTH);
     let margin = if width < MIN_FRAMED { 0 } else { MARGIN };
     let painter = Painter {
         inside_card: false,
+        row: None,
         margin,
+        picture_rows: (usize::from(max_image_height) * 2 / 3).max(1),
         view,
         focused: match &view.keyboard {
             Keyboard::On { index, .. } => Some(*index),
@@ -99,9 +110,14 @@ struct Painter<'a> {
     /// none for a node that isn't at the frame. A list of Collapsibles uses
     /// them, so that its actions end at the frame.
     margin: usize,
+    /// The most rows a picture takes.
+    picture_rows: usize,
     view: &'a SurfaceView,
     /// The control the keyboard is on.
     focused: Option<usize>,
+    /// The stop of a long list's row that has the keyboard and no control: the
+    /// first line drawn of it takes the marker.
+    row: Option<&'a Cell<Option<usize>>>,
 }
 
 impl Painter<'_> {
@@ -158,6 +174,10 @@ impl Painter<'_> {
                 span.style = ink::sent(span.style);
             }
         }
+        let focus = match self.row {
+            Some(row) if !lines.is_empty() => row.take().or(focus),
+            _ => focus,
+        };
         for (i, line) in lines.iter_mut().enumerate() {
             line.spans.insert(0, self.marker(focus.filter(|_| i == at)));
         }
@@ -191,6 +211,9 @@ impl Painter<'_> {
                     Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
                     Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
                     Control::Button(Button::Sent | Button::Locked) => SENT_KEYS,
+                    Control::Search if self.searching(*index) => "Tab move  Esc clear",
+                    Control::Search => "Type to search  Tab move  Esc leave",
+                    Control::Row => "Tab move  Esc leave",
                     Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }
@@ -198,6 +221,12 @@ impl Painter<'_> {
                 })
             }
         }
+    }
+
+    /// Whether something is typed in the search that `stop` is.
+    fn searching(&self, stop: usize) -> bool {
+        let mut lists = self.view.tree.lists.iter().zip(&self.view.searches);
+        lists.any(|(list, shown)| list.focus == stop && !shown.text.is_empty())
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
@@ -269,21 +298,7 @@ impl Painter<'_> {
                 kind,
                 description,
                 url,
-            } => {
-                let kind = match kind {
-                    MediaKind::Image => "Image",
-                    MediaKind::Audio => "Audio",
-                    MediaKind::Video => "Video",
-                };
-                let title = if description.is_empty() {
-                    kind.to_string()
-                } else {
-                    format!("{kind}  {description}")
-                };
-                let mut lines = wrapped(&title, width, Theme::text());
-                lines.extend(wrapped(url, width, secondary()));
-                lines
-            }
+            } => return self.media(*kind, description, url, width),
             // A vertical one stands between the cells of a row; `row` draws that.
             Node::Divider | Node::VerticalRule => {
                 vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))]
@@ -295,6 +310,10 @@ impl Painter<'_> {
             } => return self.row(items, outer, *justify, *align),
             Node::Column { children, align } => {
                 return self.column(children, outer, *align, Titled::No)
+            }
+            Node::LongList(index) => {
+                let (list, shown) = (&self.view.tree.lists[*index], &self.view.searches[*index]);
+                return self.long_list(list, shown, outer);
             }
             Node::Card(content) => return self.group(content, outer),
             Node::Tabs {

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -338,7 +340,7 @@ fn what_it_remembers_is_bounded_and_keeps_what_waits() {
 #[tokio::test]
 async fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let home = TempDir::new().unwrap();
-    let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let open = || Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let session = rho_sdk::SessionId::new();
     let job = JobId::generate();
     let earlier = open();
@@ -374,7 +376,7 @@ async fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let due = last.end_grace(&job, /*send*/ true);
     assert_eq!(due.map(|due| due.question), Some("b".to_owned()));
 
-    last.forget_session(&session).await;
+    last.forget_session(&session).await.unwrap();
     assert_eq!(
         open().get(&job).unwrap().waiting,
         WaitingOnSurfaces::default()

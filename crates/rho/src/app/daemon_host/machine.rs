@@ -9,7 +9,6 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use rho_protocol::{
@@ -81,17 +80,8 @@ pub(super) struct Machine {
     /// the sessions, so a folder has one at a time.
     folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
-    /// Whether a closing connection gave up on a call that only reads
-    /// ([`HostService::closing_slowly`]).
-    abandoned_reads: AtomicBool,
-}
-
-impl super::DaemonHost {
-    /// Whether the daemon stopped serving without waiting for a request
-    /// that only reads, which may still run on a blocking thread.
-    pub(in crate::app) fn abandoned_reads(&self) -> bool {
-        self.machine.abandoned_reads.load(Ordering::Relaxed)
-    }
+    /// Answers `rho/mcp/get`.
+    pub(super) mcp_status: super::mcp_status::McpStatus,
 }
 
 impl Machine {
@@ -158,6 +148,7 @@ impl Machine {
     ) -> Self {
         Self {
             uploads,
+            mcp_status: super::mcp_status::McpStatus::default(),
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
@@ -228,7 +219,7 @@ impl Machine {
             // Its own; the daemon's machine shares the sessions' searches.
             folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
-            abandoned_reads: AtomicBool::new(false),
+            mcp_status: super::mcp_status::McpStatus::default(),
             login,
         }
     }
@@ -354,7 +345,7 @@ impl rho_protocol::TriggerService for Machine {
         let sessions = self.sessions()?;
         let run = sessions
             .triggers()
-            .run(&params.name, params.text.as_deref());
+            .run(&params.name, params.text.as_deref(), By::Person);
         sessions.answer_on_trigger(run).await
     }
 }
@@ -420,7 +411,6 @@ impl HostService for Machine {
             abandoned, waiting, ..
         } = slow;
         if !abandoned.is_empty() {
-            self.abandoned_reads.store(true, Ordering::Relaxed);
             tracing::warn!(
                 methods = ?abandoned,
                 "gave up on requests that only read, to stop serving"
@@ -598,9 +588,9 @@ impl HostService for Machine {
         &crate::app::session_control::FrontEnds
     }
 
-    /// Answered from what this machine's `rho mcp serve` records.
+    /// Answered from what this machine's MCP servers record.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
-        &super::mcp_status::McpStatus
+        &self.mcp_status
     }
 
     fn worktrees(&self) -> &impl rho_protocol::WorktreeService {

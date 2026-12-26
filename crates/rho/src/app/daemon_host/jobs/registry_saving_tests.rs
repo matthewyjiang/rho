@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_protocol::TurnOutcome;
 use tempfile::TempDir;
@@ -135,28 +136,30 @@ async fn a_session_deleted_during_a_write_stays_deleted() {
         }
         // Off this thread: with the disk waited for under the lock, it never
         // returns.
+        let (meanwhile_sent, meanwhile) = tokio::sync::oneshot::channel();
         let deleting = tokio::task::spawn_blocking({
             let registry = Arc::clone(&registry);
             move || {
-                let forgotten = registry.forget_session(&session);
+                let mut forgotten = Box::pin(registry.forget_session(&session));
                 registry.files_away(&away);
                 let hidden = registry.listed().len();
                 registry.files_back(&away);
-                let left: Vec<_> = registry.list().into_iter().map(|job| job.id).collect();
-                (forgotten, (left, hidden, registry.in_progress()))
+                let left: Vec<_> = registry.listed().into_iter().map(|job| job.id).collect();
+                registry.in_progress();
+                let waits = forgotten.as_mut().now_or_never().is_none();
+                meanwhile_sent.send((left, hidden, waits)).unwrap();
+                tokio::runtime::Handle::current().block_on(forgotten)
             }
         });
-        let (forgotten, meanwhile) = tokio::time::timeout(TEST_BUDGET, deleting)
+        let meanwhile = tokio::time::timeout(TEST_BUDGET, meanwhile)
             .await
             .expect("the disk holds up no delete, list or count")
             .unwrap();
-        tokio::pin!(forgotten);
-        let waits = futures_util::poll!(forgotten.as_mut()).is_pending();
-        // The turn finds its job gone.
-        let recorded = registry.record(&id, JobEvent::TurnEnded(end)).is_ok();
+        // The turn ends while its job is on its way out.
+        registry.record(&id, JobEvent::TurnEnded(end)).unwrap();
         drop(hanging);
         tokio::time::timeout(TEST_BUDGET, async {
-            forgotten.await;
+            deleting.await.unwrap().unwrap();
             if let Some(ending) = ending {
                 ending.await;
             }
@@ -172,8 +175,8 @@ async fn a_session_deleted_during_a_write_stays_deleted() {
 
         let kept = vec![other_id];
         assert_eq!(
-            (meanwhile, waits, recorded, after, later),
-            ((kept.clone(), 0, 0), true, false, kept.clone(), kept),
+            (meanwhile, after, later),
+            ((kept.clone(), 0, true), kept.clone(), kept),
             "{on_its_way:?}"
         );
     }

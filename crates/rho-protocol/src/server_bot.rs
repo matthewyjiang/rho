@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use crate::methods::*;
 use crate::{
-    server_calls::{answer, Answer},
+    server_calls::{answer, refuse, Answer},
     server_codec::{decode_params, unsupported},
     ErrorCode, RpcError,
 };
@@ -66,6 +66,15 @@ pub trait BotService: Send + Sync {
     ) -> impl Future<Output = Result<BotState, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_DISCORD_ADD)
+    }
+
+    /// Handles `rho/bot/removal`, and deletes nothing.
+    fn removal(
+        &self,
+        params: BotRemovalParams,
+    ) -> impl Future<Output = Result<BotRemoval, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_REMOVAL)
     }
 
     /// Handles `rho/bot/discord/remove`.
@@ -156,6 +165,7 @@ pub(crate) enum BotCall {
     Set(BotSetParams),
     Open(BotOpenParams),
     DiscordAdd(BotDiscordAddParams),
+    Removal(BotRemovalParams),
     DiscordRemove(BotDiscordRemoveParams),
     Remove(BotRemoveParams),
     Channels(BotChannelsParams),
@@ -165,6 +175,10 @@ pub(crate) enum BotCall {
     ChannelWriters(BotChannelParams),
     ChannelLevel(BotChannelLevelParams),
     ChannelCanRead(BotChannelCanReadParams),
+    /// A linked machine's, which [`crate::LinkedService`] answers.
+    LinkedFolder(BotLinkedFolderParams),
+    /// As [`Self::LinkedFolder`].
+    LinkedRead(BotLinkedReadParams),
 }
 
 impl BotCall {
@@ -179,6 +193,7 @@ impl BotCall {
             BOT_SET => decode_params::<BotSet>(params).map(Self::Set),
             BOT_OPEN => decode_params::<BotOpen>(params).map(Self::Open),
             BOT_DISCORD_ADD => decode_params::<BotDiscordAdd>(params).map(Self::DiscordAdd),
+            BOT_REMOVAL => decode_params::<BotRemovalRead>(params).map(Self::Removal),
             BOT_DISCORD_REMOVE => {
                 decode_params::<BotDiscordRemove>(params).map(Self::DiscordRemove)
             }
@@ -198,6 +213,10 @@ impl BotCall {
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
             }
+            BOT_LINKED_FOLDER => {
+                decode_params::<BotLinkedFolderAsked>(params).map(Self::LinkedFolder)
+            }
+            BOT_LINKED_READ => decode_params::<BotLinkedRead>(params).map(Self::LinkedRead),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -212,6 +231,7 @@ impl BotCall {
             Self::Set(params) => answer::<BotSet, _>(|| service.set(params)),
             Self::Open(params) => answer::<BotOpen, _>(|| service.open(params)),
             Self::DiscordAdd(params) => answer::<BotDiscordAdd, _>(|| service.add_discord(params)),
+            Self::Removal(params) => answer::<BotRemovalRead, _>(|| service.removal(params)),
             Self::DiscordRemove(params) => {
                 answer::<BotDiscordRemove, _>(|| service.remove_discord(params))
             }
@@ -233,6 +253,18 @@ impl BotCall {
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))
             }
+            // A linked machine's never comes here: `ServiceCall::run_linked`
+            // answers it.
+            Self::LinkedFolder(_) => refuse(for_linked_machines(BOT_LINKED_FOLDER)),
+            Self::LinkedRead(_) => refuse(for_linked_machines(BOT_LINKED_READ)),
         }
     }
+}
+
+/// The refusal of `method` to anyone but a linked machine.
+fn for_linked_machines(method: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::InvalidRequest,
+        format!("only a linked machine's own connection calls {method}"),
+    )
 }

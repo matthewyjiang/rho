@@ -16,8 +16,10 @@ enum Outcome {
 // climbs out, a link inside that points out, a directory, a missing file,
 // no file at all and a missing upload directory are refused. Otherwise a
 // page that steers the model could have it upload any file rho can read.
+// On Windows, a network path outside is refused as any other, and an upload
+// directory on a share works; the share is this machine's own `C$`, which
+// takes an administrator.
 // Owner: browser file_upload paths
-#[cfg(unix)]
 #[test]
 fn uploads_come_only_from_the_upload_directory() {
     let outside = tempfile::tempdir().unwrap();
@@ -28,8 +30,6 @@ fn uploads_come_only_from_the_upload_directory() {
     std::fs::write(root.join("a.txt"), "a").unwrap();
     std::fs::create_dir(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/b.txt"), "b").unwrap();
-    std::os::unix::fs::symlink(&secret, root.join("leak.txt")).unwrap();
-    std::os::unix::fs::symlink(root.join("a.txt"), root.join("alias.txt")).unwrap();
     let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
     // Both temporary directories share a parent, so this reaches the secret.
     let outside_name = outside.path().canonicalize().unwrap();
@@ -37,7 +37,8 @@ fn uploads_come_only_from_the_upload_directory() {
     let climbing = PathBuf::from("docs/../..")
         .join(outside_name.file_name().unwrap())
         .join("secret.txt");
-    let cases = [
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut cases = vec![
         (
             "relative and nested",
             paths(&["a.txt", "docs/b.txt"]),
@@ -49,21 +50,34 @@ fn uploads_come_only_from_the_upload_directory() {
             Outcome::Accepted(vec![root.join("a.txt")]),
         ),
         (
-            "a link to a file inside",
-            paths(&["alias.txt"]),
+            "`..` inside",
+            paths(&["docs/../a.txt"]),
             Outcome::Accepted(vec![root.join("a.txt")]),
         ),
         ("climbing out", vec![climbing], Outcome::Refused),
         ("absolute outside", vec![secret.clone()], Outcome::Refused),
-        (
-            "a link pointing out",
-            paths(&["leak.txt"]),
-            Outcome::Refused,
-        ),
         ("a directory", paths(&["docs"]), Outcome::Refused),
         ("a missing file", paths(&["nope.txt"]), Outcome::Refused),
         ("no file", paths(&[]), Outcome::Refused),
     ];
+    // Making a link takes a privilege on Windows.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&secret, root.join("leak.txt")).unwrap();
+        std::os::unix::fs::symlink(root.join("a.txt"), root.join("alias.txt")).unwrap();
+        cases.extend([
+            (
+                "a link to a file inside",
+                paths(&["alias.txt"]),
+                Outcome::Accepted(vec![root.join("a.txt")]),
+            ),
+            (
+                "a link pointing out",
+                paths(&["leak.txt"]),
+                Outcome::Refused,
+            ),
+        ]);
+    }
     let mut outcomes: Vec<_> = cases
         .iter()
         .map(|(case, paths, _)| (*case, outcome(uploads(dir.path(), paths))))
@@ -79,6 +93,30 @@ fn uploads_come_only_from_the_upload_directory() {
         .collect();
     expected.push(("a missing upload directory", Outcome::Refused));
     assert_eq!(outcomes, expected);
+
+    #[cfg(windows)]
+    {
+        let shared = |path: &std::path::Path| {
+            let path = path.to_str().unwrap().trim_start_matches(r"\\?\");
+            let (drive, rest) = path.split_once(':').unwrap();
+            PathBuf::from(format!(r"\\localhost\{drive}${rest}"))
+        };
+        let refusal = |path: PathBuf| {
+            let error = uploads(dir.path(), std::slice::from_ref(&path)).unwrap_err();
+            error.replace(path.to_str().unwrap(), "<path>")
+        };
+        let missing = shared(&outside_name).join("missing.txt");
+        assert_eq!(refusal(missing), refusal(secret));
+
+        let on_share = shared(&root);
+        let file = on_share.join("a.txt");
+        for named in [PathBuf::from("a.txt"), file.clone()] {
+            assert_eq!(
+                outcome(uploads(&on_share, &[named])),
+                Outcome::Accepted(vec![file.canonicalize().unwrap()])
+            );
+        }
+    }
 }
 
 fn outcome(uploads: Result<Uploads, String>) -> Outcome {

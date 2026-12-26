@@ -194,7 +194,9 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
     let mut harness = spawn()?;
     let result = (|| -> Result<()> {
         for (command, told) in [
-            ("restart", "reconnected to rho daemon"),
+            // The restarted daemon tells of the process it ended. That starts a
+            // turn, which may replace the status "reconnected" before it shows.
+            ("restart", "Ended with the daemon"),
             ("stop", "the rho daemon stopped"),
         ] {
             harness.set_phase(command);

@@ -35,18 +35,19 @@ pub(super) struct Passed<'a> {
 /// not compile until someone decides whether a detached run takes it.
 pub(super) fn detach_flags(cli: &Cli) -> Result<Passed<'_>, Vec<&'static str>> {
     let Cli {
-        provider,
-        model,
-        config,
-        auth,
         no_system_prompt,
         no_tools,
         no_subagents,
         agent,
-        reasoning,
-        permission_mode,
         add_dirs,
-        save,
+        // Refused by `config_flags`.
+        provider: _,
+        model: _,
+        config: _,
+        auth: _,
+        reasoning: _,
+        permission_mode: _,
+        save: _,
         // Refused in `validate` with any command.
         no_save: _,
         resume: _,
@@ -56,18 +57,7 @@ pub(super) fn detach_flags(cli: &Cli) -> Result<Passed<'_>, Vec<&'static str>> {
         minimal: _,
         command: _,
     } = cli;
-    let refused: Vec<_> = [
-        ("--provider", provider.is_some()),
-        ("--model", model.is_some()),
-        ("--config", config.is_some()),
-        ("--auth", auth.is_some()),
-        ("--reasoning", reasoning.is_some()),
-        ("--permission-mode", permission_mode.is_some()),
-        ("--save", *save),
-    ]
-    .into_iter()
-    .filter_map(|(name, set)| set.then_some(name))
-    .collect();
+    let refused = super::cli_config::config_flags(cli);
     if !refused.is_empty() {
         return Err(refused);
     }
@@ -161,8 +151,8 @@ async fn start(
     use std::io::{self, Write};
 
     use rho_protocol::{
-        methods::{SessionNew, SessionPrompt},
-        ContentBlock, ErrorCode, SessionPromptParams,
+        methods::{SessionNewQueried, SessionPrompt},
+        ContentBlock, ErrorCode, SessionNewQuery, SessionPromptParams,
     };
 
     use super::{automation, daemon_cli};
@@ -184,24 +174,30 @@ async fn start(
         .await
         .map_err(|error| AutomationExit::other(error.to_string()))?
         .client;
-    let opened = client.request::<SessionNew>(&new).await.map_err(|error| {
-        let message = format!("could not open a daemon session: {error}");
-        match error.error_code() {
-            // An agent, mode or setup the session cannot open with, or an
-            // environment or cwd the daemon refuses.
-            Some(
-                ErrorCode::SessionOpenFailed
-                | ErrorCode::InvalidParams
-                | ErrorCode::AgentNotForSessions
-                | ErrorCode::ModelRequired
-                | ErrorCode::PermissionModeUnsupported,
-            ) => AutomationExit::configuration(message),
-            // As a turn that failed on its credentials exits.
-            Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
-            _ => AutomationExit::other(message),
-        }
-    })?;
-    crate::worktree::require(new.worktree, opened.worktree.as_ref())
+    let worktree = new.worktree;
+    // Nobody watches a detached run.
+    let query = SessionNewQuery::from(new).unattended();
+    let opened = client
+        .request::<SessionNewQueried>(&query)
+        .await
+        .map_err(|error| {
+            let message = format!("could not open a daemon session: {error}");
+            match error.error_code() {
+                // An agent, mode or setup the session cannot open with, or an
+                // environment or cwd the daemon refuses.
+                Some(
+                    ErrorCode::SessionOpenFailed
+                    | ErrorCode::InvalidParams
+                    | ErrorCode::AgentNotForSessions
+                    | ErrorCode::ModelRequired
+                    | ErrorCode::PermissionModeUnsupported,
+                ) => AutomationExit::configuration(message),
+                // As a turn that failed on its credentials exits.
+                Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
+                _ => AutomationExit::other(message),
+            }
+        })?;
+    crate::worktree::require(worktree, opened.worktree.as_ref())
         .map_err(|error| AutomationExit::configuration(error.to_string()))?;
     let session = opened.session;
     let prompted = client

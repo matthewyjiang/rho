@@ -6,13 +6,16 @@ use std::collections::HashSet;
 
 use rho_protocol::{
     forge_adapter::{self as format, ActionKind, Description, Lookup, OptionalVerb, OrLater},
-    methods::PullRequestActionKind,
+    methods::{LeftOutFile, LeftOutWhy, PullRequestActionKind},
 };
 
 use super::{custom, links::Links};
-use crate::app::pull_requests::model::{
-    ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
-    PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+use crate::app::pull_requests::{
+    model::{
+        ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
+        PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
+    },
+    patch::{Changes, Cutter, FILE_START},
 };
 
 /// The login rho shows for a deleted account, as GitHub does.
@@ -28,6 +31,7 @@ pub(crate) struct Offers {
     /// The forge's name.
     pub(crate) name: String,
     pub(crate) detail: bool,
+    pub(crate) diff: bool,
     pub(crate) status: bool,
     /// Whether its `branch` finds a pull request by commit too
     /// ([`Lookup::Commit`]): it gets `head_oid`, and is asked for a
@@ -79,6 +83,7 @@ impl TryFrom<Description> for Offers {
         )?;
         Ok(Self {
             detail,
+            diff: has(OptionalVerb::Diff),
             status: has(OptionalVerb::Status),
             by_commit: description.lookup == Lookup::Commit,
             actions,
@@ -124,6 +129,43 @@ pub(crate) enum About<'a> {
     This(&'a PrId),
     /// Any on this host, as the one a branch has.
     AnyOn(&'a str),
+}
+
+/// What `answer` says a pull request changes, its patch cut to `limit`
+/// bytes.
+pub(crate) fn diff(answer: format::Diff, limit: u64) -> Result<Changes, String> {
+    let patch = answer.patch.as_bytes();
+    if !patch.is_empty() && !patch.starts_with(FILE_START) {
+        return Err("`patch`: must start with `diff --git `, as git's patches do".to_owned());
+    }
+    let mut cutter = Cutter::new(limit);
+    cutter.push(patch);
+    // A shell's `$(...)` takes the last newline off, and git wants it.
+    if !patch.is_empty() && !patch.ends_with(b"\n") {
+        cutter.push(b"\n");
+    }
+    for file in answer.left_out {
+        let why = match file.why {
+            format::LeftOutWhy::NoText => LeftOutWhy::NoText,
+            format::LeftOutWhy::Limit => LeftOutWhy::Limit,
+            _ => LeftOutWhy::Unknown,
+        };
+        let (additions, deletions) = (file.additions.into(), file.deletions.into());
+        cutter.leave_out(LeftOutFile::new(file.path, additions, deletions, why));
+    }
+    let cut = cutter.end();
+    let files = u64::from(answer.files);
+    if files < cut.seen {
+        return Err(format!(
+            "`files`: is {files}, and `patch` and `left_out` have {}",
+            cut.seen
+        ));
+    }
+    Ok(Changes {
+        head_oid: answer.head_oid.into(),
+        files,
+        cut,
+    })
 }
 
 pub(crate) fn summary(
@@ -272,7 +314,7 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: Vec::new(),
-        viewer: None,
+        viewer: super::super::model::Viewer::Unspecified,
         merged_by: None,
         merge_commit: None,
         actions: offers.actions.clone(),
@@ -317,6 +359,11 @@ pub(crate) fn detail(
                 id: thread.id,
                 path: thread.path,
                 line: thread.line,
+                side: match thread.side {
+                    Some(format::ThreadSide::Old) => Some(ThreadSide::Old),
+                    Some(format::ThreadSide::New) => Some(ThreadSide::New),
+                    _ => None,
+                },
                 state: match thread.state {
                     format::ThreadState::Outdated => ThreadState::Outdated,
                     format::ThreadState::Resolved => ThreadState::Resolved,
@@ -337,7 +384,10 @@ pub(crate) fn detail(
                 OrLater::Known(_) | OrLater::Later(_) => None,
             })
             .collect(),
-        viewer: answer.viewer,
+        viewer: answer.viewer.map_or(
+            super::super::model::Viewer::Unspecified,
+            super::super::model::Viewer::Login,
+        ),
         merged_by: answer.merged_by,
         merge_commit: answer.merge_commit.map(String::from),
         actions: offers.actions.clone(),

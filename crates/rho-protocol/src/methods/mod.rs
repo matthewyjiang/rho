@@ -113,6 +113,7 @@
 //! | [`BOT_SET`] | [`BotSetParams`] | [`BotSetResponse`] |
 //! | [`BOT_OPEN`] | [`BotOpenParams`] | [`BotOpenResponse`] |
 //! | [`BOT_DISCORD_ADD`] | [`BotDiscordAddParams`] | [`BotState`] |
+//! | [`BOT_REMOVAL`] | [`BotRemovalParams`] | [`BotRemoval`] |
 //! | [`BOT_DISCORD_REMOVE`] | [`BotDiscordRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_REMOVE`] | [`BotRemoveParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNELS`] | [`BotChannelsParams`] | [`BotChannelsResponse`] |
@@ -122,6 +123,8 @@
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
+//! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
+//! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -150,7 +153,7 @@
 //! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
 //! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
 //! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
-//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_SET`] | [`SharedSetQuery`]: [`SharedSetParams`], with the value it replaces beside it | [`SharedItem`] |
 //! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
 //! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
@@ -248,7 +251,9 @@ use serde::{de::DeserializeOwned, Serialize};
 mod agents;
 mod auth;
 mod background;
-mod bot;
+pub(crate) mod bot;
+pub(crate) mod bot_approval;
+pub(crate) mod bot_linked;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -256,13 +261,14 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_stopping;
 mod daemon_update;
 mod device;
 mod device_join;
 mod device_revoke;
 mod entries;
 mod event;
-mod forge;
+pub(crate) mod forge;
 mod fs;
 mod git;
 mod git_head;
@@ -318,6 +324,7 @@ mod session_commands;
 mod session_control;
 mod session_evidence;
 mod session_hooks;
+mod session_new;
 mod setup;
 mod shared_setup;
 mod shell;
@@ -340,6 +347,8 @@ pub use agents::*;
 pub use auth::*;
 pub use background::*;
 pub use bot::*;
+pub use bot_approval::*;
+pub use bot_linked::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -347,6 +356,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
@@ -409,6 +419,7 @@ pub use session_commands::*;
 pub use session_control::*;
 pub use session_evidence::*;
 pub use session_hooks::*;
+pub use session_new::*;
 pub use setup::*;
 pub use shared_setup::*;
 pub use shell::*;
@@ -558,15 +569,15 @@ protocol! {
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
         MeshSharedExchange = MESH_SHARED_EXCHANGE: SharedExchange => SharedExchange,
-        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+        // NEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
-        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         // NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
@@ -576,9 +587,9 @@ protocol! {
         SessionControlAct = SESSION_CONTROL_ACT: SessionControlActParams => SessionControlActResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
-        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
         SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
         SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
@@ -635,6 +646,7 @@ protocol! {
         BotSet = BOT_SET: BotSetParams => BotSetResponse,
         BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
         BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
+        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval,
         BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
         BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
         BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
@@ -644,6 +656,8 @@ protocol! {
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
         BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
+        BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
+        BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -673,7 +687,8 @@ protocol! {
         SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
         SharedStart = SHARED_START: SharedStartParams => SharedSetup,
         SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
-        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        // NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+        SharedSet = SHARED_SET: SharedSetParams as SharedSetQuery => SharedItem,
         SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
         SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
@@ -754,6 +769,7 @@ protocol! {
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
+        ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,

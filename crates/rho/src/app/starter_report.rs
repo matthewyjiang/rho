@@ -22,6 +22,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rho_protocol::AnswerStop;
+use rho_sdk::model::{ContentBlock, Message};
 use serde::{Deserialize, Serialize};
 
 use super::{mesh::addressed::Addressed, self_questions::SelfQuestions};
@@ -112,6 +113,9 @@ struct TurnReports {
     marked: Option<(ReportId, ReportKind)>,
     /// Those written, oldest first.
     written: Vec<Report>,
+    /// How many of them, the one marked included, came before the starter
+    /// last asked for more in the turn, so none of those answers it.
+    before_ask: usize,
 }
 
 impl StarterReport {
@@ -137,7 +141,11 @@ impl StarterReport {
     /// Marks the turn under way as reporting `kind`, in the next message the
     /// model ends on; a later mark ahead of that message replaces it.
     pub(crate) fn mark(&self, kind: ReportKind) {
-        self.turn().marked = Some((ReportId::new(), kind));
+        let mut turn = self.turn();
+        // A mark it replaces makes no report, so the starter's message came
+        // before this one (see `asked_more`).
+        turn.before_ask = turn.before_ask.min(turn.written.len());
+        turn.marked = Some((ReportId::new(), kind));
     }
 
     /// The model ended on the message `text`, with no tool call, though its
@@ -154,6 +162,27 @@ impl StarterReport {
                 ..Report::new(kind, text.to_owned(), AnswerStop::EndTurn)
             });
         }
+    }
+
+    /// Rho's loop saved its last message, `message`: as [`Self::replied`],
+    /// if the model ended on it.
+    pub(crate) fn saved(&self, message: &Message) {
+        if let Some(reply) = ending_reply(message) {
+            self.replied(&reply);
+        }
+    }
+
+    /// The starter's message joined the turn under way: only a report the
+    /// turn makes from here on answers it.
+    pub(crate) fn asked_more(&self) {
+        let mut turn = self.turn();
+        turn.before_ask = turn.written.len() + usize::from(turn.marked.is_some());
+    }
+
+    /// How many of the turn's reports came before the starter last asked for
+    /// more in it (see [`Self::asked_more`]); it stays until [`Self::take`].
+    pub(crate) fn before_ask(&self) -> usize {
+        self.turn().before_ask
     }
 
     /// Whether a report is marked whose text the model has yet to write.
@@ -200,6 +229,7 @@ impl TurnReports {
         let Self {
             marked,
             mut written,
+            before_ask: _,
         } = self;
         let Some((text, stop)) = answer else {
             return written;
@@ -217,4 +247,18 @@ impl TurnReports {
         }
         written
     }
+}
+
+/// The text of `message`, if it is a model reply that calls no tool, which
+/// its turn ends on unless something makes the turn go on.
+fn ending_reply(message: &Message) -> Option<String> {
+    message
+        .completed_assistant_content()?
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(Some(text.as_str())),
+            ContentBlock::ToolCall(_) => Some(None),
+            ContentBlock::Image(_) => None,
+        })
+        .collect()
 }

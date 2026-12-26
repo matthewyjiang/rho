@@ -392,7 +392,7 @@ fn cards(transcript: &DisplayTranscript) -> impl Iterator<Item = FeedEvent> + '_
 }
 
 /// The card that shows `row`, with a notification's typed side.
-fn card(row: &DisplayRow) -> FeedEvent {
+pub(crate) fn card(row: &DisplayRow) -> FeedEvent {
     let text = row.card_text();
     let (display, notification) = match row {
         DisplayRow::Notification(row) => (

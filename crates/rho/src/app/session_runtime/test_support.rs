@@ -165,6 +165,7 @@ pub(in crate::app) async fn unattended_runtime_on(
         surfaces: None,
         pull_requests: None,
         triggers: None,
+        lost_processes: None,
         browser: None,
         questions,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -185,6 +186,7 @@ pub(in crate::app) async fn host_woken_runtime_on(
         surfaces: None,
         pull_requests: None,
         triggers: None,
+        lost_processes: None,
         browser: None,
         children: ChildAgents::HostThreads,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -208,6 +210,7 @@ pub(in crate::app) async fn idle_woken_runtime_on(
         surfaces: None,
         pull_requests: None,
         triggers: None,
+        lost_processes: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: None,
@@ -232,6 +235,7 @@ pub(in crate::app) async fn reporting_runtime_on(
         surfaces: Some(crate::tools::ui::SurfaceHost::default()),
         pull_requests: None,
         triggers: None,
+        lost_processes: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
@@ -308,6 +312,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_processes: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,

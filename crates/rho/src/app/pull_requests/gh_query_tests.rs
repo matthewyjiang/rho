@@ -1,12 +1,13 @@
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
-use super::*;
+use super::{pull::GhThread, *};
 use crate::app::pull_requests::{
     gh::GH_ACTIONS,
     model::{
         BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, Head, MergeMethod, Mergeable,
-        Post, PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        Post, PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadSide, ThreadState,
+        Verdict,
     },
 };
 
@@ -420,6 +421,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                     "reviewThreads": { "totalCount": 1, "nodes": [{
                         "id": "PRRT_1", "isResolved": false, "isOutdated": false,
                         "path": "src/lib.rs", "line": 3,
+                        "diffSide": "RIGHT", "subjectType": "LINE",
                         "comments": {
                             "totalCount": 20,
                             "nodes": (1..=10).map(thread_comment).collect::<Vec<_>>()
@@ -531,13 +533,14 @@ fn a_full_read_takes_what_the_watch_needs() {
             id: "PRRT_1".to_owned(),
             path: "src/lib.rs".to_owned(),
             line: Some(3),
+            side: Some(ThreadSide::New),
             state: ThreadState::Open,
             comments: (1..=10).chain(16..=20).map(thread_post).collect(),
             more_comments: 5,
         }],
         older_threads: 0,
         merge_methods: vec![MergeMethod::Rebase, MergeMethod::Squash],
-        viewer: Some("rho-bot".to_owned()),
+        viewer: super::super::model::Viewer::Login("rho-bot".to_owned()),
         merged_by: Some("bob".to_owned()),
         merge_commit: Some("9f8e7d6".to_owned()),
         actions: GH_ACTIONS.to_vec(),
@@ -557,6 +560,36 @@ fn a_full_read_takes_what_the_watch_needs() {
             ..Batch::default()
         }
     );
+}
+
+// Covers: a thread says which version of the file its line counts in, so a
+// client doesn't open another line for one on a removed line; one on a whole
+// file, which GitHub gives the line 1, has neither, nor has one whose line
+// is gone. As GitHub answered for threads of rust-lang/rust and others.
+// Owner: pure unit (wire contract)
+#[test]
+fn a_thread_says_which_version_its_line_counts_in() {
+    use rho_protocol::PullRequestThreadSide as Side;
+    for (side, subject, line, expected) in [
+        ("LEFT", "LINE", Some(2581), (Some(2581), Some(Side::Old))),
+        ("RIGHT", "LINE", Some(289), (Some(289), Some(Side::New))),
+        ("RIGHT", "FILE", Some(1), (None, None)),
+        ("RIGHT", "LINE", None, (None, None)),
+        ("MIDDLE", "LINE", Some(7), (Some(7), None)),
+    ] {
+        let thread: GhThread = serde_json::from_value(json!({
+            "id": "PRRT_1", "isResolved": false, "isOutdated": false, "path": "src/lib.rs",
+            "line": line, "diffSide": side, "subjectType": subject,
+            "comments": { "totalCount": 0, "nodes": [] }
+        }))
+        .unwrap();
+        let sent = rho_protocol::PullRequestThread::from(&thread.into_thread());
+        assert_eq!(
+            (sent.line, sent.side),
+            expected,
+            "{side} {subject} {line:?}"
+        );
+    }
 }
 
 // Covers: a full read counts a workflow run still going with no job queued

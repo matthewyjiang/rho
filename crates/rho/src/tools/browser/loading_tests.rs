@@ -52,3 +52,23 @@ fn what_a_page_waits_for_is_counted_and_its_hosts_are_bounded_and_plain() {
         assert_eq!(missing(&StillLoading { requests }), expected);
     }
 }
+
+// Covers: a reply that names an address the browser's check refuses as where a
+// page went on to, or that lets one break the line.
+// Owner: browser tools
+#[tokio::test]
+async fn where_a_page_went_on_to_is_named_only_if_it_may_load() {
+    let cases = [
+        (
+            "http://127.0.0.1/next\nline",
+            "http://127.0.0.1/nextline",
+            true,
+        ),
+        ("http://169.254.169.254/latest/", "169.254.169.254", false),
+    ];
+    for (to, name, is_named) in cases {
+        let went_on = Unfinished::WentOn { to: to.to_owned() };
+        let said = left_open("The page", &went_on).await;
+        assert_eq!(said.contains(name), is_named, "{said}");
+    }
+}

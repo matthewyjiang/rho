@@ -1,7 +1,7 @@
 use rho_sdk::{
     CapabilityOperation, CapabilityRequest, CapabilitySource, PolicyDecision, WorkspacePolicy,
 };
-use rho_tools::ReadLimit as _;
+use rho_tools::FileLimit as _;
 
 use crate::app::bot::ChannelSession;
 use crate::permission::{ModePolicy, PermissionMode, SessionWriteLog};
@@ -11,7 +11,8 @@ pub(crate) enum AppPolicy {
     Allow,
     Mode(ModePolicy),
     /// A bot channel's session, in whatever mode: it reads what its channel
-    /// may and its own conversation, and asks nobody for more.
+    /// may and its own conversation, writes the bot's `MEMORY.md`, and asks nobody
+    /// for more.
     Channel(ChannelSession),
 }
 
@@ -50,12 +51,13 @@ impl WorkspacePolicy for AppPolicy {
                         true
                     }
                     CapabilityOperation::ReadPath { path, .. } => session.allows(path),
+                    CapabilityOperation::WritePath { path, .. } => session.allows_write(path),
                     _ => false,
                 };
                 match allowed {
                     true => PolicyDecision::Allow,
                     false => PolicyDecision::Deny {
-                        reason: "This session can only read what its channel may.".to_owned(),
+                        reason: "This session can only read what its channel may, and write the bot's MEMORY.md.".to_owned(),
                     },
                 }
             }

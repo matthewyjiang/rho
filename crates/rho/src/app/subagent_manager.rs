@@ -26,6 +26,7 @@ use {
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
+    crate::workspace::ProjectTrust,
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
@@ -357,13 +358,10 @@ impl SubagentManager {
 
     pub fn update_selection(
         &self,
-        provider: &str,
-        model: &str,
+        running_on: crate::config::ConversationModel,
         reasoning: rho_sdk::ReasoningLevel,
-        auth: &str,
     ) {
-        self.executor
-            .update_selection(provider, model, reasoning, auth);
+        self.executor.update_selection(running_on, reasoning);
     }
 
     /// Updates the policy snapshot used by future launches. Already-spawned
@@ -395,17 +393,20 @@ impl SubagentManager {
 
     /// Starts adding a git worktree for one delegated run, at the place in
     /// the repository its runs would otherwise work at, starting where the
-    /// config says.
-    pub(crate) fn add_worktree(&self) -> AddingWorktree {
+    /// config says. `trust` is the session's in its project's hooks.
+    pub(crate) fn add_worktree(&self, trust: ProjectTrust) -> AddingWorktree {
         let executor = self.executor.clone();
         let root = self.worktree_root.clone();
+        let mode = executor.launch_permission_mode();
+        let allowed = crate::worktree::Allowed::to_session(trust, Some(mode));
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,
                 None => crate::worktree::root(&crate::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
-            Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
+            let start = executor.worktree_start();
+            Ok(crate::worktree::add(&root, &workspace, start, allowed).await?)
         })))
     }
 
@@ -956,21 +957,27 @@ impl SubagentManager {
             .ok_or_else(|| anyhow::anyhow!("delegated run '{id}' disappeared"))
     }
 
+    /// Stops every run. What the session's owner does next, such as deleting
+    /// it, doesn't wait longer than [`SHUTDOWN_TIMEOUT`] for one that goes on
+    /// all the same; the log says which.
     pub async fn shutdown(&self) {
         let handles = self
             .inner
             .lock()
             .expect("delegated registry lock")
-            .values()
-            .map(|entry| entry.handle.clone())
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.handle.clone()))
             .collect::<Vec<_>>();
-        for handle in &handles {
+        for (_, handle) in &handles {
             handle.cancel();
         }
-        let waits = handles.into_iter().map(|mut handle| async move {
-            handle.wait().await;
+        let waits = handles.into_iter().map(|(run, mut handle)| async move {
+            let ended = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle.wait()).await;
+            if ended.is_err() {
+                tracing::warn!(%run, "a subagent still runs after it was stopped");
+            }
         });
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, futures_util::future::join_all(waits)).await;
+        futures_util::future::join_all(waits).await;
     }
 }
 

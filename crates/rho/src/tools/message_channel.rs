@@ -13,10 +13,11 @@ use super::{
     code_mode::ContextExposure,
     sdk_registry::{StaticToolBundle, ToolBundle},
 };
-use crate::app::bot::{ChannelSession, ChatSession};
+use crate::app::bot::{ChannelSession, ChatSession, LONGEST, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
-const REACT: &str = "react";
+pub(crate) const REACT: &str = "react";
+const START_WORK: &str = "start_work";
 
 /// The tools of a session that answers in a channel.
 pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
@@ -24,7 +25,10 @@ pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
         Arc::new(MessageChannel {
             channel: channel.clone(),
         }),
-        Arc::new(React { channel }),
+        Arc::new(React {
+            channel: channel.clone(),
+        }),
+        Arc::new(StartWork { channel }),
     ])
 }
 
@@ -68,9 +72,9 @@ impl Tool for MessageChannel {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
             name: TOOL_NAME.into(),
-            description:
-                "Send a message to where you were asked. Nobody there sees anything else you write."
-                    .into(),
+            description: format!(
+                "Send a message to where you were asked. Nobody there sees anything else you write. One answers most requests; a turn can send {POSTS}. Markdown works, tables don't. Of a text over {LONGEST} characters the beginning is shown, with the whole in a file."
+            ),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -78,7 +82,7 @@ impl Tool for MessageChannel {
                     "mention": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Accounts to @, by id or name. Nothing in the text @s anyone."
+                        "description": "Accounts to @, by id or name. Nothing in the text @s anyone. It starts a turn of a bot, so @ one only when you need something from it, once a turn."
                     }
                 },
                 "required": ["text"],
@@ -105,7 +109,8 @@ impl Tool for React {
         rho_sdk::model::ToolSpec {
             name: REACT.into(),
             description:
-                "React with an emoji to the message that asked you, when it needs no words.".into(),
+                "Put one emoji on the message that asked you. It is enough for thanks, an ok or news that asks nothing. A question or a request needs words."
+                    .into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -125,6 +130,49 @@ impl Tool for React {
         Box::pin(async move {
             let Reaction { emoji } = arguments(invocation)?;
             output(REACT, self.channel.react(&emoji).await)
+        })
+    }
+}
+
+struct StartWork {
+    channel: ChannelSession,
+}
+
+// Its mode and its model are the owner's to choose.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WantedWork {
+    folder: String,
+    task: String,
+}
+
+impl Tool for StartWork {
+    fn spec(&self) -> rho_sdk::model::ToolSpec {
+        rho_sdk::model::ToolSpec {
+            name: START_WORK.into(),
+            description: format!(
+                "Ask your owner to have work done in a project, for an account that can start work. They read the task word for word and approve it or not. A session of theirs then does it, and you hear how it ended. A task can have {LONGEST_TASK} characters."
+            ),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "folder": {"type": "string", "description": "The top folder of a Git project you can read"},
+                    "task": {"type": "string", "description": "All the session is told: what to do, and what it needs to know from here"}
+                },
+                "required": ["folder", "task"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn security(&self) -> ToolSecurity {
+        ToolSecurity::built_in([])
+    }
+
+    fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let WantedWork { folder, task } = arguments(invocation)?;
+            output(START_WORK, self.channel.start_work(&folder, &task).await)
         })
     }
 }

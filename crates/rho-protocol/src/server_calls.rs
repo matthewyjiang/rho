@@ -3,7 +3,7 @@
 //! handler that answers it. [`crate::server`] decodes each and runs it in
 //! its own task.
 
-use std::{future::Future, ops::ControlFlow, pin::Pin};
+use std::{future::Future, pin::Pin};
 
 use serde_json::Value;
 
@@ -166,7 +166,7 @@ pub(crate) enum ServiceCall {
     Skills(SkillsCall),
     SharedStart(SharedStartParams),
     SharedStop(SharedStopParams),
-    SharedSet(SharedSetParams),
+    SharedSet(SharedSetQuery),
     SharedOnlyHere(SharedOnlyHereParams),
     SharedFollow(SharedFollowParams),
     Sync(SyncCall),
@@ -190,7 +190,7 @@ impl ServiceCall {
             }
             SHARED_START => decode_params::<SharedStart>(params).map(Self::SharedStart),
             SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
-            SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
+            SHARED_SET => decode_params::<SharedSetQueried>(params).map(Self::SharedSet),
             SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
             SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(SyncCall::PREFIX) => {
@@ -386,7 +386,8 @@ impl ServiceCall {
     }
 
     /// The session the call is about, whose events published before its
-    /// answer the connection sends first.
+    /// answer the connection sends first, and which a linked machine that
+    /// calls has to be shown ([`crate::LinkedService::shows`]).
     pub(crate) fn session(&self) -> Option<&SessionId> {
         match self {
             Self::PromptSession(SessionPromptQuery {
@@ -658,16 +659,20 @@ impl ServiceCall {
     /// Not an `async fn`: in a debug build, one that awaited every handler
     /// would keep room on the stack for all of them under whichever one runs.
     pub(crate) fn run<'a, Svc: Service>(self, service: &'a Svc, caller: &'a Caller) -> Answer<'a> {
-        // A linked machine's call runs as `LinkedService` decides, or is
-        // refused, unless it only reads.
-        let call = match caller.bridge_peer() {
-            Some(peer) => match self.run_linked(service.host().linked(), peer) {
-                ControlFlow::Break(answer) => return answer,
-                ControlFlow::Continue(read) => read,
-            },
-            None => self,
-        };
-        match call {
+        match caller.bridge_peer() {
+            Some(peer) => self.run_for_linked(service, caller, peer),
+            None => self.run_here(service, caller),
+        }
+    }
+
+    /// [`Self::run`], for a call no linked machine made, or one it may make
+    /// as any connection does.
+    pub(crate) fn run_here<'a, Svc: Service>(
+        self,
+        service: &'a Svc,
+        caller: &'a Caller,
+    ) -> Answer<'a> {
+        match self {
             Self::Status => answer::<StatusAnswered, _>(|| async move {
                 let mut answer = service.answer_status().await;
                 answer.identity = answer.identity.or_else(|| service.identity());
@@ -962,7 +967,7 @@ impl ServiceCall {
             Self::Skills(call) => call.run(service),
             Self::SharedStart(params) => answer::<SharedStart, _>(|| service.shared_start(params)),
             Self::SharedStop(params) => answer::<SharedStop, _>(|| service.shared_stop(params)),
-            Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
+            Self::SharedSet(query) => answer::<SharedSet, _>(|| service.shared_set_query(query)),
             Self::SharedOnlyHere(params) => {
                 answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
             }

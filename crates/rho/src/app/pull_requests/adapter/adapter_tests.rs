@@ -26,7 +26,8 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        gh::{Forge as _, ReadError},
+        forge::Forge as _,
+        gh::ReadError,
         inbox::PullRequestError,
         model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
         record::LinkOrigin,
@@ -132,6 +133,7 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
     Offers {
         name: "Fake".to_owned(),
         detail,
+        diff: false,
         status: false,
         by_commit: false,
         actions: actions.to_vec(),
@@ -1482,6 +1484,29 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
             ),
             (rollup, review, counts, incomplete)
         );
+    }
+}
+
+// Covers: a thread's `side` is sent as the adapter says it, and left out
+// when it doesn't, or when there is no line for it to count.
+// Owner: forge adapters
+#[test]
+fn a_threads_side_is_sent_as_the_adapter_says() {
+    use rho_protocol::PullRequestThreadSide as Side;
+    for (place, expected) in [
+        (json!({ "line": 4, "side": "old" }), Some(Side::Old)),
+        (json!({ "line": 4, "side": "new" }), Some(Side::New)),
+        (json!({ "line": 4 }), None),
+        (json!({ "side": "new" }), None),
+    ] {
+        let mut thread = json!({ "id": "1", "path": "a", "state": "open", "comments": [] });
+        let fields = place.as_object().unwrap().clone();
+        thread.as_object_mut().unwrap().extend(fields);
+        let read = answer(1, json!({ "threads": [thread] })).to_string();
+        let read = read_detail(read.as_bytes()).unwrap();
+        let detail = detail(&pr(1), read, &offers(true, &[])).unwrap();
+        let sent = PullRequestDetail::from(&Detailed { detail, at: NOW });
+        assert_eq!(sent.threads[0].side, expected, "{place}");
     }
 }
 

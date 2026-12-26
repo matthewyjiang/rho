@@ -211,6 +211,20 @@ Hosts and servers often spell these names their own way. T3 Code, for example, w
 
 MCP tool calls use Rho's native tool registry, cancellation, and shutdown path. MCP error results and transport failures become tool failures without stopping sibling servers.
 
+### What holds these tools
+
+Rho checks its own tools before they act. It does not check an MCP server's tools the same way, because it can't see what they do:
+
+| Setting | MCP tools | OpenAPI tools |
+| --- | --- | --- |
+| [Permission mode](/configuration/permissions) | Not held, in any mode, Plan included. | Not held, in any mode. |
+| An [agent's `tools` list](/subagents) | Not held. | Not held. |
+| `before_tool_use` [hooks](/hooks) | Not held, also by a hook without `tools`. | Held by a hook without `tools`. |
+| `after_tool_use` hooks | A hook without `tools` hears of them. | A hook without `tools` hears of them. |
+| The server's or source's own `allow` and `deny` | Held. | Held. |
+
+[OpenAPI tools](/integrations/openapi) send only `GET` and `HEAD` requests. An MCP tool can do whatever its server can, so list the tools an agent must not call under that server's `deny`, or turn the server off. A hook can't name either kind in its `tools` yet.
+
 ### Tool declarations
 
 Rho reads more than the name, description, and input schema:

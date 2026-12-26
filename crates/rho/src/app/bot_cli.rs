@@ -11,16 +11,17 @@ use futures_util::FutureExt as _;
 use rho_protocol::{
     methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
     BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
-    BotDiscordAddParams, BotFace, BotFolder, BotGetParams, BotLevel, BotOpenParams,
-    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
-    DaemonNotification, SecretValue, SessionId,
+    BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder, BotGetParams, BotLevel,
+    BotOpenParams, BotPart, BotRemoval, BotRemovalParams, BotRemoveParams, BotSetParams, BotState,
+    BotVisibleChannel, Client, ClientError, DaemonFeature, DaemonIdentity, DaemonNotification,
+    MeshListParams, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::{
     automation::AutomationExit,
     automation_protocol::TerminalReason,
-    bot::{self, Refused},
+    bot::Refused,
     daemon_cli::{self, Reach},
     inline_rows::{choose, Turn},
     machines_cli::shown_folder,
@@ -30,6 +31,7 @@ use crate::{
     caller_context::SESSION_ID_ENV,
     cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
     daemon::{ConnectAs, Connection},
+    presentation::label::plural,
     stdio::stdin_is_terminal,
 };
 
@@ -64,7 +66,11 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             service: Some(BotServiceName::Discord),
             ..
         } => Some("put the bot on Discord"),
-        BotCommand::Rm => Some("remove the bot"),
+        BotCommand::Rm { service: None, .. } => Some("delete the bot"),
+        BotCommand::Rm {
+            service: Some(BotServiceName::Discord),
+            ..
+        } => Some("take the bot off Discord"),
         BotCommand::Channel {
             command: Some(BotChannelCommand::Add { .. }),
         } => Some("add a channel"),
@@ -72,7 +78,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             command: Some(BotChannelCommand::Rm { .. }),
         } => Some("remove a channel"),
         BotCommand::Access {
-            level: Some(BotLevelName::Ask),
+            level: Some(BotLevelName::Ask | BotLevelName::Work),
             ..
         } => Some("give someone access"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
@@ -90,7 +96,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
 /// Runs `command`; without one, shows the bot, as JSON when `json`.
 pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
     let refused = command.as_ref().and_then(for_a_person);
-    if let Some(what) = refused.filter(|_| bot::is_on() && of_an_agent()) {
+    if let Some(what) = refused.filter(|_| of_an_agent()) {
         anyhow::bail!("An agent can't {what}. Do it in Settings, or in a terminal of your own.");
     }
     let mut rho = connect().await?;
@@ -102,16 +108,14 @@ pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Resu
         })
 }
 
+/// What helps when the Rho that runs lacks what this one has.
+const RESTART: &str = "run `rho daemon restart` once its jobs finish, then try again";
+
 async fn connect() -> anyhow::Result<Connection> {
-    if !bot::is_on() {
-        anyhow::bail!("this Rho has no bot");
-    }
     // A frontend's connection, which alone may change what others can ask.
     let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {
-        anyhow::bail!(
-            "the Rho that runs is older than this one and has no bot; run `rho daemon restart` once its jobs finish, then try again"
-        );
+        anyhow::bail!("the Rho that runs is older than this one and has no bot; {RESTART}");
     }
     Ok(rho)
 }
@@ -121,7 +125,7 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
         let state = state(&rho.client).await?;
         match json {
             true => println!("{}", serde_json::to_string_pretty(&state)?),
-            false => print!("{}", text(state.bot.as_ref())),
+            false => print!("{}", text(&state)),
         }
         return Ok(());
     };
@@ -157,12 +161,27 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
                 println!("Discord didn't take the picture: {why}");
             }
         }
-        BotCommand::Rm => {
-            let bot = bot(client).await?;
-            client
-                .request::<methods::BotRemove>(&BotRemoveParams::default())
-                .await?;
-            println!("Removed {}", bot.name);
+        BotCommand::Rm { service: None, yes } => {
+            let name = bot(client).await?.name;
+            if yes || agreed(client, BotPart::Whole, &format!("Delete {name}?")).await? {
+                client
+                    .request::<methods::BotRemove>(&BotRemoveParams::default())
+                    .await?;
+                println!("Deleted {name}");
+            }
+        }
+        BotCommand::Rm {
+            service: Some(BotServiceName::Discord),
+            yes,
+        } => {
+            let name = bot(client).await?.name;
+            let question = format!("Take {name} off Discord?");
+            if yes || agreed(client, BotPart::Discord, &question).await? {
+                client
+                    .request::<methods::BotDiscordRemove>(&BotDiscordRemoveParams::default())
+                    .await?;
+                println!("Took {name} off Discord");
+            }
         }
         BotCommand::Channel { command: None } => {
             for channel in visible(client).await? {
@@ -184,13 +203,18 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
             println!("Added #{}", channel.name);
         }
         BotCommand::Channel {
-            command: Some(BotChannelCommand::Rm { channel }),
+            command: Some(BotChannelCommand::Rm { channel, yes }),
         } => {
             let channel = added(client, &channel).await?;
-            client
-                .request::<methods::BotChannelRemove>(&BotChannelParams::new(&channel.id))
-                .await?;
-            println!("Removed #{}", channel.name);
+            let part = BotPart::Channel {
+                channel: channel.id.clone(),
+            };
+            if yes || agreed(client, part, &format!("Remove #{}?", channel.name)).await? {
+                client
+                    .request::<methods::BotChannelRemove>(&BotChannelParams::new(&channel.id))
+                    .await?;
+                println!("Removed #{}", channel.name);
+            }
         }
         BotCommand::Access {
             channel,
@@ -216,11 +240,57 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
             rm,
         } => {
             let channel = added(client, &channel).await?;
-            can_read(client, &channel.id, &folder, !rm).await?;
+            if rm {
+                no_longer_read(client, &channel, &folder).await?;
+            } else {
+                can_read(client, &channel.id, &folder).await?;
+            }
             println!("{}", can_read_line(&added(client, &channel.id).await?));
         }
     }
     Ok(())
+}
+
+/// Whether the person, asked `question`, wants all of `part` deleted.
+async fn agreed(client: &Client, part: BotPart, question: &str) -> anyhow::Result<bool> {
+    if !in_terminal() {
+        anyhow::bail!("this deletes conversations for good; say so with `--yes`");
+    }
+    let kept = match part {
+        BotPart::Whole => "Sessions it started, and everything on Discord",
+        _ => "The bot's private chat and memory, sessions it started, and everything on Discord",
+    };
+    let params = BotRemovalParams::new(part);
+    let removal = client.request::<methods::BotRemovalRead>(&params).await?;
+    println!("{question}");
+    let removed = removed_lines(&removal);
+    if !removed.is_empty() {
+        println!("\nDeleted\n  {}", removed.join("\n  "));
+    }
+    println!("\nKept\n  {kept}\n");
+    let answer = typed("Delete? [y/N] ").await?.to_lowercase();
+    Ok(answer == "y" || answer == "yes")
+}
+
+/// What `removal` deletes, a line for each kind.
+fn removed_lines(removal: &BotRemoval) -> Vec<String> {
+    let counted = |count: u64, what| plural(usize::try_from(count).unwrap_or(usize::MAX), what);
+    let chat = removal.chat.then(|| "Its chat".to_owned());
+    let channels = (removal.channel_conversations > 0)
+        .then(|| counted(removal.channel_conversations, "channel conversation"));
+    let named = removal.files.join(", ");
+    let others = removal.file_count - removal.files.len() as u64;
+    let more = (others > 0).then(|| format!(" and {others} more"));
+    let files = (removal.file_count > 0).then(|| {
+        let files = counted(removal.file_count, "file");
+        format!("{files} in its folder: {named}{}", more.unwrap_or_default())
+    });
+    let memory = removal.memory.then(|| "Its memory".to_owned());
+    let token = removal.token.then(|| "Its Discord token".to_owned());
+    [chat, channels, memory, token, files]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// The session of the bot's private chat, started if there is none yet.
@@ -419,9 +489,10 @@ async fn choose_access(client: &Client, channel: &str) -> anyhow::Result<()> {
 
 fn turned(level: BotLevel, turn: Turn) -> BotLevel {
     match (level, turn) {
-        (_, Turn::Left) => BotLevel::None,
-        (BotLevel::None, Turn::Right) => BotLevel::Ask,
-        (other, Turn::Right) => other,
+        (BotLevel::Ask, Turn::Left) | (BotLevel::None, Turn::Left) => BotLevel::None,
+        (BotLevel::None, Turn::Right) | (BotLevel::Work, Turn::Left) => BotLevel::Ask,
+        (BotLevel::Ask, Turn::Right) | (BotLevel::Work, Turn::Right) => BotLevel::Work,
+        (other, _) => other,
     }
 }
 
@@ -433,20 +504,71 @@ async fn choose_folders(client: &Client, channel: &str) -> anyhow::Result<()> {
         if typed.is_empty() {
             return Ok(());
         }
-        match can_read(client, channel, Path::new(&typed), /*allowed*/ true).await {
+        match can_read(client, channel, Path::new(&typed)).await {
             Ok(()) => println!("{}", can_read_line(&added(client, channel).await?)),
             Err(error) => println!("{}", error.to_string().red()),
         }
     }
 }
 
-async fn can_read(
+/// Lets the bot read `folder` for `channel`, on the linked machine it names
+/// as `machine:path`, if it names one.
+async fn can_read(client: &Client, channel: &str, folder: &Path) -> anyhow::Result<()> {
+    // One of this machine names no other, also with a drive's `:` in it.
+    let may_name_machine = !folder.is_absolute() && folder.to_string_lossy().contains(':');
+    let machines = if may_name_machine {
+        let asked = MeshListParams::default();
+        let listed = client.request::<methods::MeshList>(&asked);
+        listed.await.map_err(plain)?.machines
+    } else {
+        Vec::new()
+    };
+    let machines = machines
+        .into_iter()
+        .map(|machine| DaemonIdentity::new(machine.identity.id, machine.name));
+    set_can_read(client, channel, folder, machines, /*allowed*/ true).await
+}
+
+/// Lets it no longer. The channel's own folders say which machine is meant,
+/// which may be linked no more.
+async fn no_longer_read(
+    client: &Client,
+    channel: &BotChannel,
+    folder: &Path,
+) -> anyhow::Result<()> {
+    let folders = channel.can_read.iter();
+    let machines = folders.filter_map(|folder| folder.machine.clone());
+    set_can_read(
+        client,
+        &channel.id,
+        folder,
+        machines,
+        /*allowed*/ false,
+    )
+    .await
+}
+
+async fn set_can_read(
     client: &Client,
     channel: &str,
     folder: &Path,
+    mut machines: impl Iterator<Item = DaemonIdentity>,
     allowed: bool,
 ) -> anyhow::Result<()> {
-    let params = BotChannelCanReadParams::new(channel, full(folder)?, allowed);
+    let there = folder.to_str().and_then(|folder| {
+        let (name, path) = folder.split_once(':')?;
+        Some((machines.find(|machine| machine.name == name)?.id, path))
+    });
+    let params = match there {
+        Some((machine, path)) => {
+            // An older one would take it for a folder of this machine.
+            if !client.daemon_features().contains(&DaemonFeature::LinkedBot) {
+                anyhow::bail!("the Rho that runs is older than this one and reads on no linked machine; {RESTART}");
+            }
+            BotChannelCanReadParams::new(channel, path.into(), allowed).on(machine)
+        }
+        None => BotChannelCanReadParams::new(channel, full(folder)?, allowed),
+    };
     let read = client.request::<methods::BotChannelCanRead>(&params);
     read.await.map(drop).map_err(plain)
 }
@@ -478,6 +600,7 @@ async fn set_access(
     let level = match level {
         BotLevelName::None => BotLevel::None,
         BotLevelName::Ask => BotLevel::Ask,
+        BotLevelName::Work => BotLevel::Work,
     };
     let params = BotChannelLevelParams::new(&channel.id, id, level);
     client
@@ -567,8 +690,8 @@ fn one_of<'a, T>(
 fn level_words(level: BotLevel) -> &'static str {
     match level {
         BotLevel::None => "No access",
-        // `Work` gives nothing more until the bot can start work.
-        BotLevel::Ask | BotLevel::Work => "Can ask",
+        BotLevel::Ask => "Can ask",
+        BotLevel::Work => "Can start work",
         _ => "Unknown",
     }
 }
@@ -579,9 +702,11 @@ fn access(account: &BotAccount) -> String {
 }
 
 fn can_read_line(channel: &BotChannel) -> String {
-    let shown = |folder: &BotFolder| match &folder.lead {
-        Some(lead) => format!("{lead} (lead)"),
-        None => shown_folder(&folder.path, crate::paths::home_dir().as_deref()),
+    let shown = |folder: &BotFolder| match (&folder.machine, &folder.lead) {
+        (Some(machine), Some(lead)) => format!("{lead} (lead on {})", machine.name),
+        (Some(machine), None) => format!("{}:{}", machine.name, folder.path.display()),
+        (None, Some(lead)) => format!("{lead} (lead)"),
+        (None, None) => shown_folder(&folder.path, crate::paths::home_dir().as_deref()),
     };
     let folders: Vec<_> = channel.can_read.iter().map(shown).collect();
     match folders.is_empty() {
@@ -592,10 +717,16 @@ fn can_read_line(channel: &BotChannel) -> String {
 
 /// The bot, then each channel with who has access there and what the bot can
 /// read for it.
-fn text(bot: Option<&Bot>) -> String {
-    let Some(bot) = bot else {
-        return "no bot\n".to_owned();
-    };
+fn text(state: &BotState) -> String {
+    let bot = state.bot.as_ref();
+    let mut text = bot.map_or_else(|| "no bot\n".to_owned(), text_of);
+    if let Some(why) = &state.removal_waits {
+        text += &format!("\nNot all deleted yet: {why}\nRho keeps trying\n");
+    }
+    text
+}
+
+fn text_of(bot: &Bot) -> String {
     let Some(discord) = &bot.discord else {
         return format!("{}\n", bot.name);
     };

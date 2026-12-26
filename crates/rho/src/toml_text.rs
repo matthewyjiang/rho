@@ -153,9 +153,12 @@ fn start(text: &str, span: Option<Range<usize>>) -> Option<Position> {
     span.map(|span| Position::at(text, span.start))
 }
 
+/// A text's document that knows where each item sits.
+pub(crate) type Spanned<'text> = Document<&'text str>;
+
 /// `text` as a document that knows where each item sits, or `None` when it
 /// does not parse.
-pub(crate) fn spanned(text: &str) -> Option<Document<&str>> {
+pub(crate) fn spanned(text: &str) -> Option<Spanned<'_>> {
     Document::parse(text).ok()
 }
 

@@ -43,7 +43,10 @@ Other operations are `read_path`, `write_path`, `discover_instructions`,
 `network_access`, `load_skill`, and `control_session`, which names the
 `action` a tool takes on another agent session (`new`, `prompt`, `steer`, or
 `cancel`), the `session`, `null` for one it starts, its `workspace`, and the
-`text` it sends, `null` for a cancel.
+`text` it sends. Pausing or removing another session's
+[trigger](/tools-workspace/triggers) sends nothing, so there `text` says what is
+done, such as ``Remove trigger `ci`. Nothing is sent or started.`` It is `null`
+for a cancel.
 
 `after_tool_use` uses the same capability summary for the first request that
 call passed to authorize. Multi-capability calls still emit one
@@ -73,7 +76,8 @@ call authorized, ran, and exited with status 1:
 `process` reports how a process the call ran to completion exited, so a hook
 reads the exit code and output instead of parsing the text the model saw. It is
 `null` for tools that run no process and for calls that timed out, were
-cancelled, or never started. `exit_code` is `null` when the process ended
+cancelled, never started, or left their command
+[running in the background](/tools-workspace/background-processes#commands-that-take-long). `exit_code` is `null` when the process ended
 without one, for example when a signal killed it.
 
 Output is cut at two layers. The built-in shell tools give the model the start
@@ -86,11 +90,12 @@ usually agree, but read `exit_code` when you need the process's answer.
 
 `input_requested` names what the run waits for, as `approval`,
 `plan_approval`, or `question`, and summarizes it in one line: an approval's
-operation and policy reason, a plan's first line, or a questionnaire's title
-(its first question when untitled). Like other payloads, the summary carries
-path and command text unredacted, so a hook that forwards it to a push service
-sends that text too. `identity.run_id` is `null`. Answer the
-request from a client; a hook cannot.
+operation, its reason and the first line of any text it sends to a session, a
+plan's first line, or a questionnaire's title (its first question when
+untitled). Like other payloads, the summary carries paths, commands and the text
+sent to a session unredacted, so a hook that forwards it to a push service sends
+those too. `identity.run_id` is `null`. Answer the request from a client; a hook
+cannot.
 
 ```json
 {
@@ -156,6 +161,11 @@ case $command in
   *) echo '{"version": 1, "decision": "continue"}' ;;
 esac
 ```
+
+This pattern only matches at the start, so `RTK_DISABLED=1; git push`,
+`FOO=1; git push` and `cd app && git push` get past it. Matching
+`*"git push"*` catches those, but also commands that only mention it, and still
+misses forms such as `git -C app push`.
 
 A rule about exactly what runs should read `shell_command`. Approvals, including
 "Allow for session", always match the command that runs.
@@ -293,19 +303,18 @@ timeout, and exact environment for every hook, with `status: "untrusted"` on
 project hooks that have not been trusted. A hook whose file sets
 `enabled = false` is listed with `status: "off"`. The file's status wins over
 the hook's own: an off hook in an untrusted project file is listed as
-`untrusted`. Only `rho/hooks/list`, which lists each hooks file on its own,
-reports `disabled`: the hooks of a file that would load while another hooks
-file is invalid, since a session then runs none. `/hooks` and
-`rho(action="hooks")` name the invalid file under `invalid` and list only
-the hooks the session runs.
+`untrusted`. `/hooks` and `rho(action="hooks")` list under `missing` each hook
+that does not run because something in its file is wrong, for the session and
+the sessions and subagents it started, and whether it may block tools.
 
 Project hooks must name their program by path (`./relative` or absolute), never
 a bare `PATH` name, so trusting a workspace cannot silently bind whatever `PATH`
 happens to resolve to. Relative project paths resolve against the project root
 once at load, and diagnostics show the resolved path.
 
-A hooks file that fails validation in a trusted workspace disables hooks for
-that session and logs why. It never half-loads.
+Something wrong in a trusted project's file switches off only the hook it is
+in, or the project's hooks if the file cannot be read, and never yours. See
+[When something is wrong](/hooks#when-something-is-wrong).
 
 ## What a hook program gets
 

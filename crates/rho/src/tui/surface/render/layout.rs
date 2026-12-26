@@ -3,8 +3,9 @@
 //! Every block keeps the focused control's rows in its own coordinates.
 use super::{clip_line, Block, Node, Painter, TextRole, Theme, GUTTER};
 use crate::tui::{
+    feed_image::RenderedImagePlacement,
     render::spans_display_width,
-    surface::tree::{Align, Justify, RowItem},
+    surface::tree::{Align, Justify, MediaKind, PictureSize, RowItem},
 };
 use ratatui::{
     style::Style,
@@ -23,15 +24,26 @@ const MIN_CARD: usize = 22;
 
 impl Block {
     pub(super) fn plain(lines: Vec<Line<'static>>) -> Self {
-        Self { lines, focus: None }
+        Self {
+            lines,
+            ..Self::default()
+        }
     }
 
     pub(super) fn append(&mut self, other: Self) {
+        let top = self.lines.len();
         if let Some(range) = other.focus {
-            let top = self.lines.len();
             self.focus = Some(top + range.start..top + range.end);
         }
+        self.place(other.pictures, top, /*left*/ 0);
         self.lines.extend(other.lines);
+    }
+
+    /// Takes in `pictures` of a block whose first cell is at `top` and `left`.
+    fn place(&mut self, pictures: Vec<RenderedImagePlacement>, top: usize, left: usize) {
+        let pictures = pictures.into_iter();
+        self.pictures
+            .extend(pictures.map(|picture| picture.moved(top, left)));
     }
 
     /// Adds what failed checks say, in view with the control above them.
@@ -48,6 +60,8 @@ impl Block {
             for line in &mut self.lines {
                 line.spans.insert(0, Span::raw(" ".repeat(indent)));
             }
+            let pictures = std::mem::take(&mut self.pictures);
+            self.place(pictures, /*top*/ 0, indent);
         }
         self
     }
@@ -58,6 +72,8 @@ impl Block {
         if width >= MIN_FRAMED {
             self.focus = self.focus.map(|range| range.start + 1..range.end + 1);
             self.lines = framed(self.lines, width, border, left);
+            let pictures = std::mem::take(&mut self.pictures);
+            self.place(pictures, /*top*/ 1, left.chars().count());
         }
         self
     }
@@ -67,13 +83,14 @@ impl Block {
         let height = cells.iter().map(|(_, block)| block.lines.len()).max();
         let mut joined = Self {
             lines: vec![Line::default(); height.unwrap_or(0)],
-            focus: None,
+            ..Self::default()
         };
         for (x, block) in cells {
             let top = offset(joined.lines.len() - block.lines.len(), align);
             if let Some(range) = block.focus {
                 joined.focus = Some(top + range.start..top + range.end);
             }
+            joined.place(block.pictures, top, x);
             for (line, row) in joined.lines.iter_mut().skip(top).zip(block.lines) {
                 let pad = x.saturating_sub(spans_display_width(&line.spans));
                 if pad > 0 {
@@ -90,7 +107,7 @@ impl Painter<'_> {
     pub(super) fn control(&self, lines: Vec<Line<'static>>, focus: Option<usize>) -> Block {
         Block {
             focus: self.is_focused(focus).then_some(0..lines.len()),
-            lines,
+            ..Block::plain(lines)
         }
     }
 
@@ -128,19 +145,9 @@ impl Painter<'_> {
     ) -> Block {
         let mut column = Block::default();
         let mut above: Option<&Node> = None;
-        let (list, needs) = self.list(children, width);
+        let (list, needs) = self.list(children.iter(), width);
         for (index, (child, needed)) in children.iter().zip(needs).enumerate() {
-            let natural = match align {
-                Align::Start | Align::Stretch => width,
-                Align::Center | Align::End => self.natural(child, width),
-            };
-            // A row or column that is placed gets only the width it needs.
-            // Given more, it would place its own children in the rest again.
-            let room = match child {
-                Node::Row { .. } | Node::Column { .. } => natural,
-                _ => width,
-            };
-            let block = match child {
+            let block = self.placed(child, width, align, |room| match child {
                 Node::Text {
                     text,
                     role: TextRole::Body,
@@ -150,19 +157,48 @@ impl Painter<'_> {
                 }
                 Node::Collapsible { .. } => self.collapsible(child, needed, &list),
                 child => self.block(child, room),
-            };
+            });
             if block.lines.is_empty() {
                 continue;
             }
-            if above.is_some_and(|above| !sits_tight(above, child)) {
+            if above.is_some_and(|above| self.stands_apart(above, child)) {
                 column.lines.push(Line::default());
             }
-            // A list fills the column, however narrow its items are.
-            let filled = block_width(&block.lines).max(natural);
-            column.append(block.indented(offset(width.saturating_sub(filled), align)));
+            column.append(block);
             above = Some(child);
         }
         column
+    }
+
+    /// Whether a blank line goes between `above` and `below`. A picture has one
+    /// also where its description would sit tight.
+    pub(super) fn stands_apart(&self, above: &Node, below: &Node) -> bool {
+        !sits_tight(above, below) || self.keeps_picture(below) && !is_rule(above)
+    }
+
+    /// `child` as `draw` draws it in the room it gets, where `align` puts it
+    /// in a column of `width`.
+    pub(super) fn placed(
+        &self,
+        child: &Node,
+        width: usize,
+        align: Align,
+        draw: impl FnOnce(usize) -> Block,
+    ) -> Block {
+        let natural = match align {
+            Align::Start | Align::Stretch => width,
+            Align::Center | Align::End => self.natural(child, width),
+        };
+        // A row or column that is placed gets only the width it needs.
+        // Given more, it would place its own children in the rest again.
+        let room = match child {
+            Node::Row { .. } | Node::Column { .. } => natural,
+            _ => width,
+        };
+        let block = draw(room);
+        // A list fills the column, however narrow its items are.
+        let filled = block_width(&block.lines).max(natural);
+        block.indented(offset(width.saturating_sub(filled), align))
     }
 
     // Measure leaves, not whole subtrees. Laying out a nested row at full
@@ -171,6 +207,11 @@ impl Painter<'_> {
     // room to spare. Display math does not quite: it is centered in what it
     // gets, and that padding counts here.
     fn natural(&self, node: &Node, width: usize) -> usize {
+        // Measuring must not take the marker of the row it is in.
+        let drawn_width = || {
+            let measuring = Painter { row: None, ..*self };
+            block_width(&measuring.block(node, width).lines).min(width)
+        };
         match node {
             Node::Column { children, .. } => children
                 .iter()
@@ -195,6 +236,7 @@ impl Painter<'_> {
                 .saturating_add(self.seam(items) * items.len().saturating_sub(1))
                 .min(width),
             Node::Card(_)
+            | Node::LongList(_)
             | Node::Tabs { .. }
             | Node::Modal {
                 content: Some(_), ..
@@ -203,15 +245,21 @@ impl Painter<'_> {
             | Node::Field { .. }
             | Node::Divider => width,
             Node::VerticalRule => self.gutter() + 1,
+            // Its box, not its lines, which say nothing of a picture's width.
+            Node::Media { kind, url, .. } => {
+                match self.picture_width(*kind, url, self.inset(width)) {
+                    Some(columns) => (self.gutter() + columns).min(width),
+                    None => drawn_width(),
+                }
+            }
             Node::Text { .. }
             | Node::Icon(_)
-            | Node::Media { .. }
             | Node::Modal { content: None, .. }
             | Node::Button { .. }
             | Node::CheckBox { .. }
             | Node::Choices { .. }
             | Node::Slider { .. }
-            | Node::Placeholder(_) => block_width(&self.block(node, width).lines).min(width),
+            | Node::Placeholder(_) => drawn_width(),
         }
     }
 
@@ -228,7 +276,11 @@ impl Painter<'_> {
             .iter()
             .map(|item| self.natural(&item.node, width))
             .collect::<Vec<_>>();
-        let Some(sizes) = shares(items, natural, space, justify) else {
+        let small: Vec<_> = items
+            .iter()
+            .map(|item| self.is_small_picture(&item.node))
+            .collect();
+        let Some(sizes) = shares(items, natural, &small, space, justify) else {
             let mut stacked = Block::default();
             let mut above: Option<&Node> = None;
             for item in items {
@@ -259,6 +311,11 @@ impl Painter<'_> {
                 Justify::Evenly => extra * (i + 1) / (count + 1),
                 Justify::Start | Justify::Stretch | Justify::Between => 0,
             };
+            let cell = match item.node {
+                // Drawn again below, as high as the row, with its marker.
+                Node::VerticalRule => Painter { row: None, ..cell },
+                _ => cell,
+            };
             cells.push((x + shift, cell.block(&item.node, size.max(1))));
             x += size + seam;
         }
@@ -276,6 +333,11 @@ impl Painter<'_> {
         Block::beside(cells, align)
     }
 
+    fn is_small_picture(&self, node: &Node) -> bool {
+        let small = MediaKind::Image(Some(PictureSize::Small));
+        matches!(node, Node::Media { kind, .. } if *kind == small) && self.keeps_picture(node)
+    }
+
     /// The columns between two items of a row, besides the item's own gutter.
     /// They make up for a nested card's narrower gutter, so items stand as far
     /// apart there as outside, and set buttons and cards one column further.
@@ -289,10 +351,12 @@ impl Painter<'_> {
 
 /// The width of each child, or `None` where they have to stack. Unweighted
 /// children keep their natural widths beside weighted ones if that leaves
-/// those enough room, and share the width with them otherwise.
+/// those enough room, and share the width with them otherwise. `small` marks
+/// the small pictures, which keep their widths if that leaves enough room.
 fn shares(
     items: &[RowItem],
     natural: Vec<usize>,
+    small: &[bool],
     space: usize,
     justify: Justify,
 ) -> Option<Vec<usize>> {
@@ -302,33 +366,42 @@ fn shares(
     if !stretched && natural.iter().sum::<usize>() <= space {
         return Some(natural);
     }
-    let beside = weighted.then(|| divide(items, &natural, space, /*unweighted*/ 0.));
+    let beside = weighted.then(|| divide(items, &natural, small, space, /*unweighted*/ 0.));
     beside
         .flatten()
-        .or_else(|| divide(items, &natural, space, /*unweighted*/ 1.))
+        .or_else(|| divide(items, &natural, small, space, /*unweighted*/ 1.))
+        .or_else(|| {
+            let kept = vec![false; items.len()];
+            divide(items, &natural, &kept, space, /*unweighted*/ 1.)
+        })
 }
 
 /// Divides `space` by weight, where a child without one counts `unweighted`.
-/// A child of weight 0 keeps its natural width, as icons and rules always do.
+/// A child of weight 0 keeps its natural width. Without a weight, so do icons,
+/// rules and each one in `kept`.
 fn divide(
     items: &[RowItem],
     natural: &[usize],
+    kept: &[bool],
     space: usize,
     unweighted: f64,
 ) -> Option<Vec<usize>> {
-    let weight = |item: &RowItem| match item.node {
-        Node::Icon(_) | Node::VerticalRule => item.weight.unwrap_or(0.),
-        _ => item.weight.unwrap_or(unweighted),
-    };
+    let weights: Vec<f64> = items
+        .iter()
+        .zip(kept)
+        .map(|(item, kept)| {
+            let kept = *kept || matches!(item.node, Node::Icon(_) | Node::VerticalRule);
+            item.weight.unwrap_or(if kept { 0. } else { unweighted })
+        })
+        .collect();
     let mut sizes = natural.to_vec();
-    let kept = items
+    let whole = weights
         .iter()
         .zip(natural)
-        .filter(|(item, _)| weight(item) == 0.);
-    let mut available = space.checked_sub(kept.map(|(_, size)| size).sum())?;
-    let mut remaining: f64 = items.iter().map(weight).sum();
-    for (item, size) in items.iter().zip(&mut sizes) {
-        let weight = weight(item);
+        .filter(|(weight, _)| **weight == 0.);
+    let mut available = space.checked_sub(whole.map(|(_, size)| size).sum())?;
+    let mut remaining: f64 = weights.iter().sum();
+    for ((item, size), weight) in items.iter().zip(&mut sizes).zip(weights) {
         if weight == 0. {
             continue;
         }
@@ -369,7 +442,7 @@ fn is_rule(node: &Node) -> bool {
 /// Whether `below` follows `above` in a column with no blank line between:
 /// a divider and its neighbors, lines of text, a run of checkboxes, and
 /// Collapsibles.
-fn sits_tight(above: &Node, below: &Node) -> bool {
+pub(super) fn sits_tight(above: &Node, below: &Node) -> bool {
     let prose = |node: &Node| {
         matches!(
             node,

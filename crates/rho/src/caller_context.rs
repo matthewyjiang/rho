@@ -21,9 +21,10 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::Context;
+use rho_protocol::ClientEnvironment;
 use serde::{Deserialize, Serialize};
 
-use crate::permission::PermissionMode;
+use crate::{client_variables, permission::PermissionMode};
 
 /// The variable that carries a session's nesting depth to the processes it
 /// starts. A session a person starts has none, depth 0.
@@ -43,6 +44,20 @@ pub(crate) const ENV_NAMES: [&str; 2] = [SESSION_DEPTH_ENV, SESSION_SCOPE_ENV];
 /// none for what a person runs. A value a client sent reaches no command; in
 /// a prompt it says whose shell sent it.
 pub(crate) const SESSION_ID_ENV: &str = "RHO_SESSION_ID";
+
+/// `environment` without what says which session a process is of, which the
+/// daemon's own has when a command of one started it: for what the daemon
+/// runs for a person's login or for another machine, which are in none.
+pub(crate) fn outside_sessions(environment: ClientEnvironment) -> ClientEnvironment {
+    let of_session = |name: &str| {
+        let mut names = ENV_NAMES.iter().chain([&SESSION_ID_ENV]);
+        names.any(|of_session| client_variables::same_name(name, of_session))
+    };
+    environment
+        .into_iter()
+        .filter(|(name, _)| !of_session(name))
+        .collect()
+}
 
 /// The key of the context in a request's `_meta`, and of the experimental
 /// capability a server declares to say it reads it. A client sends the
@@ -175,7 +190,7 @@ impl ModeCap {
     }
 
     /// The more restrictive of two caps.
-    fn lower(self, other: Self) -> Self {
+    pub(crate) fn lower(self, other: Self) -> Self {
         if other.0.restrictiveness_rank() < self.0.restrictiveness_rank() {
             other
         } else {

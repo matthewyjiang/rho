@@ -235,9 +235,8 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
-    // The chat opens a terminal further on, but for a Rho with no bot.
-    let opens_chat = cli.opens_bot_chat() && super::bot::is_on();
-    if let (Some(Command::Bot { command, json }), false) = (&cli.command, opens_chat) {
+    // The chat opens a terminal further on.
+    if let (Some(Command::Bot { command, json }), false) = (&cli.command, cli.opens_bot_chat()) {
         return Ok(EarlyDispatch::Handled(
             bot_cli::run(command.clone(), *json).await,
         ));
@@ -438,7 +437,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
         let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let added = {
+            // The person asks for it themselves.
+            let allowed = crate::worktree::Allowed::All;
+            crate::worktree::add(&root, &workspace, start, allowed).await?
+        };
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)

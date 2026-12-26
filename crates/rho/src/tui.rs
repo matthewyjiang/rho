@@ -26,6 +26,7 @@ pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
 mod background_view;
+mod bot_talk;
 mod cache_warm;
 mod card_selection;
 mod click_sequence;
@@ -174,6 +175,7 @@ mod mcp_source;
 mod media_attach;
 mod message_history;
 mod message_render;
+mod missing_hooks;
 mod model_actions;
 mod model_cycle;
 mod model_names;
@@ -295,7 +297,6 @@ mod tool_search;
 mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
-mod unsent_answer;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -317,7 +318,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };
@@ -399,6 +400,10 @@ pub struct RuntimeModelView {
     pub(crate) added_dirs: crate::added_dirs::AddedDirs,
     pub show_reasoning_output: bool,
     pub zen_mode: bool,
+    /// The talk with the bot that this session is.
+    pub(crate) bot: Option<crate::app::bot::SavedTalk>,
+    /// Show the bot's work in such a talk, not only its messages.
+    pub bot_details: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
     /// Show the keyboard hint block in the session header.
@@ -440,7 +445,7 @@ pub(crate) enum ReasoningChrome {
 impl RuntimeModelView {
     /// Exclusive reasoning display policy for the current session settings.
     pub(crate) fn reasoning_chrome(&self) -> ReasoningChrome {
-        if self.zen_mode {
+        if !self.shows_work_chrome() {
             ReasoningChrome::Hidden
         } else if self.show_reasoning_output {
             ReasoningChrome::FullText
@@ -458,9 +463,10 @@ impl RuntimeModelView {
     ///
     /// Zen mode suppresses that work chrome while keeping the live activity rail
     /// and live subagent or process rows so the session still shows progress. Reasoning text vs
-    /// `Thinking...` vs neither is [`Self::reasoning_chrome`].
+    /// `Thinking...` vs neither is [`Self::reasoning_chrome`]. A bot's talk
+    /// without its details suppresses it too.
     pub(crate) fn shows_work_chrome(&self) -> bool {
-        !self.zen_mode
+        !self.is_zen() && !self.shows_only_messages()
     }
 
     pub(crate) fn history_render_settings(
@@ -471,7 +477,8 @@ impl RuntimeModelView {
         history_cache::HistoryRenderSettings {
             width,
             max_tool_output_lines: self.max_tool_output_lines,
-            zen_mode: self.zen_mode,
+            zen_mode: self.is_zen(),
+            only_messages: self.shows_only_messages(),
             show_reasoning_output: self.show_reasoning_output,
             theme_generation: theme::Theme::generation(),
             max_image_height,
@@ -677,6 +684,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// Why the session's hooks did not reload, as the transcript last said.
     hooks_refusal_shown: Option<String>,
+    /// The hooks the session runs without, as last read.
+    missing_hooks: Vec<crate::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

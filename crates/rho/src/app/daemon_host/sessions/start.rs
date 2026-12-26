@@ -9,10 +9,10 @@
 //! may yet, the prompt starts nothing and answers as the first one does.
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer, SessionPromptQuery,
-    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
-    TurnId,
+    ContentBlock, ErrorCode, IdempotencyKey, IdleWake, MessageOrigin, ProjectTrustMismatch,
+    PromptAuthor, PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer,
+    SessionPromptQuery, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -148,6 +148,9 @@ impl Sessions {
         let answers = query.from_frontend();
         let from_person = query.from_person();
         let from = query.from;
+        let unattended = query.unattended;
+        // Only a linked machine says that its person approved the work.
+        let for_bot = query.for_bot.filter(|_| limit.is_some());
         let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
@@ -208,6 +211,12 @@ impl Sessions {
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
+            let prompting = prompter
+                .as_ref()
+                .and_then(|prompter| self.loaded_above(prompter));
+            with = with.watched_like(prompting.as_deref());
+        } else if unattended {
+            with = with.watched_like(None);
         }
         let agent = prompter.as_ref().and_then(Addressed::local);
         // One that a session's shell sent, as with `rho run --detach`, names
@@ -220,6 +229,10 @@ impl Sessions {
         let mut written_by = prompter
             .as_ref()
             .and_then(|prompter| self.written_by(prompter, limit));
+        let is_for_bot = for_bot.is_some();
+        if let Some(work) = for_bot {
+            written_by = Some(MessageOrigin::approved_work(work.asker, work.task));
+        }
         // The most permissive mode the prompter's grant lets a session it
         // prompts run in, as a linked machine's line carries.
         let cap = with.grant.scope.max_mode;
@@ -237,6 +250,9 @@ impl Sessions {
                     |session, turn| {
                         if let Some(limit) = limit {
                             limit.admits_turn(session, turn)?;
+                            if is_for_bot && !self.jobs.started_from(&session.job, &limit.peer) {
+                                return Err(limit.refused("it did not start this session"));
+                            }
                         }
                         if let Some(cap) = cap {
                             mode_cap::refuse_above(session, turn, cap)?;
@@ -250,9 +266,16 @@ impl Sessions {
                         let sent_again = key
                             .as_ref()
                             .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
+                        if is_for_bot && !sent_again && self.has_begun(&session.id) {
+                            return Err(RpcError::new(
+                                ErrorCode::InvalidParams,
+                                format!("session {} was told something else first", session.id),
+                            ));
+                        }
                         // A turn the daemon starts may still queue behind
                         // a switch, which refuses to move past it.
                         if !sent_again {
+                            session.check_chat_prompt(prompted_by, unattended)?;
                             Hold::admits_prompt(turn.hold)?;
                         }
                         let tally = if sent_again {
@@ -270,6 +293,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.background_history.prompted(&session.id);
+                            }
                             if let Some(by) = speaker {
                                 self.triggers.spoke(by, &params.session);
                             }
@@ -278,6 +304,12 @@ impl Sessions {
                                 && params.author == PromptAuthor::Person
                             {
                                 session.feed.person_prompt(&params.content);
+                            }
+                            // A linked machine's that names no session is its
+                            // person's, who is this one's.
+                            let by_owner = limit.is_some() && prompter.is_none() && !is_for_bot;
+                            if by_owner || prompted_by == PromptedBy::Person {
+                                self.person_wrote_in(session);
                             }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);
@@ -298,7 +330,7 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
                     .spawn(
                         prompt,
@@ -530,6 +562,7 @@ impl Sessions {
                 .replace(grant::carrying(&grant, &with.environment));
         }
         turn.active = Some(id.clone());
+        turn.end_settling();
         turn.cancel = CancellationToken::new();
         turn.kind = TurnKind::Prompt;
         turn.prompts += 1;

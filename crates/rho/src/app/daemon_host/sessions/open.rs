@@ -45,6 +45,7 @@ use super::{
     agent_fit,
     budget::ModelSlot,
     engine::Engine,
+    grant::OpenWith,
     open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
     reopen::reading_trust,
@@ -71,15 +72,15 @@ use crate::{
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     browser::SessionBrowser,
-    caller_context::CallerContext,
     config::Config,
+    hooks::Presence,
     paths::BotPlace,
     permission::PermissionMode,
     session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{HooksSaid, ProjectTrust},
+    workspace::ProjectTrust,
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -246,6 +247,9 @@ async fn open_on_own_model(
     if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
         return Ok(());
     }
+    // One config names for this provider is named for this session too.
+    let named = config.named_auth(&model.provider).map(str::to_owned);
+    let auth = auth.or(named.as_deref());
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
     match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {
@@ -265,23 +269,6 @@ async fn open_on_own_model(
         Err(refused) if refusable => Err(refused.into()),
         Err(_) => Ok(()),
     }
-}
-
-/// What a request brings for the session it names, which applies only when
-/// that request opens the session: a new session, or a saved one it
-/// reopens. A session the daemon has loaded keeps what it opened with, so a
-/// request for it leaves this unused.
-pub(super) struct OpenWith {
-    /// The environment the session's children start in.
-    pub(super) environment: Ambient,
-    /// What it says of the project's hooks, which `environment` alone does
-    /// not tell.
-    pub(super) hooks: HooksSaid,
-    /// The client's choices for the session.
-    pub(super) setup: SessionSetup,
-    /// What a turn the request starts may do through session control, which
-    /// `environment` carries too (see `grant.rs`).
-    pub(super) grant: CallerContext,
 }
 
 /// A session, open, and the config it runs with.
@@ -405,13 +392,6 @@ pub(super) async fn open_session(
         remote_starter,
     } = under;
     let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
-    if place.is_some() && services.bot.is_none() {
-        // It would open as any other, with all its tools.
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "This session is the bot's, and this Rho has no bot.",
-        ));
-    }
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
@@ -423,8 +403,12 @@ pub(super) async fn open_session(
     };
     let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
-        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
+        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
+        .watched(with.watch.clone());
     if matches!(place, Some(BotPlace::Channel(_))) {
+        // Whoever opens it, the channel is answered next, and its people see
+        // no warning.
+        environment = environment.watched(with.watch.reopened(Presence::NobodyThere));
         // Whatever its client brought: the channel alone gives it tools.
         setup.confine();
     }
@@ -612,7 +596,7 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    let bots = services.and_then(|services| services.bot);
+    let bots = services.map(|services| services.bot);
     let bot = bots
         .zip(place)
         .map(|(bots, place)| bots.session_in(place, &id));
@@ -765,6 +749,7 @@ async fn open_runtime(
             surfaces,
             pull_requests,
             triggers,
+            lost_processes: services.map(|services| services.lost_inbox(&id)),
             browser: browser.clone(),
             peer_sessions,
             starter_report,

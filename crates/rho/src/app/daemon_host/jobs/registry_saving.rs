@@ -128,7 +128,7 @@ impl JobRegistry {
                 Keeping::MemoryOnly => record.keeping = Keeping::MemoryOnly,
                 // The record names it from here on.
                 Keeping::OnceUsed => persist(&self.store, parent),
-                Keeping::Stored => {}
+                Keeping::Stored | Keeping::Removing => {}
             }
         }
         let (file, saved) = match record.keeping {
@@ -136,7 +136,7 @@ impl JobRegistry {
                 let (file, saved) = self.store.save_new(&record);
                 (Some(file), saved)
             }
-            Keeping::MemoryOnly | Keeping::OnceUsed => (None, Saved::nothing()),
+            Keeping::MemoryOnly | Keeping::OnceUsed | Keeping::Removing => (None, Saved::nothing()),
         };
         let record = Box::new(record);
         Ok((PreparedJob { record, file }, saved))

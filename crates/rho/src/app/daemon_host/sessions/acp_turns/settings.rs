@@ -6,12 +6,15 @@
 use std::path::Path;
 
 use rho_protocol as wire;
-use rho_sdk::ReasoningLevel;
+use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
-use super::super::started_agent::ClaudeModel;
+use super::super::{started_agent::ClaudeModel, LoadedSession};
 use crate::{
     agent::AgentRuntime,
-    app::{agent_binding::ExternalAgent, session_events::external_options},
+    app::{
+        agent_binding::ExternalAgent,
+        session_events::{external_options, runtime_model},
+    },
     claude_runtime::models::EFFORT_CONFIG_ID,
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
@@ -161,6 +164,16 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
     })
 }
 
+/// The model the session's file records its turns on.
+pub(super) fn model_of(agent: &ExternalAgent) -> ModelIdentity {
+    let identity = agent.agent().artifact_identity();
+    ModelIdentity::new(
+        identity.provider.clone(),
+        identity.runtime.as_str(),
+        runtime_model(identity.model.as_deref()),
+    )
+}
+
 /// The settings a client changes on the session, each kept in its folder
 /// before later turns run with it.
 impl super::AcpTurns {
@@ -174,6 +187,20 @@ impl super::AcpTurns {
         let mut next = self.agent.clone();
         next.set_permission_mode(mode)?;
         self.keep(next)
+    }
+
+    /// Runs later turns in `mode`, which the agent left plan mode for as the
+    /// person approved, and shows clients of `session` the mode they run in:
+    /// plan mode still, should the session fail to keep `mode`.
+    pub(super) fn keep_left_plan_for(&mut self, mode: PermissionMode, session: &LoadedSession) {
+        if let Err(error) = self.set_permission_mode(mode) {
+            tracing::warn!(
+                session = %self.id,
+                error = format!("{error:#}"),
+                "could not keep the mode an approved plan moved the agent to"
+            );
+        }
+        session.update_options(self.options());
     }
 
     /// Runs the session just opened in `mode`, without keeping it: its
@@ -296,7 +323,7 @@ impl super::AcpTurns {
     /// take never runs.
     fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
         write(&self.artifacts, &agent)?;
-        self.model = super::model_of(&agent);
+        self.model = model_of(&agent);
         self.agent = agent;
         Ok(())
     }

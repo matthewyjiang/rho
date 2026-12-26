@@ -52,10 +52,11 @@ use super::{
 use crate::{
     added_dirs::AddedDirs,
     app::{
-        active_prompt::ActivePrompt, starter_report::StarterReport,
+        active_prompt::ActivePrompt, lost_processes::ReadEnds, starter_report::StarterReport,
         subagent_manager::SubagentManager,
     },
     config::Config,
+    display_transcript::{DisplayRow, DisplayTranscript},
     session::{
         settled_turn::{SettledTurn, TurnEnd, TurnMark, TurnSave, UserRow},
         tree::{DisplayMarks, NodeId},
@@ -282,6 +283,10 @@ impl SessionRuntime {
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
             report: self.starter_report().cloned(),
+            read_ends: ReadEnds {
+                processes: self.built.tools.processes().cloned(),
+                lost: self.lost_processes().cloned(),
+            },
             display: Mutex::new(display),
         }));
         self.built
@@ -341,6 +346,7 @@ impl SessionRuntime {
             stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
         store.lock_display().mark_written(pending);
+        store.read_ends.notices_saved();
         Ok(())
     }
 
@@ -363,6 +369,9 @@ impl SessionRuntime {
         };
         let settled = prompt.settle(end);
         self.persist_turn(checkpoint, settled, Some(outcome.text()))?;
+        // Not for a turn cut off: a script it interrupted loses the answers
+        // its calls got.
+        checkpoint.0.read_ends.conversation_saved();
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -449,6 +458,17 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.save_state_with(&[])
+    }
+
+    /// Saves `row`, which the person is shown between turns, also as the
+    /// first of a new session. No model reads it.
+    pub(crate) fn save_row(&mut self, row: DisplayRow) -> anyhow::Result<()> {
+        self.stored()?;
+        self.save_state_with(&[DisplayTranscript(vec![row]).display_message()])
+    }
+
+    fn save_state_with(&mut self, shown: &[Message]) -> anyhow::Result<()> {
         self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
@@ -456,7 +476,7 @@ impl SessionRuntime {
         self.built.session.advance_revision()?;
         self.started_sessions
             .commit(self.durable_snapshot(), |snapshot| {
-                stored.save_snapshot(snapshot, &[])
+                stored.save_snapshot(snapshot, shown)
             })
     }
 }
@@ -496,6 +516,7 @@ impl DurableState {
         let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
+        let snapshot = super::ran_on::decorate(auth, snapshot);
         settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),
             auth,
@@ -566,20 +587,6 @@ enum Rollback {
     Never,
 }
 
-/// The text of `message`, if it is a model reply that calls no tool, which
-/// its turn ends on unless something makes the turn go on.
-fn ending_reply(message: &Message) -> Option<String> {
-    message
-        .completed_assistant_content()?
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(Some(text.as_str())),
-            ContentBlock::ToolCall(_) => Some(None),
-            ContentBlock::Image(_) => None,
-        })
-        .collect()
-}
-
 struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
@@ -597,6 +604,8 @@ struct CheckpointStore {
     /// starter. The run saves each model reply as it is complete, before
     /// anything makes the turn go on past it.
     report: Option<StarterReport>,
+    /// The processes' ends the saves settle.
+    read_ends: ReadEnds,
     /// Never held while a save writes: the run's pump and whoever steers the
     /// turn take it on async workers. So only the turn's order keeps its
     /// saves one at a time, and two at once would write the same rows.
@@ -613,8 +622,8 @@ impl CheckpointStore {
     /// Saves `snapshot` to the session file.
     fn save_now(&self, snapshot: SessionSnapshot) -> anyhow::Result<()> {
         if let Some(report) = &self.report {
-            if let Some(reply) = snapshot.history().last().and_then(ending_reply) {
-                report.replied(&reply);
+            if let Some(last) = snapshot.history().last() {
+                report.saved(last);
             }
         }
         let snapshot = self.state.decorate(snapshot);
@@ -627,6 +636,8 @@ impl CheckpointStore {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
             self.lock_display().mark_written(pending);
+            // No call runs during a save, so it has every answer.
+            self.read_ends.conversation_saved();
         }
         Ok(())
     }

@@ -199,6 +199,8 @@ impl DaemonHost {
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
+        // Before a client can attach, which continues them.
+        sessions.triggers().find_cut_off();
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new(shutdown.clone()));
@@ -262,6 +264,7 @@ impl DaemonHost {
 
     /// The host, whose status says how listening on `network` goes.
     pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
+        self.machine.mcp_status.network.clone_from(&network);
         self.network = network;
         self
     }
@@ -295,12 +298,14 @@ impl DaemonHost {
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
-    /// when it saved nothing, and forgets the sessions deleted without the
-    /// daemon, until the daemon starts stopping (#1661).
+    /// when it saved nothing, forgets the sessions deleted without the
+    /// daemon, and clears what deleted ones left, until the daemon starts
+    /// stopping (#1661).
     pub(super) async fn unload_idle_sessions(&self, grace: Duration) {
         tokio::join!(
             self.sessions.unload_idle(grace),
             self.sessions.forget_deleted_sessions(),
+            self.sessions.clear_deleted_sessions(),
         );
     }
 

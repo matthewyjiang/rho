@@ -821,7 +821,7 @@ fn put_back(from: &Path, path: &Path) -> io::Result<()> {
     })
 }
 
-fn refusal(unfit: Unfit) -> WorktreeRefusal {
+pub(super) fn refusal(unfit: Unfit) -> WorktreeRefusal {
     // A client can't be sent one that isn't Unicode, nor then the list.
     let shown = |path: PathBuf| PathBuf::from(path.to_string_lossy().into_owned());
     match unfit {

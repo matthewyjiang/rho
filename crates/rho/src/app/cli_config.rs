@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tracing::Instrument;
 
-use super::agent_binding::BoundAgent;
+use super::agent_binding::{AgentRole, BoundAgent};
 
 #[path = "cli_config_draft.rs"]
 mod draft;
@@ -10,7 +10,10 @@ use draft::CliDraft;
 pub(super) use draft::ProviderWithoutModel;
 use {
     crate::cli::{Cli, Command},
-    crate::config::{Config, ConversationModel, ProviderConfigs},
+    crate::config::{
+        provider_auth_with_credentials, provider_auths_with_credentials, unchosen_auth, Config,
+        ConversationModel, ProviderConfigs,
+    },
     crate::diagnostics::RuntimeDiagnostics,
     crate::model_aliases::ResolvedModelReference,
     rho_providers::credentials::{self, CredentialStore},
@@ -70,10 +73,19 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
     }
     // `rho acp` sessions run in the rho daemon under its config (#1670);
     // the host picks the model and mode per session.
-    if let (Some(Command::Acp(_)), Some(flag)) = (&cli.command, acp_refused_flag(cli)) {
+    if let (Some(Command::Acp(_)), Some(flag)) = (&cli.command, config_flags(cli).first()) {
         anyhow::bail!(
             "rho acp does not take {flag}: its sessions run in the rho daemon, under its own config; choose the model and mode in the ACP host"
         );
+    }
+    if let Some(Command::Triggers { .. }) = &cli.command {
+        let refused = session_flags(cli);
+        if !refused.is_empty() {
+            anyhow::bail!(
+                "rho triggers does not take {}: the sessions triggers open use the workspace's config",
+                refused.join(", ")
+            );
+        }
     }
     if let Some(Command::Run { detach: true, .. }) = &cli.command {
         if let Err(refused) = super::detach::detach_flags(cli) {
@@ -83,9 +95,10 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The first flag given that `rho acp` cannot honor.
-fn acp_refused_flag(cli: &Cli) -> Option<&'static str> {
-    [
+/// The flags given that change the config a session opens with, which only a
+/// command that opens one itself can honor.
+pub(super) fn config_flags(cli: &Cli) -> Vec<&'static str> {
+    given([
         ("--provider", cli.provider.is_some()),
         ("--model", cli.model.is_some()),
         ("--config", cli.config.is_some()),
@@ -93,9 +106,52 @@ fn acp_refused_flag(cli: &Cli) -> Option<&'static str> {
         ("--reasoning", cli.reasoning.is_some()),
         ("--permission-mode", cli.permission_mode.is_some()),
         ("--save", cli.save),
-    ]
-    .into_iter()
-    .find_map(|(flag, given)| given.then_some(flag))
+    ])
+}
+
+/// The flags given that are for a session, beside those [`validate`] refuses
+/// with any command.
+fn session_flags(cli: &Cli) -> Vec<&'static str> {
+    // Each by name, so that a new one is refused or left out on purpose.
+    let Cli {
+        agent,
+        add_dirs,
+        no_tools,
+        no_system_prompt,
+        no_subagents,
+        minimal,
+        // In `config_flags`.
+        provider: _,
+        model: _,
+        config: _,
+        auth: _,
+        reasoning: _,
+        permission_mode: _,
+        save: _,
+        // Refused in `validate` with any command.
+        no_save: _,
+        resume: _,
+        continue_latest: _,
+        prompt: _,
+        command: _,
+    } = cli;
+    let mut flags = config_flags(cli);
+    flags.extend(given([
+        ("--agent", agent.is_some()),
+        ("--add-dir", !add_dirs.is_empty()),
+        ("--no-tools", *no_tools),
+        ("--no-system-prompt", *no_system_prompt),
+        ("--no-subagents", *no_subagents),
+        ("--minimal", *minimal),
+    ]));
+    flags
+}
+
+fn given<const N: usize>(flags: [(&'static str, bool); N]) -> Vec<&'static str> {
+    flags
+        .into_iter()
+        .filter_map(|(flag, given)| given.then_some(flag))
+        .collect()
 }
 
 pub(super) async fn refresh_model_cache(
@@ -142,7 +198,13 @@ pub(super) async fn refresh_model_cache(
                 .conversation_model
                 .as_ref()
                 .map(|chosen| &chosen.auth);
-            inferred_auth(provider, configured.map(String::as_str), store).map_or_else(
+            inferred_auth(
+                provider,
+                /*model*/ None,
+                config.named_auth(provider),
+                store,
+            )
+            .map_or_else(
                 || configured.cloned().unwrap_or_default(),
                 |profile| profile.auth_id().into(),
             )
@@ -539,7 +601,8 @@ pub(super) struct SettledConfig {
 /// sessions.
 ///
 /// An auth nothing chose is first settled on the provider's auth that
-/// `credentials` can use ([`ConversationModel::settle_inferred_auth`]).
+/// `credentials` can use ([`ConversationModel::settle_inferred_auth`]); a
+/// child's stays on the one it was bound on while that has credentials.
 ///
 /// The model's capabilities are fetched when the cache lacks them and
 /// `provider_refresh` did not just fetch them, and the reasoning is
@@ -561,7 +624,16 @@ pub(super) async fn settle_bound_config(
                 provider_auths_with_credentials(&provider, store.as_ref())
             })
             .await?;
-            chosen.settle_inferred_auth(&auths);
+            match agent.role() {
+                AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => {
+                    chosen.settle_inferred_auth(&auths);
+                }
+                // Bound on its parent's account, or the one its plan froze.
+                AgentRole::Delegated | AgentRole::Workflow => {
+                    let bound_on = chosen.auth.clone();
+                    chosen.keep_inferred_auth(&bound_on, &auths);
+                }
+            }
         }
     }
     prepare_model_metadata(&config, credentials, provider_refresh).await;
@@ -572,17 +644,6 @@ pub(super) async fn settle_bound_config(
         config,
         diagnostics,
     })
-}
-
-/// The auth modes of `provider` that `store` has credentials for. Only
-/// that provider's are read, so the store is not asked for every provider.
-fn provider_auths_with_credentials(provider: &str, store: &dyn CredentialStore) -> Vec<String> {
-    provider::provider_descriptor(provider)
-        .into_iter()
-        .flat_map(|descriptor| descriptor.auth_modes())
-        .filter(|mode| credentials::auth_has_credentials(store, mode.id).unwrap_or(false))
-        .map(|mode| mode.id.to_string())
-        .collect()
 }
 
 fn needs_startup_capability_refresh(
@@ -620,7 +681,7 @@ fn apply_provider_override(
     cached_models: CachedModelRequirement,
 ) -> anyhow::Result<()> {
     let reference_provider = provider;
-    let profile = inferred_auth(provider, draft.auth(), store)
+    let profile = inferred_auth(provider, /*model*/ None, draft.named_auth(), store)
         .ok_or_else(|| anyhow::anyhow!("unknown provider '{provider}' for --provider"))?;
     let provider = profile.provider_name();
     crate::config::ensure_serves_chat(provider)?;
@@ -660,7 +721,7 @@ fn apply_model_override(
             // The catalog still checks the inferred auth against the model's
             // own auth modes. An explicit `--auth` is applied afterward and
             // still takes precedence.
-            let auth = inferred_auth(provider, draft.auth(), store)
+            let auth = inferred_auth(provider, Some(model), draft.named_auth(), store)
                 .map(|profile| profile.auth_id().to_string());
             catalog::resolve_model_selection_for_provider(
                 provider,
@@ -693,15 +754,16 @@ fn apply_model_override(
 /// `--provider`, `--model provider/model`, and the startup model refresh.
 ///
 /// A legacy alias such as `xai-oauth` keeps its pinned auth. Otherwise, in
-/// order: the configured auth when the provider offers it and it has
-/// credentials; a keyed mode with stored credentials (or an `RHO_*` override),
-/// as the `/model` picker prefers; the configured keyed auth, so a keyed host
-/// never drops to keyless (which `--save` would persist); the provider
-/// default. `None` for an unknown provider. Only this provider's modes are
-/// checked, so the store is not queried for every provider.
+/// order: `named`, the auth config names, when the provider offers it and it
+/// has credentials; the one a new conversation on `model` would run on; the
+/// named keyed auth without credentials, so a keyed host never drops to
+/// keyless (which `--save` would persist); the provider default. `None` for an
+/// unknown provider. Only this provider's modes are checked, so the store is
+/// not queried for every provider.
 fn inferred_auth(
     provider: &str,
-    configured: Option<&str>,
+    model: Option<&str>,
+    named: Option<&str>,
     store: &dyn CredentialStore,
 ) -> Option<provider::ResolvedProviderProfile> {
     let profile = provider::resolve_provider_reference(provider).ok()?;
@@ -710,20 +772,21 @@ fn inferred_auth(
     }
     let descriptor = profile.provider;
     let keyed = |mode: &provider::AuthMode| !matches!(mode.auth_kind, ProviderAuthKind::None);
-    let has_credentials = |mode: &provider::AuthMode| {
-        credentials::auth_has_credentials(store, mode.id).unwrap_or(false)
-    };
-    let configured = configured
-        .and_then(|configured| descriptor.auth_mode(configured))
+    let available = provider_auths_with_credentials(descriptor.name, store);
+    let named = named
+        .and_then(|named| descriptor.auth_mode(named))
         .filter(keyed);
-    let auth = configured
-        .filter(has_credentials)
-        .or_else(|| {
-            descriptor
-                .auth_modes()
-                .find(|mode| keyed(mode) && has_credentials(mode))
-        })
-        .or(configured)
+    let current = named.map(|mode| mode.id);
+    let settled = match model {
+        Some(model) => unchosen_auth(descriptor.name, model, current, &available),
+        None => Some(provider_auth_with_credentials(
+            descriptor, current, &available,
+        )),
+    }
+    .and_then(|auth| descriptor.auth_mode(auth))
+    .filter(|mode| keyed(mode) && available.iter().any(|auth| auth == mode.id));
+    let auth = settled
+        .or(named)
         .unwrap_or_else(|| descriptor.default_auth());
     Some(provider::ResolvedProviderProfile {
         provider: descriptor,

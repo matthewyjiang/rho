@@ -19,6 +19,7 @@ mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
 pub(crate) mod child_choice;
+pub(crate) mod clearing;
 mod delete;
 mod display_marks;
 mod display_rows;
@@ -71,7 +72,7 @@ use append_cursor::AppendCursor;
 #[cfg(test)]
 use layout::encode_cwd;
 pub(crate) use layout::session_root_in;
-use persistence::{parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
+use persistence::{discord_text, parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
 #[cfg(test)]
 use persistence::{
     read_entries, session_dir_in_root, summarize_session_file, SessionEntry, MAX_SESSION_VERSION,
@@ -86,7 +87,7 @@ pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
-pub(crate) use persistence::NoSessionFound;
+pub(crate) use persistence::{discord_line, discord_writer, NoSessionFound};
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
 pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
@@ -176,10 +177,8 @@ impl SessionSummary {
     }
 
     /// The channel it answers in as the bot of `rho_home`, or did, by id.
-    /// While the bot is off, it is a session like any other.
     pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
-        let channel = crate::paths::bot_channel(&self.cwd, rho_home);
-        channel.filter(|_| crate::app::bot::is_on())
+        crate::paths::bot_channel(&self.cwd, rho_home)
     }
 }
 
@@ -540,7 +539,10 @@ impl Session {
                 .into_iter()
                 .map(|message| ExportedMessage {
                     timestamp: parse_timestamp(&message.timestamp),
-                    message: message.message,
+                    message: match discord_text(message.message_origin.as_ref()) {
+                        Some(said) => Message::user_text(said),
+                        None => message.message,
+                    },
                 })
                 .collect(),
         })

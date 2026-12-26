@@ -3,10 +3,10 @@
 
 use std::borrow::Cow;
 
-use super::JobRegistry;
+use super::{gone::clear_text, JobRegistry};
 use crate::app::daemon_host::jobs::{
     writer::{RecordWriter, Saved},
-    JobId, JobRecord, Keeping,
+    JobId, JobRecord, Keeping, Presence,
 };
 
 /// Queues `record`, which just changed, for its file, unless it is kept in
@@ -24,18 +24,23 @@ pub(super) fn persist(store: &RecordWriter, record: &mut JobRecord) {
 pub(super) fn save(store: &RecordWriter, record: &mut JobRecord) -> Saved {
     match written(record) {
         Some(written) => store.save(&written),
-        None => Saved::nothing(),
+        // Kept in memory alone, or its file's removal is on its way.
+        None => store.saved(&record.id),
     }
 }
 
 /// What the file of `record`, which just changed, says, if it has one: the
 /// job ended, once its turn's end is on its way to disk
 /// ([`JobRecord::end_ahead`]), so no change made before the job records that
-/// end puts it back in the turn.
+/// end puts it back in the turn. A deleted session's job says nothing of the
+/// session's text, whatever was recorded since.
 fn written(record: &mut JobRecord) -> Option<Cow<'_, JobRecord>> {
     match record.keeping {
-        Keeping::MemoryOnly => return None,
+        Keeping::MemoryOnly | Keeping::Removing => return None,
         Keeping::OnceUsed | Keeping::Stored => record.keeping = Keeping::Stored,
+    }
+    if record.presence == Presence::Deleted {
+        clear_text(record);
     }
     let Some(ahead) = record.end_ahead.clone() else {
         return Some(Cow::Borrowed(record));

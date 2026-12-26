@@ -10,10 +10,15 @@ use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    approvals::Approval,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
-    service::{At, Refused},
+    removal::Removal,
+    service::{At, Refused, SavedTalk},
+    there::FolderThere,
+    work::Started,
 };
+use crate::paths::BotPlace;
 
 impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
@@ -23,6 +28,7 @@ impl Channel {
             server,
             accounts: BTreeMap::new(),
             can_read: BTreeSet::new(),
+            can_read_there: Vec::new(),
             noticed,
             waiting: Vec::new(),
             talk: None,
@@ -30,6 +36,8 @@ impl Channel {
             answering: None,
             to_say: Vec::new(),
             limits: Limits::default(),
+            approvals: Vec::new(),
+            works: Vec::new(),
         }
     }
 }
@@ -60,6 +68,9 @@ impl From<Level> for BotLevel {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub(super) bot: Option<Bot>,
+    /// What was removed and is still to be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) removal: Option<Removal>,
 }
 
 impl Record {
@@ -67,6 +78,23 @@ impl Record {
     pub(super) fn name(&self) -> Result<&str, Refused> {
         let bot = self.bot.as_ref().ok_or(Refused::NoBot)?;
         Ok(&bot.name)
+    }
+
+    /// The talk that `session` is in `place`. A subagent works in the talk's
+    /// folder too and is none.
+    pub(super) fn talk(&self, session: &str, place: BotPlace) -> Option<SavedTalk> {
+        let bot = self.bot.as_ref()?;
+        let (own, channel) = match place {
+            BotPlace::Chat => (bot.chat.as_ref()?, None),
+            BotPlace::Channel(id) => {
+                let channel = bot.discord.as_ref()?.channels.get(&ChannelId(id))?;
+                (&channel.talk.as_ref()?.session, Some(channel.name.clone()))
+            }
+        };
+        (own == session).then(|| SavedTalk {
+            bot: bot.name.clone(),
+            channel,
+        })
     }
 
     /// The bot on Discord, for all that needs it there.
@@ -138,6 +166,9 @@ pub(super) struct Channel {
     pub(super) accounts: BTreeMap<AccountId, Account>,
     /// The folders the bot may read for this channel, besides its own.
     pub(super) can_read: BTreeSet<PathBuf>,
+    /// Those on linked machines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) can_read_there: Vec<FolderThere>,
     /// Every @ up to this message, in the channel or a thread of it, was
     /// kept in `waiting` or was none.
     pub(super) noticed: MessageId,
@@ -153,6 +184,12 @@ pub(super) struct Channel {
     /// What Rho itself has yet to say here.
     pub(super) to_say: Vec<Say>,
     pub(super) limits: Limits,
+    /// The work asked for here that waits for a yes.
+    #[serde(default)]
+    pub(super) approvals: Vec<Approval>,
+    /// The work that was approved.
+    #[serde(default)]
+    pub(super) works: Vec<Started>,
 }
 
 /// An account someone gave a level.

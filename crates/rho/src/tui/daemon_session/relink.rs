@@ -5,8 +5,8 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
-    SessionAttachParams, SessionAttachResponse, SessionChange, SessionId, SessionNewParams,
+    methods::SessionAttachQueried, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
+    SessionAttachAnswer, SessionAttachParams, SessionChange, SessionId, SessionNewParams,
     SessionOptions, SetupModel,
 };
 use rho_sdk::CancellationToken;
@@ -38,7 +38,7 @@ pub(super) type Reattach = Pin<Box<dyn Future<Output = anyhow::Result<Reattached
 
 /// What a reattach came back with.
 pub(super) struct Reattached {
-    pub(super) response: SessionAttachResponse,
+    pub(super) answer: SessionAttachAnswer,
     /// After the daemon restarted: where the session attached again.
     pub(super) relinked: Option<Relinked>,
 }
@@ -176,9 +176,12 @@ impl Relink {
         let routed = daemon.route_channel(&params.session);
         let settings_changes = route_settings(daemon);
         let settings = load_settings(&link).await;
-        match link.ask::<SessionAttach>(params).await {
-            Ok(response) => Ok(Reattached {
-                response,
+        match link
+            .ask::<SessionAttachQueried>(&params.clone().into())
+            .await
+        {
+            Ok(answer) => Ok(Reattached {
+                answer,
                 relinked: Some(Relinked {
                     tool_sources: ToolSources::read(&link, &params.session).await,
                     link,
@@ -231,9 +234,9 @@ impl Relink {
                         after: None,
                         ..params.clone()
                     };
-                    let response = link.ask::<SessionAttach>(&attach).await?;
+                    let answer = link.ask::<SessionAttachQueried>(&attach.into()).await?;
                     Ok(Reattached {
-                        response,
+                        answer,
                         relinked: Some(Relinked {
                             tool_sources: ToolSources::read(&link, &session).await,
                             link,

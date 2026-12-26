@@ -94,6 +94,19 @@ impl RecordWriter {
         self.0.queue(id.clone(), Change::Remove, /*waiter*/ None);
     }
 
+    /// [`Self::remove`], and how it ends.
+    pub(super) fn try_remove(&self, id: &JobId) -> Saved {
+        let (waiter, removed) = oneshot::channel();
+        self.0.queue(id.clone(), Change::Remove, Some(waiter));
+        Saved(Some(removed))
+    }
+
+    /// [`Self::saved`], or `None` with nothing on its way.
+    pub(super) fn on_its_way(&self, id: &JobId) -> Option<Saved> {
+        let newest = self.0.lock().get_mut(id).and_then(Pending::watch)?;
+        Some(Saved(Some(newest)))
+    }
+
     /// How the newest change of job `id` queued so far ends, or that of a
     /// newer one that takes its place. Nothing to wait for, not even an
     /// error, once they all ended.
