@@ -263,6 +263,9 @@ jobs:
         uses: matthewyjiang/rho/.github/actions/rust@main
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
+      - uses: ./.github/actions/keep-packages
+        if: hashFiles('.github/actions/keep-packages/action.yml') != ''
+        continue-on-error: true
       - name: Authenticate to crates.io
         id: crates-io-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
@@ -399,6 +402,11 @@ jobs:
         with:
           cache-targets: ${{ matrix.cache-targets }}
           shared-key: release-binaries-${{ matrix.target }}
+      - uses: ./.github/actions/keep-packages
+        if: >-
+          steps.existing.outputs.complete != 'true' && matrix.cache-targets &&
+          hashFiles('.github/actions/keep-packages/action.yml') != ''
+        continue-on-error: true
       - name: Build binary
         if: runner.os != 'Linux' && steps.existing.outputs.complete != 'true'
         run: cargo build --release --locked --bin rho --target ${{ matrix.target }}
