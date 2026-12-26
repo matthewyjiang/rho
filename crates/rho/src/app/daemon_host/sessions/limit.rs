@@ -9,7 +9,7 @@ use std::path::Path;
 use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionId};
 
 use super::{
-    mode_cap, open::config_for_new, reopen::parse_session, runtime_modes::takes_auto,
+    mode_cap, open::config_for_new, reopen::parse_session, runtime_modes::opens_in_auto,
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
@@ -127,7 +127,7 @@ impl Sessions {
         let opens_in = ModeCap(limit.max_mode).lower(ModeCap(config.permission_mode));
         // As that machine opens it, with no variables.
         let runs_auto = opens_in.allows(PermissionMode::Auto)
-            && takes_auto(&config, &ClientEnvironment::default()).await?;
+            && opens_in_auto(&config, &ClientEnvironment::default()).await?;
         Ok(mode_of_work(opens_in.0, runs_auto))
     }
 

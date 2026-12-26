@@ -21,7 +21,6 @@ use crate::{
     },
     caller_context::Workspaces,
     git::test_git::git,
-    permission::PermissionMode,
     session::Session as StoredSession,
 };
 
@@ -408,7 +407,8 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
 
 // Covers: work that waits for its person though Auto's classifier can decide;
 // or that runs with no classifier in Auto, or in the private chat's Bypass, or
-// in another mode than its question named.
+// in another mode than its question named, or starts sessions in Bypass with
+// nobody asked.
 // Owner: daemon work dispatch and the live worker's approvals
 #[tokio::test]
 async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
@@ -509,6 +509,8 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
+        let children = sessions.linked_child_mode(&session_to_wire(worker.id.clone()));
+        assert_eq!(children.await.unwrap(), (mode == auto).then_some(auto));
         let call = ToolCall::new(
             "change".into(),
             "write".into(),

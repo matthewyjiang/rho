@@ -1682,7 +1682,7 @@ The session that answers in a channel reads the same way, but for three things. 
 
 #### What the bot asks for
 
-On each channel, `work_approval` carries `required` and an opaque `revision`. Missing means required and not editable. To change it, send the revision shown for that bot and channel. On conflict, refresh and ask the owner again. A change invalidates waiting requests. `required: false` skips only the initial decision for an eligible live human request to start local work or message a designated lead. Linked work always asks. It doesn't authorize a tool operation or outbound message. New work is always supervised; existing leads keep their own permissions.
+On each channel, `work_approval` carries `required` and an opaque `revision`. Missing means required and not editable. To change it, send the revision shown for that bot and channel. On conflict, refresh and ask the owner again. A change invalidates waiting requests. `required: false` skips only the initial decision for an eligible live human request to start local work or message a designated lead. Linked work always asks. It doesn't authorize a tool operation or outbound message. New work runs in Auto, or in Supervised where Auto can't run; existing leads keep their own permissions.
 
 What the bot may do only once its person approved it is an `approval` in its private chat, whose `operation` is `bot`. It takes `allow_once` or `deny` and is withdrawn when it is impossible by now. It has an `action`, and the `asker` who had the bot ask, with the account's `id` and `name` and the `id` and `name` of its `channel`; no `asker` means nobody on Discord did.
 

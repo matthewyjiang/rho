@@ -16,8 +16,8 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
-    SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
+    self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError,
+    SessionConfigureParams, SessionNewParams, SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::task::JoinSet;
@@ -27,7 +27,7 @@ use super::{
     new::Opener,
     open::config_for_new,
     reopen::{parse_session, saved_file},
-    runtime_modes::takes_auto,
+    runtime_modes::opens_in_auto,
     triggers::untrusting,
     unattended::cannot_open,
     worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
@@ -39,8 +39,10 @@ use crate::{
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
     },
+    caller_context::ModeCap,
     hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
+    permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
 };
 
@@ -130,7 +132,7 @@ impl Sessions {
         let config = config_for_new(&self.settings).await?;
         // No other runtime asks Rho's classifier before each tool.
         let runs_auto = matches!(runtime, None | Some(wire::AgentRuntime::Rho))
-            && takes_auto(&config, &self.login.environment().await).await?;
+            && opens_in_auto(&config, &self.login.environment().await).await?;
         Ok(Modes {
             chosen,
             otherwise: config.permission_mode,
@@ -180,6 +182,15 @@ impl Sessions {
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
             Ok(opened) if opened.options.permission_mode.current == work.mode.into() => {
+                if work.mode == PermissionMode::Auto {
+                    if let Err(error) = self.hold_children_to_auto(chat, &opened.session).await {
+                        tracing::warn!(%error, "could not limit what the bot's work starts");
+                        self.discard_work(work, &opened.session).await;
+                        let why =
+                            "The session for this work could not be set up. The log says why.";
+                        return Err(NotOpened::failed(why));
+                    }
+                }
                 Ok(opened.session)
             }
             Ok(opened) => {
@@ -200,6 +211,30 @@ impl Sessions {
                 Err(NotOpened::failed(why))
             }
         }
+    }
+
+    /// Has the sessions that `work` starts open in no more than Auto. They
+    /// would open as those of `chat` do, in Bypass too, and in Auto no person
+    /// approves their start.
+    async fn hold_children_to_auto(
+        &self,
+        chat: &LoadedSession,
+        work: &wire::SessionId,
+    ) -> Result<(), RpcError> {
+        let chosen = self
+            .linked_child_mode(&session_to_wire(chat.id.clone()))
+            .await?;
+        let opens_in = match chosen {
+            Some(mode) => mode,
+            None => config_for_new(&self.settings).await?.permission_mode,
+        };
+        let held = ModeCap(PermissionMode::Auto).lower(ModeCap(opens_in)).0;
+        let change = wire::SessionChange::StartedSessionPermissionMode {
+            mode: Some(held.into()),
+        };
+        let session = work.clone();
+        Box::pin(self.configure(SessionConfigureParams { session, change })).await?;
+        Ok(())
     }
 
     /// Follows the work that was approved, until the daemon starts stopping.

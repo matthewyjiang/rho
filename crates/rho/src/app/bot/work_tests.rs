@@ -450,6 +450,7 @@ fn work_runs_in_auto_where_it_can() {
         (Some(Plan), true, None, Plan),
         // Whatever this machine can run.
         (None, false, Some(Auto), Auto),
+        (Some(Supervised), true, Some(Auto), Auto),
         (None, true, Some(Supervised), Supervised),
         (None, true, Some(AllowEdits), Supervised),
         (None, true, Some(Bypass), Supervised),

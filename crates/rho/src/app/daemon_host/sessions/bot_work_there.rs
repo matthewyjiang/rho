@@ -163,7 +163,7 @@ impl Sessions {
         let machine = &there.machine;
         let reach = MeshReach::get();
         let reach = reach.ok_or_else(|| unanswered(NoAnswer::Away, machine))?;
-        let link = link_for_work(there, &work.folder).await;
+        let link = link_for_work(there, &work.folder, work.mode).await;
         let link = link.map_err(|why| match why {
             NoStart::NoAnswer(why) => unanswered(why, machine),
             NoStart::FolderElse => NotOpened::FolderElse,
@@ -477,7 +477,7 @@ async fn no_longer_there(
     let Some(there) = &work.there else {
         return Ok(None);
     };
-    let end = match link_for_work(there, &work.folder).await {
+    let end = match link_for_work(there, &work.folder, work.mode).await {
         // Last, as that machine may have taken its time.
         Ok(_) => match bot.may_still_start(session).await {
             Ok(()) => return Ok(None),

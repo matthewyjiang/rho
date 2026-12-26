@@ -25,7 +25,6 @@ use super::{
 };
 use crate::{
     app::{machines_cli::shown_folder, prompt_content::fence_context},
-    caller_context::ModeCap,
     control_chars::{escape_controls, LineBreaks},
     paths::{home_dir, is_within},
     permission::PermissionMode,
@@ -65,8 +64,7 @@ pub(crate) fn mode_of_work(opens_in: PermissionMode, runs_auto: bool) -> Permiss
 /// The modes that sessions the private chat starts open in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Modes {
-    /// What its person chose for them, which is also the most they get on
-    /// another machine.
+    /// What its person chose for them.
     pub(crate) chosen: Option<PermissionMode>,
     /// What this machine's settings say otherwise.
     pub(crate) otherwise: PermissionMode,
@@ -77,14 +75,13 @@ pub(crate) struct Modes {
 impl Modes {
     /// The mode of new work, on a linked machine if that says `there` for it.
     fn of_work(self, there: Option<PermissionMode>) -> PermissionMode {
-        let opens_in = match (there, self.chosen) {
-            (Some(there), Some(chosen)) => ModeCap(there).lower(ModeCap(chosen)).0,
-            (Some(there), None) => there,
-            (None, chosen) => chosen.unwrap_or(self.otherwise),
-        };
-        // An older Rho there says Bypass, and not whether it can run Auto.
-        let runs_auto = there.map_or(self.runs_auto, |there| there == PermissionMode::Auto);
-        mode_of_work(opens_in, runs_auto)
+        match there {
+            _ if self.chosen == Some(PermissionMode::Plan) => PermissionMode::Plan,
+            // An older Rho there doesn't say whether it has a classifier: in
+            // Bypass that is open, and Auto is its word that it runs that.
+            Some(there) => mode_of_work(there, there == PermissionMode::Auto),
+            None => mode_of_work(self.chosen.unwrap_or(self.otherwise), self.runs_auto),
+        }
     }
 }
 

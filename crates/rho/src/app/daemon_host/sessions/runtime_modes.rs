@@ -32,7 +32,7 @@ use crate::{
 
 /// Whether a new session on Rho's own loop that asks for Auto opens in it,
 /// under `config` and with `environment`'s credentials.
-pub(super) async fn takes_auto(
+pub(super) async fn opens_in_auto(
     config: &Config,
     environment: &ClientEnvironment,
 ) -> Result<bool, RpcError> {
