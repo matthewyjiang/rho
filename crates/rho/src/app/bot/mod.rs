@@ -48,6 +48,7 @@ mod history;
 mod ids;
 mod lent;
 mod memory;
+mod outbound;
 mod owed;
 mod post;
 mod prompts;

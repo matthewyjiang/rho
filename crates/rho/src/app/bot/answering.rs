@@ -358,7 +358,16 @@ impl Bots {
         place: Place,
         post: &Post,
     ) -> Result<(), ApiError> {
-        let sent = api.post(place, post).await;
+        self.post_result(channel, place, post, api.post(place, post).await)
+    }
+
+    pub(super) fn post_result<T>(
+        &self,
+        channel: ChannelId,
+        place: Place,
+        post: &Post,
+        sent: Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
         let permission = match place.channel == channel {
             true => "Send Messages",
             false => "Send Messages in Threads",
@@ -369,7 +378,7 @@ impl Bots {
             // It may have been removed meanwhile.
             let is_added = |discord: &Discord| discord.channels.contains_key(&channel);
             match &sent {
-                Ok(()) if live.unwritable.get(&channel) == Some(&permission) => {
+                Ok(_) if live.unwritable.get(&channel) == Some(&permission) => {
                     live.unwritable.remove(&channel);
                 }
                 // With a file, that may be what it may not send.
@@ -378,7 +387,7 @@ impl Bots {
                 {
                     live.unwritable.insert(channel, permission);
                 }
-                Ok(()) | Err(_) => {}
+                Ok(_) | Err(_) => {}
             }
         }
         self.publish();

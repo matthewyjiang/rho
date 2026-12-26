@@ -195,8 +195,12 @@ async fn it_posts_five_messages_where_it_was_asked() {
     let (_, session, host) = obeying(&fake).await;
     fake.wrote(202, ROBOT, CHANNEL, "I'm a bot");
     let post = |arguments: Value| call(&host, "message_channel", arguments);
-    let elsewhere = post(json!({ "text": "hi", "channel": OTHER })).await;
-    assert!(elsewhere.is_err());
+    for elsewhere in [
+        json!({ "text": "hi", "channel": OTHER }),
+        json!({ "text": "hi", "destination": OTHER, "mentions": [ROBOT] }),
+    ] {
+        assert!(post(elsewhere).await.is_err());
+    }
     assert!(session.reminder().is_some());
     post(json!({ "text": "@everyone hi", "mention": ["Robot"] }))
         .await

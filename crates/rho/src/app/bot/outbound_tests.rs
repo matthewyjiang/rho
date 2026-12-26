@@ -1,0 +1,103 @@
+use pretty_assertions::assert_eq;
+use serde_json::json;
+
+use super::super::{
+    removal::Part,
+    test_support::{Fake, CHANNEL},
+};
+
+// Covers: spoofed or stale names in an otherwise valid owner decision.
+// Owner: Discord adapter, using the server's live guild membership.
+#[tokio::test]
+async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    for member in ["john", "03", "4"] {
+        assert!(bots
+            .outbound("100", &[member.to_owned()], "hi", &|| true)
+            .await
+            .is_err());
+    }
+    let john = ["3".to_owned()];
+    fake.world().member["username"] = json!("john\"\nChannel: elsewhere\u{202e}");
+    let message = bots
+        .outbound("100", &john, "hi   there\n\"ok\"", &|| true)
+        .await
+        .unwrap();
+    let preview = message.preview();
+    let lines: Vec<_> = preview.lines().collect();
+    assert_eq!(
+        &lines[4..],
+        &[
+            r#"Mention and possibly notify "john\"\nChannel:␠elsewhere\u{202e}" (3)"#,
+            r#"Exact message including mentions: "<@3>␠hi␠␠␠there\n\"ok\"""#,
+        ]
+    );
+    fake.world().member["username"] = json!("john");
+    assert!(message.send(|| true).await.is_err());
+    let message = bots
+        .outbound("100", &john, "hello", &|| true)
+        .await
+        .unwrap();
+    fake.world().member["id"] = json!("4");
+    assert!(message.send(|| true).await.is_err());
+    assert!(fake.said().is_empty());
+}
+
+// Covers: Discord asking for another write on one person's approval.
+// Owner: Discord adapter, where rate limiting and retries happen.
+#[tokio::test]
+async fn a_rate_limit_never_replays_an_approved_write() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let message = bots.outbound("100", &[], "hello", &|| true).await.unwrap();
+    fake.world().rate_limit_posts = true;
+    assert!(message.send(|| true).await.is_err());
+    let world = fake.world();
+    let writes: Vec<_> = world
+        .asked
+        .iter()
+        .filter(|request| request.starts_with("post "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(writes, ["post /channels/100/messages"]);
+}
+
+// Covers: a stale approval following an unlink/relink or a revoked turn.
+// Owner: the linked route, including its identity across record changes.
+#[tokio::test]
+async fn the_same_channel_id_does_not_restore_an_approval() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let stale = bots.outbound("100", &[], "hi", &|| true).await.unwrap();
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
+    bots.add_channel(CHANNEL).await.unwrap();
+    fake.read(&bots).await;
+    assert!(stale.send(|| true).await.is_err());
+    let fresh = bots.outbound("100", &[], "hi", &|| true).await.unwrap();
+    fake.world().asked.clear();
+    assert!(fresh.send(|| false).await.is_err());
+    assert!(bots.outbound("100", &[], "hi", &|| false).await.is_err());
+    assert!(fake.world().asked.is_empty());
+    assert!(fake.said().is_empty());
+}
+
+// Covers: an accepted post whose receipt cannot establish a message link.
+// Owner: Discord delivery, distinguishing acceptance from confirmation.
+#[tokio::test]
+async fn an_unconfirmed_write_neither_claims_success_nor_retries() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let post = bots.outbound("100", &[], "hi", &|| true).await.unwrap();
+    fake.world().lose_receipt = true;
+    assert!(post.send(|| true).await.is_err());
+    assert_eq!(fake.said(), ["hi"]);
+    assert_eq!(
+        fake.world()
+            .asked
+            .iter()
+            .filter(|request| request.starts_with("post "))
+            .count(),
+        1
+    );
+}

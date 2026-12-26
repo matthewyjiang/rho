@@ -289,6 +289,10 @@ next input or that of a person who takes over from you. rho cancels a drag and
 drop, and releases the button outside the page, so that it clicks nothing. A page
 that handles drags itself, such as a map or a slider, sees your drag end there.
 
+When the page you drive crashed, its last picture stays, and a click, a key or
+text is refused with "This page crashed. Reload to bring it back." The client's
+Reload does; the F5 key does not reload a page here, crashed or not.
+
 While you drive, the tabs render at the size of the view you watch them in,
 when your client reports it, from 320 by 256 up to 4096 by 4096 CSS pixels,
 and follow it as you resize it. Once you hand the browser back they return to the agent's 1280 by 800,

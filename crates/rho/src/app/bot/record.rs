@@ -24,6 +24,7 @@ impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
     pub(super) fn new(name: String, server: Server, noticed: MessageId) -> Self {
         Self {
+            link: std::sync::Arc::new(()),
             name,
             server,
             accounts: BTreeMap::new(),
@@ -162,6 +163,9 @@ pub(super) struct Server {
 /// A channel a person added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Channel {
+    /// A fresh identity even when the same channel is removed and added again.
+    #[serde(skip)]
+    pub(super) link: std::sync::Arc<()>,
     pub(super) name: String,
     pub(super) server: Server,
     /// Who has a level, but for the owner, who always has the highest.
