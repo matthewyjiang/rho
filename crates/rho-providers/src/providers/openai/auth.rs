@@ -201,7 +201,9 @@ pub(crate) async fn renew_codex(
     previous: CodexTokens,
     url: String,
 ) -> Result<CodexTokens, ModelError> {
-    crate::auth::renewal::run(async move {
+    use crate::auth::renewal;
+
+    renewal::wait_for_turn(renewal::run(async move {
         refresh_codex_token_at(
             &client,
             store.as_ref(),
@@ -211,7 +213,7 @@ pub(crate) async fn renew_codex(
             &url,
         )
         .await
-    })
+    }))
     .await
 }
 
