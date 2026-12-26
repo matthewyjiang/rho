@@ -16,18 +16,34 @@ use crate::paths::BotRoot;
 #[tokio::test]
 async fn pending_legacy_removal_is_adopted_once() {
     let fake = Fake::start().await;
-    fs::write(fake.file(), r#"{"bot":null,"removal":{"whole":true,"token":true,"chat":"old","channels":{}}}"#).unwrap();
+    fs::write(
+        fake.file(),
+        r#"{"bot":null,"removal":{"whole":true,"token":true,"chat":"old","channels":{}}}"#,
+    )
+    .unwrap();
     let first = BotRegistry::new(fake.bots());
     let id = first.single().unwrap().id();
     drop(first);
     let registry = BotRegistry::new(fake.bots());
     let old = registry.get(id).unwrap();
     assert_eq!(old.root(), BotRoot::Legacy);
-    assert_eq!(old.removal().unwrap().sessions().map(String::as_str).collect::<Vec<_>>(), ["old"]);
+    assert_eq!(
+        old.removal()
+            .unwrap()
+            .sessions()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["old"]
+    );
     old.end_removal(Ok(())).unwrap();
     assert!(registry.all().is_empty());
-    assert_eq!(old.add("Pip", BotFace::Cat).err(), Some(Refused::UnknownBot));
-    let new = registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    assert_eq!(
+        old.add("Pip", BotFace::Cat).err(),
+        Some(Refused::UnknownBot)
+    );
+    let new = registry
+        .create("Pip", BotFace::Cat, /*additional*/ true)
+        .unwrap();
     assert!(new.id() != id);
     assert!(registry.get(id).is_err());
     assert!(registry.by_root(BotRoot::Legacy).is_err());
@@ -68,36 +84,61 @@ async fn discord_creation_requires_an_empty_machine() {
 async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     let fake = Fake::start().await;
     let registry = BotRegistry::new(fake.bots());
-    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    let add = || {
+        registry
+            .create("Pip", BotFace::Cat, /*additional*/ true)
+            .unwrap()
+    };
     let (first, second) = (add(), add());
     let token = SecretValue::new(TOKEN);
     let (one, two) = tokio::join!(first.add_discord(&token), second.add_discord(&token));
-    let (winner, other, refused) = if one.is_ok() { (&first, &second, two) } else { (&second, &first, one) };
+    let (winner, other, refused) = if one.is_ok() {
+        (&first, &second, two)
+    } else {
+        (&second, &first, one)
+    };
     assert_eq!(refused.err(), Some(Refused::ApplicationInUse));
     let has = |key: &str| fake.credentials.get_secret(key).unwrap().is_some();
     assert!(has(&winner.token_key()) && !has(&other.token_key()));
     fake.world().app = app("10");
     other.add_discord(&token).await.unwrap();
     assert!(fake.has_token() && has(&second.token_key()));
-    assert!(!fs::read_to_string(&second.0.identity.file).unwrap().contains(TOKEN));
+    assert!(!fs::read_to_string(&second.0.identity.file)
+        .unwrap()
+        .contains(TOKEN));
     second.begin_removal(Part::Whole).await.unwrap();
     let registry = BotRegistry::new(fake.bots());
     let pending = registry.get(second.id()).unwrap();
     let mut changes = registry.subscribe();
-    let third = registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    let third = registry
+        .create("Pip", BotFace::Cat, /*additional*/ true)
+        .unwrap();
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
     third.set(Some("Finch"), None).unwrap();
     assert!(changes.has_changed().unwrap());
-    fake.world().app = app(if winner.id() == second.id() { "9" } else { "10" });
-    assert_eq!(third.add_discord(&token).await.err(), Some(Refused::ApplicationInUse));
-    pending.delete_token(&pending.removal().unwrap()).await.unwrap();
+    fake.world().app = app(if winner.id() == second.id() {
+        "9"
+    } else {
+        "10"
+    });
+    assert_eq!(
+        third.add_discord(&token).await.err(),
+        Some(Refused::ApplicationInUse)
+    );
+    pending
+        .delete_token(&pending.removal().unwrap())
+        .await
+        .unwrap();
     changes.borrow_and_update();
     pending.end_removal(Ok(())).unwrap();
     assert!(changes.has_changed().unwrap());
     assert!(registry.all().iter().all(|bot| bot.id() != pending.id()));
     assert!(fake.has_token() && !has(&second.token_key()));
-    assert_eq!(pending.add_discord(&token).await.err(), Some(Refused::UnknownBot));
+    assert_eq!(
+        pending.add_discord(&token).await.err(),
+        Some(Refused::UnknownBot)
+    );
     third.add_discord(&token).await.unwrap();
 }
 
@@ -108,7 +149,11 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
 async fn a_named_record_must_match_its_exact_address() {
     let fake = Fake::start().await;
     let registry = BotRegistry::new(fake.bots());
-    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    let add = || {
+        registry
+            .create("Pip", BotFace::Cat, /*additional*/ true)
+            .unwrap()
+    };
     let (legacy, named) = (add(), add());
     assert!(registry.by_root(BotRoot::Named(legacy.id())).is_err());
     assert!(super::super::canonical_id(&named.id().simple().to_string()).is_err());
@@ -124,7 +169,11 @@ async fn a_named_record_must_match_its_exact_address() {
 async fn conflicting_cleanup_keeps_the_whole_registry_offline() {
     let fake = Fake::start().await;
     let registry = BotRegistry::new(fake.bots());
-    let add = || registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    let add = || {
+        registry
+            .create("Robin", BotFace::Cat, /*additional*/ true)
+            .unwrap()
+    };
     let (first, other) = (add(), add());
     let chat = rho_sdk::SessionId::new();
     first.set_chat(&chat).unwrap();
@@ -132,8 +181,11 @@ async fn conflicting_cleanup_keeps_the_whole_registry_offline() {
     other.begin_removal(Part::Whole).await.unwrap();
     let broken = BotRegistry::new(fake.bots());
     assert!(broken.all().is_empty());
-    assert!(matches!(broken.get(first.id()), Err(Refused::Unreadable(_))));
-    let hidden = super::super::bot_sessions(fake.home(), first.root()).unwrap();
+    assert!(matches!(
+        broken.get(first.id()),
+        Err(Refused::Unreadable(_))
+    ));
+    let hidden = super::super::bot_sessions(fake.home(), first.root());
     assert!(hidden.contains(chat.as_str()));
 }
 
@@ -146,10 +198,14 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
     let fake = Fake::start().await;
     let first = fake.in_channel().await;
     let registry = BotRegistry::new(first.clone());
-    let second = registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    let second = registry
+        .create("Robin", BotFace::Cat, /*additional*/ true)
+        .unwrap();
     fake.another_in_channel(&second).await;
     for bot in [&first, &second] {
-        bot.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work).await.unwrap();
+        bot.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work)
+            .await
+            .unwrap();
         fake.asks_for_work(bot, "A task");
     }
     let one = first.decide(&first.open_approvals()[0].0).unwrap();
@@ -170,12 +226,18 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
 // Owner: registry persistence
 #[tokio::test]
 async fn legacy_record_keeps_its_conversations_and_access_in_place() {
-    use super::super::{memory::FILE, test_support::{CHANNEL, JOHN}};
+    use super::super::{
+        memory::FILE,
+        test_support::{CHANNEL, JOHN},
+    };
     let fake = Fake::start().await;
     let old = fake.in_channel().await;
     let shared = tempfile::tempdir().unwrap();
-    old.set_can_read(CHANNEL, shared.path(), /*allowed*/ true).unwrap();
-    old.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work).await.unwrap();
+    old.set_can_read(CHANNEL, shared.path(), /*allowed*/ true)
+        .unwrap();
+    old.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work)
+        .await
+        .unwrap();
     old.set_chat(&rho_sdk::SessionId::new()).unwrap();
     old.set_session(CHANNEL, "legacy-channel").unwrap();
     fake.asks_for_work(&old, "Legacy request");
@@ -187,7 +249,9 @@ async fn legacy_record_keeps_its_conversations_and_access_in_place() {
     drop(old);
     let registry = BotRegistry::new(fake.bots());
     let id = registry.single().unwrap().id();
-    let other = registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    let other = registry
+        .create("Robin", BotFace::Cat, /*additional*/ true)
+        .unwrap();
     assert!(!other.chat_folder().join(FILE).exists());
     assert!(other.open_approvals().is_empty());
     drop(registry);

@@ -58,7 +58,7 @@ async fn a_removal_names_all_of_its_part_until_it_is_deleted() {
             assert_eq!((removal.whole, removal.token), (part == Part::Whole, token));
         }
         let [_, bots] = bots;
-        let hidden = bot_sessions(fake.home(), crate::paths::BotRoot::Legacy).unwrap();
+        let hidden = bot_sessions(fake.home(), crate::paths::BotRoot::Legacy);
         assert_eq!(hidden, named(&["chat", "first", "second"]));
 
         let failed = bots.end_removal(Err("it is held".to_owned()));

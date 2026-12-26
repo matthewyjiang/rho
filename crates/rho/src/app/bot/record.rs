@@ -19,7 +19,10 @@ use super::{
     there::FolderThere,
     work::Started,
 };
-use crate::{app::mesh::state_file, paths::{BotPlace, BotRoot}};
+use crate::{
+    app::mesh::state_file,
+    paths::{BotPlace, BotRoot},
+};
 use uuid::Uuid;
 
 /// Keep the legacy record at the top level. An empty identified record is a
@@ -82,7 +85,10 @@ pub(super) fn named(dir: &Path) -> anyhow::Result<Vec<Uuid>> {
     for entry in entries {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
-        if let Some(text) = name.strip_prefix("bot-").and_then(|n| n.strip_suffix(".json")) {
+        if let Some(text) = name
+            .strip_prefix("bot-")
+            .and_then(|n| n.strip_suffix(".json"))
+        {
             ids.push(super::canonical_id(text)?);
         }
     }
@@ -115,16 +121,20 @@ fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
 }
 
 pub(super) fn save(path: &Path, id: Uuid, record: &Record) -> anyhow::Result<()> {
-    let stored = Stored { id: Some(id.to_string()), record };
+    let stored = Stored {
+        id: Some(id.to_string()),
+        record,
+    };
     state_file::write_over_leftover(path, &stored)
 }
-
 
 /// What is saved of the bot of `rho_home`: nothing where that is gone or
 /// can't be read.
 fn saved(rho_home: &Path, root: BotRoot) -> Record {
     let path = file(&crate::daemon::state_dir(rho_home), root);
-    load(&path, root).map(|(_, record)| record).unwrap_or_default()
+    load(&path, root)
+        .map(|(_, record)| record)
+        .unwrap_or_default()
 }
 
 /// A session in which the machine's bot talks.
@@ -154,23 +164,32 @@ pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
     let Some((root, BotPlace::Chat)) = crate::paths::bot_address(workspace, &rho_home) else {
         return false;
     };
-    saved(&rho_home, root).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
+    saved(&rho_home, root)
+        .bot
+        .and_then(|bot| bot.chat)
+        .as_deref()
+        == Some(session)
 }
 
-/// The sessions hidden from ordinary lists by this root. A record we can't
-/// read is not evidence that a conversation is now an ordinary session.
-pub(crate) fn bot_sessions(rho_home: &Path, root: BotRoot) -> Option<BTreeSet<String>> {
-    let path = file(&crate::daemon::state_dir(rho_home), root);
-    match load(&path, root) {
-        Ok((_, record)) => Some(sessions_of(&record).collect()),
-        Err(_) => None,
-    }
+/// Read the record for this folder alone. If it is gone or unreadable,
+/// its person can still find the old conversations to read or delete.
+pub(crate) fn bot_sessions(rho_home: &Path, root: BotRoot) -> BTreeSet<String> {
+    sessions_of(&saved(rho_home, root)).collect()
 }
 
 pub(super) fn claimed_sessions(record: &Record) -> impl Iterator<Item = String> + '_ {
-    let channels = record.discord().ok().into_iter().flat_map(|discord| discord.channels.values());
+    let channels = record
+        .discord()
+        .ok()
+        .into_iter()
+        .flat_map(|discord| discord.channels.values());
     let earlier = channels.flat_map(|channel| channel.earlier.iter().cloned());
-    let work = record.discord().ok().into_iter().flat_map(|discord| discord.channels.values()).flat_map(|channel| channel.works.iter().map(|work| work.session.clone()));
+    let work = record
+        .discord()
+        .ok()
+        .into_iter()
+        .flat_map(|discord| discord.channels.values())
+        .flat_map(|channel| channel.works.iter().map(|work| work.session.clone()));
     sessions_of(record).chain(earlier).chain(work)
 }
 

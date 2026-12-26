@@ -72,7 +72,9 @@ impl BotRegistry {
         let mut check = |record: &Record| {
             for session in record::claimed_sessions(record) {
                 if !sessions.insert(session) {
-                    return Err(Refused::Unreadable("two bots claim the same conversation".to_owned()));
+                    return Err(Refused::Unreadable(
+                        "two bots claim the same conversation".to_owned(),
+                    ));
                 }
             }
             Ok(())
@@ -258,7 +260,11 @@ impl BotRegistry {
 
     /// Two linked machines can hand back the same session id. Keep that
     /// id claimed from the final ownership check through the durable save.
-    pub(crate) fn start_work(&self, session: &str, save: impl FnOnce() -> Result<bool, Refused>) -> Result<bool, Refused> {
+    pub(crate) fn start_work(
+        &self,
+        session: &str,
+        save: impl FnOnce() -> Result<bool, Refused>,
+    ) -> Result<bool, Refused> {
         self.readable()?;
         if !self.directory.members().starting.insert(session.to_owned()) {
             return Err(Refused::OtherWork);

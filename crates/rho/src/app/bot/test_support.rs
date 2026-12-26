@@ -180,7 +180,9 @@ impl Fake {
 
     /// Another Discord application, with the very same channel and writer.
     pub(in crate::app) async fn another_in_channel(&self, bots: &Bots) {
-        bots.add_discord(&SecretValue::new("second-token")).await.unwrap();
+        bots.add_discord(&SecretValue::new("second-token"))
+            .await
+            .unwrap();
         self.connect(bots);
         bots.add_channel(CHANNEL).await.unwrap();
         self.read(bots).await;
@@ -368,7 +370,10 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
     stream.read_exact(&mut body).await.unwrap();
     let signed = if head.contains(&format!("authorization: bot {TOKEN}")) {
         Some(BOT)
-    } else if head.iter().any(|line| line == "authorization: bot second-token") {
+    } else if head
+        .iter()
+        .any(|line| line == "authorization: bot second-token")
+    {
         Some(ROBOT)
     } else {
         None

@@ -323,6 +323,6 @@ async fn approvals_stay_in_their_own_chat() {
         .unwrap();
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert!(open(&first).is_empty());
-    assert_eq!(lines(&first), ["closed"]);
-    assert_eq!(lines(&second), ["refused"]);
+    until(|| lines(&first) == ["closed"], "no withdrawal stayed").await;
+    until(|| lines(&second) == ["refused"], "no refusal stayed").await;
 }

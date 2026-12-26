@@ -131,7 +131,9 @@ impl Sessions {
         };
         let waited = session.change_inputs(|inputs| {
             let waited = match &work {
-                Some(work) => self.bots.start_work(work.as_str(), || deciding.started(work.as_str())),
+                Some(work) => self
+                    .bots
+                    .start_work(work.as_str(), || deciding.started(work.as_str())),
                 None => deciding.refused(),
             }?;
             if waited {

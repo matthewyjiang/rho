@@ -206,7 +206,13 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
     let fake = Fake::start().await;
     let first = fake.in_channel().await;
     let registry = crate::app::bot::BotRegistry::new(first.clone());
-    let other = registry.create("Robin", rho_protocol::BotFace::Cat, /*additional*/ true).unwrap();
+    let other = registry
+        .create(
+            "Robin",
+            rho_protocol::BotFace::Cat,
+            /*additional*/ true,
+        )
+        .unwrap();
     fake.another_in_channel(&other).await;
     first.set_chat(&id("first")).unwrap();
     other.set_chat(&id("second")).unwrap();
@@ -214,7 +220,8 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
     let host = ToolHost::builder()
         .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
         .invocation_source(ToolInvocationSource::Model)
-        .build().unwrap();
+        .build()
+        .unwrap();
     for change in ["rename", "relink", "sibling", "remove"] {
         BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
         let _turn = chat.owner_turn(|| true);
@@ -222,11 +229,14 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
         let mut run = host.start(call).unwrap();
         let mut asked = false;
         while let Some(event) = run.next_event().await {
-            let ToolHostEvent::HostInputRequested(mut pending) = event else { continue };
+            let ToolHostEvent::HostInputRequested(mut pending) = event else {
+                continue;
+            };
             asked = true;
             let question = &pending.request().questions()[0];
             assert!(question.prompt().contains("(100)"));
-            let answer = HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
+            let answer =
+                HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
             match change {
                 "rename" => first.set(Some("Finch"), None).unwrap(),
                 "relink" => {
@@ -234,7 +244,11 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
                     first.add_channel(CHANNEL).await.unwrap();
                     fake.read(&first).await;
                 }
-                "sibling" => registry.get(other.id()).unwrap().set(Some("Finch"), None).unwrap(),
+                "sibling" => registry
+                    .get(other.id())
+                    .unwrap()
+                    .set(Some("Finch"), None)
+                    .unwrap(),
                 _ => fake.remove(&first, Part::Whole).await,
             }
             pending.respond(answer).unwrap();
@@ -243,6 +257,13 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
         assert_eq!(run.outcome().await.is_ok(), change == "sibling");
     }
     assert_eq!(fake.said(), ["sibling"]);
-    assert_eq!(fake.world().messages[&CHANNEL][0]["author"]["id"], json!(super::super::test_support::BOT));
-    assert!(registry.get(other.id()).unwrap().session_of(CHANNEL).is_ok());
+    assert_eq!(
+        fake.world().messages[&CHANNEL][0]["author"]["id"],
+        json!(super::super::test_support::BOT)
+    );
+    assert!(registry
+        .get(other.id())
+        .unwrap()
+        .session_of(CHANNEL)
+        .is_ok());
 }
