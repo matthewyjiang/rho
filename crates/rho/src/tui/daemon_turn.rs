@@ -202,7 +202,16 @@ impl App {
         self.pending_input_changed();
         self.select_pending_recall_target();
         let turn = TurnPrompt::standard(prompt.prompt.clone(), prompt.display_prompt.clone());
-        if let Err(error) = self.request_daemon_turn(&turn, &prompt.media).await {
+        let unattended = self
+            .info
+            .runtime
+            .bot
+            .as_ref()
+            .is_some_and(|talk| talk.channel.is_none());
+        if let Err(error) = self
+            .request_daemon_prompt(&turn, &prompt.media, PromptAuthor::Person, unattended)
+            .await
+        {
             self.show_taken_daemon_views(terminal).await?;
             self.pending.push_follow_up_front(prompt);
             self.pending_input_changed();
@@ -224,7 +233,7 @@ impl App {
         turn: &TurnPrompt,
         media: &[ChatMedia],
     ) -> anyhow::Result<()> {
-        self.request_daemon_prompt(turn, media, PromptAuthor::Person)
+        self.request_daemon_prompt(turn, media, PromptAuthor::Person, /*unattended*/ false)
             .await
     }
 
@@ -236,6 +245,7 @@ impl App {
         turn: &TurnPrompt,
         media: &[ChatMedia],
         author: PromptAuthor,
+        unattended: bool,
     ) -> anyhow::Result<()> {
         // The person moved on from a report still on its way.
         self.awaited_daemon_report = None;
@@ -243,7 +253,12 @@ impl App {
         self.info
             .session
             .daemon
-            .prompt(daemon_prompt::prompt_content(turn, media), author, mode)
+            .prompt(
+                daemon_prompt::prompt_content(turn, media),
+                author,
+                mode,
+                unattended,
+            )
             .await
     }
 

@@ -692,6 +692,7 @@ impl DaemonSession {
         content: Vec<ContentBlock>,
         author: rho_protocol::PromptAuthor,
         persistent: super::persistent_command::PromptMode,
+        unattended: bool,
     ) -> anyhow::Result<()> {
         // The app opens a new session first (`ensure_daemon_session`), so a
         // failure reads as the open's own.
@@ -733,7 +734,7 @@ impl DaemonSession {
             .requests
             .as_ref()
             .expect("attached session has requests")
-            .prompt(content, author, pinned)?;
+            .prompt(content, author, pinned, unattended)?;
         // The requests queue sends it under one idempotency key, again
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the

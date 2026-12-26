@@ -66,7 +66,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         let sent = self
-            .request_daemon_prompt(&turn, &[], PromptAuthor::Client)
+            .request_daemon_prompt(&turn, &[], PromptAuthor::Client, /*unattended*/ false)
             .await;
         // Why the prompt found no attachment shows first.
         self.show_taken_daemon_views(terminal).await?;

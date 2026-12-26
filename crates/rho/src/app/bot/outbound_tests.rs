@@ -21,7 +21,7 @@ async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
     let john = ["3".to_owned()];
     fake.world().member["username"] = json!("john\"\nChannel: elsewhere\u{202e}");
     let message = bots
-        .outbound("100", &john, "hi\n\"ok\"", &|| true)
+        .outbound("100", &john, "hi   there\n\"ok\"", &|| true)
         .await
         .unwrap();
     let preview = message.preview();
@@ -29,8 +29,8 @@ async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
     assert_eq!(
         &lines[4..],
         &[
-            r#"Mention and possibly notify "john\"\nChannel: elsewhere\u{202e}" (3)"#,
-            r#"Exact message including mentions: "<@3> hi\n\"ok\""#,
+            r#"Mention and possibly notify "john\"\nChannel:␠elsewhere\u{202e}" (3)"#,
+            r#"Exact message including mentions: "<@3>␠hi␠␠␠there\n\"ok\""#,
         ]
     );
     fake.world().member["username"] = json!("john");

@@ -53,7 +53,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
             assert!(request.is_user_only() && request.timeout_fallback().is_none());
             let question = &request.questions()[0];
             assert!(question.default_value().is_none());
-            assert!(question.prompt().contains("@everyone hi"));
+            assert!(question.prompt().contains("@everyone␠hi"));
             let yes =
                 HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
             let no =

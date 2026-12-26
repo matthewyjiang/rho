@@ -139,7 +139,7 @@ impl Outbound {
     pub(super) fn preview(&self) -> String {
         let audience = &self.audience;
         let mut preview = format!(
-            "Post one message on Discord, visible to the channel.\nBot {} as {} ({})\nServer {} ({})\nChannel {} ({})\n",
+            "Post one message on Discord, visible to the channel. In quotes, ␠ is a space.\nBot {} as {} ({})\nServer {} ({})\nChannel {} ({})\n",
             quote(&self.bot), quote(&audience.username), audience.bot, quote(&audience.server), self.server, quote(&audience.channel), self.channel,
         );
         if audience.members.is_empty() {
@@ -201,7 +201,8 @@ fn quote(text: &str) -> String {
     let mut quoted = String::from("\"");
     for ch in text.chars() {
         match ch {
-            ' '..='~' if !matches!(ch, '"' | '\\' | '`' | '*' | '[' | ']' | '~' | '|') => {
+            ' ' => quoted.push('␠'),
+            '!'..='~' if !matches!(ch, '"' | '\\' | '`' | '*' | '[' | ']' | '~' | '|') => {
                 quoted.push(ch)
             }
             '"' | '\\' | '\n' | '\r' | '\t' => quoted.extend(ch.escape_default()),
