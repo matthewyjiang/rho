@@ -189,6 +189,7 @@ impl BotCall {
             | Self::ChannelLead(_)
             | Self::ChannelLevel(_)
             | Self::ChannelWorkApproval(_)
+            | Self::ChannelPostApproval(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
         }
     }

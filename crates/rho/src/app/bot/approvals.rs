@@ -115,7 +115,7 @@ impl Channel {
 
     fn withdraw(&mut self, affected: impl Fn(&Self, &Pending) -> bool) {
         // Unbound gateway events may still be buffered during history sync.
-        self.work_approval = super::record::WorkApproval::new(self.work_approval.required);
+        self.work_approval = super::record::Approval::new(self.work_approval.required);
         for item in std::mem::take(&mut self.pending) {
             if item.state != State::Sending && affected(self, &item) {
                 self.say(item.ask, Sentence::Withdrawn);

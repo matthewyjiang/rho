@@ -285,31 +285,35 @@ impl ChatSession {
             .bots
             .outbound(destination, mentions, text, &current)
             .await?;
-        let yes = uuid::Uuid::new_v4().to_string();
-        let question = HostQuestion::new(
-            "send",
-            post.preview(),
-            vec![
-                HostChoice::new("no", "Do not send"),
-                HostChoice::new(&yes, "Send this message now"),
-            ],
-            SelectionMode::One,
-        )
-        .map_err(|e| e.to_string())?;
-        let request = HostInputRequest::questionnaire("Send outside this chat?", vec![question])
-            .map_err(|e| e.to_string())?
-            .user_only();
-        if !current() {
-            return Err(expired.into());
-        }
-        let response = context
-            .request_host_input(request)
-            .await
-            .map_err(|_| "No owner confirmation. Nothing sent.")?;
-        if response.source() != HostInputSource::User
-            || response.answers().get("send").map(Vec::as_slice) != Some(std::slice::from_ref(&yes))
-        {
-            return Err("Not confirmed. Nothing sent.".into());
+        if post.needs_approval() {
+            let yes = uuid::Uuid::new_v4().to_string();
+            let question = HostQuestion::new(
+                "send",
+                post.preview(),
+                vec![
+                    HostChoice::new("no", "Do not send"),
+                    HostChoice::new(&yes, "Send this message now"),
+                ],
+                SelectionMode::One,
+            )
+            .map_err(|e| e.to_string())?;
+            let request =
+                HostInputRequest::questionnaire("Send outside this chat?", vec![question])
+                    .map_err(|e| e.to_string())?
+                    .user_only();
+            if !current() {
+                return Err(expired.into());
+            }
+            let response = context
+                .request_host_input(request)
+                .await
+                .map_err(|_| "No owner confirmation. Nothing sent.")?;
+            if response.source() != HostInputSource::User
+                || response.answers().get("send").map(Vec::as_slice)
+                    != Some(std::slice::from_ref(&yes))
+            {
+                return Err("Not confirmed. Nothing sent.".into());
+            }
         }
         if !current() {
             return Err(expired.into());

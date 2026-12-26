@@ -9,6 +9,7 @@ use super::{
     discord::api::{Api, Audience},
     ids::{AccountId, ChannelId, ServerId},
     post::{name, Place, Post, LONGEST},
+    record::Approval,
     Bots,
 };
 
@@ -21,10 +22,14 @@ pub(super) struct Outbound {
     bot: String,
     audience: Audience,
     post: Post,
+    /// The owner's choice as this was prepared. Any later one ends the post.
+    approval: Approval,
 }
 
 const CHANGED: &str =
     "Check the linked channel, server, bot and member IDs. The route is unavailable or changed.";
+const APPROVAL_CHANGED: &str =
+    "The approval setting for posts to this channel changed, so nothing was sent. Tell your owner to ask again.";
 
 fn id(value: &str) -> Result<u64, String> {
     value
@@ -73,7 +78,7 @@ impl Bots {
                 "Discord allows {LONGEST} UTF-16 units including mentions; got {units}."
             ));
         }
-        let (api, link, server, bot) = {
+        let (api, link, server, bot, approval) = {
             let state = self.state();
             let discord = state.record.discord().map_err(|_| CHANGED)?;
             let room = discord.channels.get(&channel).ok_or(CHANGED)?;
@@ -82,6 +87,7 @@ impl Bots {
                 Arc::downgrade(&room.link),
                 room.server.id,
                 state.record.name().map_err(|_| CHANGED)?.to_owned(),
+                room.post_approval.clone(),
             )
         };
         let audience = api
@@ -96,6 +102,7 @@ impl Bots {
             channel,
             bot,
             audience,
+            approval,
             post: Post::new(
                 text,
                 accounts,
@@ -103,7 +110,7 @@ impl Bots {
             ),
         };
         if !current() || !outbound.linked() {
-            return Err(CHANGED.to_owned());
+            return Err(outbound.changed().to_owned());
         }
         Ok(outbound)
     }
@@ -134,6 +141,27 @@ impl Outbound {
             && room.server.id == self.server
             && room.server.name == verified.server
             && room.name == verified.channel
+            && room.post_approval == self.approval
+    }
+
+    /// Whether the owner must confirm it before [`Self::send`].
+    pub(super) fn needs_approval(&self) -> bool {
+        self.approval.required
+    }
+
+    /// What says why it is not [`Self::linked`] any more.
+    fn changed(&self) -> &'static str {
+        let state = self.bots.state();
+        let discord = state.record.discord().ok();
+        match discord.and_then(|discord| discord.channels.get(&self.channel)) {
+            Some(room)
+                if self.link.ptr_eq(&Arc::downgrade(&room.link))
+                    && room.post_approval != self.approval =>
+            {
+                APPROVAL_CHANGED
+            }
+            _ => CHANGED,
+        }
     }
 
     pub(super) fn preview(&self) -> String {
@@ -171,7 +199,7 @@ impl Outbound {
             .api
             .audience(self.server, self.channel, &self.post.mention, &authorized)
             .await
-            .map_err(|why| format!("{CHANGED} {why}"))?;
+            .map_err(|why| format!("{} {why}", self.changed()))?;
         if verified != self.audience {
             return Err(CHANGED.to_owned());
         }

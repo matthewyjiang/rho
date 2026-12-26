@@ -67,6 +67,20 @@ pub enum BotCommand {
         #[arg(long, conflicts_with = "session")]
         rm: bool,
     },
+    /// Show or change what needs your approval in a channel.
+    ///
+    /// With `posts off`, the bot posts there without showing you the message
+    /// first when you ask it to in your private chat. It reads what others
+    /// write, so it could post something wrong or private.
+    Approval {
+        /// An added channel: its name or its id.
+        channel: String,
+        #[arg(value_enum, requires = "required")]
+        what: Option<BotApprovalName>,
+        /// `on` or `off`.
+        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
+        required: Option<bool>,
+    },
     /// Let the bot read a folder for a channel. A lead's is its folder in
     /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {
@@ -91,6 +105,15 @@ pub enum BotChannelCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+/// What the owner approves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BotApprovalName {
+    /// Requests from people in the channel for work.
+    Work,
+    /// Posts there from your private chat.
+    Posts,
 }
 
 /// What the bot is called and how it is drawn.

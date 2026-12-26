@@ -79,8 +79,8 @@ pub(crate) enum Refused {
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
-    #[error("the channel or work approval changed; refresh Settings and try again")]
-    WorkApprovalChanged,
+    #[error("the channel or its approval setting changed; look at it again, then try again")]
+    ApprovalChanged,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
     #[error("that account can't start work there")]

@@ -221,7 +221,8 @@ impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
     pub(super) fn new(name: String, server: Server, noticed: MessageId) -> Self {
         Self {
-            work_approval: WorkApproval::default(),
+            work_approval: Approval::default(),
+            post_approval: Approval::default(),
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -358,23 +359,33 @@ pub(super) struct Server {
     pub(super) name: String,
 }
 
-/// The revision changes even when a channel is removed and linked again.
+/// Whether the owner decides first. The revision changes with each choice,
+/// and even when a channel is removed and linked again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct WorkApproval {
+pub(super) struct Approval {
     pub(super) required: bool,
     pub(super) revision: String,
 }
 
-impl WorkApproval {
+impl Approval {
     pub(super) fn new(required: bool) -> Self {
         Self {
             required,
             revision: Uuid::new_v4().to_string(),
         }
     }
+
+    /// Replaces the choice the owner saw as `revision`, and no later one.
+    pub(super) fn change(&mut self, revision: &str, required: bool) -> Result<(), Refused> {
+        if self.revision != revision {
+            return Err(Refused::ApprovalChanged);
+        }
+        *self = Self::new(required);
+        Ok(())
+    }
 }
 
-impl Default for WorkApproval {
+impl Default for Approval {
     fn default() -> Self {
         Self::new(/*required*/ true)
     }
@@ -384,7 +395,10 @@ impl Default for WorkApproval {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Channel {
     #[serde(default)]
-    pub(super) work_approval: WorkApproval,
+    pub(super) work_approval: Approval,
+    /// Before the private chat posts here. A change ends a post that waits.
+    #[serde(default)]
+    pub(super) post_approval: Approval,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -482,7 +496,8 @@ impl Discord {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
                 channel.invalidate_requests();
-                channel.work_approval = WorkApproval::default();
+                channel.work_approval = Approval::default();
+                channel.post_approval = Approval::default();
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

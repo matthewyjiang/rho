@@ -242,6 +242,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/bot/channel/open` | `bot_id`?, `channel` | `session`: the session that answers in an added channel, started if there is none yet. |
 | `rho/bot/channel/writers` | `bot_id`?, `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
 | `rho/bot/channel/work_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating the initial decision policy. Read the new revision from the bot watch. |
+| `rho/bot/channel/post_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating whether the owner confirms each post of the private chat to the channel. Read the new revision from the bot watch. |
 | `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | Requires the selected bot’s ID, even with one bot. `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
 | `rho/bot/channel/level` | `bot_id`?, `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
 | `rho/bot/channel/can_read` | `bot_id`?, `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |
@@ -1683,6 +1684,8 @@ The session that answers in a channel reads the same way, but for three things. 
 #### What the bot asks for
 
 On each channel, `work_approval` carries `required` and an opaque `revision`. Missing means required and not editable. To change it, send the revision shown for that bot and channel. On conflict, refresh and ask the owner again. A change invalidates waiting requests. `required: false` skips only the initial decision for an eligible live human request to start local work or message a designated lead. Linked work always asks. It doesn't authorize a tool operation or outbound message. New work is always supervised; existing leads keep their own permissions.
+
+`post_approval` on each channel has the same form, with a `revision` of its own, and `rho/bot/channel/post_approval` changes it. Missing means required and not editable: don't offer the setting. `required: false` skips only the questionnaire before a post that the private chat makes to the channel in a turn its owner started. Every other check stays. Any change, also to `false`, cancels a post that waits: an answer to its questionnaire then sends nothing, and the owner has to ask again. Neither setting changes the other. Before turning it off, say that the bot reads other people's text and could post something wrong or private without the owner seeing it first.
 
 What the bot may do only once its person approved it is an `approval` in its private chat, whose `operation` is `bot`. It takes `allow_once` or `deny` and is withdrawn when it is impossible by now. It has an `action`, and the `asker` who had the bot ask, with the account's `id` and `name` and the `id` and `name` of its `channel`; no `asker` means nobody on Discord did.
 

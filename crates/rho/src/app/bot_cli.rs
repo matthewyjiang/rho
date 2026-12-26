@@ -35,6 +35,8 @@ use crate::{
     stdio::stdin_is_terminal,
 };
 
+mod approval;
+
 /// Where an app is created and its token copied.
 const APPS: &str = "https://discord.com/developers/applications";
 
@@ -82,11 +84,13 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             ..
         } => Some("give someone access"),
         BotCommand::Lead { .. } => Some("see or change a channel's lead"),
+        BotCommand::Approval { what: Some(_), .. } => Some("change what needs approval"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
         BotCommand::Access {
             level: Some(BotLevelName::None) | None,
             ..
         }
+        | BotCommand::Approval { what: None, .. }
         | BotCommand::CanRead { rm: true, .. }
         | BotCommand::Channel { command: None }
         | BotCommand::List
@@ -312,6 +316,14 @@ async fn ask(
                 Some(session) => println!("{}", session.as_str()),
                 None => println!("No lead designated"),
             }
+        }
+        BotCommand::Approval {
+            channel,
+            what,
+            required,
+        } => {
+            let set = what.zip(required);
+            println!("{}", approval::run(client, &channel, set).await?);
         }
         BotCommand::CanRead {
             channel,
@@ -935,6 +947,7 @@ fn text_of(bot: &Bot) -> String {
             text += &format!("  {:<width$}  {}\n", account.name, access(account));
         }
         text += &format!("  {}\n", can_read_line(channel));
+        text += &format!("  {}\n", approval::line(channel));
     }
     text
 }
