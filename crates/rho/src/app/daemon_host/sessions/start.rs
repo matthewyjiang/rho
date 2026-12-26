@@ -310,7 +310,8 @@ impl Sessions {
                         if new && prompted_by == PromptedBy::Person {
                             self.background_history.prompted(&session.id);
                         }
-                        let by_owner = matches!(message.owner, Owner::Machine(_)) && !is_for_bot;
+                        let by_owner =
+                            limit.is_some() && message.prompter().is_none() && !is_for_bot;
                         if new && (by_owner || prompted_by == PromptedBy::Person) {
                             self.person_wrote_in(session);
                         }
