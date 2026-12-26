@@ -112,10 +112,10 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     assert!(body.get("message_reference").is_none());
     assert_eq!(body["enforce_nonce"], true);
 
-    fake.owner_exchange(&bots).await;
+    fake.owner_exchange(&bots, &id("channel")).await;
     let before = fake.said();
     BotSession::Chat(chat.clone()).turn_began(Asker::Other);
-    assert!(chat.take_exchanges().is_some());
+    assert!(chat.private_request().is_some());
     refused_without_asking(&host, proposal()).await;
     assert_eq!(fake.said(), before);
 }
