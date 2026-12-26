@@ -13,8 +13,8 @@ use super::{
     bounds::{bounded_string, HookPayloadBounds, HookTruncation},
     event::HookEventKind,
     payload::{
-        bounded_failure, summarize_capability, AfterToolUsePayload, HookPayload, HookProcessResult,
-        HookTool, HookWorkspace, ToolOutcomeRef,
+        bounded_failure, summarize_capability, AfterToolUsePayload, BeforeToolUsePayload,
+        HookPayload, HookPolicyOutcome, HookProcessResult, HookTool, HookWorkspace, ToolOutcomeRef,
     },
 };
 
@@ -232,7 +232,9 @@ impl std::fmt::Display for HookEnvelopeTooLarge {
 impl std::error::Error for HookEnvelopeTooLarge {}
 
 /// Assembles one envelope with its identity, clock reading, and bounds report.
+#[derive(Clone)]
 pub(crate) struct HookEnvelopeBuilder {
+    event_id: HookEventId,
     identity: HookIdentity,
     host_labels: HookHostLabels,
     workspace: HookWorkspace,
@@ -261,6 +263,7 @@ impl HookEnvelopeBuilder {
         let host_labels = bounded_host_labels(host_labels, bounds, &mut truncation);
         let workspace = HookWorkspace::from_root(workspace_root, bounds, &mut truncation);
         Self {
+            event_id: HookEventId::new(),
             identity,
             host_labels,
             workspace,
@@ -282,7 +285,7 @@ impl HookEnvelopeBuilder {
         HookEnvelope {
             schema_version: HOOK_SCHEMA_VERSION,
             event: payload.event(),
-            event_id: HookEventId::new(),
+            event_id: self.event_id,
             timestamp_unix_ms: self.timestamp_unix_ms,
             identity: self.identity,
             host_labels: self.host_labels,
@@ -290,6 +293,27 @@ impl HookEnvelopeBuilder {
             truncation: self.truncation,
             payload,
         }
+    }
+
+    pub(crate) fn finish_before_tool_use(
+        mut self,
+        request: &CapabilityRequest,
+        source: &crate::CapabilitySource,
+        tool_call_id: Option<&str>,
+        policy: HookPolicyOutcome,
+    ) -> HookEnvelope {
+        let tool = HookTool::from_source(
+            source,
+            tool_call_id.map(str::to_owned),
+            self.bounds,
+            &mut self.truncation,
+        );
+        let capability = summarize_capability(request, self.bounds, &mut self.truncation);
+        self.finish(HookPayload::BeforeToolUse(BeforeToolUsePayload {
+            tool,
+            capability,
+            policy,
+        }))
     }
 
     /// Builds the `after_tool_use` envelope for one finished call.

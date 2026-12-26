@@ -39,16 +39,31 @@ impl HookDecision {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreToolUseRequest {
     envelope: HookEnvelope,
+    legacy_envelope: Option<Box<HookEnvelope>>,
     policy: HookPolicyOutcome,
 }
 
 impl PreToolUseRequest {
-    pub(crate) fn new(envelope: HookEnvelope, policy: HookPolicyOutcome) -> Self {
-        Self { envelope, policy }
+    pub(crate) fn new(
+        envelope: HookEnvelope,
+        legacy_envelope: Option<HookEnvelope>,
+        policy: HookPolicyOutcome,
+    ) -> Self {
+        Self {
+            envelope,
+            legacy_envelope: legacy_envelope.map(Box::new),
+            policy,
+        }
     }
 
     pub fn envelope(&self) -> &HookEnvelope {
         &self.envelope
+    }
+
+    /// Alternate view for handlers matching the previous source. Run each
+    /// handler once, preferring this view when both names match.
+    pub fn legacy_envelope(&self) -> Option<&HookEnvelope> {
+        self.legacy_envelope.as_deref()
     }
 
     /// Host policy outcome the hook is being asked to narrow.

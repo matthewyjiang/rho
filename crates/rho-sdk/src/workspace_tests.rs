@@ -489,6 +489,12 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
     )
     .await
     .unwrap();
+    authorize(
+        &services(&policy, &erased, &remembered, &audit),
+        process_request("cargo test").with_legacy_hook_source(source("old_shell")),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(first, super::AuthorizationOutcome::AllowedForSession);
     assert_eq!(
@@ -517,6 +523,7 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
             policy_reason.clone(),
             policy_reason.clone(),
             format!("Every hour ({policy_reason})"),
+            policy_reason.clone(),
         ]
     );
     assert_eq!(
@@ -530,8 +537,53 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
             ApprovalAuditDecision::AllowedByRememberedApproval,
             ApprovalAuditDecision::AllowedForSession,
             ApprovalAuditDecision::AllowedForSession,
+            ApprovalAuditDecision::AllowedForSession,
         ]
     );
+}
+
+// Covers: a gate filtering only on the old name must still block before approval.
+// Owner: SDK authorization.
+#[tokio::test]
+async fn a_legacy_only_gate_gets_both_views_of_one_request() {
+    use crate::hooks::{
+        HookDecision, HookGateFuture, HookWiring, PreToolUseGate, PreToolUseRequest,
+    };
+
+    struct Gate;
+    impl PreToolUseGate for Gate {
+        fn applies_to_tool(&self, name: &str) -> bool {
+            name == "read"
+        }
+
+        fn evaluate(&self, request: PreToolUseRequest) -> HookGateFuture<'_> {
+            let legacy = request.legacy_envelope().unwrap();
+            assert_eq!(legacy.event_id(), request.envelope().event_id());
+            assert_eq!(legacy.payload().tool_name(), Some("read"));
+            assert_eq!(request.envelope().payload().tool_name(), Some("read_file"));
+            Box::pin(std::future::ready(HookDecision::deny("blocked")))
+        }
+    }
+
+    let services = AuthorizationServices::new(
+        Arc::new(ScopedWorkspacePolicy::new().allow_read_paths()),
+        Arc::new(DenyApprovals),
+        Arc::default(),
+        Arc::default(),
+        HookWiring::new(
+            /*observer*/ None,
+            Some(Arc::new(Gate)),
+            Default::default(),
+            Default::default(),
+        ),
+        Default::default(),
+    );
+    let request = read_request("file");
+    authorize(&services, request.clone()).await.unwrap();
+    let error = authorize(&services, request.with_legacy_hook_source(source("read")))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), super::AuthorizationDenialKind::Hook);
 }
 
 #[tokio::test]
