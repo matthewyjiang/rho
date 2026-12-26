@@ -288,3 +288,38 @@ async fn shared_channel_keeps_exchanges_with_the_addressed_bot() {
     assert!(request(&second, &talks[1], ROBOT, next + 2).await.is_none());
     assert_eq!(fake.said().len(), 1);
 }
+
+// Covers: an @ already buffered during history catch-up spending a newer
+// private cue when Discord's clock is ahead of the daemon's.
+// Owner: bot continuity
+#[tokio::test]
+async fn buffered_mentions_cannot_spend_newer_activity() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let chat = SessionId::new();
+    let talk = SessionId::new();
+    bots.set_chat(&chat).unwrap();
+    bots.set_session(CHANNEL, talk.as_str()).unwrap();
+    let id = fake.later_message();
+    bots.state()
+        .live
+        .reading
+        .insert(CHANNEL, Default::default());
+    bots.hear(fake.at(id, OWNER, CHANNEL));
+    assert!(bots.next_ask(CHANNEL).unwrap().is_none());
+    assert!(bots.private_request(&chat).is_none());
+    fake.read(&bots).await;
+    for expected in [false, true] {
+        if expected {
+            bots.hear(fake.at(id + (1000 << 22), OWNER, CHANNEL));
+        }
+        let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+        bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
+        assert_eq!(
+            bots.channel_request(CHANNEL, &talk, &ask).is_some(),
+            expected
+        );
+        bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    }
+}
