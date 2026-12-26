@@ -31,7 +31,8 @@ pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
         session.mark = Some(SessionMark::Done {
             at: session.updated_at,
         });
-        !bots.entry(root)
+        !bots
+            .entry(root)
             .or_insert_with(|| crate::app::bot::bot_sessions(rho_home, root))
             .contains(&session.id)
     });

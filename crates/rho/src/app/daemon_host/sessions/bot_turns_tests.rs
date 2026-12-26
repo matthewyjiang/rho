@@ -47,7 +47,15 @@ impl Answers {
             /*parent*/ None,
         )
         .await;
-        session.engine.lock().await.as_mut().unwrap().as_rho_mut().unwrap().enable_host_prompt_for_tests(root.path());
+        session
+            .engine
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .as_rho_mut()
+            .unwrap()
+            .enable_host_prompt_for_tests(root.path());
         session.bot = Some(bots.session_in(CHANNEL.place(), &session.id));
         let session = insert(&sessions, session);
         bots.set_session(CHANNEL, session.id.as_str()).unwrap();

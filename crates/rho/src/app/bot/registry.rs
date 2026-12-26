@@ -258,18 +258,24 @@ impl BotRegistry {
         Ok(bot)
     }
 
+    pub(crate) fn claims_session(&self, session: &str) -> bool {
+        self.all().iter().any(|bot| {
+            record::claimed_sessions(&bot.state().record).any(|claimed| claimed == session)
+        })
+    }
+
     /// Two linked machines can hand back the same session id. Keep that
     /// id claimed from the final ownership check through the durable save.
-    pub(crate) fn start_work(
+    pub(crate) fn start_work<T>(
         &self,
         session: &str,
-        save: impl FnOnce() -> Result<bool, Refused>,
-    ) -> Result<bool, Refused> {
+        save: impl FnOnce() -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
         self.readable()?;
         if !self.directory.members().starting.insert(session.to_owned()) {
             return Err(Refused::OtherWork);
         }
-        let result = if self.all().iter().any(|bot| bot.has_work_of(session)) {
+        let result = if self.claims_session(session) {
             Err(Refused::OtherWork)
         } else {
             save()

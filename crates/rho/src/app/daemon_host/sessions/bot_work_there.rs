@@ -147,9 +147,7 @@ impl Sessions {
             return false;
         };
         is_an_id(id)
-            && !self.bots.all().iter().any(|bot| {
-                bot.has_work_of(id.as_str()) || bot.is_chat(&here) || bot.has_session(id.as_str())
-            })
+            && !self.bots.claims_session(id.as_str())
             && !self.loaded().contains_key(&here)
             && self.jobs.session_job(&here) == SessionJob::New
             && self.is_saved(&here).await.is_ok_and(|is_saved| !is_saved)
