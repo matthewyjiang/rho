@@ -7163,9 +7163,23 @@
     "DiscordMessage": {
       "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
       "properties": {
+        "avatar_url": {
+          "description": "The writer's global Discord CDN picture, also a fallback if the server picture fails.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bot": {
           "description": "Whether a bot wrote it, or a webhook, which takes any name.",
           "type": "boolean"
+        },
+        "member_avatar_url": {
+          "description": "The writer's picture for this server. Validate both URLs before fetching.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "description": "The name of whoever wrote it, as it was then.",
@@ -7471,7 +7485,7 @@
           "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
         },
         "host": {
-          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to.",
+          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to. For Discord\npictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,\nwithout credentials or redirects. Older daemons refuse that pairing.",
           "type": "string"
         },
         "max_bytes": {

@@ -43,7 +43,7 @@ pub(in crate::app) const TRIPWIRE: Duration = Duration::from_secs(30);
 /// What the fake answers with; tests change it as people would.
 pub(super) struct World {
     pub(super) app: Value,
-    messages: HashMap<ChannelId, Vec<Value>>,
+    pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
     /// The last archived first.
     pub(super) archived: Vec<Value>,

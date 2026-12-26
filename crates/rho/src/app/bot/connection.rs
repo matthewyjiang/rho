@@ -151,11 +151,18 @@ impl Bots {
                 if with_channels.any(|with| with == *id) {
                     live.changed.insert(*id);
                 }
-                let known = LiveServer {
-                    name: cleaned(name),
-                    role: server.role_of(discord.account),
-                };
-                live.servers.insert(*id, known);
+                let role = server.role_of(discord.account);
+                live.servers
+                    .entry(*id)
+                    .and_modify(|known| {
+                        known.name = cleaned(name);
+                        known.role = role;
+                    })
+                    .or_insert_with(|| LiveServer {
+                        name: cleaned(name),
+                        role,
+                        avatars: super::backlog::MemberAvatars::new(*id),
+                    });
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
@@ -339,6 +346,11 @@ impl State {
         let Ok(discord) = record.discord_mut() else {
             return false;
         };
+        if let Some(added) = discord.channels.get(&channel) {
+            if let Some(server) = live.servers.get_mut(&added.server.id) {
+                server.avatars.remember(&message);
+            }
+        }
         let changed = by_person(&message) && discord.person_wrote(channel);
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
