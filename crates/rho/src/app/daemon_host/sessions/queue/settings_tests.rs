@@ -121,6 +121,22 @@ async fn only_a_permission_change_refused_before_reopen_holds_saved_messages() {
         assert_eq!(session.queue.listed().problem.is_some(), held);
         assert_eq!(session.queue.holds_any(), held);
         assert_eq!(prompts_shown(&session), usize::from(!held));
+        if held {
+            sessions
+                .configure(SessionConfigureParams {
+                    session: session_to_wire(session.id.clone()),
+                    change: plan(),
+                })
+                .await
+                .unwrap();
+            sessions.run_queue(&session).await;
+            assert_eq!(session.feed.options().permission_mode.current, Mode::Plan);
+            assert!(session.queue.holds_any());
+            assert!(session.turn().active.is_none());
+            assert_eq!(prompts_shown(&session), 0);
+            let reason = session.queue.listed().problem.unwrap();
+            assert!(!reason.contains(&error.message), "{reason}");
+        }
     }
     let _ = root.keep();
 }
