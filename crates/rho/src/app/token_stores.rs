@@ -14,7 +14,7 @@ use super::{
         bridge_store,
         tokens::{DaemonTokenRecord, DaemonTokenSet},
     },
-    daemon_listen::record,
+    daemon_listen::record::{self, Serves},
     mcp_server::{
         running_http,
         token_store::{self, StoredSet},
@@ -64,77 +64,64 @@ impl TokenStores {
     /// store this command would use.
     pub(super) fn of_devices(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
-        let running = bridge_store::running_on(&paths.home)
-            .map(|bridges| bridges.map(|bridges| bridges.backend));
-        let recorded = recorded(&paths, |entry| entry.serves.bridge());
-        let unsure = running.is_err() || recorded.is_err();
-        let read = running.into_iter().chain(recorded).flatten();
-        let mut stores = Self::first_of(paths.home, read, own);
-        if unsure {
-            stores.also_any();
-        }
-        Ok(stores)
+        let running = bridge_store::running_on(&paths.home);
+        let known = daemon_pid(&paths)
+            .zip(running.as_ref().ok().and_then(Option::as_ref))
+            .is_some_and(|(daemon, bridges)| bridges.names(daemon));
+        let read = match running {
+            Ok(bridges) => bridges.map(|bridges| Some(bridges.backend)),
+            Err(_) => Some(None),
+        };
+        let recorded = recorded(&paths, Serves::bridge, known);
+        let read = read.into_iter().chain(recorded).chain(remembered(&paths));
+        Ok(Self::read_by(paths.home, read, own))
     }
 
     /// Those of MCP clients, and what else an MCP server reads: its webhooks
     /// and remotes.
     pub(super) fn of_mcp(own: CredentialStoreBackend) -> anyhow::Result<Self> {
         let paths = DaemonPaths::of_this_process()?;
-        let running = running_http(&paths.home.join(watch::DIR))?;
-        let daemon = daemon::lock_holder(&paths)
-            .record()
-            .map(|daemon| daemon.pid);
-        let (daemons, apart): (Vec<_>, Vec<_>) = running
-            .servers
+        let daemon = daemon_pid(&paths);
+        let running = running_http(&paths.home.join(watch::DIR));
+        let (servers, unread) = match running {
+            Ok(running) => (running.servers, running.unread > 0),
+            Err(_) => (Vec::new(), true),
+        };
+        let (daemons, apart): (Vec<_>, Vec<_>) = servers
             .into_iter()
             .partition(|server| Some(server.pid) == daemon);
-        let recorded = recorded(&paths, |entry| entry.serves.mcp());
-        let unsure = running.unread > 0
-            || recorded.is_err()
-            || daemons
-                .iter()
-                .chain(&apart)
-                .any(|server| server.credential_store.is_none());
-        let of = |server: &super::mcp_server::RunningHttp| server.credential_store;
+        let known = daemons.iter().any(|there| there.credential_store.is_some());
+        let recorded = recorded(&paths, Serves::mcp, known);
+        let of = |server: super::mcp_server::RunningHttp| server.credential_store;
         let read = daemons
-            .iter()
-            .filter_map(of)
-            .chain(recorded.into_iter().flatten())
-            .chain(apart.iter().filter_map(of));
-        let mut stores = Self::first_of(paths.home, read, own);
-        if unsure {
-            stores.also_any();
-        }
-        Ok(stores)
+            .into_iter()
+            .map(of)
+            .chain(recorded)
+            .chain(apart.into_iter().map(of))
+            .chain(unread.then_some(None))
+            .chain(remembered(&paths));
+        Ok(Self::read_by(paths.home, read, own))
     }
 
-    fn first_of(
+    /// The stores `read`, each `None` one of a reader that does not say which,
+    /// so any store may be it, and `own`: where the command put tokens before
+    /// anything read them, and where a server that just restarts, so is in no
+    /// list, may read them.
+    fn read_by(
         home: PathBuf,
-        read: impl Iterator<Item = CredentialStoreBackend>,
+        read: impl Iterator<Item = Option<CredentialStoreBackend>>,
         own: CredentialStoreBackend,
     ) -> Self {
-        let backends = Vec::new();
-        let mut stores = Self { home, backends };
-        for backend in read {
-            stores.also(backend);
+        let (known, unknown): (Vec<_>, Vec<_>) = read.partition(Option::is_some);
+        let any = [CredentialStoreBackend::Os, CredentialStoreBackend::File];
+        let any = any.into_iter().filter(|_| !unknown.is_empty());
+        let mut backends = Vec::new();
+        for backend in known.into_iter().flatten().chain([own]).chain(any) {
+            if !backends.contains(&backend) {
+                backends.push(backend);
+            }
         }
-        // Where the command put tokens before anything read them, and where
-        // a server that just restarts, so is in no list, may read them.
-        stores.also(own);
-        stores
-    }
-
-    /// Adds every store, where what says which one is read does not read: a
-    /// token must be revocable all the same.
-    fn also_any(&mut self) {
-        self.also(CredentialStoreBackend::Os);
-        self.also(CredentialStoreBackend::File);
-    }
-
-    fn also(&mut self, backend: CredentialStoreBackend) {
-        if !self.backends.contains(&backend) {
-            self.backends.push(backend);
-        }
+        Self { home, backends }
     }
 
     /// The store new tokens go to, opened.
@@ -170,6 +157,35 @@ impl TokenStores {
             }
         });
         Ok((made, elsewhere))
+    }
+
+    /// Moves the MCP token `name`, made while its stores were `made_in`, to
+    /// the store new tokens go to by now: once the daemon serves MCP clients,
+    /// that is the one it reads, which it does not say before. None is left
+    /// behind, as revoking it later might not look there. The second answer
+    /// says where that failed.
+    pub(super) fn take_over(
+        &self,
+        name: &str,
+        made_in: &Self,
+    ) -> anyhow::Result<anyhow::Result<()>> {
+        let before = made_in.backends[0];
+        if self.backends[0] == before {
+            return Ok(Ok(()));
+        }
+        let mut made = TokenSet::load(&*made_in.store()?)?;
+        // Revoked since.
+        let Some(token) = made.named(name) else {
+            return Ok(Ok(()));
+        };
+        self.update(|set: &mut TokenSet| {
+            set.tokens.retain(|there| there.name != name);
+            set.tokens.push(token.clone());
+            Ok(())
+        })?;
+        Ok(self.each(&[before], |set: &mut TokenSet| {
+            set.tokens.retain(|there| there.name != name);
+        }))
     }
 
     /// Has `remove` take something out of the set in every store; whether it
@@ -214,21 +230,38 @@ impl TokenStores {
     }
 }
 
+/// The running daemon's pid.
+fn daemon_pid(paths: &DaemonPaths) -> Option<u32> {
+    daemon::lock_holder(paths).record().map(|daemon| daemon.pid)
+}
+
 /// The store the daemon reads, or its next start will, where its listen
-/// record has an address that `serves`.
+/// record has an address that `serves`; `Some(None)` where the record does
+/// not read. A record that leaves it to the daemon names none where the
+/// running one's is `known`, as only that one has its environment.
 fn recorded(
     paths: &DaemonPaths,
-    serves: fn(&record::ListenAddress) -> bool,
-) -> anyhow::Result<Option<CredentialStoreBackend>> {
-    let record = record::read(&paths.state_dir)?;
-    Ok(record
-        .filter(|record| record.addresses.iter().any(serves))
-        .map(|record| {
-            // The daemon's own: not this shell's `RHO_CREDENTIAL_STORE`.
-            record
-                .credential_store
-                .unwrap_or_else(|| credential_store::current_selection(None).backend)
-        }))
+    serves: fn(Serves) -> bool,
+    known: bool,
+) -> Option<Option<CredentialStoreBackend>> {
+    let Ok(record) = record::read(&paths.state_dir) else {
+        return Some(None);
+    };
+    let record = record.filter(|record| record.serves(serves))?;
+    match record.credential_store {
+        None if known => None,
+        // Not this shell's `RHO_CREDENTIAL_STORE`.
+        None => Some(Some(credential_store::current_selection(None).backend)),
+        named => Some(named),
+    }
+}
+
+/// The store that keeps the tokens while the machine listens nowhere, for
+/// when it does again.
+fn remembered(paths: &DaemonPaths) -> Option<Option<CredentialStoreBackend>> {
+    let record = record::read(&paths.state_dir).ok().flatten();
+    let record = record.filter(|record| record.addresses.is_empty())?;
+    record.credential_store.map(Some)
 }
 
 #[cfg(test)]

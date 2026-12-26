@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use clap::Parser as _;
 
-use super::{plan_on, serve_args, Listen, Plan};
+use super::{plan_on, serve_args, Listen, Plan, DEFAULT_PORT};
 use crate::{
     app::daemon_http::setup_overlay::Overlay,
     cli::{BridgeSetupArgs, Cli, Command, DaemonCommand},
@@ -32,7 +32,7 @@ fn plan_of(
     args: &BridgeSetupArgs,
     overlay: impl FnOnce() -> Result<Overlay, String>,
 ) -> anyhow::Result<Plan> {
-    let listen = Listen::of(args)?;
+    let listen = Listen::of(args, || Ok(DEFAULT_PORT))?;
     let overlay = listen.wants_overlay().then(overlay);
     plan_on(listen, overlay, &args.allow_host)
 }

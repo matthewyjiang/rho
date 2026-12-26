@@ -11,6 +11,7 @@ fn asks(session: &str, requests: &[u64]) -> Calling {
     Calling {
         session: SessionId::new(session),
         name: session.to_owned(),
+        counted: true,
         call: Call::NeedsYou {
             requests: requests.to_vec(),
             wait: UserWait::Approval,

@@ -309,6 +309,10 @@ fn add(
     let record = changes::begun(record, chosen);
     let address = ready.listen.address;
     anyhow::ensure!(
+        record.credential_store.unwrap_or(own_store) == ready.store,
+        Reason::OtherStore
+    );
+    anyhow::ensure!(
         record
             .addresses
             .iter()
@@ -329,7 +333,9 @@ fn remove(record: &mut Option<ListenRecord>, address: SocketAddr) {
     if !there.serves(Serves::mcp) {
         there.mcp = Settings::default();
     }
-    if there.addresses.is_empty() {
+    // One that names a store stays, as it may have before: the tokens there
+    // are what devices come back with.
+    if *there == ListenRecord::default() {
         *record = None;
     }
 }

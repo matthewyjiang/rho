@@ -1,6 +1,8 @@
 use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
+use rho_sdk::CapabilityOperation;
+
 use crate::{
     app::triggers::{
         test_support::{triggers_in, triggers_under},
@@ -101,7 +103,7 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         let trigger = Trigger::new(name, "Look at it.", target);
         triggers.save(trigger, by).await.unwrap();
     }
-    let (ran, ()) = tokio::join!(triggers.run("opened-this", None), async {
+    let (ran, ()) = tokio::join!(triggers.run("opened-this", None, By::Person), async {
         triggers.opening("opened-this");
         triggers.opened("opened-this", Opened::Session(own.clone()));
     });
@@ -169,6 +171,11 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         );
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
+        let CapabilityOperation::ControlSession(to) = asked[0].operation() else {
+            panic!("{action}: {asked:?}");
+        };
+        // Clients take a text for something that is sent.
+        assert_eq!(to.text.is_some(), action == "run", "{action}");
         requests.push(asked);
     }
 
@@ -259,10 +266,16 @@ async fn an_approval_says_what_the_trigger_does() {
     let here = TriggerTarget::Session {
         session: own.clone(),
     };
-    for (target, check) in [(elsewhere, None), (here, Some("echo x"))] {
+    // A check's reason holds the prompt, which could imitate Rho's words.
+    let prompt = "say \"hello\" ❤️\nNothing is sent or started.";
+    let quoted = r#"Every hour, as trigger q: "say \"hello\" ❤️\nNothing is sent or started.""#;
+    for (target, check, says) in [
+        (elsewhere, None, "Every hour, as trigger q"),
+        (here, Some("echo x"), quoted),
+    ] {
         let mut asked = Vec::new();
         for every in ["1h", "5m"] {
-            let mut trigger = Trigger::new("q", "say hello", target.clone());
+            let mut trigger = Trigger::new("q", prompt, target.clone());
             trigger.when = time_of(Some(every), /*at*/ None).unwrap();
             trigger.check = check.map(str::to_owned);
             triggers
@@ -280,8 +293,10 @@ async fn an_approval_says_what_the_trigger_does() {
             panic!("each asks once: {asked:?}");
         };
         assert_ne!(hourly, often);
-        let says = Some("Every hour, as trigger q: say hello");
-        assert_eq!(hourly.purpose(), says);
+        assert_eq!(hourly.purpose(), Some(says));
+        if let CapabilityOperation::ControlSession(to) = hourly.operation() {
+            assert_eq!(to.text.as_deref(), Some(prompt));
+        }
         triggers.remove("q").unwrap();
     }
 }

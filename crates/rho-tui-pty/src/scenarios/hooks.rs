@@ -161,7 +161,7 @@ const MISSING_HOOK_STEPS: &[Step] = &[
     Step::AssertText("hook missing · /hooks"),
     Step::Phase("fixed"),
     Step::SubmitText(
-        "!!f=\"$HOME/.rho/hooks.toml\"; echo 'command = [\"/bin/true\"]' >> \"$f\" && printf hook-%s fixed",
+        "!!f=\"$HOME/.rho/hooks.toml\"; echo 'command = [\"/bin/sh\", \"-c\", \"exit 0\"]' >> \"$f\" && printf hook-%s fixed",
     ),
     Step::WaitText {
         text: "hook-fixed",

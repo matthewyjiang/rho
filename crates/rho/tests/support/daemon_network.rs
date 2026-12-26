@@ -47,7 +47,15 @@ pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str,
     daemon.wait().unwrap();
     std::fs::write(
         sandbox.isolated.rho_home().join("daemon/network.json"),
-        json!({"version": 2, "mcp": mcp, "addresses": addresses}).to_string(),
+        // The store the sandbox's daemons read, as pairing would record it:
+        // no test may ask the system's.
+        json!({
+            "version": 2,
+            "credential_store": "file",
+            "mcp": mcp,
+            "addresses": addresses,
+        })
+        .to_string(),
     )
     .unwrap();
 }
@@ -423,23 +431,29 @@ async fn a_locked_record_holds_up_neither_a_restart_nor_a_stop() {
     ended(&sandbox, &mut daemon).await;
 }
 
-// Covers: a daemon whose own read of the credential store hangs, as at a
-// keychain's dialog no one answers, still ends its process once stopped,
-// whether or not it listens on the network.
-// Owner: daemon_cli's `run_foreground`.
+// Covers: the service's daemon would not know which store the running one's
+// environment chose, and refuse every device: turning the service on has the
+// record name it, also where no service can be turned on, as a test's.
+// Owner: daemon_host::service::listening.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_hung_credential_store_does_not_keep_a_stopped_daemon_running() {
-    for listens in [false, true] {
-        let sandbox = Sandbox::new();
-        if listens {
-            listen_on(&sandbox, &[("127.0.0.1:0", "bridge")]).await;
-        }
-        let store = sandbox.isolated.rho_home().join("credentials/secrets.lock");
-        let _held = hold_lock(&store);
-        let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
-        drop(client);
+async fn turning_the_service_on_records_the_store_the_environment_chose() {
+    let sandbox = Sandbox::new();
+    listen_on(&sandbox, &[("127.0.0.1:0", "mcp")]).await;
+    let path = sandbox.isolated.rho_home().join("daemon/network.json");
+    let store = || {
+        let text = std::fs::read_to_string(&path).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["credential_store"].clone()
+    };
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("credential_store");
+    std::fs::write(&path, record.to_string()).unwrap();
+    let (_daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let before = store();
 
-        daemon_command(&sandbox, "stop").await;
-        ended(&sandbox, &mut daemon).await;
-    }
+    let turned_on = client
+        .request::<rho_protocol::methods::DaemonServiceOn>(&Default::default())
+        .await;
+
+    assert!(turned_on.is_err(), "a test turned a service on");
+    assert_eq!((before, store()), (Value::Null, json!("file")));
 }

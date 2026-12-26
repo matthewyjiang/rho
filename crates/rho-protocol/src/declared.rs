@@ -246,6 +246,7 @@ const NEEDS_ANSWER: &[&str] = &[
     BOT_DISCORD_ADD,
     BOT_DISCORD_REMOVE,
     BOT_OPEN,
+    BOT_REMOVAL,
     BOT_REMOVE,
     BOT_SET,
     // Driving a session's browser acts for the person watching it; watching

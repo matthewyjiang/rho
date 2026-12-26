@@ -118,8 +118,8 @@ impl NetworkHandle {
     ) -> Self {
         let state = NetworkState::default();
         match record::read(&paths.state_dir) {
-            Ok(None) => {}
-            Ok(Some(record)) => {
+            Ok(record) => {
+                let record = record.unwrap_or_default();
                 let addresses = record.addresses.iter();
                 let addresses =
                     addresses.map(|entry| AddressState::new(entry, /*served*/ None));

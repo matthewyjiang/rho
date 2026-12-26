@@ -189,6 +189,7 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
+            Self::Removal(_) => Effect::Reads,
             Self::LinkedFolder(_) | Self::LinkedRead(_) => Effect::Reads,
             Self::Add(_)
             | Self::Set(_)

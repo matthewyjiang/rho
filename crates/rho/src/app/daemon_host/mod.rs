@@ -203,6 +203,8 @@ impl DaemonHost {
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
+        // Before a client can attach, which continues them.
+        sessions.triggers().find_cut_off();
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new(shutdown.clone()));
@@ -264,13 +266,6 @@ impl DaemonHost {
             network: None,
             service: None,
         }
-    }
-
-    /// The host, whose status says how listening on `network` goes.
-    pub(super) fn with_network(mut self, network: NetworkHandle) -> Self {
-        self.machine.mcp_status.network = Some(network.clone());
-        self.network = Some(network);
-        self
     }
 
     /// The links to other machines this daemon keeps up: run `keep_up`

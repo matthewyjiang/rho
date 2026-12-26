@@ -213,8 +213,7 @@ pub(super) fn wanted(
     tree: &SurfaceTree,
     cwd: &Path,
 ) -> Vec<Wanted> {
-    let mut urls = Vec::new();
-    tree.root.picture_urls(&mut urls);
+    let urls = tree.picture_urls();
     let mut wanted: Vec<Wanted> = Vec::with_capacity(urls.len());
     for url in urls {
         if wanted.iter().any(|other| other.url == url) {

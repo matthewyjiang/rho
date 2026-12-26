@@ -48,7 +48,7 @@
 
 use std::{
     collections::HashSet,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use rho_protocol::{MessageOrigin, RhoNotice};
@@ -56,7 +56,7 @@ use rho_sdk::{SessionId, UserInput};
 
 use super::{
     start::{Entered, StartedTurn},
-    DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot,
+    DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
 use crate::app::{
     session_events::{RESUME_NOTE, RESUME_NOTICE},
@@ -112,6 +112,10 @@ impl Sessions {
         session: &LoadedSession,
         turn: &mut TurnSlot,
     ) -> Option<StartedTurn> {
+        // It waits on, in the bot's chat (see `bot_hooks`).
+        if session.chat_misses().is_some() {
+            return None;
+        }
         // The first attach decides: the session's settings do not change
         // while it stays loaded, so a later one would decide the same.
         if !self.restart_resumes.take(&session.id) {
@@ -122,6 +126,22 @@ impl Sessions {
             self.tell_starter_it_stays(session);
         }
         started
+    }
+
+    /// Has `session`'s interrupted turn go on now, if one waits to.
+    pub(super) fn go_on_interrupted(&self, session: &Arc<LoadedSession>) {
+        let resumed = session
+            .enter()
+            .and_then(|mut turn| self.resume_interrupted(session, &mut turn));
+        if let Some(turn) = resumed {
+            TurnTask {
+                session: Arc::clone(session),
+                turn,
+                stopping: self.stopping.clone(),
+                pull_requests: self.pull_requests.at_turn_end(),
+            }
+            .spawn_daemon(resume_turn());
+        }
     }
 
     /// [`Self::resume_interrupted`], once it took `session`'s mark.
@@ -149,6 +169,7 @@ impl Sessions {
         // The interrupted turn's, read before the continuing turn replaces it.
         let starter = self.jobs.starter_of(&session.job);
         let prompted_by = self.jobs.prompted_by(&session.job);
+        let interrupted = self.jobs.interrupted_turn(&session.job);
         let with = OpenWith::of_open(session, grant);
         match self.start_turn(
             session,
@@ -161,6 +182,9 @@ impl Sessions {
             Ok(Entered::Started(started)) => {
                 if let Some(starter) = starter {
                     self.carry_starter(session, &started.id, starter);
+                }
+                if let Some(interrupted) = interrupted {
+                    self.triggers.continued(&interrupted);
                 }
                 // It carries on work the interrupted turn began, so a second
                 // restart that cuts it short before it begins its own still

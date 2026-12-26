@@ -84,6 +84,13 @@ impl TriggerHost for Host {
         Some((&job.state).into())
     }
 
+    fn cut_off_turn(&self, session: &wire::SessionId) -> Option<wire::TurnId> {
+        match self.jobs.session_job(&parse_session(session).ok()?) {
+            SessionJob::Last(job) => self.jobs.interrupted_turn(&job.id),
+            SessionJob::Busy(_) | SessionJob::New => None,
+        }
+    }
+
     fn is_loaded(&self, session: &wire::SessionId) -> bool {
         let Some(sessions) = self.sessions.upgrade() else {
             return false;
@@ -163,7 +170,7 @@ impl TriggerHost for Host {
 
 /// `login` without the project trust it grants: what runs with no one there
 /// trusts no project by a variable.
-fn untrusting(login: ClientEnvironment) -> ClientEnvironment {
+pub(super) fn untrusting(login: ClientEnvironment) -> ClientEnvironment {
     login
         .into_iter()
         .filter(|(name, _)| !name.starts_with("RHO_TRUST_PROJECT_"))

@@ -3,9 +3,9 @@
 //! Each is a plain change of the record, which its caller saves
 //! ([`super::record::change`]) and has the daemon follow.
 
-use std::{io, net::SocketAddr};
+use std::net::SocketAddr;
 
-use rho_protocol::BridgeUrl;
+use rho_protocol::{BridgeUrl, NetworkStatus};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::record::{ListenAddress, ListenRecord, Serves};
@@ -32,35 +32,77 @@ pub(in crate::app) enum AskedFor {
     Mcp,
 }
 
-/// The record in `record`, a new one where this machine listens nowhere, which
-/// then keeps its tokens in the `chosen` store.
+/// The record in `record`, where this machine listens nowhere with its tokens
+/// in the `chosen` store, or else in the one they were in before.
 pub(in crate::app) fn begun(
     record: &mut Option<ListenRecord>,
     chosen: Option<CredentialStoreBackend>,
 ) -> &mut ListenRecord {
     let record = record.get_or_insert_default();
     if record.addresses.is_empty() {
-        record.credential_store = chosen;
+        record.credential_store = chosen.or(record.credential_store);
     }
     record
 }
 
-/// Has the machine listen nowhere; whether it was to.
+/// Has the tokens stay in the store `used` where the record names none.
+pub(in crate::app) fn keep_store(record: &mut Option<ListenRecord>, used: CredentialStoreBackend) {
+    if let Some(record) = record {
+        record.credential_store.get_or_insert(used);
+    }
+}
+
+/// Has the machine listen nowhere; whether it was to. Which store the tokens
+/// are in stays known, for when it listens again.
 pub(in crate::app) fn clear(record: &mut Option<ListenRecord>) -> bool {
     record
-        .take()
-        .is_some_and(|record| !record.addresses.is_empty())
+        .as_mut()
+        .is_some_and(|record| !std::mem::take(&mut record.addresses).is_empty())
 }
 
-/// Undoes a change that left `after`, unless someone changed it since.
-pub(in crate::app) fn put_back(
-    record: &mut Option<ListenRecord>,
-    after: &ListenRecord,
+/// A change of the record that can be taken back.
+pub(in crate::app) struct Undo {
     before: Option<ListenRecord>,
-) {
-    if record.as_ref() == Some(after) {
-        *record = before;
+    after: Option<ListenRecord>,
+}
+
+impl Undo {
+    /// Has `change` change `record`; what takes that back.
+    pub(in crate::app) fn of(
+        record: &mut Option<ListenRecord>,
+        change: impl FnOnce(&mut Option<ListenRecord>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
+        let before = record.clone();
+        change(record)?;
+        Ok(Self {
+            before,
+            after: record.clone(),
+        })
     }
+
+    /// Takes the change back, unless someone changed `record` since.
+    pub(in crate::app) fn apply(self, record: &mut Option<ListenRecord>) {
+        if *record == self.after {
+            *record = self.before;
+        }
+    }
+}
+
+/// Whether the daemon takes connections on `address`, as it says in `status`;
+/// or why not, where it says so.
+pub(in crate::app) fn opened(
+    status: &NetworkStatus,
+    address: SocketAddr,
+) -> Result<(), Option<String>> {
+    let there = status
+        .addresses
+        .iter()
+        .find(|there| there.address.parse() == Ok(address));
+    if there.is_some_and(|there| there.listening) {
+        return Ok(());
+    }
+    let problem = there.and_then(|there| there.problem.clone());
+    Err(problem.or_else(|| status.problem.clone()))
 }
 
 impl ListenAddress {
@@ -96,23 +138,28 @@ impl ListenAddress {
     }
 }
 
+/// An address that no longer serves the bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct DroppedBridge {
+    pub(in crate::app) address: SocketAddr,
+    /// Whether it goes on serving MCP clients.
+    pub(in crate::app) mcp_stays: bool,
+}
+
 impl ListenRecord {
     /// Has the machine listen on `wanted`, by the names `hosts`, for whom it
     /// was `asked`: for everyone, unless MCP clients have an address or, with
     /// `mcp_apart`, a server of their own. One that listened nowhere also gets
     /// loopback, for its own programs, unless another program has the port
-    /// there. `free` tells whether an address can be listened on.
+    /// there. `taken` tells whether another program has an address.
     pub(in crate::app) fn open(
         &mut self,
         wanted: SocketAddr,
         hosts: Vec<String>,
         asked: AskedFor,
         mcp_apart: bool,
-        free: impl Fn(SocketAddr) -> io::Result<()>,
+        taken: impl Fn(SocketAddr) -> bool,
     ) -> Result<(), NotOpened> {
-        let in_use = |address| {
-            free(address).is_err_and(|error: io::Error| error.kind() == io::ErrorKind::AddrInUse)
-        };
         let first = self.addresses.is_empty();
         let there = |entry: &&mut ListenAddress| entry.address == wanted;
         if let Some(there) = self.addresses.iter_mut().find(there) {
@@ -125,7 +172,7 @@ impl ListenRecord {
                 AskedFor::Others => Err(NotOpened::McpOnly(wanted)),
             };
         }
-        if in_use(wanted) {
+        if taken(wanted) {
             return Err(NotOpened::Taken(wanted));
         }
         let mcp_alone = |entry: &ListenAddress| entry.serves == Serves::Mcp;
@@ -138,7 +185,7 @@ impl ListenRecord {
         self.addresses
             .push(ListenAddress::new(wanted, serves, hosts));
         let loopback = SocketAddr::from(([127, 0, 0, 1], wanted.port()));
-        if first && wanted != loopback && !in_use(loopback) {
+        if first && wanted != loopback && !taken(loopback) {
             self.addresses
                 .push(ListenAddress::new(loopback, serves, Vec::new()));
         }
@@ -168,9 +215,13 @@ impl ListenRecord {
     }
 
     /// Has it no longer serve the bridge; where it did.
-    pub(in crate::app) fn drop_bridge(&mut self) -> Vec<SocketAddr> {
+    pub(in crate::app) fn drop_bridge(&mut self) -> Vec<DroppedBridge> {
         let bridges = self.addresses.iter().filter(|entry| entry.serves.bridge());
-        let dropped = bridges.map(|entry| entry.address).collect();
+        let dropped = bridges.map(|entry| DroppedBridge {
+            address: entry.address,
+            mcp_stays: entry.serves.mcp(),
+        });
+        let dropped = dropped.collect();
         self.addresses.retain(|entry| entry.serves.mcp());
         for entry in &mut self.addresses {
             entry.serves = Serves::Mcp;

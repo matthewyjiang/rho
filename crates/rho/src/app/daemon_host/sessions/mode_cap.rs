@@ -117,21 +117,21 @@ impl Sessions {
         Err(refused)
     }
 
-    /// Deletes `opened`, a session just opened in a mode it may not run in:
-    /// left loaded, it would run in it for a person here. Nothing has
+    /// Deletes `opened`, a session just opened that is not to be, as one in a
+    /// mode it may not run in: left loaded, it would run in it for a person here. Nothing has
     /// prompted it, but whatever it runs stops with it. Whether it is gone.
-    pub(super) async fn discard_opened(&self, opened: &SessionNewResponse) -> bool {
+    pub(super) async fn discard_opened(&self, opened: &wire::SessionId) -> bool {
         let deleted = self
             .delete(SessionDeleteParams {
-                session: opened.session.clone(),
+                session: opened.clone(),
                 unless_attached: false,
                 work: DeleteWork::Stop,
             })
             .await;
         if let Err(failed) = &deleted {
             tracing::warn!(
-                session = %opened.session,
-                "could not delete a session that opened in a mode it may not run in: {}",
+                session = %opened,
+                "could not delete a session that is not to be: {}",
                 failed.message
             );
         }

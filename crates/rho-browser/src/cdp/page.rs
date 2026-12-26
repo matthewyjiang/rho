@@ -152,6 +152,59 @@ impl EventKind for FrameStoppedLoading {
     const METHOD: &'static str = "Page.frameStoppedLoading";
 }
 
+/// `Page.frameStartedNavigating`: the frame began a navigation, before its
+/// request is sent or checked.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameStartedNavigating {
+    pub frame_id: FrameId,
+    pub url: String,
+    /// The loader of the document it is to bring.
+    pub loader_id: String,
+    /// Such as `differentDocument`, `reload` or `sameDocument`.
+    pub navigation_type: String,
+}
+
+impl FrameStartedNavigating {
+    pub(crate) fn is_within_document(&self) -> bool {
+        matches!(
+            self.navigation_type.as_str(),
+            "sameDocument" | "historySameDocument"
+        )
+    }
+}
+
+impl EventKind for FrameStartedNavigating {
+    const METHOD: &'static str = "Page.frameStartedNavigating";
+}
+
+/// `Page.frameScheduledNavigation`: the frame is to navigate in `delay`
+/// seconds, as a page that refreshes says, or at once, as a script or a link
+/// has it. For a `<meta>` refresh it comes just after the `load` event.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameScheduledNavigation {
+    pub frame_id: FrameId,
+    pub delay: f64,
+    pub url: String,
+}
+
+impl EventKind for FrameScheduledNavigation {
+    const METHOD: &'static str = "Page.frameScheduledNavigation";
+}
+
+/// `Page.frameClearedScheduledNavigation`: a [`FrameScheduledNavigation`]
+/// began, or will not.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameClearedScheduledNavigation {
+    pub frame_id: FrameId,
+}
+
+impl EventKind for FrameClearedScheduledNavigation {
+    const METHOD: &'static str = "Page.frameClearedScheduledNavigation";
+}
+
 /// `Page.navigatedWithinDocument`: the frame moved within its document,
 /// such as to an anchor or through the History API, loading nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -304,6 +357,10 @@ pub struct Frame {
     /// The frame it is in; `None` for a tab's main frame.
     #[serde(default)]
     pub parent_id: Option<FrameId>,
+    /// The address that did not load, when the frame shows an error page for
+    /// it.
+    #[serde(default)]
+    pub unreachable_url: Option<String>,
 }
 
 /// `Page.frameNavigated`: a frame shows a new document. It comes before

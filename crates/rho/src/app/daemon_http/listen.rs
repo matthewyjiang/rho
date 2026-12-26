@@ -1,7 +1,7 @@
 //! `rho/mesh/listen` where `rho daemon bridge setup` of an earlier rho left a
 //! bridge with a service of its own: it stays as it is, and one that is
 //! stopped is started, so the machines linked with this one reach it. Without
-//! one, the daemon listens itself (`daemon_host::listening`).
+//! one, the daemon listens itself (`daemon_host::service::listening`).
 //!
 //! What it cannot do alone, as with the port taken or a bridge it cannot
 //! read, it refuses as a [`ListenRefusal`] a person can act on; it never
@@ -18,6 +18,8 @@ use std::{net::SocketAddr, path::Path};
 use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
 
 use super::{
+    bridge_store, firewall,
+    reached::is_taken,
     self_check::{self, Check, Serving, PROBE_TIMEOUT},
     setup::{self, keep_running_after_logout, keyring_warning, Linger, SetUp},
     setup_service::{self, NoPairWith, PairWith, Unpairable},
@@ -31,57 +33,19 @@ pub(crate) async fn existing(rho_home: &Path) -> Result<Option<MeshListenRespons
     let Some(set_up) = setup::set_up()? else {
         return Ok(None);
     };
-    #[cfg_attr(
-        not(any(target_os = "macos", windows)),
-        expect(unused_mut, reason = "only their firewalls add a note")
-    )]
     let mut listening = turn_on(&set_up, rho_home).await?;
-    #[cfg(any(target_os = "macos", windows))]
-    listening.notes.extend(firewall_warning(&set_up).await);
-    Ok(Some(listening))
-}
-
-/// What the firewall does to the bridge `set_up` runs.
-#[cfg(any(target_os = "macos", windows))]
-async fn firewall_warning(set_up: &SetUp) -> Option<String> {
-    let listen = set_up.installed.pair_with().ok()?.listen;
-    #[cfg(target_os = "macos")]
-    let warning = {
-        let program = set_up.installed.program()?;
-        super::macos_firewall::bridge_warning(&program, listen.ip()).await
-    };
-    #[cfg(windows)]
-    let warning = super::windows_firewall::bridge_warning(listen, serving_pid(listen)).await;
-    warning
-}
-
-/// What the firewall does to this daemon listening on `listen`, for a
-/// person; `None` when it lets other machines through, or cannot be read.
-pub(crate) async fn daemon_firewall_warning(listen: SocketAddr) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    return match crate::daemon::started_path() {
-        Ok(program) => super::macos_firewall::bridge_warning(&program, listen.ip()).await,
-        Err(error) => {
-            tracing::debug!(%error, "could not find the daemon's program for the firewall check");
-            None
-        }
-    };
-    #[cfg(windows)]
-    return super::windows_firewall::bridge_warning(listen, Some(std::process::id())).await;
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = listen;
-        None
+    if let Ok(PairWith { listen, .. }) = set_up.installed.pair_with() {
+        let program = || set_up.installed.program();
+        let warning = firewall::warning(listen, program, || serving_pid(rho_home, listen)).await;
+        listening.notes.extend(warning);
     }
+    Ok(Some(listening))
 }
 
 /// The pid of the bridge serving on `listen`, as its record says; none,
 /// with a debug log, when the record cannot be read.
-#[cfg(windows)]
-fn serving_pid(listen: std::net::SocketAddr) -> Option<u32> {
-    let recorded = crate::daemon::DaemonPaths::of_this_process()
-        .and_then(|paths| super::bridge_store::running_on(&paths.home));
-    match recorded {
+fn serving_pid(rho_home: &Path, listen: SocketAddr) -> Option<u32> {
+    match bridge_store::running_on(rho_home) {
         Ok(recorded) => recorded?.serving(listen),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), "could not read the bridge's record for the firewall check");
@@ -135,9 +99,7 @@ async fn turn_on(set_up: &SetUp, rho_home: &Path) -> Result<MeshListenResponse, 
             }
             // Another program took its port, as surely as starting the
             // bridge would find, but at once.
-            if std::net::TcpListener::bind(listen)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
-            {
+            if is_taken(listen) {
                 // A bridge binds before it records itself, so one
                 // starting may have recorded itself since; else it is
                 // taken as another program.

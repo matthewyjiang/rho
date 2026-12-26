@@ -145,19 +145,9 @@ impl Painter<'_> {
     ) -> Block {
         let mut column = Block::default();
         let mut above: Option<&Node> = None;
-        let (list, needs) = self.list(children, width);
+        let (list, needs) = self.list(children.iter(), width);
         for (index, (child, needed)) in children.iter().zip(needs).enumerate() {
-            let natural = match align {
-                Align::Start | Align::Stretch => width,
-                Align::Center | Align::End => self.natural(child, width),
-            };
-            // A row or column that is placed gets only the width it needs.
-            // Given more, it would place its own children in the rest again.
-            let room = match child {
-                Node::Row { .. } | Node::Column { .. } => natural,
-                _ => width,
-            };
-            let block = match child {
+            let block = self.placed(child, width, align, |room| match child {
                 Node::Text {
                     text,
                     role: TextRole::Body,
@@ -167,21 +157,48 @@ impl Painter<'_> {
                 }
                 Node::Collapsible { .. } => self.collapsible(child, needed, &list),
                 child => self.block(child, room),
-            };
+            });
             if block.lines.is_empty() {
                 continue;
             }
-            // A picture stands apart from the text above it.
-            let apart = self.keeps_picture(child);
-            if above.is_some_and(|above| !sits_tight(above, child) || apart && !is_rule(above)) {
+            if above.is_some_and(|above| self.stands_apart(above, child)) {
                 column.lines.push(Line::default());
             }
-            // A list fills the column, however narrow its items are.
-            let filled = block_width(&block.lines).max(natural);
-            column.append(block.indented(offset(width.saturating_sub(filled), align)));
+            column.append(block);
             above = Some(child);
         }
         column
+    }
+
+    /// Whether a blank line goes between `above` and `below`. A picture has one
+    /// also where its description would sit tight.
+    pub(super) fn stands_apart(&self, above: &Node, below: &Node) -> bool {
+        !sits_tight(above, below) || self.keeps_picture(below) && !is_rule(above)
+    }
+
+    /// `child` as `draw` draws it in the room it gets, where `align` puts it
+    /// in a column of `width`.
+    pub(super) fn placed(
+        &self,
+        child: &Node,
+        width: usize,
+        align: Align,
+        draw: impl FnOnce(usize) -> Block,
+    ) -> Block {
+        let natural = match align {
+            Align::Start | Align::Stretch => width,
+            Align::Center | Align::End => self.natural(child, width),
+        };
+        // A row or column that is placed gets only the width it needs.
+        // Given more, it would place its own children in the rest again.
+        let room = match child {
+            Node::Row { .. } | Node::Column { .. } => natural,
+            _ => width,
+        };
+        let block = draw(room);
+        // A list fills the column, however narrow its items are.
+        let filled = block_width(&block.lines).max(natural);
+        block.indented(offset(width.saturating_sub(filled), align))
     }
 
     // Measure leaves, not whole subtrees. Laying out a nested row at full
@@ -190,6 +207,11 @@ impl Painter<'_> {
     // room to spare. Display math does not quite: it is centered in what it
     // gets, and that padding counts here.
     fn natural(&self, node: &Node, width: usize) -> usize {
+        // Measuring must not take the marker of the row it is in.
+        let drawn_width = || {
+            let measuring = Painter { row: None, ..*self };
+            block_width(&measuring.block(node, width).lines).min(width)
+        };
         match node {
             Node::Column { children, .. } => children
                 .iter()
@@ -214,6 +236,7 @@ impl Painter<'_> {
                 .saturating_add(self.seam(items) * items.len().saturating_sub(1))
                 .min(width),
             Node::Card(_)
+            | Node::LongList(_)
             | Node::Tabs { .. }
             | Node::Modal {
                 content: Some(_), ..
@@ -226,7 +249,7 @@ impl Painter<'_> {
             Node::Media { kind, url, .. } => {
                 match self.picture_width(*kind, url, self.inset(width)) {
                     Some(columns) => (self.gutter() + columns).min(width),
-                    None => block_width(&self.block(node, width).lines).min(width),
+                    None => drawn_width(),
                 }
             }
             Node::Text { .. }
@@ -236,7 +259,7 @@ impl Painter<'_> {
             | Node::CheckBox { .. }
             | Node::Choices { .. }
             | Node::Slider { .. }
-            | Node::Placeholder(_) => block_width(&self.block(node, width).lines).min(width),
+            | Node::Placeholder(_) => drawn_width(),
         }
     }
 
@@ -287,6 +310,11 @@ impl Painter<'_> {
                 Justify::Between if count > 1 => extra * i / (count - 1),
                 Justify::Evenly => extra * (i + 1) / (count + 1),
                 Justify::Start | Justify::Stretch | Justify::Between => 0,
+            };
+            let cell = match item.node {
+                // Drawn again below, as high as the row, with its marker.
+                Node::VerticalRule => Painter { row: None, ..cell },
+                _ => cell,
             };
             cells.push((x + shift, cell.block(&item.node, size.max(1))));
             x += size + seam;
@@ -414,7 +442,7 @@ fn is_rule(node: &Node) -> bool {
 /// Whether `below` follows `above` in a column with no blank line between:
 /// a divider and its neighbors, lines of text, a run of checkboxes, and
 /// Collapsibles.
-fn sits_tight(above: &Node, below: &Node) -> bool {
+pub(super) fn sits_tight(above: &Node, below: &Node) -> bool {
     let prose = |node: &Node| {
         matches!(
             node,

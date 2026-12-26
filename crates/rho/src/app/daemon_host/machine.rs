@@ -40,14 +40,11 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    service::{HostedService, Listening},
+    service::Listening,
     sessions::{session_environment, GuestInstalls},
 };
 use crate::{
-    app::{
-        daemon_listen::NetworkHandle, mesh::identity::ThisMachine, pull_requests::ForgeRegistry,
-        triggers::By,
-    },
+    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
     claude_runtime::install::has_npm,
     daemon::user_login::{Login, UserLogin},
 };
@@ -88,38 +85,22 @@ pub(super) struct Machine {
     pub(super) uploads: super::sessions::uploads::Service,
     /// Answers `rho/mcp/get`.
     pub(super) mcp_status: super::mcp_status::McpStatus,
-    /// Answers `rho/daemon/service/*`.
-    service: Option<std::sync::Arc<HostedService>>,
+    /// Answers `rho/daemon/service/*` and `rho/daemon/network/apply`.
     listening: Option<std::sync::Arc<Listening>>,
 }
 
 impl Machine {
-    /// Answers for `service`, and for where the daemon listens, which is on
-    /// `network`.
-    pub(super) fn set_service(
-        &mut self,
-        service: std::sync::Arc<HostedService>,
-        network: Option<NetworkHandle>,
-    ) {
-        let pairing = std::sync::Arc::clone(&service.pairing);
-        self.devices.pairing_noted(std::sync::Arc::clone(&pairing));
-        self.mesh.pairing_noted(pairing);
-        self.listening = network.map(|network| {
-            let service = std::sync::Arc::clone(&service);
-            std::sync::Arc::new(Listening::new(network, service))
-        });
-        self.mesh.listen_with(self.listening.clone());
-        self.service = Some(service);
+    /// Answers for where the daemon listens and for its service.
+    pub(super) fn listen_with(&mut self, listening: std::sync::Arc<Listening>) {
+        let pairing = &listening.service().pairing;
+        self.devices.pairing_noted(std::sync::Arc::clone(pairing));
+        self.mesh.pairing_noted(std::sync::Arc::clone(pairing));
+        self.mesh.listen_with(std::sync::Arc::clone(&listening));
+        self.listening = Some(listening);
     }
 
     fn listening(&self) -> Result<&Listening, RpcError> {
         Listening::required(self.listening.as_ref())
-    }
-
-    fn service(&self) -> Result<&HostedService, RpcError> {
-        self.service.as_deref().ok_or_else(|| {
-            RpcError::new(ErrorCode::MethodNotFound, "this daemon manages no service")
-        })
     }
 
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
@@ -252,7 +233,6 @@ impl Machine {
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
             sessions: Default::default(),
-            service: None,
             listening: None,
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             // Its own; the daemon's machine shares the sessions' searches.
@@ -384,7 +364,7 @@ impl rho_protocol::TriggerService for Machine {
         let sessions = self.sessions()?;
         let run = sessions
             .triggers()
-            .run(&params.name, params.text.as_deref());
+            .run(&params.name, params.text.as_deref(), By::Person);
         sessions.answer_on_trigger(run).await
     }
 }
@@ -506,7 +486,7 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceOnParams,
     ) -> Result<DaemonServiceOnResponse, RpcError> {
-        self.service()?.turn_on(&caller, params).await
+        self.listening()?.turn_service_on(&caller, params).await
     }
 
     async fn service_off(

@@ -27,7 +27,8 @@ pub(crate) use provider_config::ensure_serves_chat;
 #[path = "config_auth.rs"]
 mod auth;
 pub(crate) use auth::{
-    auth_to_run, provider_auth_with_credentials, settled_inferred_auth, AuthOrigin,
+    auth_to_run, filled_in_auth, provider_auth_with_credentials, provider_auths_with_credentials,
+    provider_default_auth, unchosen_auth, AuthOrigin,
 };
 
 #[path = "config_conversation_model.rs"]
@@ -212,6 +213,10 @@ pub struct Config {
     /// The model sessions run on unless their request or agent names one;
     /// `None` until someone chooses it.
     pub conversation_model: Option<ConversationModel>,
+    /// The auth the file names for its conversation model's provider, which
+    /// a session keeps once it runs on another model
+    /// ([`Self::named_auth`]).
+    pub(crate) file_auth: Option<auth::NamedAuth>,
     /// User-defined short names for concrete models; see `ModelAliases`.
     pub model_aliases: ModelAliases,
     pub max_output_bytes: usize,
@@ -296,41 +301,6 @@ pub(crate) fn default_inline_shell() -> String {
     if cfg!(windows) { "powershell" } else { "bash" }.into()
 }
 
-/// The auth `provider` runs on when nothing chose one: its default, or
-/// keyless for a provider rho does not describe, such as a custom host,
-/// whose stored key loading promotes it to.
-pub(super) fn provider_default_auth(provider: &str) -> String {
-    provider::provider_descriptor(provider).map_or_else(
-        || provider::KEYLESS_AUTH.into(),
-        |descriptor| descriptor.default_auth().id.into(),
-    )
-}
-
-/// The auth of an internal agent on `provider` whose entry names none, and
-/// where it came from: the conversation model's when it is on the same
-/// provider, else the provider's default, else, for a provider rho does not
-/// describe, the conversation model's.
-pub(super) fn filled_in_auth(
-    provider: &str,
-    current: Option<&ConversationModel>,
-) -> (String, AuthSource) {
-    let on_provider = current.filter(|current| current.provider == provider);
-    let auth = match (on_provider, provider::provider_descriptor(provider)) {
-        (Some(current), _) => current.auth.clone(),
-        (None, Some(descriptor)) => descriptor.default_auth().id.into(),
-        (None, None) => current
-            .map(|current| current.auth.clone())
-            .unwrap_or_default(),
-    };
-    let chosen = on_provider.is_some_and(|current| current.auth_origin == AuthOrigin::Configured);
-    let source = if chosen {
-        AuthSource::Conversation
-    } else {
-        AuthSource::Provider
-    };
-    (auth, source)
-}
-
 impl Default for Config {
     fn default() -> Self {
         let compaction = CompactionConfig::default();
@@ -338,6 +308,7 @@ impl Default for Config {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
             conversation_model: None,
+            file_auth: None,
             model_aliases: ModelAliases::default(),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             reasoning: ReasoningLevel::Medium,

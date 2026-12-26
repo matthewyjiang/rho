@@ -35,6 +35,8 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
+Once it stopped serving, the daemon's process ends within about two seconds and gives up what is still under way, which its log says. On Linux and macOS, only a sign-in it is saving is finished first, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives that up too, so that it can't replace a newer sign-in.
+
 ### Background processes a stop ends {#lost-processes}
 
 The next daemon tells each session's agent which background processes the last one took from it, once. The agent reads that a stop or restart ended them, or, after a crash, that they may still be running and Rho can no longer read or stop them. A process that had ended by itself just before, without the agent having heard, is told with its exit code.
@@ -120,6 +122,16 @@ The daemon removes a worktree once its session has sat unused for a day, no othe
 A folder in `~/.rho/worktrees` that isn't a worktree itself but holds some, of one repository or several, counts as one: the daemon removes it when every worktree in it could go and it holds no other files, and otherwise keeps all of it and says which worktree is the reason. `rho worktrees delete` says what is lost by worktree. If the folder was a session's, reopening the session brings back every worktree in it whose repository was there when it went. When one can't come back, for example because its repository moved, the session doesn't open and the message says why. The worktrees already back stay, and opening the session again adds the rest.
 
 To open a worktree session from a TUI started anywhere, select it in the list of sessions (`Ctrl+T`) and press `Enter`. The TUI moves into the worktree. You can also run `rho attach <id>`.
+
+#### Programs a repository's own git settings name {#worktree-programs}
+
+A repository's own git settings, those in its `.git/config`, can name programs that git then runs: a filter such as git-crypt's, Git LFS when it's set up for that repository alone, an SSH command, a credential helper, or hooks. When you ask for a worktree yourself, from the TUI or with `rho run --worktree`, git runs them as in your terminal. For a worktree that an agent, a script on the MCP server or a linked machine asks for, and for one the daemon adds back, git runs only the programs your own settings (`git config --global`) name:
+
+- **A filter it needs to check out the files**: the worktree isn't added. The error names the program and the `git worktree add` command to run yourself, after which a session can open there.
+- **A program it needs to fetch**, such as `core.sshCommand` with a key for that repository: the fetch is left out, and the branch starts from your current `HEAD`.
+- **A `post-checkout` hook**: the worktree is added without it. The `agent` tool's result says so.
+
+Setting the program up in your global settings, as `git lfs install` does, keeps all of this working: for a key per host, use `~/.ssh/config`. A session in Bypass runs them all. So does one that [trusts projects' hooks](/hooks/protocol#trust), but only for the repository it's opened in, and only when its settings are in the `.git` folder at the top of that checkout: not in a linked worktree, a submodule, or the repositories of a folder. That setting covers every project on this machine, so for one repository, add the worktree yourself instead. For a session that a [linked machine](/mesh) starts, Bypass doesn't count: only that trust, set on the machine that has the repository, does.
 
 ### Forks {#forks}
 

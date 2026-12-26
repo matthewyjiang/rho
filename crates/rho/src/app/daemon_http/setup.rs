@@ -33,6 +33,7 @@ use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 use super::{
     bridge_store,
     cli::NO_SERVICE_MANAGER,
+    firewall,
     self_check::{self, Check, PROBE_TIMEOUT},
     server::{ws_url, RECHECK_INTERVAL},
     setup_daemon,
@@ -72,11 +73,16 @@ pub(crate) fn listen_port() -> anyhow::Result<u16> {
     Ok(DEFAULT_PORT)
 }
 
+/// Whether this rho may open a port nobody named: [`listen_port`] has one.
+pub(crate) fn may_open_ports() -> bool {
+    !cfg!(debug_assertions) || std::env::var_os("RHO_TEST_LISTEN_PORT").is_some()
+}
+
 /// Where the bridge listens, as the flags ask, before any overlay is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Listen {
-    /// On this machine's overlay address, which setup finds.
-    Overlay,
+    /// On this port of this machine's overlay address, which setup finds.
+    Overlay { port: u16 },
     /// On this loopback or private address, paired as `ws://` to it.
     Address(SocketAddr),
     /// On this loopback address, behind a TLS proxy at `url`, whose `host`
@@ -90,8 +96,12 @@ pub(super) enum Listen {
 
 impl Listen {
     /// Reads the flags, refusing what would carry the token over the
-    /// internet in the clear or leave a proxy nothing to reach.
-    pub(super) fn of(args: &BridgeSetupArgs) -> anyhow::Result<Self> {
+    /// internet in the clear or leave a proxy nothing to reach. Without
+    /// `--http` the bridge gets the port `default_port` ([`listen_port`]).
+    pub(super) fn of(
+        args: &BridgeSetupArgs,
+        default_port: impl FnOnce() -> anyhow::Result<u16>,
+    ) -> anyhow::Result<Self> {
         match (&args.url, args.http) {
             (Some(url), http) => {
                 let url: BridgeUrl = url.parse().context("--url")?;
@@ -104,7 +114,10 @@ impl Listen {
                     .host_str()
                     .map(|host| host.trim_matches(['[', ']']).to_owned())
                     .context("--url has no host")?;
-                let listen = http.unwrap_or(SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)));
+                let listen = match http {
+                    Some(listen) => listen,
+                    None => SocketAddr::from((Ipv4Addr::LOCALHOST, default_port()?)),
+                };
                 if !listen.ip().is_loopback() {
                     anyhow::bail!(
                         "--http {listen} with --url: bind loopback, such as 127.0.0.1:{DEFAULT_PORT}, for the proxy to reach"
@@ -116,7 +129,9 @@ impl Listen {
                 "--http {listen} is not a loopback or private address: a public address needs TLS, so bind 127.0.0.1:{DEFAULT_PORT} behind a TLS proxy and pass its address as --url wss://…"
             ),
             (None, Some(listen)) => Ok(Self::Address(listen)),
-            (None, None) => Ok(Self::Overlay),
+            (None, None) => Ok(Self::Overlay {
+                port: default_port()?,
+            }),
         }
     }
 
@@ -124,7 +139,7 @@ impl Listen {
     /// names of an address that may be the overlay's.
     pub(super) fn wants_overlay(&self) -> bool {
         match self {
-            Self::Overlay => true,
+            Self::Overlay { .. } => true,
             Self::Address(listen) => !listen.ip().is_loopback(),
             Self::Proxy { .. } => false,
         }
@@ -168,7 +183,7 @@ fn plan_on(
                 .unwrap_or_default();
             (listen, names, ws_url(listen)?)
         }
-        Listen::Overlay => {
+        Listen::Overlay { port } => {
             let found = overlay
                 .unwrap_or_else(|| Err("not asked".to_owned()))
                 .map_err(|why| {
@@ -176,7 +191,7 @@ fn plan_on(
                         "found no Tailscale or NetBird address for the bridge ({why}); pass --http with this machine's private address, such as 192.168.1.20:{DEFAULT_PORT}, or --url wss://… for a TLS proxy"
                     )
                 })?;
-            let listen = SocketAddr::from((found.ip, DEFAULT_PORT));
+            let listen = SocketAddr::from((found.ip, port));
             (listen, found.names(), ws_url(listen)?)
         }
     };
@@ -366,7 +381,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let Some(SetUp { service, home, .. }) = set_up()? else {
         return setup_daemon::setup(args, cli).await;
     };
-    let plan = plan(Listen::of(args)?, &args.allow_host).await?;
+    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if let Some(warning) = keyring_warning(service.manager)? {
         eprintln!("{warning}");
@@ -377,12 +392,6 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     install(&service, &text, plan.listen)?;
     if let Some(note) = keep_running_after_logout(&service).note() {
         eprintln!("{note}");
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(warning) =
-        super::macos_firewall::bridge_warning(&spec.program, plan.listen.ip()).await
-    {
-        eprintln!("{warning}");
     }
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
     let serving = match self_check::wait_serving(&rho_home, plan.listen).await? {
@@ -396,10 +405,8 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     };
     // Once it serves, as the program it runs and whatever Windows' prompt
     // made of it are what the firewall's rules name.
-    #[cfg(windows)]
-    if let Some(warning) =
-        super::windows_firewall::bridge_warning(plan.listen, Some(serving.pid)).await
-    {
+    let program = || Some(spec.program.clone());
+    if let Some(warning) = firewall::warning(plan.listen, program, || Some(serving.pid)).await {
         eprintln!("{warning}");
     }
     let bridge = accepting(serving, store, &service, "rho daemon bridge setup")?;
@@ -687,8 +694,13 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     }
     // The token goes whether or not that could be done.
     let stopped = setup_daemon::remove().await;
-    for address in stopped.iter().flatten() {
-        println!("removed the bridge on {address}");
+    for bridge in stopped.iter().flatten() {
+        let mcp = if bridge.mcp_stays {
+            "; MCP clients can still connect there"
+        } else {
+            ""
+        };
+        println!("removed the bridge on {}{mcp}", bridge.address);
         removed = true;
     }
     let revoked = stores.remove(|tokens: &mut DaemonTokenSet| tokens.revoke(token))?;

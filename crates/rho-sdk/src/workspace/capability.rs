@@ -471,8 +471,9 @@ pub struct SessionControlTarget {
     /// matches another machine's.
     pub workspace: PathBuf,
     /// The text the operation sends: a new session's first prompt, a
-    /// prompt's or steer's text, or an answer's answers. `None` for a
-    /// cancel.
+    /// prompt's or steer's text, or an answer's answers. `None` for an
+    /// operation that sends nothing: a cancel, or one whose purpose says what
+    /// it does, such as pausing the trigger that sends there.
     pub text: Option<String>,
 }
 

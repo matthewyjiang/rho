@@ -706,16 +706,26 @@ impl JumpChipState {
     }
 }
 
+/// Names `binding`, the key that does it, when one does.
 pub(super) fn jump_to_bottom_text(
     width: usize,
-    binding: &str,
+    binding: Option<&str>,
     alongside_activity: bool,
     state: JumpChipState,
 ) -> String {
     let (full_action, compact_action) = state.labels();
-    let full = format!("↓ {full_action}  {binding}");
-    let compact = format!("↓ {compact_action} {binding}");
-    let shortcut = format!("↓ {binding}");
+    let (full, compact, shortcut) = match binding {
+        Some(binding) => (
+            format!("↓ {full_action}  {binding}"),
+            format!("↓ {compact_action} {binding}"),
+            format!("↓ {binding}"),
+        ),
+        None => (
+            format!("↓ {full_action}"),
+            format!("↓ {compact_action}"),
+            "↓".to_owned(),
+        ),
+    };
     // Compact activity after the timer has already dropped. The live label
     // degrades elapsed first, so the jump chip only needs this floor.
     let activity_width = usize::from(alongside_activity)

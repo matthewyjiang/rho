@@ -80,7 +80,7 @@ fn left(servers: &[OldServer], machine: &Machine) -> Vec<Option<Reason>> {
 #[test]
 fn an_old_server_is_left_for_anything_that_would_differ() {
     type Change = fn(&mut OldServer, &mut Machine);
-    let cases: [(&str, Change, Option<Reason>); 19] = [
+    let cases: [(&str, Change, Option<Reason>); 21] = [
         ("nothing differs", |_, _| {}, None),
         (
             "started by hand",
@@ -177,6 +177,23 @@ fn an_old_server_is_left_for_anything_that_would_differ() {
         (
             "another store than the daemon's, which nothing uses yet",
             |_, machine| machine.own_store = CredentialStoreBackend::File,
+            None,
+        ),
+        (
+            "another store than a record without addresses keeps",
+            |_, machine| {
+                let mut record = ListenRecord::default();
+                record.credential_store = Some(CredentialStoreBackend::File);
+                machine.record = Some(record);
+            },
+            Some(Reason::OtherStore),
+        ),
+        (
+            "a record without addresses that names no store",
+            |_, machine| {
+                machine.own_store = CredentialStoreBackend::File;
+                machine.record = Some(ListenRecord::default());
+            },
             None,
         ),
         (

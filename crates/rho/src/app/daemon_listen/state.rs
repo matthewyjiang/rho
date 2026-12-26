@@ -27,7 +27,7 @@ enum Listed {
     Unset,
     /// The record does not read, for this reason, and nothing is open.
     Unread(String),
-    /// The daemon was set to listen, though maybe nowhere.
+    /// The daemon was set to listen on these.
     Set {
         addresses: Vec<Arc<AddressState>>,
         /// The store the daemon's own MCP server reads, while it runs one:
@@ -71,21 +71,21 @@ impl NetworkState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Lists `addresses` as those a record asks for.
+    /// Lists `addresses` as those a record asks for. Without any, as without
+    /// a record, the daemon was not set to listen.
     pub(super) fn list(
         &self,
         addresses: Vec<Arc<AddressState>>,
         mcp_store: Option<Arc<dyn CredentialStore>>,
     ) {
-        *self.listed() = Listed::Set {
-            addresses,
-            mcp_store,
+        *self.listed() = if addresses.is_empty() {
+            Listed::Unset
+        } else {
+            Listed::Set {
+                addresses,
+                mcp_store,
+            }
         };
-    }
-
-    /// Lists none, as there is no record.
-    pub(super) fn clear(&self) {
-        *self.listed() = Listed::Unset;
     }
 
     /// Lists none, as the record does not read, for `why`.
@@ -93,7 +93,8 @@ impl NetworkState {
         *self.listed() = Listed::Unread(why.to_string());
     }
 
-    /// Whether the daemon was set to listen, though maybe nowhere.
+    /// Whether the daemon was set to listen, or may have been: a record that
+    /// does not read counts.
     pub(super) fn is_set(&self) -> bool {
         !matches!(*self.listed(), Listed::Unset)
     }

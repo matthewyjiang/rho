@@ -32,7 +32,7 @@ impl ScoopInstall {
             root: tempfile::TempDir::new().unwrap(),
         };
         fs::create_dir_all(install.rho().parent().unwrap()).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_rho"), install.rho()).unwrap();
+        rho_tui_pty::copy_program(env!("CARGO_BIN_EXE_rho").as_ref(), &install.rho());
         install
     }
 

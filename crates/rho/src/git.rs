@@ -1,6 +1,7 @@
-//! What rho's own `git` commands share: how they run (`process`), how a
-//! git nobody watches is kept from prompting (`prompts`), the reading
-//! of a checkout's `.git` files without running git (`pointers`), and
+//! What rho's own `git` commands share: how they run (`process`), how git
+//! reads a folder without its helper programs (`reading`), how a git nobody
+//! watches is kept from prompting (`prompts`), the reading of a
+//! checkout's `.git` files without running git (`pointers`), and
 //! whether a checkout's work is published (`published`).
 
 use std::{path::Path, process::Stdio, time::Duration};
@@ -11,6 +12,7 @@ mod pointers;
 mod process;
 mod prompts;
 pub(crate) mod published;
+mod reading;
 pub(crate) mod remote;
 #[cfg(test)]
 pub(crate) mod test_git;
@@ -23,6 +25,7 @@ pub(crate) use process::{
     did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES,
 };
 pub(crate) use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
+pub(crate) use reading::{entries, named, os_string, Contents, Reader, Whose};
 
 /// Inherited variables that would point `git` at another repository than
 /// the one a command names, as when rho runs inside a git hook. Commands
@@ -54,7 +57,8 @@ pub(crate) const LOCATION_ENV: &[&str] = &[
 // hung filesystem; each caller says what it does past it.
 pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
 
-/// `git`, to run in `dir` as a host call runs it: with only the client's
+/// `git`, to run in `dir` as a host call runs it, for a command that changes
+/// something; one that reads goes through [`Reader`]: with only the client's
 /// `environment`, so it is the git the user's shell finds, configured as
 /// there, less [`LOCATION_ENV`]; never asking for a password, with no
 /// input, and killed when dropped, as when the stream it feeds closes.

@@ -8,7 +8,8 @@
 //! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
 //! of the reader's choices still belong to the same control after an update,
 //! and [`unsent`] keeps what the user entered until it is sent. [`pictures`]
-//! reads the files that open `Image`s name and keeps them.
+//! reads the files that open `Image`s name and keeps them. [`search`] is the
+//! search the terminal adds to a long list.
 //! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
 //! transcript stays a function of its entries; `app` takes a new snapshot
 //! after every change.
@@ -20,6 +21,7 @@ mod focus;
 mod pictures;
 mod reconcile;
 mod render;
+mod search;
 mod store;
 mod tree;
 mod unsent;
@@ -51,6 +53,8 @@ pub(super) struct SurfaceEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
+    /// What the reader's searches leave of each of the tree's lists.
+    searches: Vec<search::Shown>,
     keyboard: Keyboard,
     /// The pictures it draws. `None` where lines stand for all of them.
     pictures: Option<Box<ShownPictures>>,
@@ -148,6 +152,20 @@ impl Surfaces {
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
+    }
+
+    /// `surface` as it is drawn: under its live card, or in `entries`, the
+    /// transcript.
+    fn view<'a>(&'a self, entries: &'a [super::Entry], surface: &str) -> Option<&'a SurfaceView> {
+        let settled = entries.iter().rev().filter_map(|entry| match entry {
+            super::Entry::Surface(shown) => Some(shown),
+            _ => None,
+        });
+        self.live
+            .iter()
+            .chain(settled)
+            .filter(|entry| entry.surface == surface)
+            .find_map(|entry| entry.view.as_ref())
     }
 
     /// Whether the keyboard is on a surface, not the composer.

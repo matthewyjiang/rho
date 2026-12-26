@@ -40,6 +40,7 @@ pub(crate) use host::{
     children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
     SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
+pub(crate) use reach::Components;
 pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";

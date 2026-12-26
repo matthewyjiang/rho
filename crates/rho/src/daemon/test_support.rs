@@ -29,6 +29,7 @@ impl RefusingListener {
 
     /// Takes the next client and ends without answering it, as a daemon that
     /// makes way at that moment does.
+    #[cfg(unix)]
     pub(crate) async fn leave_next(mut self) {
         drop(self.0.accept().await.unwrap());
     }

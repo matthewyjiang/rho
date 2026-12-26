@@ -103,16 +103,12 @@ impl Machine {
         std::fs::create_dir_all(&bin).unwrap();
         for (program, body) in STAND_INS {
             let path = bin.join(program);
-            std::fs::write(
+            rho_tui_pty::write_program(
                 &path,
-                format!(
+                &format!(
                     "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"{program} $*\" >>\"$here/calls.log\"\n{body}\n"
                 ),
-            )
-            .unwrap();
-            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-            std::fs::set_permissions(&path, permissions).unwrap();
+            );
         }
         let mut daemon = sandbox.rho("fixed");
         daemon
@@ -672,7 +668,7 @@ mod listening {
     use pretty_assertions::assert_eq;
     use rho_protocol::{
         methods::{DaemonServiceOff, MeshListen, StatusAnswered},
-        DaemonServiceOffParams, ListenRefusal, MeshListenParams, MeshListenResponse,
+        AnyPairing, DaemonServiceOffParams, ListenRefusal, MeshListenParams, MeshListenResponse,
         NetworkAddress, NetworkService, ServiceStatus, StatusParams,
     };
 
@@ -809,8 +805,11 @@ mod listening {
         let again = listen().await;
         let url = format!("ws://{address}/ws");
         let opened = network(&lab).await;
-        let off = run(&lab, &port, &["daemon", "service", "off"]).await;
-        let closed = std::net::TcpListener::bind(&address).is_ok();
+        run(&lab, &port, &["daemon", "service", "off"]).await;
+        let closed = (
+            network(&lab).await,
+            std::net::TcpListener::bind(&address).is_ok(),
+        );
         let managers: Vec<String> = lab
             .calls()
             .into_iter()
@@ -821,14 +820,12 @@ mod listening {
             NetworkAddress::new(address, serves, true)
         };
         assert_eq!(
-            (started, again, opened, off.0, closed, managers),
+            (started, again, opened, closed, managers),
             (
                 Ok(MeshListenResponse::started(&url).with_notes(vec![NO_SERVICE.to_owned()])),
                 Ok(MeshListenResponse::already(&url)),
                 Some(vec![both(address), both(format!("127.0.0.1:{port}"))]),
-                "service off; paired devices and linked machines can no longer connect\n"
-                    .to_owned(),
-                true,
+                (None, true),
                 Vec::<String>::new(),
             )
         );
@@ -929,19 +926,11 @@ mod listening {
         let mut rotate = vec!["mcp", "token", "rotate", "host", "--scope", "read"];
         rotate.extend(["--workspace", &workspace]);
         let (secret, said) = run(&lab, &port, &rotate).await;
-        let said: Vec<_> = said.lines().skip(1).map(str::to_owned).collect();
         assert_eq!(
-            (secret.lines().count(), secret.starts_with("rho_mcp_"), said),
-            (
-                1,
-                true,
-                vec![
-                    format!("this machine now accepts connections at {local}"),
-                    NO_SERVICE.to_owned(),
-                    format!("MCP clients connect to http://{local}/mcp"),
-                ]
-            )
+            (secret.lines().count(), secret.starts_with("rho_mcp_")),
+            (1, true)
         );
+        assert!(said.contains(&format!("http://{local}/mcp")), "{said}");
         let unreachable = lab.rho(&["pair", "--name", "phone", "--json"]).await;
         assert!(!unreachable.status.success(), "{unreachable:?}");
 
@@ -980,6 +969,29 @@ mod listening {
                 ]),
                 Some(vec![at(local, vec![mcp]), at(overlay, vec![bridge, mcp])])
             )
+        );
+    }
+    // Covers: a bridge set up on loopback, as for an ssh tunnel, still pairs
+    // by the deprecated command, with the address it is at; no other machine
+    // is sent there.
+    // Owner: rho daemon bridge setup and pair, through the real binary.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bridge_on_loopback_still_pairs_by_the_old_command() {
+        let port = free_port().to_string();
+        let lab = Machine::start("lab", &[("RHO_TEST_LISTEN_PORT", &port)]).await;
+        let local = format!("127.0.0.1:{port}");
+        let setup = ["daemon", "bridge", "setup", "--http", &local];
+        run(&lab, &port, &setup).await;
+
+        let (paired, _) = run(&lab, &port, &["daemon", "bridge", "pair", "laptop"]).await;
+        let Ok(AnyPairing::Token(pairing)) = paired.trim_end().parse::<AnyPairing>() else {
+            panic!("a v1 pairing string, not {paired:?}");
+        };
+        let elsewhere = lab.rho(&["pair", "--name", "phone", "--json"]).await;
+
+        assert_eq!(
+            (pairing.url.as_str(), elsewhere.status.success()),
+            (format!("ws://{local}/ws").as_str(), false)
         );
     }
 }

@@ -283,12 +283,19 @@ pub(crate) struct StoredDisplayMessage {
     pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
 }
 
+/// Who wrote `message`, for people.
+pub(crate) fn discord_writer(message: &DiscordMessage) -> String {
+    let bot = if message.bot { " (bot)" } else { "" };
+    format!("{}{bot}", message.name)
+}
+
 /// `message` for people. No text of it looks like another's line.
 pub(crate) fn discord_line(message: &DiscordMessage) -> String {
-    let DiscordMessage { name, text, .. } = message;
-    let bot = if message.bot { " (bot)" } else { "" };
-    let text = text.replace("\r\n", "\n").replace(['\r', '\n'], "\n  ");
-    format!("{name}{bot}: {text}")
+    let text = message
+        .text
+        .replace("\r\n", "\n")
+        .replace(['\r', '\n'], "\n  ");
+    format!("{}: {text}", discord_writer(message))
 }
 
 /// What people wrote in a row from Discord, whose text is the model's.

@@ -247,6 +247,9 @@ async fn open_on_own_model(
     if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
         return Ok(());
     }
+    // One config names for this provider is named for this session too.
+    let named = config.named_auth(&model.provider).map(str::to_owned);
+    let auth = auth.or(named.as_deref());
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
     match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {
@@ -389,13 +392,6 @@ pub(super) async fn open_session(
         remote_starter,
     } = under;
     let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
-    if place.is_some() && services.bot.is_none() {
-        // It would open as any other, with all its tools.
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "This session is the bot's, and this Rho has no bot.",
-        ));
-    }
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
@@ -600,7 +596,7 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    let bots = services.and_then(|services| services.bot);
+    let bots = services.map(|services| services.bot);
     let bot = bots
         .zip(place)
         .map(|(bots, place)| bots.session_in(place, &id));

@@ -2259,7 +2259,7 @@
           "type": "object"
         },
         {
-          "description": "The folder is in no Git repository, so it has no worktrees.",
+          "description": "The folder is not the top one of a Git repository: it is in none, or\nbelow its top, and a worktree would have all of the repository.",
           "properties": {
             "kind": {
               "const": "no_repository",
@@ -2321,6 +2321,54 @@
       ],
       "type": "object"
     },
+    "BotPart": {
+      "description": "The bot, or a part of it that can be deleted by itself.",
+      "oneOf": [
+        {
+          "description": "As [`BOT_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "whole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_DISCORD_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_CHANNEL_REMOVE`] deletes it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2338,6 +2386,62 @@
         }
       ],
       "description": "A tool that reads for a channel. Protocol minors may add tools."
+    },
+    "BotRemoval": {
+      "description": "What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].",
+      "properties": {
+        "channel_conversations": {
+          "description": "How many conversations in channels, earlier ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chat": {
+          "description": "Its private chat.",
+          "type": "boolean"
+        },
+        "file_count": {
+          "description": "How many such files there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Some of the files in the folder that goes which Rho didn't put there,\nby their path in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "description": "Its `MEMORY.md`.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Its Discord token.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "channel_conversations",
+        "memory",
+        "token",
+        "file_count"
+      ],
+      "type": "object"
+    },
+    "BotRemovalParams": {
+      "description": "Params of [`BOT_REMOVAL`].",
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/BotPart"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -2406,6 +2510,13 @@
               "type": "null"
             }
           ]
+        },
+        "removal_waits": {
+          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2437,6 +2548,17 @@
           "description": "The project, as a person reads it: from `~` under their home.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine `folder` is on and the session starts on; absent\nfor the bot's own."
+        },
         "mode": {
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."
@@ -2450,6 +2572,23 @@
         "folder",
         "task",
         "mode"
+      ],
+      "type": "object"
+    },
+    "BotWorkFor": {
+      "description": "Whose work a prompt starts ([`super::SessionPromptQuery::for_bot`]).",
+      "properties": {
+        "asker": {
+          "$ref": "#/$defs/BotAsker"
+        },
+        "task": {
+          "$ref": "#/$defs/DiscordMessage",
+          "description": "The task, as the bot, which wrote it, is named."
+        }
+      },
+      "required": [
+        "asker",
+        "task"
       ],
       "type": "object"
     },
@@ -12805,6 +12944,17 @@
           ],
           "description": "What keeps it from running, or kept its last run from a session."
         },
+        "last_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run whose turn failed, for a day, also when a later one went\nwell."
+        },
         "last_run": {
           "anyOf": [
             {
@@ -15314,11 +15464,15 @@
           "type": "object"
         },
         {
-          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "description": "Someone wrote it on Discord, to the bot in a channel, or had the bot\nask for the work it is. The message's text is what the model gets,\nwith notes for it: show `messages`.",
           "properties": {
             "account": {
               "description": "The account's id.",
               "type": "string"
+            },
+            "approved": {
+              "description": "Whether it is the first message of work the account asked for and\nthe person approved ([`super::BotAction::StartWork`]). `messages`\nthen has one, the task, which the bot wrote.",
+              "type": "boolean"
             },
             "channel": {
               "description": "The channel's name as it was then.",
@@ -15329,7 +15483,7 @@
               "type": "string"
             },
             "messages": {
-              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. Of the bot's account it\nhas only what Rho itself said there, such as that work is over:\nwhat the session sent is in its `message_channel` calls. For\ndisplay alone.",
               "items": {
                 "$ref": "#/$defs/DiscordMessage"
               },
@@ -15367,7 +15521,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a\nkind with `..`."
     },
     "MissingHook": {
       "description": "An entry of a hooks file, or a whole file, that does not run because\nsomething in it is wrong. Every other entry and file still does.",
@@ -16908,6 +17062,17 @@
               "const": "bot_approval",
               "type": "string"
             },
+            "machine": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DaemonId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The linked machine `session` is on; absent when it is on the\nbot's own."
+            },
             "session": {
               "anyOf": [
                 {
@@ -16917,7 +17082,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The session a yes started; absent when it started none."
+              "description": "The session a yes started, by its id on the machine it is on;\nabsent when it started none."
             }
           },
           "required": [
@@ -17239,7 +17404,7 @@
           "type": "object"
         },
         {
-          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends, absent for a cancel.",
+          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends. `new`, `prompt`,\n`steer` or `answer` without `text` starts neither a session nor a turn,\nsuch as pausing a trigger that sends there: the ask's `reason` says what\nis done.",
           "properties": {
             "action": {
               "$ref": "#/$defs/SessionControlAction"
@@ -25795,6 +25960,17 @@
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The prompting client's environment, which the processes this turn\nstarts run with, and those of later turns until another prompt\nbrings another. Processes already running keep theirs. One whose\nproject trust is not the session's is refused as\n[`crate::ErrorCode::ProjectTrustMismatch`]."
         },
+        "for_bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkFor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The work this prompt starts, which the person approved on the linked\nmachine that sends it, where their bot is: the message is marked\n[`MessageOrigin::approved_work`]. It gives no right. The daemon writes\nthe message itself, from this alone: the prompt's `content` is not\nread. It takes it only from a linked machine, as the first prompt of a\nsession that machine started, and without [`Self::from_address`]: the turn owes no notice, as that\nmachine follows the session. Anyone else's is ignored, as by a daemon\nthat does not name [`super::DaemonFeature::LinkedBot`]."
+        },
         "from": {
           "anyOf": [
             {
@@ -30796,6 +30972,25 @@
       ],
       "type": "object"
     },
+    "TriggerFailure": {
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
+      "properties": {
+        "at": {
+          "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "at",
+        "session"
+      ],
+      "type": "object"
+    },
     "TriggerHold": {
       "anyOf": [
         {
@@ -34130,6 +34325,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
+    "rho/bot/removal": {
+      "params": {
+        "$ref": "#/$defs/BotRemovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotRemoval"
       }
     },
     "rho/bot/remove": {

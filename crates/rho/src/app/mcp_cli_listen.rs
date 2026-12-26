@@ -2,16 +2,15 @@
 //! made, the daemon serves them over HTTP itself, unless a server beside it
 //! does. It converges, so every `rho mcp token rotate` asks.
 
-use std::net::SocketAddr;
-
-use rho_protocol::{
-    methods::MeshListen, ClientError, MeshListenParams, NetworkService, NetworkStatus,
-};
+use rho_protocol::{methods::MeshListen, ClientError, MeshListenParams};
 
 use crate::{
     app::{
         daemon_cli::{self, Reach},
-        daemon_http::{reached::has_address, setup::set_up, setup_daemon::apply},
+        daemon_http::{
+            setup::{may_open_ports, set_up},
+            setup_daemon::apply,
+        },
         machines_cli,
         mcp_server::mcp_served_apart,
     },
@@ -19,9 +18,14 @@ use crate::{
 };
 
 /// Has the daemon serve MCP clients and says on stderr where, or why not
-/// yet: the token is saved either way.
-pub(super) async fn serve_clients() {
-    match served_at().await {
+/// yet: the token is saved either way. `take_over` puts it where the
+/// daemon, once it serves them, reads it.
+pub(super) async fn serve_clients(take_over: impl FnOnce() -> anyhow::Result<()>) {
+    let served = match served_at().await {
+        Ok(Some(address)) => take_over().map(|()| Some(address)),
+        nowhere => nowhere,
+    };
+    match served {
         Ok(Some(address)) => eprintln!("MCP clients connect to http://{address}/mcp"),
         Ok(None) => {}
         Err(why) => eprintln!("MCP clients can't connect yet: {why:#}"),
@@ -29,10 +33,9 @@ pub(super) async fn serve_clients() {
 }
 
 /// The address the daemon serves MCP clients at; `None` where another
-/// server is for that.
+/// server is for that, or this rho may open no port.
 async fn served_at() -> anyhow::Result<Option<String>> {
-    // No test opens a port it did not name.
-    if cfg!(debug_assertions) && std::env::var_os("RHO_TEST_LISTEN_PORT").is_none() {
+    if !may_open_ports() {
         return Ok(None);
     }
     let paths = DaemonPaths::of_this_process()?;
@@ -56,7 +59,7 @@ async fn served_at() -> anyhow::Result<Option<String>> {
     for note in machines_cli::listening_notes(&listening) {
         eprintln!("{note}");
     }
-    address(&apply(&client).await?).map(Some)
+    Ok(Some(machines_cli::plain_address(&listening.url).to_owned()))
 }
 
 /// Whether MCP clients have, or are to have, a server beside the daemon: one
@@ -66,33 +69,3 @@ fn served_elsewhere(paths: &DaemonPaths) -> anyhow::Result<bool> {
     let daemon = daemon::lock_holder(paths).record().map(|record| record.pid);
     Ok(set_up()?.is_some() || mcp_served_apart(&paths.home, daemon)?)
 }
-
-/// Where MCP clients connect, one other machines reach before loopback; or
-/// why they can't.
-fn address(status: &NetworkStatus) -> anyhow::Result<String> {
-    let mcp = || {
-        status
-            .addresses
-            .iter()
-            .filter(|there| there.serves.contains(&NetworkService::Mcp))
-    };
-    let listening = mcp()
-        .filter(|there| there.listening)
-        .filter_map(|there| there.address.parse::<SocketAddr>().ok())
-        // The socket outlives an address that went, as with Tailscale.
-        .filter(|address| has_address(address.ip()))
-        .min_by_key(|address| address.ip().to_canonical().is_loopback());
-    if let Some(address) = listening {
-        return Ok(address.to_string());
-    }
-    let why = mcp()
-        .find_map(|there| there.problem.clone())
-        .or_else(|| status.problem.clone());
-    Err(anyhow::anyhow!(why.unwrap_or_else(|| {
-        "no address opened in time; see `rho daemon status`".to_owned()
-    })))
-}
-
-#[cfg(test)]
-#[path = "mcp_cli_listen_tests.rs"]
-mod tests;

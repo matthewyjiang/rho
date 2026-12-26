@@ -73,8 +73,6 @@ fn end() -> Value {
 
 impl Stage {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let sandbox = Sandbox::new();
         sandbox.set_permission_mode("bypass");
         let root = sandbox.workspace.parent().unwrap().join("fake-claude");
@@ -90,13 +88,12 @@ i=0
 while [ ! -e "ROOT/$turn.$n.json" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done
 RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.json" --journal "ROOT/$turn.$n.jsonl"
 "#;
-        std::fs::write(
+        rho_tui_pty::write_program(
             &adapter,
-            shim.replace("ROOT", root.to_str().unwrap())
+            &shim
+                .replace("ROOT", root.to_str().unwrap())
                 .replace("'RHO'", &format!("'{}'", env!("CARGO_BIN_EXE_rho"))),
-        )
-        .unwrap();
-        std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let path = format!("{}:{}", root.display(), std::env::var("PATH").unwrap());
         let environment = sandbox
             .client_environment()

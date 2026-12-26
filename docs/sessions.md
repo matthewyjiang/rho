@@ -586,6 +586,7 @@ The daemon also clears a deleted session's text from Rho's databases: its title 
 Rho overwrites the text in its files. It can't reach copies your disk, file system or backups keep. A delete also leaves:
 
 - the prompts you sent, in the terminal's prompt history
+- the name of its file, with its project's folder and the time it was created, in the session index
 - files you exported
 - workflow runs the session started
 - what other sessions or linked machines got from it

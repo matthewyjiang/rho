@@ -99,7 +99,8 @@ pub enum BotLinkedWork {
     /// A session the caller starts there now opens in `mode`, which the
     /// link's grant already lowered if it had to.
     Possible { mode: PermissionMode },
-    /// The folder is in no Git repository, so it has no worktrees.
+    /// The folder is not the top one of a Git repository: it is in none, or
+    /// below its top, and a worktree would have all of the repository.
     NoRepository,
     /// The link is limited to certain folders, and a worktree lies outside
     /// them.

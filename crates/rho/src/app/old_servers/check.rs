@@ -110,12 +110,14 @@ struct Shared {
 /// How the daemon would take the place of each of `servers`, together with all
 /// before it that it can, or why it is left as it is.
 pub(super) fn check(servers: &[OldServer], machine: &Machine) -> Vec<Result<Ready, Reason>> {
-    let record = machine
-        .record
-        .as_ref()
-        .filter(|record| !record.addresses.is_empty());
+    // One without addresses still says which store the tokens are in.
+    let store = |record: &ListenRecord| {
+        let own = (!record.addresses.is_empty()).then_some(machine.own_store);
+        record.credential_store.or(own)
+    };
+    let record = machine.record.as_ref();
     let mut shared = Shared {
-        store: record.map(|record| record.credential_store.unwrap_or(machine.own_store)),
+        store: record.and_then(store),
         mcp: record
             .filter(|record| record.serves(Serves::mcp))
             .map(|record| record.mcp.clone()),

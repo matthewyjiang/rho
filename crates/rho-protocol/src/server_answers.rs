@@ -196,9 +196,11 @@ impl BotCall {
             | Self::ChannelLevel(_) => Answers::Eventually,
             // They may start the session of the bot's chat or of a channel.
             Self::Open(_) | Self::ChannelOpen(_) => Answers::Eventually,
+            // It ends the channel's turn and deletes its sessions.
+            Self::ChannelRemove(_) => Answers::Eventually,
             // A linked machine asks them, as it does `SessionEvidence`.
             Self::LinkedFolder(_) | Self::LinkedRead(_) => Answers::Eventually,
-            Self::Add(_) | Self::ChannelRemove(_) | Self::ChannelCanRead(_) => Answers::Promptly,
+            Self::Add(_) | Self::Removal(_) | Self::ChannelCanRead(_) => Answers::Promptly,
         }
     }
 }

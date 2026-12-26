@@ -527,6 +527,13 @@ impl Requests {
         }
     }
 
+    /// Why the last hop of the request `loader` loads its document with failed.
+    pub(super) fn document_failure(&self, loader: &str) -> Option<String> {
+        let mut newest_first = self.kept.iter().rev();
+        let request = newest_first.find(|request| request.loader == loader)?;
+        Some(request.failure.as_ref()?.error.clone())
+    }
+
     pub(super) fn get(&self, id: RequestId) -> Option<Request> {
         self.kept.iter().find(|request| request.id == id).cloned()
     }

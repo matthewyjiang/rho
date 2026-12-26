@@ -5,7 +5,10 @@ use {
         agent::{SubagentNotification, SubagentSnapshot},
         notification_format::{bounded_notification, Excerpt, RESULT_EXCERPT_BYTES},
     },
-    crate::subagent::{self, RunState},
+    crate::{
+        subagent::{self, RunState},
+        worktree::Hook,
+    },
 };
 
 const DETAIL_BYTES: usize = 160;
@@ -25,6 +28,7 @@ pub(super) struct StartedWorktree<'a> {
     pub(super) worktree: &'a rho_protocol::SessionWorktree,
     /// What its branch started from.
     pub(super) from: &'a crate::worktree::Started,
+    pub(super) hook: crate::worktree::Hook,
     pub(super) removal: crate::worktree::Removal,
 }
 
@@ -41,12 +45,19 @@ pub(super) fn format_background_start(
         Some(StartedWorktree {
             worktree,
             from,
+            hook,
             removal,
-        }) => format!(
-            "{started}\n{}, from {from}; {}",
-            worktree_line(worktree),
-            removal.describe()
-        ),
+        }) => {
+            let hook = match hook {
+                Hook::RanIfAny => "",
+                Hook::Skipped => "\nThe repository's own post-checkout hook did not run there.",
+            };
+            format!(
+                "{started}\n{}, from {from}; {}{hook}",
+                worktree_line(worktree),
+                removal.describe()
+            )
+        }
     }
 }
 

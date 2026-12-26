@@ -168,6 +168,23 @@ pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
     }))
 }
 
+/// Whether this process holds session `id` open and would share it, as it does
+/// for a subagent's run, but not for a person who reopened the subagent's
+/// session.
+pub(super) fn is_held_shared(session_root: &Path, cwd: &Path, id: &str) -> bool {
+    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    let lock = held.get(&lock_path(session_root, cwd, id));
+    lock.is_some_and(|lock| {
+        matches!(
+            lock.hold,
+            Hold::Open {
+                sharing: Sharing::Shared,
+                ..
+            }
+        )
+    })
+}
+
 /// The lock file of session `id` saved under `cwd`'s workspace.
 fn lock_path(session_root: &Path, cwd: &Path, id: &str) -> PathBuf {
     layout::session_dir_in_root(session_root, cwd).join(lock_file_name(id))

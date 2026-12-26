@@ -120,14 +120,8 @@ fn open(
 ) -> Result<Vec<ListenAddress>, NotOpened> {
     let mut opened = record(there);
     let hosts = vec!["mac".to_owned()];
-    let free = |address: SocketAddr| {
-        if taken.contains(&address.to_string().as_str()) {
-            Err(io::ErrorKind::AddrInUse.into())
-        } else {
-            Ok(())
-        }
-    };
-    opened.open(OVERLAY.parse().unwrap(), hosts, asked, mcp_apart, free)?;
+    let taken = |address: SocketAddr| taken.contains(&address.to_string().as_str());
+    opened.open(OVERLAY.parse().unwrap(), hosts, asked, mcp_apart, taken)?;
     Ok(opened.addresses)
 }
 
@@ -162,4 +156,40 @@ fn setup_moves_the_bridge_alone() {
         moved.move_bridge(LOCAL.parse().unwrap(), &hosts, Some(url.clone()));
         assert_eq!(moved.addresses, expected, "{there:?}");
     }
+}
+
+// Covers: the tokens stay in the store they are in, also once the service
+// runs the daemon and after listening was off, unless a person chooses
+// another as it begins again.
+// Owner: daemon_listen::changes.
+#[test]
+fn the_store_of_the_tokens_is_kept() {
+    use CredentialStoreBackend::{File, Os};
+
+    let mut there = Some(record(vec![entry(OVERLAY, Both, &[])]));
+    keep_store(&mut there, File);
+    keep_store(&mut there, Os);
+    assert!(clear(&mut there));
+    let again = begun(&mut there, None).credential_store;
+    let chosen = begun(&mut there, Some(Os)).credential_store;
+    assert_eq!((again, chosen), (Some(File), Some(Os)));
+}
+
+// Covers: a person who removes the bridge is told which address stays open
+// for MCP clients, and which is gone.
+// Owner: daemon_listen::changes.
+#[test]
+fn a_removed_bridge_leaves_only_mcp_addresses() {
+    let bridge = entry(OVERLAY, Bridge, &[]);
+    let mut there = record(vec![bridge, entry(LOCAL, Both, &[])]);
+    let dropped = |address: &str, mcp_stays| DroppedBridge {
+        address: address.parse().unwrap(),
+        mcp_stays,
+    };
+
+    assert_eq!(
+        there.drop_bridge(),
+        [dropped(OVERLAY, false), dropped(LOCAL, true)]
+    );
+    assert_eq!(there.addresses, [entry(LOCAL, Mcp, &[])]);
 }

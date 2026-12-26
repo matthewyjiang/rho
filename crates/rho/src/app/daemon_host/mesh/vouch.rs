@@ -205,8 +205,8 @@ enum Source<'a> {
 }
 
 /// Update the device list even for socket calls (`rho machines pair --all`),
-/// and refuse a vouch that no longer stands: a bridge call's once the paired
-/// device is gone, a socket call's once the bridge stopped.
+/// and refuse a vouch that no longer stands: any once the bridge stopped, and
+/// a bridge call's once the paired device is gone, or may be.
 async fn keep_vouched_to(
     source: Source<'_>,
     client_id: DeviceClientId,
@@ -227,16 +227,16 @@ async fn keep_vouched_to(
         // Revoked here while the other machine minted: never hand out its code.
         (Source::Bridge, Ok(false)) => Err(refused(VouchRefusal::UnknownClient, &machine.name)),
         (_, Ok(_)) => Ok(()),
-        (_, Err(error)) if VouchRefusal::of(&error) == Some(VouchRefusal::NotReachable) => {
-            Err(error)
-        }
+        // Whether it was revoked is not known.
+        (Source::Bridge, Err(error)) => Err(error),
+        // Turned off here while the other machine minted.
         (Source::Socket(_), Err(error))
-            if error.error_code() == Some(ErrorCode::BridgeNotSetUp) =>
+            if error.error_code() == Some(ErrorCode::BridgeNotSetUp)
+                || VouchRefusal::of(&error) == Some(VouchRefusal::NotReachable) =>
         {
-            // Stopped here while the other machine minted.
             Err(error)
         }
-        (_, Err(error)) => {
+        (Source::Socket(_), Err(error)) => {
             tracing::warn!(why = %error.message, "could not keep where this machine vouched for a device; its row leaves that machine out");
             Ok(())
         }

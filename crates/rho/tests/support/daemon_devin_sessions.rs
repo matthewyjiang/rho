@@ -34,16 +34,14 @@ const OFFERED: &str = "devin-auto, devin-ultra, devin-fast-ultra, devin-2-5, dev
 /// signs it in, saving its arguments beside the mark; any other command
 /// fails.
 pub(super) fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devin_acp");
     let bin = sandbox.workspace.parent().unwrap().join("fake-devin-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let devin = bin.join("devin");
     let signed_out = signed_out(sandbox);
-    std::fs::write(
+    rho_tui_pty::write_program(
         &devin,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
              'auth login'*) printf '%s' \"$*\" > '{marker}.login'; rm -f '{marker}'; exit 0 ;;\n\
@@ -61,9 +59,7 @@ pub(super) fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
             script = fixtures.join("session.json").display(),
             journal = journal(sandbox).display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&devin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     sandbox
         .client_environment()

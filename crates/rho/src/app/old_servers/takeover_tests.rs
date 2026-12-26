@@ -24,27 +24,34 @@ fn ready(serves: Serves, port: u16) -> Ready {
 }
 
 // Covers: the daemon must serve an address as the old server did, and a move
-// that fails must leave the record as it was, whichever of two services on
-// one record it is of: a leftover would keep the port from the old service.
+// that fails must leave the record as it was: a leftover address would keep
+// the port from the old service, and a lost store would strand the devices
+// that a turned-off service remembers.
 // Owner: what a move changes of the listen record (pure).
 #[test]
 fn a_move_that_is_given_back_leaves_the_record_as_it_was() {
-    let (bridge, mut mcp) = (ready(Serves::Bridge, 8766), ready(Serves::Mcp, 8765));
-    mcp.store = CredentialStoreBackend::File;
-    let mut record = None;
+    let file = CredentialStoreBackend::File;
+    let mut keeps_store = ListenRecord::default();
+    keeps_store.credential_store = Some(file);
+    for (before, store, served_from) in [(None, OWN, None), (Some(keeps_store), file, Some(file))] {
+        let (mut bridge, mut mcp) = (ready(Serves::Bridge, 8766), ready(Serves::Mcp, 8765));
+        bridge.store = store;
+        mcp.store = store;
+        let mut record = before.clone();
 
-    add(&mut record, &mcp, OWN).unwrap();
-    let mcp_alone = record.clone();
-    let served = mcp_alone.as_ref().unwrap();
-    assert_eq!(served.credential_store, Some(CredentialStoreBackend::File));
-    assert_eq!(served.mcp, mcp.mcp);
-    assert_eq!(served.addresses, [mcp.listen.clone()]);
-    add(&mut record, &bridge, OWN).unwrap();
+        add(&mut record, &mcp, OWN).unwrap();
+        let mcp_alone = record.clone();
+        let served = mcp_alone.as_ref().unwrap();
+        assert_eq!(served.credential_store, served_from);
+        assert_eq!(served.mcp, mcp.mcp);
+        assert_eq!(served.addresses, [mcp.listen.clone()]);
+        add(&mut record, &bridge, OWN).unwrap();
 
-    remove(&mut record, bridge.listen.address);
-    assert_eq!(record, mcp_alone);
-    remove(&mut record, mcp.listen.address);
-    assert_eq!(record, None);
+        remove(&mut record, bridge.listen.address);
+        assert_eq!(record, mcp_alone);
+        remove(&mut record, mcp.listen.address);
+        assert_eq!(record, before);
+    }
 }
 
 // Covers: an address a person set up in the record is theirs: a move that
