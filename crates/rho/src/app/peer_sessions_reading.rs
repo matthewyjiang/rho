@@ -27,6 +27,55 @@ pub(super) struct Reading {
 }
 
 impl PeerNotice {
+    /// The final answer, last reply or error the turn ended with, or the
+    /// note of the session that passed a question up, if any.
+    pub(super) fn text(&self) -> Option<&str> {
+        match &self.event {
+            PeerEvent::TurnEnded(
+                PeerTurnEnd::Answered { answer: text, .. }
+                | PeerTurnEnd::StepLimit { reply: text }
+                | PeerTurnEnd::Failed { error: text },
+            )
+            | PeerEvent::Unreported { answer: text } => {
+                Some(text.as_str()).filter(|text| !text.trim().is_empty())
+            }
+            PeerEvent::WaitingForInput {
+                passed_up: Some(passed),
+                ..
+            } => passed.note.as_deref().filter(|text| !text.is_empty()),
+            PeerEvent::TurnEnded(
+                PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
+            )
+            | PeerEvent::WaitingForInput {
+                passed_up: None, ..
+            }
+            | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Held
+            | PeerEvent::Restarted { .. }
+            | PeerEvent::Detached { .. } => None,
+        }
+    }
+
+    /// The session whose output [`Self::text`] quotes: the one the notice
+    /// is of, but for a question passed up, whose note is its passer's.
+    pub(super) fn quoted_from(&self) -> String {
+        match &self.event {
+            PeerEvent::WaitingForInput {
+                passed_up: Some(passed),
+                ..
+            } => shown(&passed.by).to_owned(),
+            PeerEvent::TurnEnded(_)
+            | PeerEvent::WaitingForInput {
+                passed_up: None, ..
+            }
+            | PeerEvent::Unreported { .. }
+            | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Held
+            | PeerEvent::Restarted { .. }
+            | PeerEvent::Detached { .. } => self.shown(),
+        }
+    }
+
     /// The report of a session that reports to its starter that the notice
     /// carries, if it carries one.
     pub(super) fn report(&self) -> Option<ReportKind> {
