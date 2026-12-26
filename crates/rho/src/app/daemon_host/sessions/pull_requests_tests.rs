@@ -346,6 +346,28 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     assert_eq!(view.linked, []);
 }
 
+// Covers: a list still looking at its sessions' folders when the daemon
+// stops is refused at once, so the looks of many sessions don't hold up the
+// stop. Owner: daemon session pull requests.
+#[tokio::test]
+async fn a_stop_ends_a_list_under_way() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = daemon_sessions(&home, &ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Saved).await;
+    let list = wire::SessionPullRequestListParams::new(vec![session_to_wire(session.id.clone())]);
+
+    let (listed, ()) = tokio::join!(
+        // First, so it waits for its look as the stop begins.
+        sessions.pull_request_list(list, NOW),
+        async { sessions.begin_stop(wire::DetachReason::Restarting) },
+    );
+
+    assert_eq!(
+        listed.unwrap_err().error_code(),
+        Some(wire::ErrorCode::DaemonStopping)
+    );
+}
+
 // Covers: a session in a folder that holds repositories lists the one on
 // a branch by its absolute folder, as `rho/git/repos` names it, with the
 // pull request a poll's lookup finds, and links none; a show by that
