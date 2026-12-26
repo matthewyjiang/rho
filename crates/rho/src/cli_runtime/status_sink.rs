@@ -69,6 +69,11 @@ pub(crate) trait RunObserver: Send {
     /// does not care whether the prompt went out ignores it.
     fn prompting(&mut self) {}
 
+    /// Called as the agent names its slash commands, which replace those it
+    /// named before; the run's journal records nothing of them. Must not
+    /// block. A host that lists none ignores it.
+    fn commands(&mut self, _commands: Vec<rho_protocol::SessionCommand>) {}
+
     /// Called once, right after [`Self::recorded`] heard how the run ended,
     /// with the reply the run gives its parent, if it gave one. May write a
     /// file, as the run's journal is written on the same task.
@@ -210,6 +215,11 @@ impl StatusSink {
             StreamEffect::Status(patch) => {
                 apply_status_patch(&mut self.inner.status, patch);
                 self.inner.publish();
+            }
+            StreamEffect::Commands(commands) => {
+                if let Some(observer) = self.observer.as_mut() {
+                    observer.commands(commands);
+                }
             }
             StreamEffect::RateLimit(info) => {
                 if let Some(recorder) = self.rate_limits.as_mut() {

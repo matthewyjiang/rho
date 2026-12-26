@@ -21,4 +21,6 @@ command but `devin acp --cloud`, then execs the debug-only
   `owner/name`, the repository a test workspace's `origin` names, is on
   page 2, as the live session's own repositories were. Every turn replies
   `rho-devin-session-reply` and ends `idle` with `end_turn`, asking no
-  permission, as the live session did.
+  permission, as the live session did. Its `session/new` answer names one slash
+  command, `ask`, which local `devin acp` names; whether a cloud session names
+  any is unrecorded.

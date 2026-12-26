@@ -28,12 +28,18 @@ use rho_protocol as wire;
 use rho_sdk::{model::Message, CancellationToken};
 
 use super::{
-    super::turn::{DaemonTurn, DaemonView, Ran},
-    prompt_of, AcpTurns, PromptSave, ServedTools, TurnPrompt, UnsentPrompt,
+    super::{
+        held_context::UnsentContext,
+        turn::{DaemonTurn, DaemonView, Ran},
+    },
+    prompt_of, AcpTurns, PromptSave, TurnPrompt, UnsentPrompt,
 };
 use crate::{
-    app::session_runtime::{Turn, TurnStart},
-    cli_runtime::CliPrompt,
+    app::{
+        prompt_content::PromptContext,
+        session_runtime::{Turn, TurnStart},
+    },
+    cli_runtime::{CliPrompt, PromptKind},
     run_artifacts::PromptRecord,
     session_environment::Ambient,
 };
@@ -72,21 +78,37 @@ impl AcpTurns {
             return Ok(Ran::Cancelled);
         }
         let record = PromptRecord::Hidden { notice };
-        let background = self.tools.as_mut().map(ServedTools::deliver_into_turn);
+        // Only the turn that continues an interrupted one has a prompt.
+        let prompt =
+            prompt.map(
+                |(shown, sent)| match UnsentPrompt::in_folder(&self.artifacts).read() {
+                    Some(unsent) => (PromptSave::Saved, self.kind_of(&unsent), unsent),
+                    None => (PromptSave::OnceSent(shown), PromptKind::Message, sent),
+                },
+            );
+        let kind = prompt
+            .as_ref()
+            .map_or(PromptKind::Message, |(_, kind, _)| *kind);
+        let background = self
+            .tools
+            .as_mut()
+            .map(|tools| tools.deliver_into_turn(kind));
         let asked = match prompt {
-            // Only the turn that continues an interrupted one has a prompt.
             // What waits rides ahead of it, as ahead of a person's prompt.
-            Some((shown, sent)) => match UnsentPrompt::in_folder(&self.artifacts).read() {
-                Some(unsent) => TurnPrompt {
-                    save: PromptSave::Saved,
-                    sent: unsent,
-                    record,
+            Some((save, kind, sent)) => TurnPrompt {
+                // A message it resends holds the context the session kept.
+                context: match (&save, kind) {
+                    (PromptSave::Saved, PromptKind::Message) => Some(UnsentContext::take_kept(
+                        &view.session,
+                        &self.artifacts,
+                        PromptContext::default(),
+                    )),
+                    _ => None,
                 },
-                None => TurnPrompt {
-                    save: PromptSave::OnceSent(shown),
-                    sent,
-                    record,
-                },
+                save,
+                sent,
+                kind,
+                record,
             },
             None => {
                 let results = background
@@ -110,6 +132,8 @@ impl AcpTurns {
                 TurnPrompt {
                     save: PromptSave::OnceSent(Message::user_text(&results)),
                     sent: CliPrompt::text(asked),
+                    kind: PromptKind::Message,
+                    context: None,
                     record,
                 }
             }

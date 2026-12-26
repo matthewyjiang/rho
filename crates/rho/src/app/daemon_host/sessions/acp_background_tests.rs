@@ -23,7 +23,7 @@ use crate::{
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
-    cli_runtime::parent_messages::Delivered,
+    cli_runtime::{parent_messages::Delivered, PromptKind},
     tools::workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
 };
 
@@ -104,8 +104,12 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
             /*held*/ None,
         );
 
-        let (turn, mailbox) =
-            TurnDelivery::start(delivery, AgentActivity::default(), /*report*/ None);
+        let (turn, mailbox) = TurnDelivery::start(
+            delivery,
+            AgentActivity::default(),
+            /*report*/ None,
+            PromptKind::Message,
+        );
         let carried = mailbox.prompt_results.is_some();
         match run {
             Run::SentThePrompt => {
@@ -128,6 +132,52 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
 
     // (the prompt carried them, the next turn finds them)
     assert_eq!(seen, vec![(true, false), (true, true)]);
+}
+
+// Covers: a result that waits as a turn starts with a command of the agent's
+// goes neither ahead of the command nor into the turn, where it could
+// interrupt a `/compact`, not even with a result that lands meanwhile; the
+// next turn finds both.
+// Owner: daemon ACP background delivery (turn start).
+#[tokio::test]
+async fn a_result_that_waits_stays_out_of_a_commands_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = manager(root.path());
+    let workflows = WorkflowRunTracker::new();
+    workflow(&workflows, "wf-1", /*finished*/ true);
+    let delivery = BackgroundDelivery::bind(
+        SESSION_ID.to_owned(),
+        sources(&manager, &workflows),
+        /*held*/ None,
+    );
+    let (mut turn, mut mailbox) = TurnDelivery::start(
+        delivery,
+        AgentActivity::default(),
+        /*report*/ None,
+        PromptKind::Command,
+    );
+    let carried = mailbox.prompt_results.is_some();
+    let _ = turn.deliver().now_or_never();
+    workflow(&workflows, "wf-2", /*finished*/ true);
+    let _ = turn.deliver().now_or_never();
+    let sent = mailbox.inbox.recv().now_or_never().flatten().is_some();
+    drop(mailbox);
+    let next = BackgroundDelivery::bind(
+        SESSION_ID.to_owned(),
+        sources(&manager, &workflows),
+        turn.finish(),
+    );
+    let (_, mailbox) = TurnDelivery::start(
+        next,
+        AgentActivity::default(),
+        /*report*/ None,
+        PromptKind::Message,
+    );
+    let left = mailbox
+        .prompt_results
+        .map(|results| ["wf-1", "wf-2"].map(|run| results.framed().contains(run)));
+
+    assert_eq!((carried, sent, left), (false, false, Some([true; 2])));
 }
 
 /// What keeps the served tools busy while a result lands.
@@ -183,8 +233,12 @@ async fn a_turn_is_sent_nothing_while_the_served_tools_are_busy() {
             sources(&manager, &workflows),
             /*held*/ None,
         );
-        let (mut turn, mut mailbox) =
-            TurnDelivery::start(delivery, activity.clone(), /*report*/ None);
+        let (mut turn, mut mailbox) = TurnDelivery::start(
+            delivery,
+            activity.clone(),
+            /*report*/ None,
+            PromptKind::Message,
+        );
 
         let busying = match busy {
             Busy::CallRuns => Busying::Call(activity.call_running()),
@@ -274,8 +328,12 @@ async fn a_turn_that_marked_a_report_is_sent_no_result() {
             /*held*/ None,
         );
         let report = StarterReport::to(here("starter"));
-        let (mut turn, mut mailbox) =
-            TurnDelivery::start(delivery, AgentActivity::default(), Some(report.clone()));
+        let (mut turn, mut mailbox) = TurnDelivery::start(
+            delivery,
+            AgentActivity::default(),
+            Some(report.clone()),
+            PromptKind::Message,
+        );
         if marks {
             report.mark(ReportKind::Done);
         }

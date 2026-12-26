@@ -366,6 +366,8 @@ A prompt that starts with a slash command resolves as it does in [`rho run`](/au
 
 The TUI's own commands, such as `/model`, do not run in the daemon, and the turn fails as a `configuration` error.
 
+In a session [another runtime's agent runs](/daemon#external-agent-sessions), none of these run: the prompt goes to the agent, whose own slash commands the session's `options` list in `commands`. The list is empty until the agent names some in the session's first turn, and an `options_changed` event brings each change.
+
 What a session runs, and what its job states mean, is described in [Sessions and jobs](/daemon#sessions-and-jobs).
 
 ### Session MCP inventory

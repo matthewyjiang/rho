@@ -13,6 +13,7 @@ use crate::{
     cli_runtime::{
         after_compaction::{AfterCompaction, SHOWN},
         parent_messages::{frame_parent_message, message_channel},
+        PromptKind,
     },
     run_artifacts::AttachmentEvent,
     subagent::RunState,
@@ -97,12 +98,23 @@ enum Act {
 /// whose folder is `session`. Its agent plays `script`, and `act`, if set,
 /// happens at the agent's wait of that index.
 async fn run(session: &Path, script: V2Script, act: Option<(usize, Act)>) -> Ran {
+    run_prompt(PromptKind::Message, session, script, act).await
+}
+
+/// [`run`], whose prompt is of `kind`.
+async fn run_prompt(
+    kind: PromptKind,
+    session: &Path,
+    script: V2Script,
+    act: Option<(usize, Act)>,
+) -> Ran {
     let owed = session.join("compacted");
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path();
     let (messages, inbox) = message_channel();
     let mut request = request(dir, Some(inbox));
     request.overrides.after_compaction = Some(AfterCompaction::new(REMINDER.into(), owed.clone()));
+    request.overrides.prompt_kind = kind;
     let cancellation = request.cancellation.clone();
     let mut policy = TestPolicy::new(dir);
     policy.protocol = AcpProtocol::V2;
@@ -403,7 +415,8 @@ async fn another_message_lets_a_compaction_remind_again() {
 // Covers: a message the agent did not take, since its turn was cancelled or
 // it refused the prompt that carried it, stays owed on disk, so the
 // session's next run, in this daemon or the next, carries it with its
-// prompt, once, and shows it.
+// prompt, once, and shows it; a run whose prompt is a command of the agent's
+// leaves it owed.
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
 async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
@@ -427,11 +440,12 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
     let first = run(dir.path(), cut_short, Some((1, Act::Cancel))).await;
     // An agent with no turn to play refuses its prompt.
     let refused = run(dir.path(), V2Script::default(), None).await;
+    let command = run_prompt(PromptKind::Command, dir.path(), answers(), None).await;
     let second = run(dir.path(), answers(), None).await;
     let third = run(dir.path(), answers(), None).await;
 
     assert_eq!(
-        [first, refused, second, third],
+        [first, refused, command, second, third],
         [
             Ran {
                 state: RunState::Stopped,
@@ -443,6 +457,12 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
                 state: RunState::Error,
                 prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
                 shown: (0, 1),
+                owed: true,
+            },
+            Ran {
+                state: RunState::Ok,
+                prompts: prompts(&["task"]),
+                shown: (0, 0),
                 owed: true,
             },
             Ran {

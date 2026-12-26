@@ -7,16 +7,29 @@
 //! with a command still gets them. A new fork opens holding its word to
 //! the model that it is one (see `fork.rs`). The session holds it in memory
 //! only: a session the daemon unloads drops it.
+//!
+//! In a session another runtime's agent runs, a command of the agent's
+//! leaves its context too (see `acp_turns`). That session keeps it in its
+//! folder, so an unload or a restart loses none.
 
-use std::sync::{Arc, PoisonError};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, PoisonError},
+};
 
 use super::LoadedSession;
 use crate::app::prompt_content::PromptContext;
+
+/// Where in the folder of a session another runtime's agent runs its context
+/// is kept.
+const HELD_CONTEXT_FILE: &str = "held-context.json";
 
 /// A prompt's context until a model turn sends it. Dropped unsent, it goes
 /// back to its session for the next prompt.
 pub(super) struct UnsentContext {
     session: Arc<LoadedSession>,
+    /// The file that keeps it, for a session that has one.
+    file: Option<PathBuf>,
     context: Option<PromptContext>,
 }
 
@@ -26,12 +39,45 @@ impl UnsentContext {
         let held = std::mem::take(&mut *session.lock_held_context());
         Self {
             session: Arc::clone(session),
+            file: None,
             context: Some(context.after(held)),
         }
     }
 
+    /// [`Self::take`], for a session that keeps what it holds in its folder
+    /// `artifacts`. The file stays until the run that sent the context ends:
+    /// a daemon killed before then sends it again.
+    pub(super) fn take_kept(
+        session: &Arc<LoadedSession>,
+        artifacts: &Path,
+        context: PromptContext,
+    ) -> Self {
+        let file = artifacts.join(HELD_CONTEXT_FILE);
+        let context = match read(&file) {
+            Ok(kept) => context.after(kept),
+            Err(error) => {
+                tracing::warn!(path = %file.display(), %error, "could not read the context the session holds");
+                context
+            }
+        };
+        let mut unsent = Self::take(session, context);
+        unsent.file = Some(file);
+        unsent
+    }
+
+    /// The context, for the input of a run that says only later whether it
+    /// sent it ([`Self::send`]).
+    pub(super) fn held(&self) -> PromptContext {
+        self.context.clone().unwrap_or_default()
+    }
+
     /// The context, for the model input of the turn that sends it.
     pub(super) fn send(mut self) -> PromptContext {
+        if let Some(file) = &self.file {
+            if let Err(error) = remove(file) {
+                tracing::warn!(path = %file.display(), %error, "could not clear the context the session sent");
+            }
+        }
         self.context.take().unwrap_or_default()
     }
 }
@@ -44,8 +90,37 @@ impl Drop for UnsentContext {
             return;
         }
         if let Some(context) = self.context.take() {
+            if let Some(file) = self.file.as_ref().filter(|_| !context.is_empty()) {
+                match write(file, &context) {
+                    Ok(()) => return,
+                    // Held in memory, then, as a Rho session does.
+                    Err(error) => {
+                        tracing::warn!(path = %file.display(), %error, "could not keep the context the session holds");
+                    }
+                }
+            }
             *self.session.lock_held_context() = context;
         }
+    }
+}
+
+/// The context `file` keeps; none when there is no file.
+fn read(file: &Path) -> std::io::Result<PromptContext> {
+    match std::fs::read(file) {
+        Ok(kept) => Ok(serde_json::from_slice(&kept)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PromptContext::default()),
+        Err(error) => Err(error),
+    }
+}
+
+fn write(file: &Path, context: &PromptContext) -> std::io::Result<()> {
+    crate::config_writer::write_bytes_atomically(file, &serde_json::to_vec(context)?)
+}
+
+fn remove(file: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
 }
 

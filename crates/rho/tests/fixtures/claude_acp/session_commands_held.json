@@ -1,0 +1,77 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "commands": [
+    {
+      "name": "code-review",
+      "description": "Review the current diff, or a PR number",
+      "input": {
+        "hint": "[low|medium|high|xhigh|max] [--fix] [--comment] [<pr#>|<branch>|<path>]"
+      }
+    },
+    {
+      "name": "compact",
+      "description": "Free up context by summarizing the conversation",
+      "input": {
+        "hint": "<instructions>"
+      }
+    },
+    {
+      "name": "model",
+      "description": "Set the AI model"
+    },
+    {
+      "name": "__remote-workflow",
+      "description": "Internal"
+    },
+    {
+      "name": "context",
+      "description": "Show current context usage"
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-commands-first"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ],
+  "resumed_turns": [
+    [
+      {
+        "step": "hang_once",
+        "marker": "prompt-held"
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-commands-resumed"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

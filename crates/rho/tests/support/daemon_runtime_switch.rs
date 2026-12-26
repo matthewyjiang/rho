@@ -232,7 +232,9 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
 // moves in place and lists on Devin; the first Devin turn still starts
 // only once the workspace's branch is pushed, failing with what to push
 // before any Devin process starts, and once pushed it starts Devin's own
-// session with the summary Rho's model wrote ahead of the person's prompt.
+// session with the summary Rho's model wrote ahead of the person's prompt,
+// also when that prompt reads as a command. A command after it goes alone,
+// and the next message carries what Devin can see of the workspace again.
 // Owner: daemon runtime switch (runtime_switch.rs) with Devin runs
 // (devin_runtime workspace).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -273,8 +275,10 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
     let refused = failed_turn(&sandbox, &client, &session, &environment, "Unpushed.").await;
     let devin_started = devin_sessions::journal(&sandbox).exists();
     git(&sandbox.workspace, &["push", "--quiet"]);
-    prompt(&client, &session, "Pushed.", &environment).await;
-    settled_job(&sandbox, &client, &session).await;
+    for text in ["/ask Pushed.", "/ask Alone.", "Later."] {
+        prompt(&client, &session, text, &environment).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
     let summary =
         format!("<handoff_summary from=\"Rho · grok-fixture\">\n{REPLY}\n</handoff_summary>");
 
@@ -291,7 +295,8 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
                 .map(|text| (
                     text.contains(&summary),
                     text.contains("<rho_run>\n"),
-                    text.ends_with("Pushed.")
+                    text.lines().last().unwrap_or_default().to_owned(),
+                    text.lines().count() == 1,
                 ))
                 .collect::<Vec<_>>(),
         ),
@@ -312,7 +317,11 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
             Some(AgentRuntime::Devin),
             Some(devin_sessions::unpushed_main()),
             false,
-            vec![(true, true, true)],
+            vec![
+                (true, true, "/ask Pushed.".to_owned(), false),
+                (false, false, "/ask Alone.".to_owned(), true),
+                (false, true, "Later.".to_owned(), false),
+            ],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
