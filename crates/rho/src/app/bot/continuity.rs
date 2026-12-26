@@ -27,6 +27,7 @@ const CONTEXT_BYTES: usize = 4096;
 pub(super) struct Recent(BTreeMap<MessageId, Exchange>);
 
 struct Exchange {
+    expires_ms: i64,
     application: ApplicationId,
     account: AccountId,
     server: ServerId,
@@ -37,8 +38,8 @@ struct Exchange {
     replies: Vec<String>,
 }
 
-fn fresh(id: MessageId) -> bool {
-    (0..MAX_AGE_MS).contains(&(chrono::Utc::now().timestamp_millis() - id.at_ms()))
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn excerpt(text: &str) -> String {
@@ -71,10 +72,12 @@ impl Recent {
     // Bound questions awaiting their first post independently so failed or
     // still running turns never evict an answer the owner has already seen.
     fn trim(&mut self) {
-        let (mut waiting, mut answered) = (0, 0);
+        let (mut waiting, mut answered, mut consumed) = (0, 0, 0);
         let mut drop = Vec::new();
         for (id, exchange) in self.0.iter().rev() {
-            let count = if exchange.question.is_some() && exchange.replies.is_empty() {
+            let count = if exchange.question.is_none() {
+                &mut consumed
+            } else if exchange.replies.is_empty() {
                 &mut waiting
             } else {
                 &mut answered
@@ -100,7 +103,7 @@ impl Recent {
 
     pub(super) fn retain_linked(&mut self, record: &Record) {
         self.0
-            .retain(|id, exchange| fresh(*id) && exchange.linked(record));
+            .retain(|_, exchange| exchange.expires_ms > now_ms() && exchange.linked(record));
     }
 }
 
@@ -110,12 +113,12 @@ impl Bots {
             let next = {
                 let mut state = self.state();
                 let recent = &mut state.live.recent.0;
-                recent.retain(|id, _| fresh(*id));
-                recent.keys().next().map(|id| id.at_ms() + MAX_AGE_MS)
+                recent.retain(|_, exchange| exchange.expires_ms > now_ms());
+                recent.values().map(|exchange| exchange.expires_ms).min()
             };
             let changed = self.0.question_read.notified();
             if let Some(at) = next {
-                let ms = (at - chrono::Utc::now().timestamp_millis()).max(0);
+                let ms = (at - now_ms()).max(0);
                 tokio::select! {
                     () = changed => {},
                     () = tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())) => {},
@@ -136,6 +139,7 @@ impl Bots {
             return;
         };
         let Some(talk) = &added.talk else { return };
+        let now = now_ms();
         if !live.can_read(channel)
             || live.changed.contains(&added.server.id)
             || live.refreshing == Some(added.server.id)
@@ -144,7 +148,7 @@ impl Bots {
             || ask.asker != message.author.id
             || ask.message != message.id
             || !by_person(message)
-            || !fresh(message.id)
+            || now.abs_diff(message.id.at_ms()) >= MAX_AGE_MS.unsigned_abs()
             || message.content.trim().is_empty()
             || !added.waiting.contains(ask)
             || ask
@@ -155,6 +159,8 @@ impl Bots {
         }
         let recent = &mut live.recent.0;
         recent.entry(message.id).or_insert_with(|| Exchange {
+            // A clock behind Discord must not extend the window beyond first receipt.
+            expires_ms: message.id.at_ms().min(now) + MAX_AGE_MS,
             application: discord.application,
             account: discord.account,
             server: added.server.id,
@@ -186,7 +192,7 @@ impl Bots {
                 turn.tells.is_none() && turn.ask == *ask && turn.session == exchange.talk
             })
             && exchange.linked(record)
-            && fresh(ask.message)
+            && exchange.expires_ms > now_ms()
             && exchange.question.is_some()
         {
             let reply = excerpt(text);
@@ -230,6 +236,7 @@ impl Bots {
                 "bot": std::mem::take(&mut exchange.replies),
             }));
         }
+        live.recent.trim();
         drop(state);
         if excerpts.is_empty() {
             return None;

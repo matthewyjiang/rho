@@ -22,7 +22,7 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
     bots.set_chat(&chat).unwrap();
     bots.set_session(CHANNEL, talk.as_str()).unwrap();
     let now = chrono::Utc::now().timestamp_millis();
-    let id = u64::try_from(now - MessageId(0).at_ms()).unwrap() << 22;
+    let id = u64::try_from(now + 1000 - MessageId(0).at_ms()).unwrap() << 22;
     for (offset, author, bot, webhook) in [
         (0, OWNER, false, None),
         (1, JOHN, false, None),
@@ -31,7 +31,7 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
         (4, OWNER, false, None),
     ] {
         let id = if offset == 0 { 201 } else { id + offset };
-        let ask = ask(id, None, OWNER, Level::Work);
+        let ask = ask(id, /*thread*/ None, OWNER, Level::Work);
         let message = serde_json::from_value(json!({
             "id": ask.message, "type": 0, "webhook_id": webhook,
             "author": {"id": author, "username": "same", "bot": bot},
@@ -48,7 +48,12 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
                 bots.hear(fake.at(next, OWNER, CHANNEL));
                 bots.read_ask(
                     CHANNEL,
-                    &super::super::test_support::ask(next, None, OWNER, Level::Work),
+                    &super::super::test_support::ask(
+                        next,
+                        /*thread*/ None,
+                        OWNER,
+                        Level::Work,
+                    ),
                 )
                 .await
                 .unwrap()
@@ -96,4 +101,40 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
         });
         assert_eq!(received, expected);
     }
+}
+
+// Covers: already consumed answers displacing a late first reply in another thread.
+// Owner: bot exchange lifetime
+#[tokio::test]
+async fn a_late_reply_still_counts_after_newer_answers_were_used() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let chat = SessionId::from_string("chat").unwrap();
+    let talk = SessionId::from_string("talk").unwrap();
+    bots.set_chat(&chat).unwrap();
+    bots.set_session(CHANNEL, talk.as_str()).unwrap();
+    let thread = ChannelId(300);
+    let details = super::super::test_support::thread(300, 300, "");
+    bots.hear(Event::Threads(vec![
+        serde_json::from_value(details).unwrap()
+    ]));
+    let first = u64::try_from(now_ms() - MessageId(0).at_ms()).unwrap() << 22;
+    let waiting = ask(first, Some(thread), OWNER, Level::Work);
+    bots.hear(fake.at(first, OWNER, thread));
+    bots.read_ask(CHANNEL, &waiting).await.unwrap().unwrap();
+    for id in [first + 1, first + 2] {
+        let newer = ask(id, /*thread*/ None, OWNER, Level::Work);
+        bots.hear(fake.at(id, OWNER, CHANNEL));
+        bots.read_ask(CHANNEL, &newer).await.unwrap().unwrap();
+        assert!(bots.take_ask(CHANNEL, &newer, talk.as_str()).unwrap());
+        bots.delivered(CHANNEL, &talk, &newer, "earlier reply");
+        bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    }
+    assert!(bots.take_exchanges(&chat).is_some());
+    assert!(bots.take_ask(CHANNEL, &waiting, talk.as_str()).unwrap());
+    bots.delivered(CHANNEL, &talk, &waiting, "late reply");
+    let Some(Message::ModelContext(context)) = bots.take_exchanges(&chat) else {
+        panic!("missing late reply")
+    };
+    assert!(context.contains("late reply") && !context.contains("earlier reply"));
 }

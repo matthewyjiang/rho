@@ -127,9 +127,14 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
     ] {
         let with = OpenWith::of_open(&session, CallerContext::ROOT);
         let by = Some(PromptedBy::Person);
-        let Ok(Entered::Started(turn)) =
-            sessions.start_turn(&session, &mut session.turn(), &with, None, None, by)
-        else {
+        let Ok(Entered::Started(turn)) = sessions.start_turn(
+            &session,
+            &mut session.turn(),
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            by,
+        ) else {
             panic!("expected idle chat")
         };
         let task = TurnTask {
