@@ -48,8 +48,6 @@ pub(super) struct Node {
     pub(super) bot_chat: bool,
     /// What Enter opens; `None` for a run of no session the daemon knows.
     pub(super) opens: Option<ChildTarget>,
-    /// Whether a session or an agent started it, listed or not.
-    pub(super) child: bool,
     /// The key of the entry that started it, when that is listed.
     pub(super) parent: Option<String>,
     pub(super) title: String,
@@ -72,6 +70,8 @@ pub(super) struct Node {
     /// The oldest request the person can answer, and the session it is
     /// answered on.
     pub(super) ask: Option<(SessionId, InputRequest)>,
+    /// How many things on its surfaces wait for the person.
+    pub(super) waiting: Option<u32>,
     /// Why its last turn failed, when it did, seen or not.
     pub(super) failure: Option<String>,
     /// The branch, agent, model and cost, those that are known.
@@ -87,6 +87,13 @@ impl Node {
     /// Whether it is renamed, stopped, written to and deleted from the list.
     pub(super) fn is_managed(&self) -> bool {
         self.session.is_some() && !self.bot_chat
+    }
+
+    /// Whether it asks something that has to be answered first, unlike what
+    /// waits on its surfaces.
+    pub(super) fn asks(&self) -> bool {
+        // An earlier daemon does not say what it asks.
+        self.ask.is_some() || (self.state == SessionState::NeedsYou && self.waiting.is_none())
     }
 
     /// Its pull request as `#12`, or nothing.
@@ -174,13 +181,6 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             .parent
             .take()
             .filter(|parent| *parent != node.key && keys.contains(parent));
-        // The person looks at the one they follow, and a child reports to
-        // its starter.
-        if (node.here || node.child)
-            && matches!(node.state, SessionState::Done | SessionState::Failed)
-        {
-            node.state = SessionState::None;
-        }
     }
     nodes
 }
@@ -228,7 +228,12 @@ fn node(
             _ => parent.id.as_str().to_owned(),
         })
         .or_else(|| Some(saved?.parent.as_ref()?.to_string()));
-    let state = state(job, saved, pull_request.as_ref());
+    let child = job.is_some_and(is_child) || saved.is_some_and(|saved| saved.parent.is_some());
+    let here = session.is_some() && session.as_ref() == sources.followed;
+    // The person looks at the one they follow, and a child reports to its
+    // starter.
+    let ends_are_news = !here && !child;
+    let state = state(job, saved, pull_request.as_ref(), ends_are_news);
     let live = job.and_then(|job| job.live.as_ref());
     let path = saved
         .map(|saved| saved.summary.cwd.clone())
@@ -239,19 +244,16 @@ fn node(
         .is_some_and(|session| crate::app::bot::is_saved_chat(session.as_str(), &path));
     let project = job.map_or(path.as_path(), JobSummary::project);
     let updated = saved.map_or(0, |saved| saved.summary.updated_at);
-    let since = match (state, job) {
-        (SessionState::NeedsYou | SessionState::Queued | SessionState::Working, Some(job)) => {
-            job.updated_at
-        }
-        (_, Some(job)) => job
+    let since = match job {
+        Some(job) if job.state.in_progress() => job.updated_at,
+        Some(job) => job
             .seen
             .turn_ended_at_ms
             .map_or(updated.max(job.updated_at), |ended| ended / 1000),
-        (_, None) => updated,
+        None => updated,
     };
     let mut node = Node {
-        child: job.is_some_and(is_child) || saved.is_some_and(|saved| saved.parent.is_some()),
-        here: session.is_some() && session.as_ref() == sources.followed,
+        here,
         in_progress: job.is_some_and(|job| job.state.in_progress()),
         title: title(job, saved),
         project: crate::paths::dir_name(project),
@@ -273,6 +275,7 @@ fn node(
                 .min_by_key(|request| asked_by_bot(&request.ask).is_some())?;
             Some((job.session.clone()?, request.clone()))
         }),
+        waiting: job.and_then(|job| Some(job.waiting?.count)),
         failure: job
             .filter(|job| matches!(job.state, JobState::Failed | JobState::TimedOut))
             .map(|job| job.error.clone().unwrap_or_else(|| "failed".to_owned())),
@@ -295,10 +298,11 @@ fn state(
     job: Option<&JobSummary>,
     saved: Option<&DetailedSessionSummary>,
     pull_request: Option<&NamedPullRequest>,
+    ends_are_news: bool,
 ) -> SessionState {
     let state = match (job, saved) {
-        (Some(job), _) => state_of(job),
-        (None, Some(saved)) if saved.seen.ended_unseen() => SessionState::Done,
+        (Some(job), _) => state_of(job, ends_are_news),
+        (None, Some(saved)) if ends_are_news && saved.seen.ended_unseen() => SessionState::Done,
         (None, _) => SessionState::None,
     };
     // Between turns the session waits on its pull request, and a turn that

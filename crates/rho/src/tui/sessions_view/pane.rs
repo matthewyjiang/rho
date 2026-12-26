@@ -11,7 +11,6 @@ use crate::tui::{
     approval::{push_indented, ApprovalPrompt},
     message_render::render_assistant_content,
     render::{display_width, truncate_one_line, wrap_text_lines},
-    session_states::SessionState,
     statusline::path::compact_cwd,
     Theme,
 };
@@ -25,7 +24,7 @@ impl Node {
     /// Whether the pane shows the end of the conversation, rather than what
     /// the session asks or why it failed.
     pub(super) fn shows_preview(&self) -> bool {
-        self.state != SessionState::NeedsYou && self.failure.is_none()
+        !self.asks() && self.failure.is_none()
     }
 }
 
@@ -57,8 +56,8 @@ pub(super) fn pane_lines(
         head_lines(node, width)
     };
     let room = rows.saturating_sub(lines.len()).max(1);
+    lines.extend(scrolled(about_lines(node, width), room, ask));
     if !node.shows_preview() {
-        lines.extend(scrolled(about_lines(node, width), room, ask));
         return lines;
     }
     if let Some(prompt) = node.prompt.as_ref().filter(|_| rows >= HEADED_ROWS) {
@@ -140,17 +139,21 @@ fn head_lines(node: &Node, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// What the session asks, or why it failed; nothing for the rest.
+/// What the session asks, or why it failed, then how much waits on its
+/// surfaces; nothing for the rest.
 pub(super) fn about_lines(node: &Node, width: usize) -> Vec<Line<'static>> {
-    match (node.state, &node.ask) {
-        (SessionState::NeedsYou, Some((_, request))) => ask_lines(request, width),
-        (SessionState::NeedsYou, None) => {
-            vec![Line::styled("waits for an answer", Theme::warning())]
-        }
-        _ => node.failure.as_deref().map_or_else(Vec::new, |failure| {
-            wrap_text_lines(failure, width, Theme::error())
-        }),
+    let mut lines = Vec::new();
+    if let Some((_, request)) = &node.ask {
+        lines.extend(ask_lines(request, width));
+    } else if node.asks() {
+        lines.push(Line::styled("waits for an answer", Theme::warning()));
+    } else if let Some(failure) = &node.failure {
+        lines.extend(wrap_text_lines(failure, width, Theme::error()));
     }
+    if let Some(count) = node.waiting {
+        lines.push(Line::styled(format!("{count} waiting"), Theme::warning()));
+    }
+    lines
 }
 
 /// The request, as the session's own prompt words it.
