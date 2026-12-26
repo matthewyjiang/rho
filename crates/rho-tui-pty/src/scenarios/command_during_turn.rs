@@ -57,6 +57,19 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("fixture gated reply")?;
     harness.wait_for_text("reply waiting for release", STREAM)?;
 
+    harness.set_phase("retyping a cleared command");
+    let command = "/compact keep";
+    send(harness, &[command], &Key::Enter)?;
+    harness.wait_for_text(WARNING, SETTLE)?;
+    harness.inject_key(&Key::Ctrl('c'))?;
+    harness.wait_for_text_gone(command, SETTLE)?;
+    harness.wait_for_text_gone("input cleared", SETTLE)?;
+    harness.type_text(command)?;
+    wait_for_composer(harness, command)?;
+    harness.assert_screen_lacks(WARNING)?;
+    harness.inject_key(&Key::Ctrl('c'))?;
+    harness.wait_for_text("esc abort", SETTLE)?;
+
     for key in [Key::Enter, Key::AltEnter] {
         for (lines, warning) in [
             (&["/Compact "][..], "then send /compact."),
