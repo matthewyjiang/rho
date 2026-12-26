@@ -384,6 +384,11 @@ mod identity;
 #[path = "support/daemon_grants.rs"]
 mod grants;
 
+// Unix: it opens its sessions as `trigger_shell` does.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_mode.rs"]
+mod trigger_mode;
+
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_trigger_shell.rs"]

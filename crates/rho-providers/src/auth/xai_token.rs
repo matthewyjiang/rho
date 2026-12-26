@@ -17,7 +17,6 @@ use crate::{
 use crate::{credentials::load_xai_tokens, provider};
 
 const REFRESH_SKEW_SECONDS: i64 = 120;
-static REFRESH_LOCK: Mutex<()> = Mutex::const_new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XaiAuthSource {
@@ -137,23 +136,32 @@ impl XaiAuthManager {
         &self,
         failed_access_token: &str,
     ) -> Result<XaiAuthMaterial, ModelError> {
-        let _guard = REFRESH_LOCK.lock().await;
         let mut current = self.tokens.lock().await;
         if current.access_token != failed_access_token {
             return Ok(XaiAuthMaterial {
                 access_token: current.access_token.clone(),
             });
         }
-        let refresh_token = current.refresh_token.clone().ok_or(
-            crate::model::registry::missing_credentials_error("xai-oauth"),
-        )?;
-        let refreshed = refresh_xai_tokens(&self.client, &refresh_token, &current).await?;
-        save_refreshed_tokens(
-            self.store.as_ref(),
-            XAI_TOKENS_ACCOUNT,
-            &*current,
-            &refreshed,
-        )?;
+        let mut previous = current.clone();
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let refreshed = super::renewal::run(async move {
+            let renewal =
+                super::renewal::Renewal::begin(store.as_ref(), XAI_TOKENS_ACCOUNT).await?;
+            if let Some(current) = renewal.newer(&previous, "xai-oauth")? {
+                if !token_is_expiring(&current) {
+                    return Ok(current);
+                }
+                previous = current;
+            }
+            let refresh_token = previous.refresh_token.as_deref().ok_or(
+                crate::model::registry::missing_credentials_error("xai-oauth"),
+            )?;
+            let refreshed = refresh_xai_tokens(&client, refresh_token, &previous).await?;
+            save_refreshed_tokens(renewal.store(), XAI_TOKENS_ACCOUNT, &previous, &refreshed)?;
+            Ok(refreshed)
+        })
+        .await?;
         let access_token = refreshed.access_token.clone();
         *current = refreshed;
         Ok(XaiAuthMaterial { access_token })
@@ -165,27 +173,30 @@ pub async fn refresh_xai_tokens(
     refresh_token: &str,
     previous: &XaiTokens,
 ) -> Result<XaiTokens, ModelError> {
-    let response = client
-        .post(TOKEN_URL)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", CLIENT_ID),
-        ])
-        .send()
-        .await?;
-    let response = crate::auth::reject_refused_refresh(response, "xai-oauth").await?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(ModelError::HttpStatus {
-            status,
-            body,
-            retry_after: None,
-        });
-    }
-    let response = response.json::<XaiRefreshResponse>().await?;
-    merge_refreshed_tokens(response, refresh_token, previous, now_unix())
+    super::renewal::exchange(async {
+        let response = client
+            .post(TOKEN_URL)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+                ("client_id", CLIENT_ID),
+            ])
+            .send()
+            .await?;
+        let response = crate::auth::reject_refused_refresh(response, "xai-oauth").await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(ModelError::HttpStatus {
+                status,
+                body,
+                retry_after: None,
+            });
+        }
+        let response = response.json::<XaiRefreshResponse>().await?;
+        merge_refreshed_tokens(response, refresh_token, previous, now_unix())
+    })
+    .await
 }
 
 fn merge_refreshed_tokens(

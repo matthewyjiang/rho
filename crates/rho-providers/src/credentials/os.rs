@@ -390,6 +390,10 @@ fn delete_chunks_for_manifest(account: &str, manifest: &str) -> CredentialResult
 pub(super) struct UncachedOsCredentialStore;
 
 impl CredentialStore for UncachedOsCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        Ok(super::gate(super::StoreKey::Os, account))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         OsCredentialStore::get_entry_secret(account)
     }
@@ -404,6 +408,10 @@ impl CredentialStore for UncachedOsCredentialStore {
 }
 
 impl CredentialStore for OsCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        Ok(super::gate(super::StoreKey::Os, account))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         if let Some(secret) = Self::cached_secret(account) {
             return Ok(secret);

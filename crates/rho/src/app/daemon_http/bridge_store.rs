@@ -363,6 +363,13 @@ impl OpenedOnUse {
 }
 
 impl CredentialStore for OpenedOnUse {
+    fn renewal_gate(
+        &self,
+        account: &str,
+    ) -> CredentialResult<crate::credential_store::RenewalGate> {
+        self.store()?.renewal_gate(account)
+    }
+
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.store().ok()?.environment_variable(name)
     }

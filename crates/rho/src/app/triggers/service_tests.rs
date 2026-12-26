@@ -4,7 +4,11 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
 use tempfile::TempDir;
 
-use super::{super::test_support::triggers_in, By, Refused, Triggers};
+use super::{
+    super::test_support::{triggers_in, UNKNOWN},
+    By, Refused, Triggers,
+};
+use crate::caller_context::ModeCap;
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);
@@ -55,7 +59,7 @@ async fn a_new_check_runs_first_and_its_lines_count_as_seen() {
     let saved = triggers.save(trigger(Some("cat lines")), By::Person).await;
     assert_eq!(saved.unwrap().unwrap().trim_end(), "one");
     let quiet = std::fs::metadata(daemon.state_file()).unwrap().modified();
-    let run = triggers.run("ci", None, By::Person).await;
+    let run = triggers.run("ci", None).await;
     assert_eq!(run, Ok(TriggerRunAnswer::NothingNew));
     let after = std::fs::metadata(daemon.state_file()).unwrap().modified();
     assert_eq!(
@@ -65,7 +69,7 @@ async fn a_new_check_runs_first_and_its_lines_count_as_seen() {
     );
 
     std::fs::write(&lines, "one\ntwo\n").unwrap();
-    assert_eq!(triggers.run("ci", None, By::Person).await, started());
+    assert_eq!(triggers.run("ci", None).await, started());
 }
 
 // Covers: a run lost, or delivered again, when Rho stops
@@ -75,10 +79,7 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     let daemon = Daemon::new();
     let triggers = daemon.start();
     triggers.save(trigger(None), By::Person).await.unwrap();
-    assert_eq!(
-        triggers.run("ci", Some("from a person"), By::Person).await,
-        started()
-    );
+    assert_eq!(triggers.run("ci", Some("from a person")).await, started());
     drop(triggers.inbox(home()).take());
 
     let inbox = daemon.start().inbox(home());
@@ -87,6 +88,45 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     inbox.commit(&mut runs);
 
     assert!(!daemon.start().inbox(home()).has_runs());
+}
+
+// Covers: a trigger whose session is gone running its check, or opening
+// sessions, without the limits that session had
+// Owner: service
+#[tokio::test]
+async fn a_trigger_of_a_session_no_one_knows_loses_no_limit() {
+    let daemon = Daemon::new();
+    let check = trigger(Some("echo ran > ran"));
+    let saved = daemon.start().save(check, By::Agent(&home())).await;
+    saved.unwrap();
+    std::fs::remove_file(daemon.0.path().join("ran")).unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let added_by = |session: &str| format!(r#""added_by":"{session}""#);
+    let of_unknown = state.replace(&added_by("home"), &added_by(UNKNOWN));
+    assert_ne!(of_unknown, state);
+    std::fs::write(daemon.state_file(), of_unknown).unwrap();
+
+    let triggers = daemon.start();
+    let ran = triggers.run("ci", None).await;
+    assert!(matches!(ran, Err(Refused::Check(_))), "{ran:?}");
+    assert!(!daemon.0.path().join("ran").exists());
+    let limit = triggers.mode_limit(Some(&SessionId::new(UNKNOWN)), /*max_mode*/ None);
+    assert_eq!(limit, Some(ModeCap::STRICTEST));
+}
+
+// Covers: a mode a newer Rho saved costing every trigger, or read as no limit
+// Owner: service
+#[tokio::test]
+async fn a_mode_this_rho_does_not_know_is_the_strictest() {
+    let daemon = Daemon::new();
+    let saved = daemon.start().save(trigger(None), By::Agent(&home())).await;
+    saved.unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let newer = state.replace(r#""max_mode":"supervised""#, r#""max_mode":"newer""#);
+    assert_ne!(newer, state);
+    std::fs::write(daemon.state_file(), newer).unwrap();
+    let mode = daemon.start().book().max_mode("ci");
+    assert_eq!(mode, Some(ModeCap::STRICTEST));
 }
 
 // Covers: a trigger's run waking every session, which starts again a turn that
@@ -99,7 +139,7 @@ async fn a_run_wakes_only_its_own_session() {
     triggers.save(trigger(None), By::Person).await.unwrap();
     let mut own = Box::pin(triggers.inbox(home()).arrived_owned());
     let mut other = Box::pin(triggers.inbox(SessionId::new("other")).arrived_owned());
-    assert_eq!(triggers.run("ci", None, By::Person).await, started());
+    assert_eq!(triggers.run("ci", None).await, started());
     assert!(futures_util::poll!(&mut own).is_ready());
     assert!(futures_util::poll!(&mut other).is_pending());
 }
@@ -122,7 +162,7 @@ async fn what_was_told_is_saved_before_a_hook_hears_it() {
     change_saved(|saved| saved["trigger"]["check"] = "exit 1".into());
     for told in [1, 0] {
         let triggers = daemon.start();
-        let failed = triggers.run("ci", None, By::Person).await;
+        let failed = triggers.run("ci", None).await;
         assert!(matches!(failed, Err(Refused::Check(_))), "{failed:?}");
         assert_eq!(triggers.take_held().len(), told);
     }
@@ -152,7 +192,7 @@ async fn an_unreadable_state_file_is_left_alone() {
     let triggers = daemon.start();
     let saved = triggers.save(trigger(None), By::Person).await;
     assert!(matches!(saved, Err(Refused::Unreadable(_))), "{saved:?}");
-    let ran = triggers.run("ci", None, By::Person).await;
+    let ran = triggers.run("ci", None).await;
     assert!(matches!(ran, Err(Refused::Unreadable(_))), "{ran:?}");
     assert!(triggers.follow().is_err(), "it looks like no triggers");
     let kept = std::fs::read_to_string(daemon.state_file()).unwrap();

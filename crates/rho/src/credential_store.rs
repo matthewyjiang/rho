@@ -139,7 +139,57 @@ impl AppCredentialStore {
     }
 }
 
+pub(crate) type RenewalGate = (
+    Arc<tokio::sync::Mutex<()>>,
+    Option<Arc<dyn CredentialStore>>,
+);
+
+fn pin_store(store: Arc<dyn CredentialStore>, account: &str) -> CredentialResult<RenewalGate> {
+    let (gate, pinned) = store.renewal_gate(account)?;
+    Ok((gate, Some(pinned.unwrap_or(store))))
+}
+
+/// Keep tracking provider changes after resolving the process's backend.
+struct Tracked(Arc<dyn CredentialStore>);
+
+impl CredentialStore for Tracked {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        self.0.environment_variable(name)
+    }
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.0.environment()
+    }
+
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        let (gate, pinned) = self.0.renewal_gate(account)?;
+        Ok((
+            gate,
+            pinned.map(|store| Arc::new(Self(store)) as Arc<dyn CredentialStore>),
+        ))
+    }
+
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.0.get_secret(account)
+    }
+
+    fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.0.get_secret_fresh(account)
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        tracked_set(self.0.as_ref(), account, secret)
+    }
+
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        tracked_delete(self.0.as_ref(), account)
+    }
+}
+
 impl CredentialStore for AppCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(Arc::new(Tracked(selected_store()?)), account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         selected_store()?.get_secret(account)
     }
@@ -187,6 +237,10 @@ fn tracked_delete(store: &dyn CredentialStore, account: &str) -> CredentialResul
 pub(crate) struct UntrackedCredentialStore;
 
 impl CredentialStore for UntrackedCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(selected_store()?, account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         selected_store()?.get_secret(account)
     }
@@ -225,6 +279,10 @@ impl DaemonCredentialStore {
 }
 
 impl CredentialStore for DaemonCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(self.store()?, account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.store()?.get_secret(account)
     }

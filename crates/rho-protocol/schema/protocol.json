@@ -31070,6 +31070,17 @@
             "null"
           ]
         },
+        "mode_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode its trigger's limit put that session in, while the\nsession waits there for a person to approve something: it is no more\npermissive than the session whose agent added the trigger was. Absent\notherwise, as when the session waits for the answer to a question or a\nperson raised its mode, and from a daemon before this field."
+        },
         "session": {
           "$ref": "#/$defs/SessionId"
         },
