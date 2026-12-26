@@ -1262,19 +1262,20 @@ fn configured_model_override_replaces_the_definition_model() {
 // Covers: an entry that names no auth moves its agent to another provider's
 // account, such as from an OpenAI key to the conversation's ChatGPT login or
 // back, or off the auth it has always had while that one has credentials.
-// Goes over every provider and every auth a conversation can have.
+// Goes over every built-in provider and every auth a conversation can have.
 // Owner: agent binding
 #[test]
 fn a_configured_agent_stays_on_the_provider_its_entry_names() {
     use rho_providers::{
         credentials::CredentialStore,
-        provider::{providers, ProviderAuthKind},
+        provider::{builtin_providers, ProviderAuthKind},
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
+    // Not `providers()`, which adds the custom hosts another test has active.
     let chat = || {
-        providers()
-            .into_iter()
+        builtin_providers()
+            .iter()
             .filter(|provider| provider.serves_chat())
     };
     let mut moved = Vec::new();

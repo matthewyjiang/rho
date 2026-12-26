@@ -51,9 +51,9 @@ fn pages_take_each_machines_own_order_in_turn() {
     };
     let answers = || {
         vec![
-            answer(None, 1, 1),
-            answer(Some("b"), 3, 3),
-            answer(Some("c"), 2, 2),
+            answer(None, /*sent*/ 1, /*total*/ 1),
+            answer(Some("b"), /*sent*/ 3, /*total*/ 3),
+            answer(Some("c"), /*sent*/ 2, /*total*/ 2),
         ]
     };
     let mut walked = Vec::new();
@@ -68,11 +68,20 @@ fn pages_take_each_machines_own_order_in_turn() {
     }
     assert_eq!(walked, ["0 b:0", "c:0 b:1", "c:1 b:2"]);
 
-    let nothing = page(&search(json!({})), vec![answer(None, 0, 0)], gaps());
+    let nothing = page(
+        &search(json!({})),
+        vec![answer(None, /*sent*/ 0, /*total*/ 0)],
+        gaps(),
+    );
     assert_eq!(nothing["not_searched"], json!(["mac is off"]));
 
     // `b` has 3 and could send only 1.
-    let cut = || vec![answer(None, 3, 3), answer(Some("b"), 1, 3)];
+    let cut = || {
+        vec![
+            answer(None, /*sent*/ 3, /*total*/ 3),
+            answer(Some("b"), /*sent*/ 1, /*total*/ 3),
+        ]
+    };
     let short = page(&search(json!({})), cut(), Gaps::default());
     assert_eq!(handles(&short), ["0", "b:0", "1"]);
     assert_eq!(short["next_offset"], 3);
@@ -90,9 +99,6 @@ fn pages_take_each_machines_own_order_in_turn() {
 // them for its own conversation. Owner: which machines a search covers.
 #[test]
 fn only_the_bots_chat_covers_every_machine_unasked() {
-    if !crate::app::bot::test_support::has_bot() {
-        return;
-    }
     let home = tempfile::TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

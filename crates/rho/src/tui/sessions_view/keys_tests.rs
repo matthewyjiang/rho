@@ -41,6 +41,23 @@ fn asking_for(task: &str) -> SessionsView {
     view
 }
 
+// Covers: the private chat of this machine's bot ended or renamed from the
+// list, which is there only to open and answer it
+// Owner: sessions list (unit).
+#[tokio::test]
+async fn the_bots_chat_is_only_opened_and_answered() {
+    let mut view = asking_for("    Fix it");
+    let mut opens_dialog = |is_bot_chat: bool| {
+        view.nodes[0].bot_chat = is_bot_chat;
+        [KeyCode::Char('r'), KeyCode::Char('n'), KeyCode::Delete].map(|code| {
+            view.act_key(KeyEvent::new(code, KeyModifiers::NONE));
+            view.dialog.take().is_some()
+        })
+    };
+    assert_eq!(opens_dialog(true), [false; 3]);
+    assert_eq!(opens_dialog(false), [true; 3]);
+}
+
 // Covers: work allowed in the sessions list by a person who can't see all of
 // its task there, or before the list has drawn it; a refusal that has to wait
 // for more than that

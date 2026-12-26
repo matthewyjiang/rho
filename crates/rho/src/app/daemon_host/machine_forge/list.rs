@@ -11,14 +11,14 @@ use rho_protocol::{
         ForgeKind, ForgeListParams, ForgeListResponse, ForgeSource, ForgeState, GhAccount, GhAuth,
         GhFoundBy, GhState, HostPath, ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
     },
-    Caller, ClientEnvironment, RpcError,
+    Caller, RpcError,
 };
 use tokio::time::{timeout_at, Instant};
 
 use super::{
     gh_command, host_path, log_call, out_of_time,
     status::{find, state_of, Accounts},
-    Machine, Origin, FORGE_DEADLINE,
+    Machine, FORGE_DEADLINE,
 };
 use crate::{
     app::pull_requests::{
@@ -26,7 +26,7 @@ use crate::{
             run::{AdapterFailed, FailedAs},
             ExternalForge, Look,
         },
-        holds_sign_in, Runs, Served, GH_ACTIONS, GITHUB,
+        holds_sign_in, ForgeListing as Asked, Served, GH_ACTIONS, GITHUB,
     },
     config::{ForgeHost, ForgeProgram},
 };
@@ -57,13 +57,6 @@ pub(super) async fn list(
     Ok(ForgeListResponse::new(forges))
 }
 
-/// What every forge of one call is asked with.
-struct Asked<'a> {
-    environment: &'a ClientEnvironment,
-    origin: Origin,
-    deadline: Instant,
-}
-
 /// What a `gh` said of itself.
 struct Said {
     /// The program, when one was found.
@@ -75,19 +68,22 @@ struct Said {
 impl Asked<'_> {
     /// The forge of a trusted host.
     async fn trusted(&self, served: &Served) -> ListedForge {
-        let host = &served.host;
-        match &served.runs {
-            Runs::Gh(program) => {
-                let mut said = self.ask(program.clone(), Accounts::On(host)).await;
-                let accounts = std::mem::take(&mut said.accounts);
-                listed(host, served.source, &said, accounts)
-            }
-            Runs::Adapter(adapter) => self.adapter(host, served.source, adapter).await,
-        }
+        served.forge.list(self, &served.host, served.source).await
+    }
+
+    pub(super) async fn github(
+        &self,
+        host: &str,
+        source: ForgeSource,
+        program: ForgeProgram,
+    ) -> ListedForge {
+        let mut said = self.ask(program, Accounts::On(host)).await;
+        let accounts = std::mem::take(&mut said.accounts);
+        listed(host, source, &said, accounts)
     }
 
     /// The entry of `host`, which `adapter` serves, as it says now.
-    async fn adapter(
+    pub(super) async fn adapter(
         &self,
         host: &str,
         source: ForgeSource,

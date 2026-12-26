@@ -43,6 +43,7 @@ mod dispatch;
 mod entries;
 mod matcher;
 mod protocol;
+mod trigger_held;
 mod watch;
 
 use std::sync::Arc;
@@ -64,6 +65,7 @@ pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;
 pub(crate) use entries::{apply_hook_changes, hook_entries, HookEditError};
+pub(crate) use trigger_held::run_for_held_trigger;
 pub(crate) use watch::{Presence, Watch};
 
 /// Marker that tells a nested Rho it is running inside a hook program.
@@ -262,7 +264,7 @@ impl HookPorts {
     pub(crate) fn missing(self, catalog: &HookCatalog) -> Option<HookKind> {
         if catalog.has_blocking_hooks() && !self.blocking {
             Some(HookKind::Blocking)
-        } else if catalog.has_observational_hooks() && !self.observing {
+        } else if catalog.has_session_observers() && !self.observing {
             Some(HookKind::Observing)
         } else {
             None

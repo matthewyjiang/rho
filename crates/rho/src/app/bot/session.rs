@@ -87,6 +87,8 @@ struct Turn {
     reacted: bool,
     /// Its reaction is all it meant to say: no message failed after it.
     reaction_answers: bool,
+    /// It has its owner asked for work.
+    wants_work: bool,
     /// The linked machines that let a call of it wait in vain. It asks them
     /// no more, so that one that is off holds an answer up once.
     silent: BTreeSet<DaemonId>,
@@ -280,6 +282,12 @@ impl ChannelSession {
         })
     }
 
+    /// Whether the turn sent something, or has its owner asked for work.
+    pub(super) fn may_end(&self) -> bool {
+        let turn = self.turn();
+        turn.posts > 0 || turn.reacted || turn.wants_work
+    }
+
     /// The turn under way ends as its model meant it to, so its reaction was
     /// the answer. One that ends otherwise owes words.
     pub(crate) fn finished(&self) {
@@ -385,6 +393,7 @@ impl ChannelSession {
         let left = POSTS - turn.posts;
         drop(turn);
         if let Some(ask) = ask {
+            bots.delivered(*channel, &self.0.session, ask, &post.text);
             bots.answered(*channel, ask);
         }
         let whole = match post.whole {
@@ -396,7 +405,7 @@ impl ChannelSession {
 
     /// Asks for `task` to be done in `folder`, for the account that @ed the
     /// bot. Says what came of it, for the model.
-    pub(crate) fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
+    pub(crate) async fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
         let task = task.trim();
         match task.chars().count() {
             0 => return Err("The task is empty.".to_owned()),
@@ -411,8 +420,10 @@ impl ChannelSession {
         self.may_post(&asker)?;
         let Inner { bots, channel, .. } = &*self.0;
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
-        bots.want_work(*channel, ask, Path::new(folder.trim()), task)
+        bots.want_work(*channel, ask, folder.trim(), task)
+            .await
             .map_err(|why| format!("Not asked for: {why}."))?;
+        self.turn().wants_work = true;
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
 

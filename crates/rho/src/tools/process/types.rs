@@ -159,6 +159,10 @@ pub struct Snapshot {
     pub chunks: Vec<Chunk>,
     pub exit_code: Option<i32>,
     pub terminal_detail: Option<String>,
+    /// A line for the agent above the output, once the process ended. A
+    /// script's data doesn't have it.
+    #[serde(skip)]
+    pub(crate) note: Option<String>,
 }
 pub(super) fn terminal(s: State) -> bool {
     matches!(

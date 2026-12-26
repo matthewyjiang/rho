@@ -107,6 +107,9 @@ struct TurnReports {
     marked: Option<ReportKind>,
     /// Those written, oldest first.
     written: Vec<Report>,
+    /// How many of them, the one marked included, came before the starter
+    /// last asked for more in the turn, so none of those answers it.
+    before_ask: usize,
 }
 
 impl StarterReport {
@@ -132,7 +135,11 @@ impl StarterReport {
     /// Marks the turn under way as reporting `kind`, in the next message the
     /// model ends on; a later mark ahead of that message replaces it.
     pub(crate) fn mark(&self, kind: ReportKind) {
-        self.turn().marked = Some(kind);
+        let mut turn = self.turn();
+        // A mark it replaces makes no report, so the starter's message came
+        // before this one (see `asked_more`).
+        turn.before_ask = turn.before_ask.min(turn.written.len());
+        turn.marked = Some(kind);
     }
 
     /// The model ended on the message `text`, with no tool call, though its
@@ -155,6 +162,19 @@ impl StarterReport {
         if let Some(reply) = ending_reply(message) {
             self.replied(&reply);
         }
+    }
+
+    /// The starter's message joined the turn under way: only a report the
+    /// turn makes from here on answers it.
+    pub(crate) fn asked_more(&self) {
+        let mut turn = self.turn();
+        turn.before_ask = turn.written.len() + usize::from(turn.marked.is_some());
+    }
+
+    /// How many of the turn's reports came before the starter last asked for
+    /// more in it (see [`Self::asked_more`]); it stays until [`Self::take`].
+    pub(crate) fn before_ask(&self) -> usize {
+        self.turn().before_ask
     }
 
     /// Whether a report is marked whose text the model has yet to write.
@@ -184,6 +204,7 @@ impl StarterReport {
         let TurnReports {
             marked,
             mut written,
+            before_ask: _,
         } = std::mem::take(&mut *self.turn());
         let Some((text, stop)) = answer else {
             return written;

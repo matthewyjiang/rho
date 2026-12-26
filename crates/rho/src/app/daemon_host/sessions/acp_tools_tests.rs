@@ -20,7 +20,7 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     tools::{
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
-        ui::{express_prompt, notation_part, SurfaceHost},
+        ui::{notation, notation_part, SurfaceHost},
         workflow_tracker::WorkflowRunTracker,
     },
 };
@@ -227,10 +227,11 @@ fn the_ui_notation_fits_the_results_each_runtime_keeps() {
         (McpClient::Kiro, 1),
     ] {
         let limit = client.result_limit();
+        let text = notation(Default::default());
         let parts: Vec<String> = (1..)
-            .map_while(|part| notation_part(Some(limit), part).ok())
+            .map_while(|part| notation_part(&text, Some(limit), part).ok())
             .collect();
-        let mut rest = express_prompt();
+        let mut rest = text.as_str();
         for (index, part) in parts.iter().enumerate() {
             let text = match index + 1 == parts.len() {
                 true => part.as_str(),

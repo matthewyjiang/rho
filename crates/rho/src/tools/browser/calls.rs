@@ -2,6 +2,7 @@
 //! starts, then one function per tool on the session's tabs.
 
 use super::actions::{self, Done};
+use super::crashed::Subject;
 use super::downloads::Started;
 use super::inputs::{Request, TabsRequest};
 use super::recipient::Asks;
@@ -108,11 +109,20 @@ impl Tool for BrowserTool {
             let mut held = self.tabs.hold().await?;
             let before = held.tabs.current().map(str::to_owned);
             let downloads = Started::watch(self.tabs.browser().downloads());
-            let reply = self.run(&mut held, request, &downloads, &context).await;
+            let subject = Subject::of(&request, &held.tabs);
+            let reply = match subject.refused(&held.tabs) {
+                Some(refused) => Err(refused),
+                None => {
+                    let reply = self.run(&mut held, request, &downloads, &context).await;
+                    // Asks the browser about each tab, so its word of a page that
+                    // died meanwhile is here after it.
+                    held.show_tabs().await;
+                    subject.after(reply, &held.tabs)
+                }
+            };
             let placed = reply.as_ref().ok().and_then(|reply| reply.placed.clone());
             let tabs = &held.tabs;
             let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
-            held.show_tabs().await;
             // Last to wait, so a call that is dropped before takes no report
             // with it.
             let reply = with_downloads(reply, downloads.told().await);
@@ -350,8 +360,12 @@ async fn navigate(
     if let Err(LoadError::Download) = loaded {
         downloads.expected().await;
         let id = open.id.clone();
+        let result = match open.tab().page().crash() {
+            None => format!("tab {id} stays on the page it showed"),
+            Some(_) => format!("tab {id} still shows none"),
+        };
         let mut text = format!(
-            "{} is a download, not a page, so tab {id} stays on the page it showed.",
+            "{} is a download, not a page, so {result}.",
             text::url(&target)
         );
         with_tab_context(tabs, &held.context, &id, &mut text).await;
@@ -360,10 +374,12 @@ async fn navigate(
     let unfinished = open.tab().take_unfinished();
     if let Err(error) = loaded {
         let shown = match error {
-            LoadError::TimedOut(_) => open.url().await,
-            _ => String::new(),
+            // It was dead before, and no page came since.
+            LoadError::TimedOut(_) if open.tab().page().crash().is_some() => None,
+            LoadError::TimedOut(_) => Some(open.url().await),
+            _ => None,
         };
-        let mut message = navigation_failed(&target, error, unfinished, &shown).await;
+        let mut message = navigation_failed(&target, error, unfinished, shown.as_deref()).await;
         if let Some(dialogs) = dialogs {
             message.push_str("\n\n");
             message.push_str(&dialogs);
@@ -435,22 +451,29 @@ async fn with_tab_context(tabs: &mut Tabs, context: &Context, id: &str, text: &m
 }
 
 /// Why navigating to `target` failed, what the page `unfinished` waited for,
-/// and which page the tab shows, if the browser said.
+/// and which page the tab shows after a timeout, if any: empty when the browser
+/// did not say.
 async fn navigation_failed(
     target: &str,
     error: LoadError,
     unfinished: Option<Unfinished>,
-    shown: &str,
+    shown: Option<&str>,
 ) -> String {
     match error {
         LoadError::TimedOut(limit) => {
             let shown = match shown {
-                "" => String::new(),
-                shown if shown == target => String::new(),
-                shown => format!(" The tab shows {}.", text::url(shown)),
+                None => String::new(),
+                Some(shown) => {
+                    let which = match shown {
+                        "" => String::new(),
+                        shown if shown == target => String::new(),
+                        shown => format!(" The tab shows {}.", text::url(shown)),
+                    };
+                    format!("{which} Use screenshot or read_page to see what loaded.")
+                }
             };
             format!(
-                "Navigation to {target} timed out after {} s, and its loading was stopped.{shown} Use screenshot or read_page to see what loaded.{}",
+                "Navigation to {target} timed out after {} s, and its loading was stopped.{shown}{}",
                 limit.as_secs(),
                 loading::was_missing(unfinished)
             )
@@ -472,7 +495,11 @@ async fn navigation_failed(
             }
         }
         LoadError::Failed(reason) => format!("Navigation to {target} failed: {reason}."),
-        LoadError::NoHistory(_) | LoadError::Closed | LoadError::Download | LoadError::Cdp(_) => {
+        LoadError::NoHistory(_)
+        | LoadError::Closed
+        | LoadError::Crashed
+        | LoadError::Download
+        | LoadError::Cdp(_) => {
             format!("Navigation to {target} failed: {error}.")
         }
     }

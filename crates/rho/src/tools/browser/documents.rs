@@ -238,12 +238,15 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
     // Each frame's place, by the frame around it.
     let inner = listed.frames.iter().filter_map(|frame| {
         let parent = around(frame.parent.as_ref()?)?;
-        Some((parent, &frame.document.frame, Some(frame)))
+        Some((parent, &frame.document.frame, Ok(frame)))
     });
-    let silent = listed
-        .silent
-        .iter()
-        .filter_map(|(id, parent)| Some((around(parent)?, id, None)));
+    let silent = listed.silent.iter().filter_map(|silent| {
+        let why = match &silent.crash {
+            Some(crash) => format!("{crash}; reload the page to bring it back"),
+            None => "it did not answer as it should".to_owned(),
+        };
+        Some((around(&silent.parent)?, &silent.frame, Err(why)))
+    });
     let script = &with_parent(PLACE);
     let page_origin = &answer(page.origin()).await.map_err(failed)?;
     let listed = &listed;
@@ -259,7 +262,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
             serde_json::from_value::<Place>(place).map_err(|error| error.to_string())
         };
         let site = async {
-            let frame = frame.ok_or("it did not answer as it should")?;
+            let frame = frame.clone()?;
             let path = listed.path(&frame.document).ok_or("it is gone")?;
             soon(Site::of(&path, page_origin)).await
         };
@@ -303,7 +306,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
             };
             let read = view.and_then(|view| {
                 let site = site.map_err(Inside::Unread)?;
-                let frame = frame.ok_or(Inside::LeftOut)?;
+                let frame = frame.clone().map_err(Inside::Unread)?;
                 Ok(Shown {
                     frame: frame.clone(),
                     view,
@@ -318,7 +321,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
                     Inside::Document(shown.len() - 1)
                 }
                 Err(inside) => {
-                    if let (Some(frame), Inside::Unread(why)) = (frame, &inside) {
+                    if let (Ok(frame), Inside::Unread(why)) = (frame, &inside) {
                         unread.insert(frame.document.clone(), why.clone());
                     }
                     inside

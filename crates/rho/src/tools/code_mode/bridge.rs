@@ -17,7 +17,7 @@ use rho_sdk::{Error as SdkError, ToolHost, ToolHostCall, ToolHostEvent, ToolHost
 use serde_json::Value;
 use thiserror::Error;
 
-use super::call_log::{failures, NestedCallRecord, NestedCallStatus};
+use super::call_log::{NestedCallRecord, NestedCallStatus, Unsaid};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
 use super::shown::{Shown, ShownSurfaces};
@@ -135,9 +135,9 @@ impl ToolHostBridge {
         self.log.lock().await.records.len()
     }
 
-    /// The nested calls that failed and the first error, if any did.
-    pub(super) async fn failures(&self) -> Option<String> {
-        failures(&self.log.lock().await.records)
+    /// Which nested commands still run, and which calls failed and why.
+    pub(super) async fn unsaid(&self) -> Unsaid {
+        Unsaid::of(&self.log.lock().await.records)
     }
 
     /// What the script's nested calls showed besides text, for codemode's
@@ -209,6 +209,7 @@ impl ToolHostBridge {
         }
         let name = self.resolve(&name).to_owned();
         let started = Instant::now();
+        let is_shell = matches!(name.as_str(), "bash" | "powershell");
         let record = NestedCallRecord::running(&name, &arguments);
         let index = {
             let mut log = self.log.lock().await;
@@ -232,6 +233,7 @@ impl ToolHostBridge {
             Ok(self.run_nested(run, index).await?)
         }
         .await;
+        let still_running = is_shell && result.as_ref().is_ok_and(rho_tools::is_still_running);
         let cancelled = self.parent.cancellation().is_cancelled();
         let presents = result.as_ref().ok().map(ToolOutput::presentation);
         self.report(index, presents, |record, shown| {
@@ -240,6 +242,9 @@ impl ToolHostBridge {
             }
             record.duration_ms = Some(started.elapsed().as_millis() as u64);
             match &result {
+                Ok(output) if still_running => {
+                    record.set_still_running(output.content());
+                }
                 Ok(output) if !output.is_failure() => {
                     record.status = NestedCallStatus::Ok;
                     record.detail = None;
@@ -259,6 +264,10 @@ impl ToolHostBridge {
             }
         })
         .await;
+        if still_running {
+            // No script is to take it for a finished command.
+            return result.map(ToolOutput::failed);
+        }
         result
     }
 

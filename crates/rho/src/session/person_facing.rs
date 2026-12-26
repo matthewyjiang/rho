@@ -22,9 +22,7 @@ pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
             return false;
         }
         let is_pinned = matches!(session.mark, Some(SessionMark::Pinned { .. }));
-        let is_bots = || {
-            crate::app::bot::is_on() && crate::paths::bot_place(&session.cwd, rho_home).is_some()
-        };
+        let is_bots = || crate::paths::bot_place(&session.cwd, rho_home).is_some();
         if is_pinned || !is_bots() {
             return true;
         }

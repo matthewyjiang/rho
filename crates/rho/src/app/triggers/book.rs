@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, Record, Refused},
+    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused},
     rights::permit_limit,
     run::{LastRun, Opened, Pending, Run, RunTurn},
     seen::{fitted, Seen},
@@ -172,7 +172,7 @@ impl Book {
         let old = old.map(|at| self.triggers.remove(at));
         let mut record = Record::new(trigger, folder, added_by, now);
         if let Some(old) = old {
-            record.replace(old);
+            record.replace(old, now);
         }
         if let Some(printed) = printed {
             record.seen = Seen::all(printed);
@@ -248,7 +248,8 @@ impl Book {
             }
             // Looked at again at once, for when it is due next.
             sooner(now);
-            if record.admit(now).is_err() {
+            if let Err(refused) = record.admit(now) {
+                record.held_back(&refused, now);
                 record.since = since;
                 continue;
             }
@@ -330,12 +331,18 @@ impl Book {
             return Ok(Checked::Nothing);
         }
         let printed = printed.map_err(|message| {
-            record.check_failed = Some(message.clone());
+            record.check_went(Some(message.clone()));
             Refused::Check(message)
         })?;
-        record.check_failed = None;
+        record.check_went(/*failed*/ None);
         // Before the lines count as seen, which a run refused must not do.
-        record.admit(now)?;
+        if let Err(refused) = record.admit(now) {
+            // Who runs it by hand reads that in the answer.
+            if check.due.is_some() {
+                record.held_back(&refused, now);
+            }
+            return Err(refused);
+        }
         let waiting = record.pending.as_ref().map_or("", |run| run.text.as_str());
         let new = record.seen.take_new(&printed, waiting, max_bytes);
         // With nothing new, a run no session has read yet is tried again, but
@@ -544,13 +551,25 @@ impl Book {
         self.triggers
             .retain(|record| !record.targets(session) && record.added_by.as_ref() != Some(session));
         for record in &mut self.triggers {
-            if let Some(pending) = &mut record.pending {
-                pending.forget(session);
-            }
-            record.last_run.take_if(|run| &run.session == session);
-            record.last_failure.take_if(|run| &run.session == session);
+            record.forget(session);
         }
         self.triggered.remove(session);
+    }
+
+    /// Whether something is to be told of a trigger. Save the book before
+    /// [`Self::take_held`].
+    pub(super) fn has_held(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|record| !record.to_tell.is_empty())
+    }
+
+    /// What keeps triggers from running and was not told yet.
+    pub(super) fn take_held(&mut self) -> Vec<HeldTrigger> {
+        self.triggers
+            .iter_mut()
+            .flat_map(Record::take_held)
+            .collect()
     }
 
     /// Every session a trigger names.

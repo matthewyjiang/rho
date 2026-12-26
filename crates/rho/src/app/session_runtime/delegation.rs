@@ -67,7 +67,7 @@ pub(super) struct Delegation {
     /// Where the prompt makes its reports, for a session that reports to
     /// its starter.
     report: Option<StarterReport>,
-    /// Reminds the prompt of an answer it owes, in a session of the machine's
+    /// Knows what the prompt did and still owes, in a session of the machine's
     /// bot.
     bot: Option<BotSession>,
     /// Display rows for each delivery offered to the runtime, when a host asked.
@@ -143,7 +143,8 @@ impl Delegation {
         self
     }
 
-    /// Reminds the prompt, before it ends, of an answer it owes as `bot`.
+    /// Reminds the prompt, before it ends, of an answer it owes as `bot`, and
+    /// lets its model end without a word once it did something for that.
     pub(super) fn answering(mut self, bot: Option<BotSession>) -> Self {
         self.bot = bot;
         self
@@ -259,6 +260,10 @@ impl Delegation {
                             request.finish_after_tool(call);
                             return;
                         }
+                        if self.bot.as_ref().is_some_and(BotSession::may_end) {
+                            request.respond_or_end();
+                            return;
+                        }
                     }
                     break (request.respond(input), batch, notices);
                 }
@@ -296,7 +301,7 @@ impl Delegation {
                 processes.has_pending_notification()
                     || (holds && processes.has_live_task_started_since(started))
             }
-            BoundarySource::LostProcesses(inbox) => inbox.has_any(),
+            BoundarySource::LostWork(inbox) => inbox.has_any(),
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
             BoundarySource::Triggers(inbox) => inbox.has_runs(),
@@ -327,6 +332,9 @@ impl OfferedDisplays {
     }
 }
 
+#[cfg(test)]
+#[path = "delegation_bot_tests.rs"]
+mod bot_tests;
 #[cfg(test)]
 #[path = "delegation_tests.rs"]
 mod tests;

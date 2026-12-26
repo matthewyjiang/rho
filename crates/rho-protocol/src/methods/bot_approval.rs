@@ -118,3 +118,19 @@ impl BotWork {
         }
     }
 }
+
+/// Whose work a prompt starts ([`super::SessionPromptQuery::for_bot`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotWorkFor {
+    pub asker: BotAsker,
+    /// The task, as the bot, which wrote it, is named.
+    pub task: super::DiscordMessage,
+}
+
+impl BotWorkFor {
+    /// Builds it from each of its fields.
+    pub fn new(asker: BotAsker, task: super::DiscordMessage) -> Self {
+        Self { asker, task }
+    }
+}

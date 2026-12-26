@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
+    adapter::run::{AdapterFailed, FailedAs},
     checkout::{ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
@@ -132,7 +133,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: vec![MergeMethod::Squash],
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
@@ -378,6 +379,29 @@ async fn reads_stop_at_the_budget_floor_until_it_resets() {
     assert_eq!(fixture.forge.take_asked(), vec![details(&[12])]);
 }
 
+// Covers: a failed account lookup warns the watcher and retries even on a quiet MR.
+// Owner: PR poller
+#[tokio::test]
+async fn a_watched_link_reports_paused_comments_until_the_account_recovers() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let mut detail = open(12, CheckStatus::Passed);
+    detail.viewer = super::super::model::Viewer::Unavailable;
+    fixture.forge.set(detail);
+    inbox.watch(&target(12), NOW).await.unwrap();
+    let warning = |now| {
+        let linked = fixture.service.view(&session, now).linked.remove(0);
+        let listed = inbox.list(now).remove(0);
+        assert!(linked.watched && linked.trouble.is_none() && listed.trouble.is_none());
+        listed.comments_paused
+    };
+    assert!(warning(NOW));
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.service.tick(TICK).await;
+    assert!(!warning(TICK));
+}
+
 // Covers: sessions watching one PR share each read, and each gets the news
 // Owner: PR poller
 #[tokio::test]
@@ -593,7 +617,7 @@ enum Given {
     Merged,
     ReadFails(ReadError),
     Watching(u32),
-    /// PR 100 named on a host that is neither github.com nor the
+    /// PR 100 named on a host that is neither built-in nor the
     /// workspace's origin's.
     ForeignHost,
 }
@@ -636,10 +660,10 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
             watching_25,
         ),
         (
-            "a host that is neither github.com nor origin's",
+            "a host that is neither built-in nor origin's",
             Given::ForeignHost,
             PullRequestError::InvalidTarget(
-                "rho only reads pull requests on github.com or this workspace's origin host, \
+                "rho only reads pull requests on github.com, gitlab.com or this workspace's origin host, \
                  not ghe.example.com"
                     .into(),
             ),
@@ -703,6 +727,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 url: url(12),
                 origin: LinkOrigin::Agent,
                 watched: false,
+                comments_paused: false,
                 last_read: Some(LastRead {
                     state: PrState::Merged,
                     rollup: Rollup::Passing,
@@ -1935,4 +1960,80 @@ async fn a_link_looks_up_each_clone_of_its_repository_again() {
             vec![false, true]
         )
     );
+}
+
+// Covers: whether a turn's end may take a branch for one with no pull request
+// of its own. A lookup that got no answer, which the next may get, says no,
+// so one bad moment hides no session with an open pull request: a failure, a
+// call past its deadline or never made, a wrong answer, a program that did not
+// start, a paused host, and one such branch among several. Where no try could
+// answer, as with no program or no sign-in, it says yes, or a session there
+// would never be marked done.
+// Owner: PR poller
+#[tokio::test]
+async fn a_lookup_without_an_answer_is_told_from_one_nobody_could_answer() {
+    let adapter = |kind| {
+        ReadError::Adapter(AdapterFailed {
+            kind,
+            message: "why".into(),
+        })
+    };
+    let cases = [
+        (None, true),
+        (Some(ReadError::Failed("why".into())), false),
+        (Some(adapter(FailedAs::Failed)), false),
+        (Some(adapter(FailedAs::TimedOut)), false),
+        (Some(adapter(FailedAs::BadAnswer)), false),
+        (Some(adapter(FailedAs::NotStarted)), false),
+        (Some(ReadError::NotInstalled("why".into())), true),
+        (Some(ReadError::SignedOut("why".into())), true),
+        (Some(ReadError::NoForge("why".into())), true),
+        (Some(adapter(FailedAs::NoProgram)), true),
+        (Some(adapter(FailedAs::NoVariable)), true),
+        (Some(adapter(FailedAs::SignedOut)), true),
+        (Some(adapter(FailedAs::NotFound)), true),
+    ];
+    let own = |name: &str| Checkout::Branch {
+        branch: BranchId {
+            repo: pr(0).repo,
+            head: Head::Branch(name.into()),
+        },
+        worktree: Worktree::Own {
+            added_at: NOW / 1000,
+        },
+        builds_on: Vec::new(),
+    };
+    for (error, answered) in cases {
+        let fixture = Fixture::new();
+        fixture.forge.set(open(12, CheckStatus::Passed));
+        fixture.forge.set_branch(&target(12), "second");
+        let inbox = fixture.inbox(&SessionId::new());
+        if let Some(error) = error.clone() {
+            fixture.forge.fail_next(error);
+        }
+        // The first gets the failure; the second is still looked up and linked.
+        let held = ["first", "second"].map(|name| HeldRepo {
+            folder: name.into(),
+            checkout: own(name),
+        });
+        let checkout = Checkout::Repos {
+            repos: held.into(),
+            left_out: 0,
+        };
+        let looked = inbox.look_up_own_branches(checkout, NOW).await;
+        let linked = inbox.list(NOW).len();
+        assert_eq!((&error, looked, linked), (&error, answered, 1));
+    }
+
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox(&SessionId::new());
+    fixture.forge.budget(Budget {
+        remaining: BUDGET_FLOOR,
+        resets_at: i64::try_from(NOW / 1000).unwrap() + 3600,
+        cost: Some(1),
+    });
+    // This answer tells the budget, so the host is paused for the next.
+    let answered = inbox.look_up_own_branches(own("first"), NOW).await;
+    let paused = inbox.look_up_own_branches(own("first"), TICK).await;
+    assert_eq!((answered, paused), (true, false));
 }

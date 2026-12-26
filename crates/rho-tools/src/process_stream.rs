@@ -2,7 +2,7 @@
 
 /// Identifies which child pipe a captured chunk came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StreamKind {
+pub enum StreamKind {
     Stdout,
     Stderr,
 }

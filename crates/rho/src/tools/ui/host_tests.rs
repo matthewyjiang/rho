@@ -3,6 +3,73 @@ use serde_json::json;
 
 use super::*;
 
+impl SurfaceHost {
+    pub(super) fn show_waiting(
+        &self,
+        call: &str,
+        request: &SurfaceRequest,
+    ) -> Result<(Arc<SurfaceContent>, Waiting), String> {
+        let (shown, waiting) =
+            self.show_live(call, request, /*wait*/ true, Default::default())?;
+        Ok((shown, waiting.unwrap()))
+    }
+}
+
+// Covers: live calls cannot introduce an obscured field, even on an update.
+// Owner: ui tool, before messages reach the session's surfaces.
+#[tokio::test]
+async fn live_calls_refuse_obscured_fields() {
+    use rho_sdk::tool::{tool_progress_channel, Tool, ToolContext, ToolInvocation};
+
+    use super::super::UiTool;
+    use crate::tools::request_secret::SessionSecretAsks::{Available, Unavailable};
+
+    for asks in [Available, Unavailable] {
+        let tool = UiTool {
+            asks,
+            surfaces: SurfaceHost::default(),
+            description: String::new(),
+            result_limit: None,
+        };
+        let (progress, _receiver) = tool_progress_channel(std::num::NonZeroUsize::MIN);
+        let call = |id: &str, arguments| {
+            let context = ToolContext::new(
+                /*workspace*/ None,
+                rho_sdk::CancellationToken::new(),
+                progress.clone(),
+            );
+            let id = rho_sdk::ToolCallId::from_string(id).unwrap();
+            tool.call(ToolInvocation::new(id, arguments), context)
+        };
+        let notation = call("notation", json!({"notation": true})).await.unwrap();
+        for (id, express) in [
+            (
+                "create",
+                r#"root = TextField("Key", $/key, variant="obscured")"#,
+            ),
+            (
+                "update",
+                r#"question = TextField("Key", $/key, "Key", "obscured")"#,
+            ),
+        ] {
+            if id == "update" {
+                tool.surfaces
+                    .show("original", &request(CONFIRM, "s"))
+                    .unwrap();
+            }
+            let error = call(id, json!({"express": express, "surface": "s"}))
+                .await
+                .unwrap_err();
+            assert!(notation.content().contains(error.message()), "{error:?}");
+            assert_eq!(
+                error.message().contains("request_secret"),
+                asks == Available
+            );
+            assert!(!tool.surfaces.state().shown.contains_key(id));
+        }
+    }
+}
+
 const CONFIRM: &str = r#"root = Column([question, Button(Text("Merge"), action=Event("merge", {branch: "fix"}))])
 question = Text("Merge?")"#;
 

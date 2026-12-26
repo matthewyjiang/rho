@@ -150,6 +150,8 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             added_dirs,
             show_reasoning_output: settings.show_reasoning_output,
             zen_mode: settings.zen_mode,
+            bot: None,
+            bot_details: false,
             advisor_mode: config.advisor_mode,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,

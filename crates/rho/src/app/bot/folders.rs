@@ -34,9 +34,12 @@ pub(super) fn readable(path: &Path, rho_home: &Path) -> Result<PathBuf, String> 
             "{shown} is or holds Rho's own folder, with its sign-ins and transcripts"
         ));
     }
-    if is_within(&real, rho_home) && !is_lead(&real, rho_home) {
+    if is_within(&real, rho_home)
+        && !is_lead(&real, rho_home)
+        && !is_child_of(&real, &rho_home.join("projects"))
+    {
         return Err(format!(
-            "{shown} is in Rho's own folder; the bot can read only a lead's folder there"
+            "{shown} is in Rho's own folder; choose a single lead or project folder there"
         ));
     }
     Ok(real)
@@ -44,9 +47,13 @@ pub(super) fn readable(path: &Path, rho_home: &Path) -> Result<PathBuf, String> 
 
 /// Whether `folder` is one lead's own, in `rho_home`. Both are resolved.
 pub(super) fn is_lead(folder: &Path, rho_home: &Path) -> bool {
+    is_child_of(folder, &rho_home.join(LEADS))
+}
+
+fn is_child_of(folder: &Path, root: &Path) -> bool {
     folder
         .parent()
-        .is_some_and(|parent| crate::paths::same(parent, &rho_home.join(LEADS)))
+        .is_some_and(|parent| crate::paths::same(parent, root))
 }
 
 #[cfg(test)]

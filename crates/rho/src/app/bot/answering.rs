@@ -5,7 +5,7 @@ use rho_protocol::MessageOrigin;
 use tokio::sync::MutexGuard;
 
 use super::{
-    backlog::{Asked, Backlog, Span},
+    backlog::{Asked, Backlog, MemberAvatars, Span},
     discord::{
         api::{Api, ApiError},
         wire::Message,
@@ -15,8 +15,8 @@ use super::{
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
+    work::Modes,
 };
-use crate::permission::PermissionMode;
 
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
@@ -50,7 +50,7 @@ impl Bots {
                 .into_iter()
                 .flat_map(|discord| discord.channels.iter_mut());
             channels.for_each(|(id, channel)| {
-                channel.turn_was(*id, TurnWas::Unread, /*mode*/ None)
+                channel.turn_was(*id, TurnWas::Unread, /*modes*/ None)
             });
             Ok(())
         });
@@ -106,25 +106,25 @@ impl Bots {
             let by_bot = channel.accounts.get(&ask.asker);
             if !by_bot.is_some_and(|account| account.bot) {
                 let (ask, what) = (ask.clone(), Sentence::NotAnswered);
-                channel.to_say.push(Say { ask, what });
+                channel.to_say.push(Say::new(ask, what));
             }
         });
     }
 
     /// The turn that answered in `channel` ended, and wants no work.
     pub(crate) fn turn_was(&self, channel: ChannelId, was: TurnWas) {
-        self.turn_with_work_was(channel, was, /*mode*/ None);
+        self.turn_with_work_was(channel, was, /*modes*/ None);
     }
 
-    /// As [`Self::turn_was`]; the work it wants is to run in `mode`, if that
-    /// could be told.
+    /// As [`Self::turn_was`]; `modes` decide what the work it wants runs in, if
+    /// they could be told.
     pub(crate) fn turn_with_work_was(
         &self,
         channel: ChannelId,
         was: TurnWas,
-        mode: Option<PermissionMode>,
+        modes: Option<Modes>,
     ) {
-        self.change_channel(channel, |added| added.turn_was(channel, was, mode));
+        self.change_channel(channel, |added| added.turn_was(channel, was, modes));
     }
 
     /// A message was posted that answers `ask`.
@@ -207,16 +207,27 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, read, channel_name, role, my_name) = {
+        let (me, avatars, read, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
             let talk = added.talk.as_ref();
             let read = talk.and_then(|talk| talk.read.get(&place).copied());
-            let role = state.live.servers.get(&added.server.id);
-            let role = role.and_then(|server| server.role);
+            let server = state.live.servers.get(&added.server.id);
+            let role = server.and_then(|server| server.role);
+            let avatars = server.map_or_else(
+                || MemberAvatars::new(added.server.id),
+                |s| s.avatars.clone(),
+            );
             let my_name = state.record.name()?.to_owned();
-            (discord.account, read, added.name.clone(), role, my_name)
+            (
+                discord.account,
+                avatars,
+                read,
+                added.name.clone(),
+                role,
+                my_name,
+            )
         };
         let message = match api.message(place, ask.message).await {
             // It waits on, if no message here can be read.
@@ -231,13 +242,13 @@ impl Bots {
             }
             message => message?,
         };
-        let asked = Asked::read(&api, &message, me, ask.thread.is_some()).await;
+        let asked = Asked::read(&api, &message, me, &avatars, ask.thread.is_some()).await;
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&api, &span, me, asked.bytes()).await?;
+        let mut backlog = Backlog::read(&api, &span, me, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&api, to, me).await;
         }
@@ -249,6 +260,7 @@ impl Bots {
                 started_from => backlog.add_unless_there(&api, &started_from?, me).await,
             }
         }
+        self.read_question(channel, ask, &message);
         Ok(Some(AskedTurn {
             prompt: backlog.prompt(&asked),
             origin: backlog.origin(asked, channel_name, role, &my_name),
@@ -305,7 +317,7 @@ impl Bots {
     }
 
     async fn say(&self, channel: ChannelId, me: AccountId, say: &Say) -> Result<(), Refused> {
-        let Say { ask, what } = say;
+        let Say { ask, what, after } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
         let text = what.to_string();
@@ -313,18 +325,23 @@ impl Bots {
             let to = message.referenced_message.as_ref().map(|to| to.id);
             message.author.id == me
                 && to == Some(ask.message)
-                && (what.is_for_an_answer() || message.content == text)
+                && match after {
+                    Some(after) => message.id > *after,
+                    None => what.is_for_an_answer() || message.content == text,
+                }
         };
         let newest = api.messages(place, /*before*/ None).await?;
         if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
-        // An @ gets one sentence for an answer at most, and each other once.
-        let nonce = match what.is_for_an_answer() {
-            true => ask.message.to_string(),
-            false => format!("{}-{}", ask.message, *what as u8),
+        // An @ gets one sentence for an answer at most, and each other once,
+        // but how work ended for each work whose turn began.
+        let nonce = match (what.is_for_an_answer(), after) {
+            (true, _) => ask.message.to_string(),
+            (false, None) => format!("{}-{}", ask.message, *what as u8),
+            (false, Some(after)) => format!("{after}+{}", *what as u8),
         };
-        let post = Post::sentence(text, nonce);
+        let post = Post::sentence(*what, nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

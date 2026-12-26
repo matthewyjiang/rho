@@ -287,16 +287,17 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/steer` with the full query. By default, refuses
-    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// attachments, [`SessionSteerQuery::expected_turn`] and
+    /// [`SessionSteerQuery::max_permission_mode`] with
     /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
-    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// them. Otherwise calls [`Self::steer_session`], ignoring
     /// [`SessionSteerQuery::from`] and
     /// [`SessionSteerQuery::idempotency_key`]. A service that takes
     /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,

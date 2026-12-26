@@ -12,26 +12,30 @@
 //! each state it sees with the last one it sent and sends what differs, so
 //! coalescing two quick writes never loses a change, and there is no
 //! backlog to size: whatever changed since the last notification is in the
-//! next one.
+//! next one. A client that counts the time of running turns itself hears of
+//! a job not at all while only that time passes (`job_forward.rs`).
 //!
 //! Ordering follows the session forwarders' rule (see the parent module): a
 //! forwarder queues a notification only while it is its state's current
 //! one, so the response to a repeated read follows every notification of
 //! the forwarder it replaced.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
-};
+#[path = "job_forward.rs"]
+mod jobs;
+
+pub use jobs::{BuiltJobs, JobWatch};
+
+use std::{collections::BTreeMap, sync::Arc};
 
 use tokio::{sync::watch, task::AbortHandle};
 
+use self::jobs::{job_changes, Published, TurnClocks};
 use super::{notification, Forwarders};
 use crate::{
     jsonrpc,
     methods::{
         BotChangedNotification, BotState, ConfigChangedNotification, ConfigChangedParams,
-        ConfigGetResponse, ConfigNamespace, FinishedJobs, JobChangedNotification, JobChangedParams,
+        ConfigGetResponse, ConfigNamespace, JobChangedNotification, JobChangedParams, JobListQuery,
         JobListResponse, ModelChangedNotification, ModelList, SharedChangedNotification,
         SharedChangedParams, TriggerList, TriggersChangedNotification,
     },
@@ -60,18 +64,6 @@ pub struct ModelWatch(watch::Receiver<Arc<ModelList>>);
 
 impl ModelWatch {
     pub fn new(receiver: watch::Receiver<Arc<ModelList>>) -> Self {
-        Self(receiver)
-    }
-}
-
-/// Every job the daemon keeps, published whole each time one changes.
-/// [`crate::Service::watch_jobs`] returns one; the connection answers with
-/// the jobs the query lists, then sends what changed of them as a
-/// `rho/job/changed` notification.
-pub struct JobWatch(watch::Receiver<Arc<JobListResponse>>);
-
-impl JobWatch {
-    pub fn new(receiver: watch::Receiver<Arc<JobListResponse>>) -> Self {
         Self(receiver)
     }
 }
@@ -208,34 +200,58 @@ impl Forwarders {
         });
     }
 
-    /// Answers a followed `rho/job/list` with `watch`'s current jobs
-    /// through `answer`, then forwards what changed of the jobs `finished`
-    /// lists, replacing the connection's earlier job forwarder. Once the
-    /// connection has ended, it only answers.
+    /// Answers a `rho/job/list` that follows, `query`, with `watch`'s
+    /// current jobs through `answer`, then forwards what changed of the
+    /// jobs it lists, replacing the connection's earlier job forwarder.
+    /// Once the connection has ended, it only answers.
     ///
     /// # Panics
     ///
     /// Outside a Tokio runtime.
     pub(crate) fn watch_jobs(
         self: &Arc<Self>,
-        JobWatch(receiver): JobWatch,
-        finished: FinishedJobs,
+        JobWatch(published): JobWatch,
+        query: JobListQuery,
         outbox: Outbox,
         answer: impl FnOnce(&JobListResponse),
     ) {
-        self.watch(
-            Watched::Jobs,
-            receiver,
-            outbox,
-            answer,
-            move |sent, next| {
-                let changed = job_changes(finished, sent, next);
-                (!changed.is_empty()).then(|| {
-                    notification::<JobChangedNotification>(&changed)
-                        .expect("job notifications hold only JSON data")
-                })
-            },
-        );
+        let finished = query.finished_jobs();
+        let notice = |changed: JobChangedParams| {
+            (!changed.is_empty()).then(|| {
+                notification::<JobChangedNotification>(&changed)
+                    .expect("job notifications hold only JSON data")
+            })
+        };
+        match published {
+            Published::Undated(receiver) => {
+                self.watch(
+                    Watched::Jobs,
+                    receiver,
+                    outbox,
+                    answer,
+                    move |sent, next| notice(job_changes(finished, sent, next, PartialEq::eq)),
+                );
+            }
+            Published::Built(receiver) => {
+                // Of the first list `changes` compares with, the answer's.
+                let mut clocks = None;
+                self.watch(
+                    Watched::Jobs,
+                    receiver,
+                    outbox,
+                    |built: &BuiltJobs| answer(&built.list),
+                    move |sent, next| {
+                        notice(if query.counts_turn_time {
+                            clocks
+                                .get_or_insert_with(|| TurnClocks::of(sent))
+                                .changes(finished, sent, next)
+                        } else {
+                            job_changes(finished, &sent.list, &next.list, PartialEq::eq)
+                        })
+                    },
+                );
+            }
+        }
     }
 
     /// Answers with `receiver`'s current state, then forwards what
@@ -247,7 +263,7 @@ impl Forwarders {
         receiver: watch::Receiver<Arc<T>>,
         outbox: Outbox,
         answer: impl FnOnce(&T),
-        changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
+        mut changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
         self.install_watch(
             watched,
@@ -268,7 +284,7 @@ impl Forwarders {
         mut receiver: watch::Receiver<T>,
         outbox: Outbox,
         answer: impl FnOnce(&mut watch::Receiver<T>) -> T,
-        changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
+        changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
         let mut table = self.lock();
         let sent = answer(&mut receiver);
@@ -338,7 +354,7 @@ async fn forward_watched<T: Clone>(
     slot: Slot,
     mut receiver: watch::Receiver<T>,
     mut sent: T,
-    changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification>,
+    mut changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification>,
     mut ending: watch::Receiver<bool>,
 ) {
     loop {
@@ -392,36 +408,3 @@ fn config_changes(
             .expect("config notifications hold only JSON data"),
     )
 }
-
-/// What changed from `sent` to `next` of the jobs `finished` lists: each
-/// job that is new or differs and is listed in either, so a listed job
-/// that finishes is sent once more, and each job listed in `sent` that
-/// `next` no longer has.
-fn job_changes(
-    finished: FinishedJobs,
-    sent: &JobListResponse,
-    next: &JobListResponse,
-) -> JobChangedParams {
-    let before: HashMap<_, _> = sent.jobs.iter().map(|job| (&job.id, job)).collect();
-    let jobs = next
-        .jobs
-        .iter()
-        .filter(|job| {
-            let was = before.get(&job.id).copied();
-            was != Some(*job) && (finished.lists(job) || was.is_some_and(|was| finished.lists(was)))
-        })
-        .cloned()
-        .collect();
-    let kept: HashSet<_> = next.jobs.iter().map(|job| &job.id).collect();
-    let removed = sent
-        .jobs
-        .iter()
-        .filter(|job| finished.lists(job) && !kept.contains(&job.id))
-        .map(|job| job.id.clone())
-        .collect();
-    JobChangedParams::new(jobs, removed)
-}
-
-#[cfg(test)]
-#[path = "watch_forward_tests.rs"]
-mod tests;

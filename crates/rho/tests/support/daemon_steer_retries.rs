@@ -126,6 +126,37 @@ async fn a_steer_sent_again_under_its_key_applies_once() {
     );
 }
 
+/// Links `here` with `there`, whose person `person` is, and connects to
+/// `there` as that linked machine, for as long as the bridge is kept.
+pub(super) async fn as_linked(
+    there: &Sandbox,
+    person: &Client,
+    here: &Sandbox,
+    here_client: &Client,
+) -> (impl Sized, Client) {
+    let (bridge, address) = serve_bridge(there).await;
+    rho_providers::ensure_rustls_ring_provider();
+    let minted = person
+        .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
+        .await
+        .unwrap();
+    let Ok(AnyPairing::Code(pairing)) = minted.pairing.parse::<AnyPairing>() else {
+        panic!("a v2 pairing string, not {}", minted.pairing);
+    };
+    here_client
+        .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
+        .await
+        .unwrap();
+    let store = FileCredentialStore::with_rho_home(here.isolated.rho_home()).unwrap();
+    let links: serde_json::Value =
+        serde_json::from_str(&store.get_secret_fresh("mesh-links").unwrap().unwrap()).unwrap();
+    let token = links["links"][0]["dial_token"]
+        .as_str()
+        .expect("the link holds a token to reach the other machine with");
+    let (linked, _) = connect_over_bridge(&address, token, "linked").await;
+    (bridge, linked)
+}
+
 // Covers: a linked machine whose folders a session works outside is refused
 // a steer sent again under the key another caller's steer took, while the
 // session is loaded and once the daemon unloaded it, though the key answers
@@ -139,21 +170,9 @@ async fn a_known_steer_key_never_lets_a_linked_machine_past_its_folders() {
     let there = Sandbox::new();
     there.set_permission_mode("bypass");
     let person = there.start_daemon_with("tool-call", &UNLOAD_SOON).await;
-    let (_bridge, address) = serve_bridge(&there).await;
     let here = Sandbox::new();
     let here_client = here.start_daemon("fixed").await;
-    rho_providers::ensure_rustls_ring_provider();
-    let minted = person
-        .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
-        .await
-        .unwrap();
-    let Ok(AnyPairing::Code(pairing)) = minted.pairing.parse::<AnyPairing>() else {
-        panic!("a v2 pairing string, not {}", minted.pairing);
-    };
-    here_client
-        .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
-        .await
-        .unwrap();
+    let (_bridge, linked) = as_linked(&there, &person, &here, &here_client).await;
     // The session works in the workspace, outside the one folder granted.
     let granted = there.workspace.join("granted");
     std::fs::create_dir(&granted).unwrap();
@@ -165,13 +184,6 @@ async fn a_known_steer_key_never_lets_a_linked_machine_past_its_folders() {
         ))
         .await
         .unwrap();
-    let store = FileCredentialStore::with_rho_home(here.isolated.rho_home()).unwrap();
-    let links: serde_json::Value =
-        serde_json::from_str(&store.get_secret_fresh("mesh-links").unwrap().unwrap()).unwrap();
-    let token = links["links"][0]["dial_token"]
-        .as_str()
-        .expect("the link holds a token to reach the other machine with");
-    let (linked, _) = connect_over_bridge(&address, token, "linked").await;
     let session = there.new_session(&person).await;
     let (mut live, _) = Follower::attach(&there, &session, Vec::new(), None).await;
     there.prompt_tool_call(&person, &session, &blocked()).await;
