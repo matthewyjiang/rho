@@ -24,6 +24,7 @@ use tokio::process::Command;
 
 use super::{
     adapter::run::AdapterFailed,
+    forge::Forge,
     gh_query,
     model::{Batch, FetchPlan},
 };
@@ -32,34 +33,6 @@ use crate::{
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output, supervised_status},
 };
-
-/// Reads pull requests from a forge host.
-///
-/// The PR service's poller is the only caller, and it reads one host at a
-/// time through each, though several hosts at once. Which one reads a host is
-/// [`super::registry::ForgeRegistry`]'s to say: `GhCli`, or
-/// [`super::adapter::ExternalForge`] for a host with an adapter; tests
-/// script answers. An implementor answers
-/// what it could read, with parts it couldn't (a missing repository, a PR
-/// number with no PR) inside the [`Batch`], and returns [`ReadError`] only
-/// when nothing in the query was answered.
-pub(crate) trait Forge: Send + Sync {
-    /// Asks `host`, such as `github.com`, what `plan` asks.
-    fn read<'a>(
-        &'a self,
-        host: &'a str,
-        plan: &'a FetchPlan,
-    ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>>;
-
-    /// Whether it holds a sign-in for `host`, without asking the host:
-    /// what lets it serve a host with no entry of its own (see
-    /// [`super::registry::ForgeRegistry::serving`]). An error when it
-    /// couldn't tell.
-    fn signed_in<'a>(
-        &'a self,
-        host: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>>;
-}
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
 /// OS, GitHub or an adapter.
@@ -232,7 +205,7 @@ pub(crate) enum Sought<'a> {
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
 /// the account `gh` is signed in to for each host.
 pub(crate) struct GhCli {
-    program: ForgeProgram,
+    pub(crate) program: ForgeProgram,
     /// The user's home, which a [`ForgeProgram::InHome`] is in.
     home: Option<PathBuf>,
     /// The `PATH` to look for `gh` on.

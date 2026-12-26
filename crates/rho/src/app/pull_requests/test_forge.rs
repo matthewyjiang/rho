@@ -8,7 +8,8 @@ use std::{
 };
 
 use super::{
-    gh::{Forge, ReadError, GH_ACTIONS},
+    forge::Forge,
+    gh::{ReadError, GH_ACTIONS},
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
         Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
