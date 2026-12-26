@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{backend::Backend, Terminal};
 use rho_sdk::ApprovalDecision;
 use tokio::sync::oneshot;
 
 use super::{
-    composer_pointer::ChoiceClick, notifications::Notification, App, ComposerMode, DefaultTerminal,
-    UserWait,
+    composer_pointer::ChoiceClick, notifications::Notification, App, ComposerMode, UserWait,
 };
 
 mod daemon_ask;
@@ -206,13 +206,42 @@ impl App {
         }
     }
 
+    /// Whether an approval has the keyboard and `key` picks, reads, answers or
+    /// leaves it, so the key does nothing else. PgUp and PgDn read it with any
+    /// modifier, unless that is a jump in the history.
+    pub(super) fn is_approvals_own(&self, key: KeyEvent) -> bool {
+        matches!(self.input_ui.composer(), ComposerMode::Approval(_))
+            && match key.code {
+                KeyCode::PageUp | KeyCode::PageDown => {
+                    key.modifiers.is_empty() || !self.is_history_jump(key)
+                }
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Enter
+                | KeyCode::Esc
+                | KeyCode::Tab => key.modifiers.is_empty(),
+                _ => false,
+            }
+    }
+
     /// [`Self::handle_approval_key`] at the size of `terminal`; returns
-    /// whether an approval had the keyboard.
-    pub(super) fn handle_approval_key_on(
+    /// whether an approval had the keyboard. A key that is not the approval's
+    /// may move the history, so what led to the request can be read again.
+    pub(super) fn handle_approval_key_on<B: Backend>(
         &mut self,
         key: KeyEvent,
-        terminal: &DefaultTerminal,
-    ) -> anyhow::Result<bool> {
+        terminal: &mut Terminal<B>,
+    ) -> anyhow::Result<bool>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        if matches!(self.input_ui.composer(), ComposerMode::Approval(_))
+            && self.handle_history_key(key, terminal)?
+        {
+            return Ok(true);
+        }
         let size = terminal.size()?;
         let width = usize::from(size.width);
         let height = self.request_viewport_height(width, usize::from(size.height));
@@ -231,6 +260,7 @@ impl App {
         }
 
         let outcome = match key.code {
+            _ if !self.is_approvals_own(key) => ApprovalKeyOutcome::Handled,
             KeyCode::Left | KeyCode::Up => {
                 if let ComposerMode::Approval(approval) = self.input_ui.composer_mut() {
                     approval.move_by(-1);

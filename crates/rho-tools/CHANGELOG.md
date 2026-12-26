@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.34.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.33.0...rho-agent-tools-v2.34.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** say when something on a session's surfaces waits for the person ([#2828](https://github.com/matthewyjiang/rho/issues/2828)) ([3014cf4](https://github.com/matthewyjiang/rho/commit/3014cf4860d52567919ac9ded64931b1f9a598c3))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+
+
+### Bug Fixes
+
+* **tools:** keep the end and exit code of long command output ([#2953](https://github.com/matthewyjiang/rho/issues/2953)) ([08edcc1](https://github.com/matthewyjiang/rho/commit/08edcc1d86fb0feb307835bf4fc42d8ef55eb4cf))
+* **tools:** say when rtk shortened a command's output ([#3013](https://github.com/matthewyjiang/rho/issues/3013)) ([0f82d4e](https://github.com/matthewyjiang/rho/commit/0f82d4e28b129764cc606587d44f7bc0f784d362))
+
+
+### Performance Improvements
+
+* **process:** start no fork for a program that is not installed ([#2955](https://github.com/matthewyjiang/rho/issues/2955)) ([869dfb6](https://github.com/matthewyjiang/rho/commit/869dfb6ec8ba02cdf588cbe0f623e3697254eb77))
+* **tools:** show only the changed lines after a file edit ([#2952](https://github.com/matthewyjiang/rho/issues/2952)) ([e08eed5](https://github.com/matthewyjiang/rho/commit/e08eed507d1fa974094dd7f009d7114c4631aed6))
+
 ## [2.33.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.32.0...rho-agent-tools-v2.33.0) (2026-12-25)
 
 

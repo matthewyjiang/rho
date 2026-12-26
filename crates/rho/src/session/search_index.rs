@@ -893,7 +893,7 @@ impl Transcript {
         // person-facing scopes, like an unreadable one's.
         let bot = root
             .parent()
-            .and_then(|rho_home| crate::paths::bot_folder(&cwd, rho_home));
+            .and_then(|rho_home| crate::paths::bot_place(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);

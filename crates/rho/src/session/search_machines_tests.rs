@@ -90,9 +90,6 @@ fn pages_take_each_machines_own_order_in_turn() {
 // them for its own conversation. Owner: which machines a search covers.
 #[test]
 fn only_the_bots_chat_covers_every_machine_unasked() {
-    if !crate::app::bot::test_support::has_bot() {
-        return;
-    }
     let home = tempfile::TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

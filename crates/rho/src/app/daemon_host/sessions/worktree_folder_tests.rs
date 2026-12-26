@@ -25,6 +25,7 @@ use crate::{
                 grant::OpenWith,
                 reopen::FirstTurn,
                 test_sessions::{files, isolated_delete_home},
+                unattended::SavedOpening,
                 Pass, Prune,
             },
         },
@@ -32,6 +33,8 @@ use crate::{
     },
     caller_context::{CallerContext, Scope},
     git::test_git::git,
+    permission::PermissionMode,
+    workspace::{ProjectTrust, ProjectTrusts},
     worktree::{Aside, Kind, Made},
 };
 
@@ -229,8 +232,17 @@ async fn delete(sessions: &Sessions, seen: String) -> WorktreeDeleteOutcome {
 }
 
 async fn reopen(sessions: &Sessions) -> Result<Restored, String> {
+    reopen_in(sessions, PermissionMode::Supervised).await
+}
+
+/// Opens the session again, which was last in `mode`.
+async fn reopen_in(sessions: &Sessions, mode: PermissionMode) -> Result<Restored, String> {
     let mut record = job(sessions);
-    let restored = sessions.restore_worktree(&mut record, Restore::Turns);
+    let setup = rho_protocol::SessionSetup::default();
+    let opening = SavedOpening::of_setup(&setup, ProjectTrusts::UNTRUSTED, mode);
+    record.opening = Some(opening);
+    let trust = ProjectTrust::Untrusted;
+    let restored = sessions.restore_worktree(&mut record, Restore::Turns, trust);
     restored.await.map_err(|error| error.message)
 }
 
@@ -740,14 +752,16 @@ async fn a_checkout_still_being_made_is_left_alone() {
         .unwrap();
     let before = files(&shop.at("web"));
 
-    let refused = reopen(&shop.sessions).await;
+    // Whose session may run it.
+    let reopen = || reopen_in(&shop.sessions, PermissionMode::Bypass);
+    let refused = reopen().await;
     let during = files(&shop.at("web"));
     drop(process.stdin.take());
     process.wait().unwrap();
 
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(during, before);
-    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+    assert_eq!(reopen().await, Ok(Restored::OnBranch));
     assert!(shop.root.join("worktrees/hooked").exists());
 }
 
@@ -999,12 +1013,13 @@ async fn work_done_while_a_failing_hook_ran_is_not_lost() {
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         crate::executable::write_program(&hook, &format!("#!/bin/sh\n{during}\nexit 1\n"));
 
-        let failed = reopen(&shop.sessions).await;
+        // Only there does the repository's own hook run.
+        let failed = reopen_in(&shop.sessions, PermissionMode::Bypass).await;
 
         assert!(failed.is_err(), "{case}");
         assert_eq!(shop.at("web").exists(), stays, "{case}");
         std::fs::remove_file(&hook).unwrap();
-        let again = reopen(&shop.sessions).await;
+        let again = reopen_in(&shop.sessions, PermissionMode::Bypass).await;
         assert_eq!(again.is_err(), stays, "{case}: {again:?}");
     }
 }
@@ -1232,7 +1247,7 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
     let mut record = job(sessions);
 
     let read = sessions
-        .restore_worktree(&mut record, Restore::Reading)
+        .restore_worktree(&mut record, Restore::Reading, ProjectTrust::Untrusted)
         .await
         .unwrap();
     let during = files(&shop.folder);

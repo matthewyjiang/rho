@@ -409,6 +409,16 @@ async fn route(
     if let Some(login) = login {
         let _ = login.send(LoginEvent::Lost);
     }
+    release_fences(fences).await;
+}
+
+/// Lets go of every fence still in the channel, also one that is being sent
+/// right now. Dropping the receiver alone can miss that one: it would stay in
+/// the channel for as long as its [`Link`] lives, and whoever sent it would
+/// wait forever.
+async fn release_fences(mut fences: mpsc::UnboundedReceiver<oneshot::Sender<()>>) {
+    fences.close();
+    while fences.recv().await.is_some() {}
 }
 
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
@@ -500,3 +510,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
 fn lock(routes: &Mutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
     routes.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;

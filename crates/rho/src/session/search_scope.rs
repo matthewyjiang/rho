@@ -60,10 +60,6 @@ impl Reader {
     /// find besides its own.
     pub fn finds(self) -> &'static str {
         match self {
-            // While the bot is off, its chat is a session like any other.
-            Self::Session if !crate::app::bot::is_on() => {
-                "f.person_facing and f.bot is not 'channel'"
-            }
             Self::Session | Self::Linked => "f.person_facing and f.bot is null",
             Self::BotChat => "f.person_facing and f.bot is not 'chat'",
         }

@@ -83,6 +83,8 @@ pub(crate) enum Refused {
          the most there can be"
     )]
     TooManyOpen,
+    #[error("that session does other work of the bot's already")]
+    OtherWork,
     #[error("this question is not open any more")]
     NotAsked,
     #[error("this is being started already")]
@@ -153,8 +155,25 @@ fn saved(rho_home: &Path) -> Record {
     state_file::read(&file, "a bot's record").unwrap_or_default()
 }
 
+/// A session in which the machine's bot talks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedTalk {
+    /// What the bot is called.
+    pub(crate) bot: String,
+    /// The name of the channel it answers in; none in the private chat.
+    pub(crate) channel: Option<String>,
+}
+
+/// The talk that `session` is, which works in `workspace`.
+pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
+    let rho_home = crate::paths::rho_dir().ok()?;
+    // The folder first, which spares other sessions the read.
+    let place = crate::paths::bot_place(workspace, &rho_home)?;
+    saved(&rho_home).talk(session, place)
+}
+
 /// Whether `session`, which works in `workspace`, is the private chat of this
-/// machine's bot. A subagent of the chat works there too and is not.
+/// machine's bot.
 pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
     let Ok(rho_home) = crate::paths::rho_dir() else {
         return false;
@@ -437,7 +456,7 @@ impl Bots {
     }
 
     fn save(&self, record: &Record) -> io::Result<()> {
-        state_file::write(&self.0.file, record).map_err(io::Error::other)
+        state_file::write_over_leftover(&self.0.file, record).map_err(io::Error::other)
     }
 
     /// Saves how far the channels were read as the daemon stops, which a
