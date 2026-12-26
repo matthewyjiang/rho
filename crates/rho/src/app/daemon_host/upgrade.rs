@@ -125,6 +125,9 @@ impl Upgrades {
         let Some(replacement) = executable.replacement() else {
             *lock(&self.pending) = None;
             watch.probed = None;
+            // A move that was undone for it may finish again.
+            watch.prepared = None;
+            watch.prepare_at = None;
             let newer_client = lock(&self.newer_client).clone();
             if newer_client.is_some() && watch.warned != newer_client {
                 tracing::warn!(

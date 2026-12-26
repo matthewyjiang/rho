@@ -378,18 +378,23 @@ pub(super) fn keyring_warning(manager: ServiceManager) -> anyhow::Result<Option<
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
     validate_name("token", &args.token)?;
     let unmoved = keep_from_moving().await?;
-    let Some(SetUp { service, home, .. }) = set_up()? else {
-        return setup_daemon::setup(args, cli, unmoved).await;
+    let reinstalled = match reinstall(args, cli).await {
+        Ok(Some(reinstalled)) => reinstalled,
+        Ok(None) => return setup_daemon::setup(args, cli, unmoved).await,
+        Err(error) => {
+            if let Some(unmoved) = unmoved {
+                unmoved.put_back().await;
+            }
+            return Err(error);
+        }
     };
-    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
-    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    if let Some(warning) = keyring_warning(service.manager)? {
-        eprintln!("{warning}");
-    }
-    // The service reads the config this command did, for the same store.
-    let spec = service_spec(&plan, cli.config.as_deref())?;
-    let text = setup_service::render(&service, &spec, &home)?;
-    install(&service, &text, plan.listen)?;
+    let Reinstalled {
+        service,
+        home,
+        plan,
+        store,
+        spec,
+    } = reinstalled;
     if let Some(unmoved) = unmoved {
         unmoved.changed(/*still_at*/ None)?;
     }
@@ -423,6 +428,39 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         eprintln!("{warning}");
     }
     Ok(())
+}
+
+/// A bridge's service of its own, set up again.
+struct Reinstalled {
+    service: ServiceFiles,
+    home: PathBuf,
+    plan: Plan,
+    store: CredentialStoreBackend,
+    spec: ServiceSpec,
+}
+
+/// Has the service the bridge has of its own run it as `args` say; `None`
+/// where it has none.
+async fn reinstall(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<Option<Reinstalled>> {
+    let Some(SetUp { service, home, .. }) = set_up()? else {
+        return Ok(None);
+    };
+    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
+    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    if let Some(warning) = keyring_warning(service.manager)? {
+        eprintln!("{warning}");
+    }
+    // The service reads the config this command did, for the same store.
+    let spec = service_spec(&plan, cli.config.as_deref())?;
+    let text = setup_service::render(&service, &spec, &home)?;
+    install(&service, &text, plan.listen)?;
+    Ok(Some(Reinstalled {
+        service,
+        home,
+        plan,
+        store,
+        spec,
+    }))
 }
 
 /// Why no bridge can serve on `listen`.

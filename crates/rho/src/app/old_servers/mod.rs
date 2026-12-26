@@ -33,7 +33,7 @@ use self::{
     check::{check, Machine},
     find::find,
     looks::{Files, Looks},
-    takeover::Mover,
+    takeover::{BrokenOff, Mover},
 };
 pub(super) use self::{
     note::Note,
@@ -264,40 +264,69 @@ pub(super) async fn leave_to_older(paths: &DaemonPaths, next: &Executable) {
 pub(super) struct Unmoved {
     paths: DaemonPaths,
     unit: String,
+    broken_off: Option<BrokenOff>,
     _held: Held,
 }
 
 impl Unmoved {
     /// Breaks off an unfinished move of the service `unit`.
     pub(super) async fn of(paths: &DaemonPaths, unit: &str) -> anyhow::Result<Self> {
-        let unmoved = {
+        let mut unmoved = {
             let (paths, unit) = (paths.clone(), unit.to_owned());
-            move || {
-                let (held, serves_again) = takeover::break_off(&paths, &unit)?;
-                let unmoved = Self {
+            tokio::task::spawn_blocking(move || {
+                let (held, broken_off) = takeover::break_off(&paths, &unit)?;
+                anyhow::Ok(Self {
                     paths,
                     unit,
+                    broken_off,
                     _held: held,
-                };
-                anyhow::Ok((unmoved, serves_again))
-            }
+                })
+            })
+            .await??
         };
-        let (unmoved, serves_again) = tokio::task::spawn_blocking(unmoved).await??;
-        if let Some(service) = serves_again {
-            let started = async {
-                // A daemon may still listen there, or try to.
-                if let Ok(connection) = daemon::connect(paths, ConnectAs::Frontend.hello()).await {
-                    crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
-                }
-                tokio::task::spawn_blocking(move || service.start()).await??;
-                anyhow::Ok(())
-            };
-            if let Err(error) = started.await {
-                let error = format!("{error:#}");
-                tracing::warn!(service = unit, %error, "could not have an older rho service serve again");
-            }
+        if unmoved.broken_off.is_none() {
+            return Ok(unmoved);
         }
-        Ok(unmoved)
+        // A daemon may still listen there, or try to.
+        if let Err(error) = unmoved.apply().await {
+            let error = format!("{error:#}");
+            tracing::warn!(service = unit, %error, "could not have the daemon give up an older rho service's address");
+        }
+        Ok(tokio::task::spawn_blocking(move || {
+            if let Some(Err(error)) = unmoved.broken_off.as_mut().map(BrokenOff::start) {
+                tracing::warn!(service = %unmoved.unit, %error, "could not have an older rho service serve again");
+            }
+            unmoved
+        })
+        .await?)
+    }
+
+    /// Has a daemon that runs follow its listen record.
+    async fn apply(&self) -> anyhow::Result<()> {
+        if let Ok(connection) = daemon::connect(&self.paths, ConnectAs::Frontend.hello()).await {
+            crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
+        }
+        Ok(())
+    }
+
+    /// Leaves the address served as it was, as the caller could not change the
+    /// service.
+    pub(super) async fn put_back(mut self) {
+        let Some(broken_off) = self.broken_off.take() else {
+            return;
+        };
+        let paths = self.paths.clone();
+        let put_back = async {
+            let changed = tokio::task::spawn_blocking(move || broken_off.put_back(&paths));
+            if changed.await?? {
+                self.apply().await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = put_back.await {
+            let error = format!("{error:#}");
+            tracing::warn!(service = %self.unit, %error, "could not have rho serve an older service's address again");
+        }
     }
 
     /// Forgets what rho did about the service, which its caller changed or
