@@ -172,6 +172,16 @@ async fn resolve_routes_prompts_to_commands() {
             turn("/$demo\nreview this\nand this", &["demo"]),
         ),
         (
+            "prompt template with its argument on the next line",
+            "/prompt:review\nsrc/lib.rs",
+            turn("Review src/lib.rs carefully", &[]),
+        ),
+        (
+            "multiline text that starts with a path",
+            "/etc/hosts is wrong\nfix it",
+            turn("/etc/hosts is wrong\nfix it", &[]),
+        ),
+        (
             "other multiline commands stay prose",
             "/model\ngpt-5",
             turn("/model\ngpt-5", &[]),

@@ -10,7 +10,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::{render::truncate_one_line, theme::Theme};
+use super::{render::truncate_one_line, theme::Theme, App};
 
 /// Match the copy toast so status feedback does not linger longer than other
 /// corner notices.
@@ -201,17 +201,40 @@ fn tone_style(tone: StatusTone) -> Style {
     }
 }
 
+impl App {
+    /// Draws the toast, under the copy notice, and without one the warning
+    /// about what the composer holds.
+    pub(super) fn render_status_overlay(&self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
+        let toast = self
+            .status_overlay
+            .as_ref()
+            .filter(|overlay| overlay.is_visible(now))
+            .map(|overlay| (overlay.message(), overlay.tone()));
+        let warning = || Some((self.unsent_command_notice()?, StatusTone::Warning));
+        let Some((message, tone)) = toast.or_else(warning) else {
+            return;
+        };
+        let copy_offset = self
+            .history
+            .copy_notice()
+            .filter(|notice| notice.is_visible(now))
+            .map(|_| area.height.min(3))
+            .unwrap_or(0);
+        render_toast(frame, area, message, tone, /*top_offset*/ copy_offset);
+    }
+}
+
 /// Draw a one-line top-right toast, stacked under `top_offset` rows (copy notice).
 ///
 /// No box borders: mermaid and other art detectors treat `┌` as diagram chrome.
-pub(super) fn render_status_overlay(
+fn render_toast(
     frame: &mut Frame<'_>,
     area: Rect,
-    overlay: &StatusOverlay,
-    now: Instant,
+    message: &str,
+    tone: StatusTone,
     top_offset: u16,
 ) {
-    if !overlay.is_visible(now) || area.width == 0 || area.height == 0 {
+    if area.width == 0 || area.height == 0 {
         return;
     }
     if top_offset >= area.height {
@@ -219,7 +242,7 @@ pub(super) fn render_status_overlay(
     }
 
     let max_width = area.width as usize;
-    let text = truncate_one_line(overlay.message(), max_width.saturating_sub(2).max(1));
+    let text = truncate_one_line(message, max_width.saturating_sub(2).max(1));
     let popup_width = UnicodeWidthStr::width(text.as_str())
         .saturating_add(2)
         .min(max_width)
@@ -236,7 +259,7 @@ pub(super) fn render_status_overlay(
     frame.render_widget(
         Paragraph::new(format!(" {text} "))
             .alignment(Alignment::Right)
-            .style(Theme::surface().patch(tone_style(overlay.tone()))),
+            .style(Theme::surface().patch(tone_style(tone))),
         popup,
     );
 }
