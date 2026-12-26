@@ -36,8 +36,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How many tabs a session may have open, a tripwire rather than a target.
-/// Each heavy real page measured 23 to 153 MB of PSS in chrome-headless-shell
-/// on Linux, so ten bound the worst case near 1.5 GB.
+/// Ten tabs of six ad-heavy news and weather sites took 4.4 to 4.9 GB of PSS.
+/// Frames from other sites have processes of their own, which tabs share: ten
+/// tabs of a test page with 25 such frames took 1.0 GB when all embedded the
+/// same ten sites, and 2.0 GB when each embedded ten others
+/// (chrome-headless-shell 158, Linux).
 pub(super) const TAB_LIMIT: usize = 10;
 
 /// Resolves after the page has drawn two frames, by when it has acted on an

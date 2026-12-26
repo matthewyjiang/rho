@@ -1,5 +1,5 @@
-//! Actions in frames from another site, against a real chrome-headless-shell,
-//! with the frames in the page's process and in their own. Set
+//! Actions in frames, against a real chrome-headless-shell, which runs those
+//! from the page's site in its process and others in their own. Set
 //! `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `cargo test -p rho-coding-agent --lib tools::browser::recipient -- --ignored`.
 
@@ -27,7 +27,6 @@ use rho_sdk::{
     SessionOptions, ToolCompletion, UserInput, Workspace, WorkspacePolicy,
 };
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
@@ -165,9 +164,9 @@ const GIVES: &str = r##"<input id="field"
 /// to drag and drop across its bottom, that notes in its title what the mouse
 /// and the keyboard do in it. A move with a button held is a `mousemove`, any
 /// other a `pointer`. The page has something to drag too, at its top left, and
-/// counts in its title the moves it hears of, from 1000 once its drag ended.
+/// counts in its title the moves it hears of, and 1000 for each end of its drag.
 const HOLDS: &str = r##"<title>0</title><body style="margin: 0" onmousemove="document.title++">
-<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; width: 80px; height: 40px" ondragend="document.title = 1000">Drag</p>
+<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; width: 80px; height: 40px" ondragend="document.title = +document.title + 1000">Drag</p>
 <iframe src="http://127.0.0.2:PORT/holding"
   style="position: absolute; left: 100px; top: 100px; width: 400px; height: 300px; border: 0; transform-origin: 0 0; transform: scale(0.5)"></iframe>"##;
 const HOLDING: &str = r##"<title></title><body style="margin: 0; user-select: none">
@@ -188,22 +187,54 @@ for (const type of ["mousedown", "mouseup", "mousemove", "keyup"]) addEventListe
 }, true);
 </script>"##;
 
+/// [`HOLDS`] with a second such frame below the first, of the same origin.
+const PAIR: &str = r##"<iframe src="http://127.0.0.2:PORT/taking"
+  style="position: absolute; left: 100px; top: 300px; width: 400px; height: 300px; border: 0; transform-origin: 0 0; transform: scale(0.5)"></iframe>"##;
+
 /// A frame that logs a message.
 const LOGS: &str = r##"<iframe src="http://127.0.0.2:PORT/logged"></iframe>"##;
 const LOGGED: &str = "<script>console.log('from the frame')</script>";
 
-async fn serve(moves: Arc<Moves>) -> u16 {
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
+/// Where a page's frame at [`FRAME_HOST`] is from. Never the page's origin.
+#[derive(Debug, Clone, Copy)]
+pub(in super::super) enum FrameOf {
+    /// The page's host, on another port. It runs in the page's process.
+    PagesSite,
+    /// Another host. It runs in a process of its own.
+    AnotherSite,
+}
+
+/// Serves the pages: the page's port, and its frame's origin.
+async fn serve(moves: Arc<Moves>, frame: FrameOf) -> (u16, String) {
+    let page = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = page.local_addr().unwrap().port();
+    let origin = match frame {
+        FrameOf::AnotherSite => format!("http://{FRAME_HOST}:{port}"),
+        FrameOf::PagesSite => {
+            let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+            let frames = listener.local_addr().unwrap().port();
+            let origin = format!("http://{PAGE_HOST}:{frames}");
+            answer(listener, Arc::clone(&moves), port, origin.clone());
+            origin
+        }
+    };
+    answer(page, moves, port, origin.clone());
+    (port, origin)
+}
+
+/// Answers on `listener`, in pages at `port` with a frame from `frame_origin`.
+fn answer(listener: tokio::net::TcpListener, moves: Arc<Moves>, port: u16, frame_origin: String) {
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let moves = Arc::clone(&moves);
+            let frame_origin = frame_origin.clone();
             tokio::spawn(async move {
                 let mut request = vec![0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let turns = PAGE.replace("/frame", "/turning");
                 let covered = format!("{DRAWN}{COVER}");
+                let pair = format!("{HOLDS}{PAIR}");
                 let body = match request.split_whitespace().nth(1) {
                     Some("/frame") => FRAME,
                     Some("/turns") => &turns,
@@ -224,7 +255,8 @@ async fn serve(moves: Arc<Moves>) -> u16 {
                     Some("/places") => PLACES,
                     Some("/gives") => GIVES,
                     Some("/holds") => HOLDS,
-                    Some("/holding") => HOLDING,
+                    Some("/pair") => &pair,
+                    Some("/holding" | "/taking") => HOLDING,
                     Some("/logs") => LOGS,
                     Some("/logged") => LOGGED,
                     Some("/moves") => MOVES,
@@ -239,7 +271,9 @@ async fn serve(moves: Arc<Moves>) -> u16 {
                     }
                     _ => PAGE,
                 };
-                let body = body.replace("PORT", &port.to_string());
+                let body = body
+                    .replace(&format!("http://{FRAME_HOST}:PORT"), &frame_origin)
+                    .replace("PORT", &port.to_string());
                 let response = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
                     body.len()
@@ -248,7 +282,6 @@ async fn serve(moves: Arc<Moves>) -> u16 {
             });
         }
     });
-    port
 }
 
 /// Allows page actions on `hosts`, and records the address of each request.
@@ -273,22 +306,22 @@ pub(in super::super) struct Fixture {
     pub(in super::super) browsers: Arc<Browsers>,
     pub(in super::super) tabs: Arc<SessionTabs>,
     port: u16,
+    frame_origin: String,
     moves: Arc<Moves>,
 }
 
 impl Fixture {
-    pub(in super::super) async fn new(isolated: bool, path: &str) -> Self {
+    /// With the page at `path`, whose frame is of another site.
+    pub(in super::super) async fn new(path: &str) -> Self {
+        Self::with(FrameOf::AnotherSite, path).await
+    }
+
+    pub(in super::super) async fn with(frame: FrameOf, path: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let executable: PathBuf = std::env::var_os("RHO_BROWSER_EXECUTABLE")
-            .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE")
-            .into();
-        let executable = if isolated {
-            isolating(&executable, home.path())
-        } else {
-            executable
-        };
+        let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+            .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
         let config = BrowserConfig {
-            executable: Some(executable),
+            executable: Some(executable.into()),
             ..BrowserConfig::default()
         };
         let browsers = Browsers::for_daemon(
@@ -299,7 +332,7 @@ impl Fixture {
         let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
         let tabs = Arc::new(SessionTabs::new(browser));
         let moves = Arc::default();
-        let port = serve(Arc::clone(&moves)).await;
+        let (port, frame_origin) = serve(Arc::clone(&moves), frame).await;
         let mut held = tabs.hold().await.unwrap();
         let context = Arc::clone(&held.context);
         let open = held.tabs.open(&context).await.unwrap();
@@ -312,6 +345,7 @@ impl Fixture {
             browsers,
             tabs,
             port,
+            frame_origin,
             moves,
         }
     }
@@ -408,10 +442,10 @@ impl Fixture {
         values.try_into().expect("a page with one frame")
     }
 
-    /// Waits until the page's frame, at `(x, y)` of the viewport, hears of the
+    /// Waits until the frame at `path`, at `(x, y)` of the viewport, hears of the
     /// pointer: the browser drops input to one in a process of its own that has
     /// not painted yet.
-    pub(in super::super) async fn hears(&self, x: f64, y: f64) {
+    pub(in super::super) async fn hears(&self, path: &str, x: f64, y: f64) {
         const HEARD: &str = r##"(() => {
   if (globalThis.heard === undefined) {
     globalThis.heard = false;
@@ -424,7 +458,9 @@ impl Fixture {
         let hears = async {
             for step in 0.. {
                 let frames = open.tab().frames(CALL_LIMIT).await.unwrap().frames;
-                if frames[1].evaluate(HEARD).await.unwrap() == json!(true) {
+                let frame = frames.iter().find(|frame| frame.url.ends_with(path));
+                let frame = frame.expect("the frame is there once the page loaded");
+                if frame.evaluate(HEARD).await.unwrap() == json!(true) {
                     break;
                 }
                 // Another place each time, as a move to the same one is none.
@@ -464,17 +500,11 @@ impl Fixture {
     pub(in super::super) fn address(&self, host: &str, path: &str) -> String {
         format!("http://{host}:{}{path}", self.port)
     }
-}
 
-/// `executable` with site isolation on.
-pub(in super::super) fn isolating(executable: &std::path::Path, dir: &std::path::Path) -> PathBuf {
-    let script = dir.join("isolating");
-    let run = format!(
-        "#!/bin/sh\nexec '{}' --site-per-process \"$@\"\n",
-        executable.display()
-    );
-    crate::executable::write_program(&script, &run);
-    script
+    /// `path` where the page's frame is from.
+    pub(in super::super) fn frame_address(&self, path: &str) -> String {
+        format!("{}{path}", self.frame_origin)
+    }
 }
 
 pub(in super::super) fn click(x: u32, y: u32) -> (Action, Value) {
@@ -493,31 +523,28 @@ pub(in super::super) fn type_text(text: &str) -> (Action, Value) {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn an_action_in_another_sites_frame_needs_both_sites_allowed() {
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/").await;
-        let mut outcomes = Vec::new();
-        for hosts in [
-            &[PAGE_HOST][..],
-            &[FRAME_HOST][..],
-            &[PAGE_HOST, FRAME_HOST][..],
-        ] {
-            outcomes.push(fixture.call(hosts, &[click(50, 120)]).await);
-        }
-        let page = fixture.address(PAGE_HOST, "/");
-        let frame = fixture.address(FRAME_HOST, "/frame");
-        let both = vec![page.clone(), frame];
-        let denied = vec![Some(ToolErrorKind::PolicyDenied)];
-        assert_eq!(
-            outcomes,
-            [
-                (denied.clone(), both.clone()),
-                (denied, vec![page]),
-                (vec![None], both),
-            ],
-            "isolated: {isolated}"
-        );
-        fixture.browsers.close().await;
+    let fixture = Fixture::new("/").await;
+    let mut outcomes = Vec::new();
+    for hosts in [
+        &[PAGE_HOST][..],
+        &[FRAME_HOST][..],
+        &[PAGE_HOST, FRAME_HOST][..],
+    ] {
+        outcomes.push(fixture.call(hosts, &[click(50, 120)]).await);
     }
+    let page = fixture.address(PAGE_HOST, "/");
+    let frame = fixture.address(FRAME_HOST, "/frame");
+    let both = vec![page.clone(), frame];
+    let denied = vec![Some(ToolErrorKind::PolicyDenied)];
+    assert_eq!(
+        outcomes,
+        [
+            (denied.clone(), both.clone()),
+            (denied, vec![page]),
+            (vec![None], both),
+        ]
+    );
+    fixture.browsers.close().await;
 }
 
 // Covers: which address the policy is asked about for each kind of frame, on
@@ -530,51 +557,48 @@ async fn an_action_in_another_sites_frame_needs_both_sites_allowed() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn the_policy_hears_the_address_of_each_kind_of_frame() {
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/kinds").await;
-        fixture.gone("/to-").await;
-        let page = fixture.address(PAGE_HOST, "/kinds");
-        let cases = [
-            ("same origin", None),
-            ("another", Some(fixture.address(FRAME_HOST, "/field"))),
-            ("sandboxed", Some(fixture.address(PAGE_HOST, "/field"))),
-            ("srcdoc", None),
-            ("sandboxed srcdoc", None),
-            ("the page's origin in another", None),
-            (
-                "srcdoc in another",
-                Some(fixture.address(FRAME_HOST, "/around-srcdoc")),
-            ),
-            ("moved to blob", Some(fixture.address(FRAME_HOST, ""))),
-            (
-                "moved to about:blank",
-                Some(fixture.address(FRAME_HOST, "")),
-            ),
-        ];
-        let mut asked = Vec::new();
-        for (row, (kind, _)) in (0..).zip(&cases) {
-            let calls = [click(50, 70 * row + 20), type_text("x")];
-            asked.push((*kind, fixture.call(&[PAGE_HOST, FRAME_HOST], &calls).await));
-        }
-        let expected: Vec<_> = cases
-            .into_iter()
-            .map(|(kind, frame)| {
-                let each: Vec<_> = [Some(page.clone()), frame].into_iter().flatten().collect();
-                (kind, (vec![None, None], [each.clone(), each].concat()))
-            })
-            .collect();
-        assert_eq!(asked, expected, "isolated: {isolated}");
-        let moved_to_data = [click(50, 70 * 9 + 20)];
-        assert_eq!(
-            fixture.call(&[PAGE_HOST, FRAME_HOST], &moved_to_data).await,
-            (
-                vec![Some(ToolErrorKind::PolicyDenied)],
-                vec![page, "data:".to_owned()]
-            ),
-            "isolated: {isolated}"
-        );
-        fixture.browsers.close().await;
+    let fixture = Fixture::new("/kinds").await;
+    fixture.gone("/to-").await;
+    let page = fixture.address(PAGE_HOST, "/kinds");
+    let cases = [
+        ("same origin", None),
+        ("another", Some(fixture.address(FRAME_HOST, "/field"))),
+        ("sandboxed", Some(fixture.address(PAGE_HOST, "/field"))),
+        ("srcdoc", None),
+        ("sandboxed srcdoc", None),
+        ("the page's origin in another", None),
+        (
+            "srcdoc in another",
+            Some(fixture.address(FRAME_HOST, "/around-srcdoc")),
+        ),
+        ("moved to blob", Some(fixture.address(FRAME_HOST, ""))),
+        (
+            "moved to about:blank",
+            Some(fixture.address(FRAME_HOST, "")),
+        ),
+    ];
+    let mut asked = Vec::new();
+    for (row, (kind, _)) in (0..).zip(&cases) {
+        let calls = [click(50, 70 * row + 20), type_text("x")];
+        asked.push((*kind, fixture.call(&[PAGE_HOST, FRAME_HOST], &calls).await));
     }
+    let expected: Vec<_> = cases
+        .into_iter()
+        .map(|(kind, frame)| {
+            let each: Vec<_> = [Some(page.clone()), frame].into_iter().flatten().collect();
+            (kind, (vec![None, None], [each.clone(), each].concat()))
+        })
+        .collect();
+    assert_eq!(asked, expected);
+    let moved_to_data = [click(50, 70 * 9 + 20)];
+    assert_eq!(
+        fixture.call(&[PAGE_HOST, FRAME_HOST], &moved_to_data).await,
+        (
+            vec![Some(ToolErrorKind::PolicyDenied)],
+            vec![page, "data:".to_owned()]
+        )
+    );
+    fixture.browsers.close().await;
 }
 
 // Covers: when the tab moved to another site than the one the policy was asked
@@ -584,7 +608,7 @@ async fn the_policy_hears_the_address_of_each_kind_of_frame() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn an_action_stops_when_the_tab_moved_to_another_site() {
-    let fixture = Fixture::new(/*isolated*/ false, "/").await;
+    let fixture = Fixture::new("/").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let open = held.tabs.get(None).unwrap();
     let context = denying();
@@ -610,7 +634,7 @@ async fn an_action_stops_when_the_tab_moved_to_another_site() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_call_stops_when_the_tab_moves_during_its_approval() {
-    let fixture = Fixture::new(/*isolated*/ false, "/").await;
+    let fixture = Fixture::new("/").await;
     std::fs::write(fixture.home.path().join("file.txt"), "file").unwrap();
     let start = fixture.address(PAGE_HOST, "/moves");
     let by_ref = |name| json!({ "type": "ref", "ref": name });
@@ -676,32 +700,26 @@ async fn a_call_stops_when_the_tab_moves_during_its_approval() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_reply_says_when_the_focus_left_mid_text() {
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/gives").await;
-        let mut held = fixture.tabs.hold().await.unwrap();
-        let open = held.tabs.get(None).unwrap();
-        open.evaluate("document.getElementById('field').focus()")
-            .await
-            .unwrap();
-        let context = denying();
-        let asks = asks(open, &context).await;
-        let mut replies = Vec::new();
-        for text in ["ab", "cdef"] {
-            let done = actions::run(open, &Act::Type(text.to_owned()), &asks).await;
-            let reply = done.unwrap().text;
-            replies.push((
-                reply.starts_with("Typed"),
-                reply.contains("check the field"),
-            ));
-        }
-        assert_eq!(
-            replies,
-            [(true, false), (false, true)],
-            "isolated: {isolated}"
-        );
-        drop(held);
-        fixture.browsers.close().await;
+    let fixture = Fixture::new("/gives").await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    open.evaluate("document.getElementById('field').focus()")
+        .await
+        .unwrap();
+    let context = denying();
+    let asks = asks(open, &context).await;
+    let mut replies = Vec::new();
+    for text in ["ab", "cdef"] {
+        let done = actions::run(open, &Act::Type(text.to_owned()), &asks).await;
+        let reply = done.unwrap().text;
+        replies.push((
+            reply.starts_with("Typed"),
+            reply.contains("check the field"),
+        ));
     }
+    assert_eq!(replies, [(true, false), (false, true)]);
+    drop(held);
+    fixture.browsers.close().await;
 }
 
 // Covers: when another site's frame takes the focus by script while the agent
@@ -715,8 +733,8 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
     // Far more keys than the frame needs to answer the page's message.
     let secret = "s".repeat(1000);
     let hosts = [PAGE_HOST, FRAME_HOST];
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/").await;
+    for frame_of in [FrameOf::PagesSite, FrameOf::AnotherSite] {
+        let fixture = Fixture::with(frame_of, "/").await;
         let calls = [click(50, 20), type_text(&secret), type_text(&secret)];
         let (stolen, _) = fixture.call(&hosts, &calls).await;
         let [_, leaked] = fixture.fields().await;
@@ -732,7 +750,7 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
                 vec![None, None],
                 "meant".to_owned()
             ),
-            "isolated: {isolated}, leaked: {}",
+            "{frame_of:?}, leaked: {}",
             leaked.len()
         );
         fixture.browsers.close().await;
@@ -747,8 +765,8 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
-    let fixture = Fixture::new(/*isolated*/ true, "/turns").await;
-    fixture.hears(50.0, 120.0).await;
+    let fixture = Fixture::new("/turns").await;
+    fixture.hears("/turning", 50.0, 120.0).await;
     let hosts = [PAGE_HOST, FRAME_HOST, "127.0.0.3"];
     let calls = [click(50, 120), type_text(&"s".repeat(1000))];
     let (outcomes, _) = fixture.call(&hosts, &calls).await;
@@ -783,7 +801,7 @@ async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_frame_that_hangs_does_not_stop_typing_in_an_editor() {
-    let fixture = Fixture::new(/*isolated*/ true, "/editor").await;
+    let fixture = Fixture::new("/editor").await;
     let calls = [click(50, 20), type_text("fine")];
     let (outcomes, _) = fixture.call(&[PAGE_HOST], &calls).await;
     let mut held = fixture.tabs.hold().await.unwrap();
@@ -806,8 +824,7 @@ async fn an_action_in_a_frame_rho_cannot_reach_is_refused() {
     let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
         .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
     let profile = tempfile::tempdir().unwrap();
-    let mut options = LaunchOptions::new(executable, profile.path());
-    options.extra_args.push("--site-per-process".to_owned());
+    let options = LaunchOptions::new(executable, profile.path());
     let browser = Browser::launch(&options).await.unwrap();
     let connection = browser.connection();
     let context = connection.call(&CreateBrowserContext {}).await.unwrap();
@@ -815,7 +832,7 @@ async fn an_action_in_a_frame_rho_cannot_reach_is_refused() {
         .await
         .unwrap();
     let mut open = OpenTab::new("tab-1".to_owned(), tab, VIEWPORT);
-    let port = serve(Arc::default()).await;
+    let (port, _) = serve(Arc::default(), FrameOf::AnotherSite).await;
     open.load(&format!("http://{PAGE_HOST}:{port}/"))
         .await
         .unwrap();

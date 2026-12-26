@@ -546,9 +546,9 @@ unload_idle_after = "5m"
 # upload_dir = "/home/me/rho-uploads" # offer file_upload, with files from here
 ```
 
-- `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
+- `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing. rho logs a warning if it turns out to run frames from other sites in the page's own process.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
-- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use, and so do a person who has taken the browser over and a [download](/tools-workspace/browser#downloads) that is still running. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use, and so do a person who has taken the browser over and a [download](/tools-workspace/browser#downloads) that is still running. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone. Once no loaded session has a browser context left, the browser closes right away.
 - `javascript_exec`: `true` offers the `javascript_exec` tool, which runs the model's JavaScript in the page with the page's own privileges. Off by default. Read [opt-in tools](/tools-workspace/browser#opt-in-tools) first.
 - `upload_dir`: an absolute directory whose files `file_upload` may set on a page's file input. Setting it offers the tool. Files outside it, after following links, are refused; rho never uploads from the workspace.
 
