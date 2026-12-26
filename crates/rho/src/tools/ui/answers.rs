@@ -47,8 +47,11 @@ pub(super) struct Origin {
     pub(super) controls: Vec<Vec<Place>>,
     /// Every control the event reads, with a value or without.
     pub(super) reads: Vec<Place>,
-    /// Whether pressing the button was a choice, whatever its controls hold.
-    pub(super) pressed: bool,
+    /// Whether the event says something beside its controls' values.
+    pub(super) says_more: bool,
+    /// The buttons that send another event with the same values, as Reject
+    /// does beside Approve.
+    pub(super) rivals: Vec<Place>,
     /// The button, unless the event doesn't tell which item of a list it
     /// stands in.
     pub(super) button: Option<Place>,
@@ -108,7 +111,8 @@ fn read(
         at.is_some_and(|at| reads.iter().any(|reads| reads.reach(at)))
     });
     origin.reads = read.map(Drawn::place).collect();
-    origin.pressed = says_more(&event.context) || rivals(&drawn, event, scope);
+    origin.says_more = says_more(&event.context);
+    origin.rivals = rivals(&drawn, event, &reads).map(Drawn::place).collect();
     if places.iter().any(|place| drawn[*place].scope != *scope) {
         return page.same_press(&drawn, &places, event);
     }
@@ -172,7 +176,7 @@ fn read(
         .iter()
         .position(|drawn| drawn.component.id() == source && drawn.scope == *scope)?;
     origin.button = Some(drawn[place].place());
-    if answers.is_empty() || origin.pressed {
+    if answers.is_empty() || origin.says_more || !origin.rivals.is_empty() {
         answers.insert(0, page.press(&drawn, place, event));
     }
     Some(answers)
@@ -563,14 +567,20 @@ fn labelled(
     }
 }
 
-/// Whether a button sends another event that reads a place `event`, sent
-/// from `scope`, reads too, as Approve and Reject beside one note do.
-fn rivals(drawn: &[Drawn], event: &Event, scope: &Scope) -> bool {
-    let own = Reads::of_event(event, scope);
-    drawn.iter().any(|other| {
-        self::event(other.component)
-            .filter(|sent| *sent != event)
-            .is_some_and(|sent| own.share(&Reads::of_event(sent, &other.scope)))
+/// The buttons that send another event that reads a place `event` reads too,
+/// as Approve and Reject beside one note do. `own` is what `event` reads,
+/// from each scope it may have been sent from.
+fn rivals<'d, 'a>(
+    drawn: &'d [Drawn<'a>],
+    event: &'d Event,
+    own: &'d [Reads],
+) -> impl Iterator<Item = &'d Drawn<'a>> {
+    drawn.iter().filter(move |other| {
+        let sent = self::event(other.component).filter(|sent| *sent != event);
+        sent.is_some_and(|sent| {
+            let reads = Reads::of_event(sent, &other.scope);
+            own.iter().any(|own| own.share(&reads))
+        })
     })
 }
 

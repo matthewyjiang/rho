@@ -154,8 +154,9 @@ impl State {
     /// The person did `action` on `surface`, whose answers came from
     /// `origin`. Answers, and returns, the innermost marked part around each
     /// control that gave one, unless it could have come from elsewhere too.
-    /// The part around the button is answered where pressing it was a
-    /// choice, or the event reads no control in a marked part.
+    /// The part around the button is answered where the event reads no
+    /// control in a marked part, or pressing it was a choice: the event says
+    /// something of its own, or that part holds a rival button.
     ///
     /// When the action does not say which item of a template its button
     /// stands in, the first that still waits is taken for it: the count is
@@ -179,20 +180,21 @@ impl State {
                 settles.push(part.item.id.clone());
             }
         }
+        let around = |part: &&Part| match &origin.button {
+            Some(button) => part.holds.contains(button),
+            None => source_of(action)
+                .is_some_and(|source| part.holds.iter().any(|(id, _)| id == source)),
+        };
+        let mut waiting = parts.iter().filter(around);
+        let own = waiting
+            .find(|part| !self.marks.answered.contains(&part.item.id))
+            // Answered before, by an action whose turn may end first.
+            .or_else(|| parts.iter().find(around));
         let marked = |place| parts.iter().any(|part| part.holds.contains(place));
-        if origin.pressed || !origin.reads.iter().any(marked) {
-            let around = |part: &&Part| match &origin.button {
-                Some(button) => part.holds.contains(button),
-                None => source_of(action)
-                    .is_some_and(|source| part.holds.iter().any(|(id, _)| id == source)),
-            };
-            let mut waiting = parts.iter().filter(around);
-            let part = waiting
-                .find(|part| !self.marks.answered.contains(&part.item.id))
-                // Answered before, by an action whose turn may end first.
-                .or_else(|| parts.iter().find(around));
-            settles.extend(part.map(|part| part.item.id.clone()));
-        }
+        let direct = origin.says_more || !origin.reads.iter().any(marked);
+        let chosen =
+            |part: &&Part| direct || origin.rivals.iter().any(|rival| part.holds.contains(rival));
+        settles.extend(own.filter(chosen).map(|part| part.item.id.clone()));
         self.marks.answered.extend(settles.iter().cloned());
         settles
     }
