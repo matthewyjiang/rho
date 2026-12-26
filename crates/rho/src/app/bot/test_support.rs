@@ -305,6 +305,11 @@ impl Fake {
             id,
             "Please ask our lead to check the shipment.",
             json!({"target":"lead","task":task}),
+            super::Modes {
+                chosen: None,
+                otherwise: PermissionMode::Bypass,
+                runs_auto: true,
+            },
         )
         .await;
     }
@@ -315,6 +320,7 @@ impl Fake {
         id: u64,
         request: &str,
         arguments: Value,
+        modes: super::Modes,
     ) {
         use rho_sdk::{
             model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall},
@@ -350,14 +356,7 @@ impl Fake {
         let model = runtime.session(SessionOptions::new()).await.unwrap();
         model.complete(text).await.unwrap();
         bots.answered(CHANNEL, &ask);
-        bots.turn_with_work_was(
-            CHANNEL,
-            super::TurnWas::Finished,
-            Some(super::Modes {
-                chosen: None,
-                otherwise: PermissionMode::Bypass,
-            }),
-        );
+        bots.turn_with_work_was(CHANNEL, super::TurnWas::Finished, Some(modes));
     }
 
     pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {
@@ -366,6 +365,15 @@ impl Fake {
             .revision
             .clone();
         bots.set_work_approval(CHANNEL, &revision, required)
+            .unwrap();
+    }
+
+    pub(super) fn require_post_approval(&self, bots: &Bots, required: bool) {
+        let revision = bots.state().record.discord().unwrap().channels[&CHANNEL]
+            .post_approval
+            .revision
+            .clone();
+        bots.set_post_approval(CHANNEL, &revision, required)
             .unwrap();
     }
 

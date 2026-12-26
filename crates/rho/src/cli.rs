@@ -19,7 +19,9 @@ mod mcp;
 #[path = "cli_triggers.rs"]
 mod triggers;
 
-pub use bot::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName};
+pub use bot::{
+    BotApprovalName, BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName,
+};
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,

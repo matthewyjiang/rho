@@ -426,12 +426,23 @@ impl Bots {
                 .channels
                 .get_mut(&channel)
                 .ok_or(Refused::NotAdded)?;
-            if channel.work_approval.revision != revision {
-                return Err(Refused::WorkApprovalChanged);
-            }
+            channel.work_approval.change(revision, required)?;
             channel.invalidate_requests();
-            channel.work_approval = super::record::WorkApproval::new(required);
             Ok(())
+        })
+    }
+
+    /// Whether the owner confirms each post of the private chat to `channel`.
+    pub(crate) fn set_post_approval(
+        &self,
+        channel: ChannelId,
+        revision: &str,
+        required: bool,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.post_approval.change(revision, required)
         })
     }
 
