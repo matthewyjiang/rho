@@ -241,6 +241,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/bot/channel/remove` | `channel` | Removes a channel, deletes its conversations and its folder, and returns `{}`. |
 | `rho/bot/channel/open` | `channel` | `session`: the session that answers in an added channel, started if there is none yet. |
 | `rho/bot/channel/writers` | `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
+| `rho/bot/channel/work_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating the initial decision policy. Read the new revision from the bot watch. |
 | `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | Requires the selected bot’s ID, even with one bot. `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
 | `rho/bot/channel/level` | `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
 | `rho/bot/channel/can_read` | `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |
@@ -1665,6 +1666,8 @@ Everything else is there for a person who asks for the details.
 The session that answers in a channel reads the same way, but for three things. What people wrote is in the message's [`origin`](#who-wrote-a-user-message). It can also call `react`, whose `raw_input` has the `emoji`, one standard emoji on the message that @ed the bot; a turn has at most one, and it counts as an answer. And the text of a turn that sent nothing was for nobody in the channel, so a client shows it only with the details.
 
 #### What the bot asks for
+
+On each channel, `work_approval` carries `required` and an opaque `revision`. Missing means required and not editable. To change it, send the revision shown for that bot and channel. On conflict, refresh and ask the owner again. A change invalidates waiting requests. `required: false` skips only the initial work decision for an eligible live human request. It doesn't authorize a tool operation or outbound message. New work is always supervised; existing leads keep their own permissions.
 
 What the bot may do only once its person approved it is an `approval` in its private chat, whose `operation` is `bot`. It takes `allow_once` or `deny` and is withdrawn when it is impossible by now. It has an `action`, and the `asker` who had the bot ask, with the account's `id` and `name` and the `id` and `name` of its `channel`; no `asker` means nobody on Discord did.
 

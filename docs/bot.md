@@ -72,7 +72,7 @@ Each bot needs its own Discord app. The app must belong to you, not to a team. T
 | --- | --- |
 | `No access` | The bot ignores the account. That is everyone you didn't change, bots too. |
 | `Can ask` | It gets answers. |
-| `Can start work` | It gets answers, and can ask for [work](#work), which you approve. |
+| `Can start work` | It gets answers and can request [work](#work). By default you approve each request. |
 
 You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session.
 
@@ -161,22 +161,22 @@ With `work` access, mention the bot directly in a new text message: “@Pip, ple
 
 Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. Private approval blocks agent answers, but it does not verify a human at the keyboard.
 
-In the bot's private Rho chat, check the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination, lowering access or restarting the daemon cancels pending requests. If delivery fails, send a new request.
+When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination, lowering access or restarting the daemon cancels pending requests. If delivery fails, send a new request.
 
 ## Work
 
-An account that can start work can ask the bot for work in a project. The project is the top folder of a Git repository, in a folder the bot can read for that channel. A submodule or a linked worktree is none.
+A person with **Can start work** can mention the bot directly in a new message. The bot uses one tool, `start_work`, with a task and exactly one destination:
 
-The bot asks you first, in your private chat. The question says who asks and in which channel, the folder and its machine, the permission mode, and the whole task. Choose Start or Refuse. A yes holds for this one piece of work. The question waits as long as it takes, also after a restart, and doesn't hold up your chat. It closes by itself when the account loses its level, or when you remove the channel, Discord or the bot. In the terminal, press `Tab` in `rho bot chat` to get to it.
+- A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
+- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The channel gets no result from the lead.
 
-After a yes, the work runs in a session of its own, in a new worktree, in the mode that sessions started from your private chat get. It runs in the project that is at that path at the moment of your yes. The bot says so in the channel, and when the session is done, it tells there how the work ended, where others read it. If you write in that session yourself, it is yours: the bot says so in the channel and hears no more of it.
+**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. In the terminal, press `Tab` in `rho bot chat` to review it. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
-Work on a linked machine runs there, never in a looser mode than that machine allows. The link must not be limited to certain folders, as the worktree lies outside them. If Rho restarts there, the work counts as stopped, unless its session goes on by itself.
+Turn the setting off only if everyone with **Can start work** in that channel may initiate both actions without that first question. Someone taking over their Discord account can do the same. Changing the setting doesn't grant anyone work access, share folders, choose a lead or approve a Discord post. It cancels pending requests rather than granting them retroactively.
 
-- **Your yes is the guard, so read the whole task.** In Bypass, approved work can do anything you can, including changes that take effect later.
-- **Private things can get out with the outcome.** The bot is asked to leave them out, but nothing enforces that.
-- **A harmless task doesn't make the project harmless.** A file in it can mislead the session, as in any session of yours.
-- Someone who takes over a Discord account can ask as that person. They can't say yes.
+New work runs in a new worktree in **Supervised** mode even if your private chat defaults to Bypass. Writes and commands still need their own approval in the worker session. Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
+
+Other people in the channel can read a new worker's outcome. Private information can get out with it. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
 ## What it remembers
 
