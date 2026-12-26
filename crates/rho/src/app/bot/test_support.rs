@@ -69,7 +69,7 @@ pub(super) struct World {
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-pub(in crate::app) struct Fake {
+pub(crate) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,
     pub(super) credentials: Arc<MemoryCredentialStore>,
@@ -95,11 +95,14 @@ pub(super) fn thread(id: u64, last: u64, archived_at: &str) -> Value {
     })
 }
 
-/// A session that answers in a channel, which had no work started.
-pub(crate) async fn channel_session() -> super::ChannelSession {
+/// A session that answers one who may start work in a channel with none.
+pub(crate) async fn channel_session() -> (Fake, super::ChannelSession) {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
-    fake.answering(&bots, 201)
+    let work = rho_protocol::BotLevel::Work;
+    bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+    let session = fake.answering(&bots, 201);
+    (fake, session)
 }
 
 impl Fake {

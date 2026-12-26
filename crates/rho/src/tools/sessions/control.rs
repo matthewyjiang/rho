@@ -68,7 +68,12 @@ impl Call {
                 let session = self.arguments.get("session")?.as_str()?.to_owned();
                 Some(OpenWork::Cancel { session })
             }
-            _ => None,
+            Action::Read
+            | Action::New
+            | Action::Prompt
+            | Action::Steer
+            | Action::Wait
+            | Action::Answer => None,
         }
     }
 

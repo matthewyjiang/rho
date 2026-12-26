@@ -200,48 +200,65 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
 }
 
 // Covers: a stop from the channel that leaves the work's turn running, or that
-// waits for a process the worker started; or work told as done though stopped
+// waits for a process the worker started; or work that never began told as
+// cancelled part way
 // Owner: daemon bot work
 #[tokio::test]
 async fn a_stop_from_the_channel_ends_the_work_whatever_it_left_running() {
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    let sessions = sessions_with(&fake, &bots);
-    let processes = ProcessManager::new(ProcessLimits::default());
-    let task = ProcessRole::Task {
-        keep_warm: KeepWarm::Off,
-    };
-    let left = processes.start_as("sleep 300".into(), root.path(), None, task);
-    left.await.unwrap();
-    let session = load_waiting_on(&sessions, &root, |id| {
-        let (wait, processes) = (BackgroundWait::HostTurns, Some(processes.clone()));
-        SessionBackground::for_tests(id, wait, processes, /*subagents*/ None)
-    })
-    .await;
-    let id = session.id.as_str();
-    sessions
-        .configure(wire::SessionConfigureParams {
-            session: session_to_wire(session.id.clone()),
-            change: wire::SessionChange::PermissionMode {
-                mode: wire::PermissionMode::Supervised,
-            },
+    for has_begun in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let sessions = sessions_with(&fake, &bots);
+        let processes = ProcessManager::new(ProcessLimits::default());
+        let task = ProcessRole::Task {
+            keep_warm: KeepWarm::Off,
+        };
+        let left = processes.start_as("sleep 300".into(), root.path(), None, task);
+        left.await.unwrap();
+        let session = load_waiting_on(&sessions, &root, |id| {
+            let (wait, processes) = (BackgroundWait::HostTurns, Some(processes.clone()));
+            SessionBackground::for_tests(id, wait, processes, /*subagents*/ None)
         })
-        .await
-        .unwrap();
-    let _code = approved_work(&fake, &bots, id).await;
-    let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
-    tokio::select! {
-        _ = &mut end => panic!("it ended by itself"),
-        () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+        .await;
+        let id = session.id.as_str();
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
+        let _code = approved_work(&fake, &bots, id).await;
+        // A turn begins once it has the engine.
+        let held = match has_begun {
+            true => None,
+            false => Some(session.engine.lock().await),
+        };
+        let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
+        let reached = || match has_begun {
+            true => prompts_shown(&session) == 1,
+            false => bots.work_of(id).unwrap().told == Told::Sending,
+        };
+        tokio::select! {
+            _ = &mut end => panic!("it ended by itself"),
+            () = until(reached, "it was told nothing") => {}
+        }
+
+        fake.answering(&bots, 202).stop_work(id).unwrap();
+        drop(held);
+
+        let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+        let ended = ended.expect("it goes on").unwrap();
+        match has_begun {
+            true => assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled)),
+            false => assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}"),
+        }
+        assert_eq!(prompts_shown(&session), usize::from(has_begun));
+        processes.shutdown().await;
     }
-
-    fake.answering(&bots, 202).stop_work(id).unwrap();
-
-    let ended = tokio::time::timeout(TEST_BUDGET, end).await;
-    let ended = ended.expect("it goes on").unwrap();
-    assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled));
-    processes.shutdown().await;
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and

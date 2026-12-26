@@ -475,7 +475,7 @@ impl ChannelSession {
             return Err("This session no longer answers in the channel.".to_owned());
         }
         let Inner { bots, channel, .. } = &*self.0;
-        bots.open_work(*channel).map_err(not_asked_for)
+        bots.open_work(*channel).map_err(why_not)
     }
 
     /// Has the work of `session` stopped, for the @ it answers.
@@ -485,7 +485,7 @@ impl ChannelSession {
         let ask = asker.ask().ok_or("Nobody asked for this in this turn.")?;
         let Inner { bots, channel, .. } = &*self.0;
         let stopped = bots.stop_work(*channel, ask, session.trim());
-        stopped.map_err(not_asked_for)?;
+        stopped.map_err(|why| format!("Not stopped: {}.", why_not(why)))?;
         Ok("It is being stopped. You are told once it has.".to_owned())
     }
 
@@ -637,7 +637,12 @@ fn not_sent(error: impl std::fmt::Display) -> String {
 /// what is worded for a channel. The log has the rest, which can name a path
 /// of this machine.
 fn not_asked_for(why: Refused) -> String {
-    let why = match why {
+    format!("Not asked for: {}.", why_not(why))
+}
+
+/// Why nothing came of what a channel's turn wants of work, for its model.
+fn why_not(why: Refused) -> String {
+    match why {
         Refused::MayNotStart
         | Refused::NoLead
         | Refused::NotDirect
@@ -684,11 +689,10 @@ fn not_asked_for(why: Refused) -> String {
         | Refused::TokenNotRead(_)
         | Refused::NotSaved(_)
         | Refused::Unreadable(_) => {
-            tracing::warn!(%why, "could not ask for work a channel wants");
+            tracing::warn!(%why, "could not do what a channel wants of work");
             "Rho could not do that now, and its log says why".to_owned()
         }
-    };
-    format!("Not asked for: {why}.")
+    }
 }
 
 #[cfg(test)]

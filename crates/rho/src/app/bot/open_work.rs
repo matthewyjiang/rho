@@ -4,24 +4,12 @@
 
 use super::{
     ids::ChannelId,
-    record::{Ask, Level},
+    record::Ask,
     service::{Bots, Refused},
-    work::{Started, Told},
 };
 
 /// The most characters of a task that tell one work from another.
 const TASK_CHARS: usize = 100;
-
-impl Started {
-    fn state(&self) -> &'static str {
-        match (&self.over, self.stop, self.told) {
-            (Some(_), ..) => "ended; you are told how next",
-            (None, true, _) => "being stopped",
-            (None, false, Told::Yes) => "at work",
-            (None, false, Told::Not | Told::Sending) => "waiting to begin",
-        }
-    }
-}
 
 impl Bots {
     /// The work of `channel` whose end wasn't told yet, for its session.
@@ -52,14 +40,12 @@ impl Bots {
     ) -> Result<(), Refused> {
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            if ask.level.min(discord.level(channel, ask.asker)) != Level::Work {
-                return Err(Refused::MayNotStart);
-            }
+            discord.check_may_work(channel, ask)?;
             let added = discord.channels.get_mut(&channel);
             let added = added.ok_or(Refused::NotAdded)?;
             added.live_request(ask)?;
             let mut works = added.works.iter_mut();
-            let started = works.find(|it| it.session == session && it.over.is_none());
+            let started = works.find(|it| it.session == session && !it.is_over());
             started.ok_or(Refused::NoOpenWork)?.stop = true;
             Ok(())
         })

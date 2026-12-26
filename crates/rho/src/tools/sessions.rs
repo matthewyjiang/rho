@@ -361,7 +361,7 @@ impl Tool for Sessions {
                     if let Reach::Own(channel) = &self.reach {
                         let wanted = call.on_open_work();
                         let wanted = wanted.ok_or_else(|| invalid(OWN_ONLY.to_owned()))?;
-                        return Ok(prepare_open_work(channel, wanted));
+                        return Ok(prepare_open_work(channel, wanted, call.start_metadata()));
                     }
                     call.handoff = handoff;
                     let peers = self.binding.peers.get().cloned();
@@ -450,8 +450,12 @@ impl Tool for Sessions {
 }
 
 /// It reads and changes only the bot's record, as the channel's own tools do.
-fn prepare_open_work(channel: &ChannelSession, wanted: OpenWork) -> PreparedToolInvocation<'_> {
-    PreparedToolInvocation::resource_aware([], [], metadata(), move |_| {
+fn prepare_open_work(
+    channel: &ChannelSession,
+    wanted: OpenWork,
+    metadata: ToolMetadata,
+) -> PreparedToolInvocation<'_> {
+    PreparedToolInvocation::resource_aware([], [], metadata, move |_| {
         Box::pin(async move {
             let said = match wanted {
                 OpenWork::List => channel.open_work(),

@@ -463,8 +463,7 @@ impl Sessions {
                 // What it waits on may start no other turn.
                 loaded.hold_wake();
                 loaded.cancel_turn();
-                loaded.feed.until_settled().await;
-                return Ok(WorkEnd::Stopped(WorkStop::Cancelled));
+                loaded.feed.until_settled().await
             }
         };
         // A client can have it settle though something of it still runs.
@@ -478,13 +477,19 @@ impl Sessions {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
+        let stopped = bot.work_of(session).is_ok_and(|on| on.stop);
         Ok(match self.end_of_work(&id, earlier) {
             // More of it was still to come.
             WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
                 if !settled || is_left() =>
             {
-                WorkEnd::Stopped(WorkStop::Unknown)
+                WorkEnd::Stopped(match stopped {
+                    true => WorkStop::Cancelled,
+                    false => WorkStop::Unknown,
+                })
             }
+            // Also if a restart, or an error of its own, came first.
+            WorkEnd::Stopped(_) if stopped => WorkEnd::Stopped(WorkStop::Cancelled),
             end => end,
         })
     }
