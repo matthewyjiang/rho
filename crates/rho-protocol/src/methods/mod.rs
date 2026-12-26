@@ -123,7 +123,9 @@
 //! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
 //! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEAD`] | [`BotChannelLeadParams`] | [`BotChannelLeadResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
 //! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
@@ -689,6 +691,10 @@ protocol! {
             [MultipleBots if p => p.bot_id.is_some()],
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse
             [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelLead = BOT_CHANNEL_LEAD: BotChannelLeadParams => BotChannelLeadResponse
+            [MultipleBots if _params => true],
+        BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+            [MultipleBots if _params => true],
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse
             [MultipleBots if p => p.bot_id.is_some()],
         BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse

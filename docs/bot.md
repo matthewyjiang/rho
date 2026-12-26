@@ -72,7 +72,7 @@ Each bot needs its own Discord app. The app must belong to you, not to a team. T
 | --- | --- |
 | `No access` | The bot ignores the account. That is everyone you didn't change, bots too. |
 | `Can ask` | It gets answers. |
-| `Can start work` | It gets answers, and can ask for [work](#work), which you approve. |
+| `Can start work` | It gets answers and can request [work](#work). By default you approve each request. |
 
 You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session.
 
@@ -125,12 +125,16 @@ Rho reaches Discord through the HTTP proxy in `HTTPS_PROXY` or `ALL_PROXY`, exce
 ## Folders it can read
 
 ```bash
-rho bot can-read agents ~/code/shop
-rho bot can-read agents workstation:~/code/shop
-rho bot can-read agents ~/code/shop --rm
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/shop
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site
+rho bot --id "$BOT_ID" can-read agents workstation:~/code/shop
+rho bot list
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site --rm
 ```
 
-What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
+Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
+
+Sharing a lead's notes doesn't share its projects, even if the lead worked there recently. A read grant allows no writes. What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
 
 You can't add a whole home folder or drive. Inside Rho's own folder, you can add an individual lead or project, such as `~/.rho/projects/rho-ui`, but not `leads` or `projects` itself. Share only folders that nobody else on that machine can write to.
 
@@ -141,20 +145,40 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 - While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
 - The bot can't look at pictures there.
 
+## Message an existing lead
+
+In your own terminal, choose one existing local lead by its full session ID. This doesn't share any files or give the channel access to that session.
+
+```bash
+rho bot --id "$BOT_ID" lead agents "$LEAD_SESSION_ID"
+rho bot --id "$BOT_ID" lead agents            # check the destination
+rho bot --id "$BOT_ID" lead agents --rm       # stop accepting handoffs
+```
+
+The lead must accept daemon turns and match the current built-in lead definition. A custom agent called `lead` doesn't count. After an upgrade, a lead that kept older instructions may no longer qualify. Choose another eligible local lead and check the destination again. If the lead is busy or still stopping a turn, the request waits until that turn settles. A queued message hasn't been delivered yet.
+
+With `work` access, mention the bot directly in a new text message: “@Pip, please ask our lead to investigate the failed nightly test. Include the steps we tried.” No command or session ID is needed. The bot can propose a contextual message through `start_work` with `target` set to `lead` and a `task`, instead of naming a project `folder`. It can't choose which lead receives it. A bot, thread, reply, attachment or history alone can't request a handoff.
+
+Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. Private approval blocks agent answers, but it does not verify a human at the keyboard.
+
+When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination or withdrawing work access cancels pending requests. If Rho stops during delivery, it won't resend an uncertain message. Check with the lead before asking again.
+
 ## Work
 
-An account that can start work can ask the bot for work in a project. The project is the top folder of a Git repository, in a folder the bot can read for that channel. A submodule or a linked worktree is none.
+A person with **Can start work** can mention the bot directly in a new message. The bot uses one tool, `start_work`, with a task and exactly one destination:
 
-The bot asks you first, in your private chat. The question says who asks and in which channel, the folder and its machine, the permission mode, and the whole task. Choose Start or Refuse. A yes holds for this one piece of work. The question waits as long as it takes, also after a restart, and doesn't hold up your chat. It closes by itself when the account loses its level, or when you remove the channel, Discord or the bot. In the terminal, press `Tab` in `rho bot chat` to get to it.
+- A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
+- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The channel gets no result from the lead.
 
-After a yes, the work runs in a session of its own, in a new worktree, in the mode that sessions started from your private chat get. It runs in the project that is at that path at the moment of your yes. The bot says so in the channel, and when the session is done, it tells there how the work ended, where others read it. If you write in that session yourself, it is yours: the bot says so in the channel and hears no more of it.
+**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. In the terminal, press `Tab` in `rho bot chat` to review it. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
-Work on a linked machine runs there, never in a looser mode than that machine allows. The link must not be limited to certain folders, as the worktree lies outside them. If Rho restarts there, the work counts as stopped, unless its session goes on by itself.
+Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The proposed task is the text sent to the worker or lead, not the original message.
 
-- **Your yes is the guard, so read the whole task.** In Bypass, approved work can do anything you can, including changes that take effect later.
-- **Private things can get out with the outcome.** The bot is asked to leave them out, but nothing enforces that.
-- **A harmless task doesn't make the project harmless.** A file in it can mislead the session, as in any session of yours.
-- Someone who takes over a Discord account can ask as that person. They can't say yes.
+**Work on a linked machine always asks for approval**, even when the setting is off. Turn it off only if everyone with **Can start work** in that channel may start local work or message the designated lead without that first question. Someone taking over their Discord account can do the same. Changing the setting doesn't grant anyone work access, share folders, choose a lead or approve a Discord post. It cancels pending requests rather than granting them retroactively.
+
+New work runs in a new worktree in **Supervised** mode even if your private chat defaults to Bypass. Writes and commands still need their own approval in the worker session. Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
+
+Other people in the channel can read a new worker's outcome. Private information can get out with it. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
 ## What it remembers
 

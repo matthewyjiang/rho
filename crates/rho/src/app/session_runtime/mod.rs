@@ -371,6 +371,16 @@ impl SessionRuntime {
         }
     }
 
+    /// Whether this session runs the built-in lead, not a namesake.
+    pub(in crate::app) fn builtin_lead(&self) -> bool {
+        // Reopening can restore a saved custom prompt under today's catalog
+        // origin. Check the effective binding, not just the catalog entry.
+        self.agent.builtin_lead()
+            && crate::agent::builtin_definition(crate::agent::LEAD_AGENT_ID).is_some_and(
+                |builtin| self.agent.definition().fingerprint() == builtin.fingerprint(),
+            )
+    }
+
     /// The id of the agent the session runs as now, which an `/agent:`
     /// rebind changes.
     pub(crate) fn agent_id(&self) -> &crate::agent::AgentId {

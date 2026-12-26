@@ -83,6 +83,7 @@ pub(super) enum NotOpened {
 /// How work ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
+    Unknown,
     Answered(String),
     /// It failed or was stopped, and its session shows why.
     Stopped,
@@ -135,6 +136,11 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, NotOpened> {
+        if work.mode != crate::permission::PermissionMode::Supervised {
+            return Err(NotOpened::failed(
+                "Ask again to start this work in supervised mode.",
+            ));
+        }
         if let Some(there) = &work.there {
             return self.open_work_there(chat, work, there).await;
         }
@@ -165,7 +171,17 @@ impl Sessions {
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
-            Ok(opened) => Ok(opened.session),
+            Ok(opened)
+                if opened.options.permission_mode.current == wire::PermissionMode::Supervised =>
+            {
+                Ok(opened.session)
+            }
+            Ok(opened) => {
+                self.discard_work(work, &opened.session).await;
+                Err(NotOpened::failed(
+                    "This session did not open in supervised mode.",
+                ))
+            }
             Err(NoSession::NeedsPrograms(needs)) => {
                 tracing::warn!(error = %needs, "could not open a session for the bot's work");
                 let why = needs_programs(&needs, &ReadOn::Here);
@@ -272,6 +288,7 @@ impl Sessions {
         end: WorkEnd,
     ) -> Result<(), Refused> {
         let (had, why) = match end {
+            WorkEnd::Unknown => return bot.delivery_unknown(session),
             WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
             WorkEnd::Stopped => (Had::Begun, None),
             WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
@@ -326,6 +343,9 @@ impl Sessions {
         let is_here = bot.work_of(session).is_ok_and(|on| on.work.there.is_none());
         if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
+        }
+        if bot.work_of(session)?.told == Told::Sending {
+            return Ok(bot.delivery_unknown(session)?);
         }
         if bot.work_of(session)?.told != Told::Not {
             // It may have run there, and been deleted since.
@@ -382,6 +402,9 @@ impl Sessions {
         let id = parse_session(&wire::SessionId::new(session))?;
         let has_begun = self.has_begun(&id);
         if !has_begun {
+            if bot.work_of(session)?.told == Told::Sending {
+                return Ok(WorkEnd::Unknown);
+            }
             if let Err(why) = bot.may_still_start(session).await {
                 return Ok(WorkEnd::no_longer(&why));
             }
@@ -395,7 +418,11 @@ impl Sessions {
             // Once, also if this Rho ends before it hears that it began.
             let key = Some(IdempotencyKey::new(session));
             self.start_bot_turn(&loaded, Asker::Other, key, || {
-                bot.still_allowed(session)?;
+                if self.loaded_mode(&loaded.id)
+                    != Some(crate::permission::PermissionMode::Supervised)
+                {
+                    return Err(Refused::MayNotStart.into());
+                }
                 let first = bot.first_message(session)?;
                 bot.telling_work(session)?;
                 Ok(Some(first.into()))

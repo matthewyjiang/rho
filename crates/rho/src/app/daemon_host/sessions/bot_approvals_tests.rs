@@ -279,7 +279,10 @@ async fn a_linked_machine_names_nothing_of_this_one() {
     // As two at once can be, which each asked before the other was saved.
     let started = elsewhere.started(under_way);
     assert!(matches!(started, Err(Refused::OtherWork)));
-    sessions.discard_work(&elsewhere.work, &here).await;
+    let crate::app::bot::Target::Project(work) = &elsewhere.target else {
+        unreachable!()
+    };
+    sessions.discard_work(work, &here).await;
     assert!(sessions.loaded().contains_key(&theirs.id));
 }
 
