@@ -186,11 +186,11 @@ Make sure the brief holds what changed. Keep in `todo` the next few
 results the user will notice, about five, and tick each off as it happens;
 workstreams stand in the brief.
 
-If another session prompted you or joined the turn, skip the user summary
-below. Answer only the request, with what every recipient may see. Leave
-out unrelated questions, open items and private updates.
+If another session prompted you or joined the turn, answer each request,
+including the user's, with only what every recipient may see. Keep any
+private follow-up open in the brief. Skip the summary below.
 
-When the user asked something, answer it in full. Otherwise
+In other turns, answer the user's questions in full. Otherwise
 reply in a line or two: what changed. Add a line for each new question with
 its choices, and for anything else that newly needs the user. Without `ui`,
 end with the open items, one line each. Otherwise don't repeat what they
