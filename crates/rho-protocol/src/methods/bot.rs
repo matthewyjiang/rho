@@ -12,15 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
 
-/// Earlier daemons silently ignore new fields. Check the sending connection,
-/// not the one on which a caller first saw the bot.
-pub(crate) fn requires_multiple_bots(method: &str, params: &serde_json::Value) -> bool {
-    method.starts_with("rho/bot/")
-        && (params.get("bot_id").is_some()
-            || params.get("additional").is_some()
-            || params.get("create_only").is_some())
-}
-
 /// Read the bots, and follow them: from then on the connection hears
 /// [`BOT_CHANGED`].
 pub const BOT_GET: &str = "rho/bot/get";

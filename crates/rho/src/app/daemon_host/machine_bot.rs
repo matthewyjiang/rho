@@ -18,10 +18,7 @@ fn target(bots: &BotRegistry, id: Option<BotId>) -> Result<Bots, Refused> {
     let Some(id) = id else {
         return bots.single().cloned();
     };
-    let parsed = uuid::Uuid::parse_str(id.as_str()).map_err(|_| Refused::UnknownBot)?;
-    if parsed.to_string() != id.as_str() {
-        return Err(Refused::UnknownBot);
-    }
+    let parsed = crate::app::bot::canonical_id(id.as_str()).map_err(|_| Refused::UnknownBot)?;
     bots.get(parsed)
 }
 
@@ -108,7 +105,8 @@ impl BotService for Machine {
             .sessions()?
             .bots()
             .create(&params.name, params.face, params.additional)?;
-        Ok(added(&bot, bot.shown(), !params.additional))
+        let legacy = !params.additional;
+        Ok(added(&bot, bot.shown(), legacy))
     }
 
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
