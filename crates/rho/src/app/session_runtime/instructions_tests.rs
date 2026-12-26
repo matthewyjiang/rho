@@ -704,3 +704,53 @@ async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
     assert_eq!(system_prompt(&runtime.built.session.history()), "new");
     runtime.shutdown().await;
 }
+
+/// What `events` tell the person of the file at `path`, and how often.
+fn notices_of(path: &Path, events: &[SessionEvent]) -> usize {
+    let path = crate::paths::display(path).to_string();
+    events
+        .iter()
+        .filter(|event| matches!(event, SessionEvent::Notice { text } if text.contains(&path)))
+        .count()
+}
+
+// Covers: a session whose AGENTS.md is there but cannot be read says so with
+// its next turn, once, and so does one given a directory with such a file;
+// one without the file says nothing.
+// Owner: session runtime (instructions).
+#[tokio::test]
+async fn an_unreadable_instruction_file_is_reported_once() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().canonicalize().unwrap();
+    let [own, added] = [root.path(), &dir].map(|dir| dir.join("AGENTS.md"));
+    define(root.path(), "", "text");
+    let replies = || (0..3).map(|_| says("done"));
+
+    let provider = scripted("model", replies());
+    let mut without = session(root.path(), &provider, Shape::default()).await;
+    let silent = notices_of(&own, &turn(&mut without).await);
+    without.shutdown().await;
+
+    // Not text, which fails to read on every system.
+    for path in [&own, &added] {
+        std::fs::write(path, b"\xff").unwrap();
+    }
+    let provider = scripted("model", replies());
+    let mut runtime = session(root.path(), &provider, Shape::default()).await;
+    let mut told = Vec::new();
+    for adds in [false, true, false] {
+        if adds {
+            runtime
+                .add_dir(dir.clone(), &config())
+                .await
+                .map_err(|error| error.to_string())
+                .unwrap();
+        }
+        let events = turn(&mut runtime).await;
+        told.push([&own, &added].map(|path| notices_of(path, &events)));
+    }
+    runtime.shutdown().await;
+
+    assert_eq!((silent, told), (0, vec![[1, 0], [0, 1], [0, 0]]));
+}

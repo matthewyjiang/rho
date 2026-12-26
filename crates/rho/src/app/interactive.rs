@@ -43,15 +43,20 @@ enum StartupSession<'a> {
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
     /// `rho bot chat`: the private chat of the machine's bot.
-    BotChat,
+    BotChat(Option<&'a str>),
     /// `--continue`: the newest session in the current workspace.
     Latest(SessionTarget),
 }
 
 impl<'a> StartupSession<'a> {
     fn from_cli(cli: &'a Cli, cwd: &std::path::Path) -> anyhow::Result<Self> {
-        if cli.opens_bot_chat() {
-            return Ok(Self::BotChat);
+        if let Some(crate::cli::Command::Bot {
+            id,
+            command: Some(crate::cli::BotCommand::Chat),
+            ..
+        }) = &cli.command
+        {
+            return Ok(Self::BotChat(id.as_deref()));
         }
         if cli.continue_latest {
             // An empty workspace starts fresh so `rho -c` is always safe to run.

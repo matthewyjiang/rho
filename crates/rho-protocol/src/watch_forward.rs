@@ -36,8 +36,8 @@ use crate::{
     methods::{
         BotChangedNotification, BotState, ConfigChangedNotification, ConfigChangedParams,
         ConfigGetResponse, ConfigNamespace, JobChangedNotification, JobChangedParams, JobListQuery,
-        JobListResponse, ModelChangedNotification, ModelList, SharedChangedNotification,
-        SharedChangedParams, TriggerList, TriggersChangedNotification,
+        JobListResponse, JobSummary, ModelChangedNotification, ModelList,
+        SharedChangedNotification, SharedChangedParams, TriggerList, TriggersChangedNotification,
     },
     server_bot::BotWatch,
     server_outbox::{Outbox, Outgoing},
@@ -75,6 +75,7 @@ pub(super) enum Watched {
     Models,
     Shared,
     Jobs,
+    RemoteSessions,
     Triggers,
     Bot,
 }
@@ -105,6 +106,7 @@ impl Forwarders {
             Watched::Shared,
             receiver,
             outbox,
+            |&()| (),
             |_| answer(),
             |_, _| {
                 Some(
@@ -210,11 +212,20 @@ impl Forwarders {
     /// Outside a Tokio runtime.
     pub(crate) fn watch_jobs(
         self: &Arc<Self>,
-        JobWatch(published): JobWatch,
+        JobWatch(published, remote): JobWatch,
         query: JobListQuery,
         outbox: Outbox,
+        visible: Option<impl Fn(&JobSummary) -> bool + Send + 'static>,
         answer: impl FnOnce(&JobListResponse),
     ) {
+        let local = visible.is_none();
+        // Project before diffing. Even if visibility changes, the previous
+        // list must be exactly the one this connection was allowed to see.
+        let project = move |list: &JobListResponse| {
+            visible.as_ref().map(|shows| JobListResponse {
+                jobs: list.jobs.iter().filter(|job| shows(job)).cloned().collect(),
+            })
+        };
         let finished = query.finished_jobs();
         let notice = |changed: JobChangedParams| {
             (!changed.is_empty()).then(|| {
@@ -222,24 +233,48 @@ impl Forwarders {
                     .expect("job notifications hold only JSON data")
             })
         };
+        if let (true, Some(receiver)) = (local, remote) {
+            self.install_watch(
+                Watched::RemoteSessions,
+                receiver,
+                outbox.clone(),
+                |&()| (),
+                |_| (),
+                |_, _| {
+                    Some(
+                        notification::<crate::methods::RemoteSessionsChangedNotification>(
+                            &crate::RemoteSessionsChangedParams::default(),
+                        )
+                        .expect("remote change notifications are empty"),
+                    )
+                },
+            );
+        }
         match published {
             Published::Undated(receiver) => {
-                self.watch(
+                self.install_watch(
                     Watched::Jobs,
                     receiver,
                     outbox,
-                    answer,
+                    move |list| project(list).map_or_else(|| Arc::clone(list), Arc::new),
+                    |list| answer(list),
                     move |sent, next| notice(job_changes(finished, sent, next, PartialEq::eq)),
                 );
             }
             Published::Built(receiver) => {
                 // Of the first list `changes` compares with, the answer's.
                 let mut clocks = None;
-                self.watch(
+                self.install_watch(
                     Watched::Jobs,
                     receiver,
                     outbox,
-                    |built: &BuiltJobs| answer(&built.list),
+                    move |built| {
+                        project(&built.list).map_or_else(
+                            || Arc::clone(built),
+                            |list| Arc::new(BuiltJobs::new(list, built.at)),
+                        )
+                    },
+                    |built| answer(&built.list),
                     move |sent, next| {
                         notice(if query.counts_turn_time {
                             clocks
@@ -269,11 +304,8 @@ impl Forwarders {
             watched,
             receiver,
             outbox,
-            |receiver| {
-                let sent = Arc::clone(&receiver.borrow_and_update());
-                answer(&sent);
-                sent
-            },
+            Arc::clone,
+            |sent| answer(sent),
             move |sent, next| changes(sent, next),
         );
     }
@@ -281,13 +313,16 @@ impl Forwarders {
     fn install_watch<T: Clone + Send + Sync + 'static>(
         self: &Arc<Self>,
         watched: Watched,
-        mut receiver: watch::Receiver<T>,
+        receiver: watch::Receiver<T>,
         outbox: Outbox,
-        answer: impl FnOnce(&mut watch::Receiver<T>) -> T,
+        project: impl Fn(&T) -> T + Send + 'static,
+        answer: impl FnOnce(&T),
         changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
         let mut table = self.lock();
-        let sent = answer(&mut receiver);
+        let initial = receiver.borrow().clone();
+        let sent = project(&initial);
+        answer(&sent);
         if !table.open {
             return;
         }
@@ -304,8 +339,8 @@ impl Forwarders {
             slot,
             receiver,
             sent,
+            project,
             changes,
-            self.ending.subscribe(),
         ));
         if let Some(replaced) = table.watched.insert(watched, WatchCurrent { id, task }) {
             replaced.task.abort();
@@ -354,9 +389,10 @@ async fn forward_watched<T: Clone>(
     slot: Slot,
     mut receiver: watch::Receiver<T>,
     mut sent: T,
+    project: impl Fn(&T) -> T,
     mut changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification>,
-    mut ending: watch::Receiver<bool>,
 ) {
+    let mut ending = forwarders.ending.subscribe();
     loop {
         tokio::select! {
             changed = receiver.changed() => {
@@ -367,7 +403,8 @@ async fn forward_watched<T: Clone>(
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => break,
         }
-        let next = receiver.borrow_and_update().clone();
+        let published = receiver.borrow_and_update().clone();
+        let next = project(&published);
         if let Some(message) = changes(&sent, &next) {
             if !forwarders.send_watched(&slot, message, &outbox).await {
                 return;

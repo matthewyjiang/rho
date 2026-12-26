@@ -261,7 +261,7 @@ fn trouble(error: ReadError) -> Trouble {
 }
 
 fn no_such(pr: &PrId) -> String {
-    format!("GitHub shows this account no pull request {pr}")
+    format!("This account cannot see pull request {pr}")
 }
 
 #[cfg(test)]

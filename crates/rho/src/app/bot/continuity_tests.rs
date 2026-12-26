@@ -138,3 +138,33 @@ async fn a_late_reply_still_counts_after_newer_answers_were_used() {
     };
     assert!(context.contains("late reply") && !context.contains("earlier reply"));
 }
+
+// Covers: a second app in the same channel answering a mention of the
+// first, or quoting the first bot's reply to its own private chat.
+// Owner: bot continuity
+#[tokio::test]
+async fn shared_channel_keeps_exchanges_with_the_addressed_bot() {
+    let fake = Fake::start().await;
+    let first = fake.in_channel().await;
+    let registry = crate::app::bot::BotRegistry::new(first.clone());
+    let second = registry
+        .create(
+            "Robin",
+            rho_protocol::BotFace::default(),
+            /*additional*/ true,
+        )
+        .unwrap();
+    fake.another_in_channel(&second).await;
+    let chats = [SessionId::new(), SessionId::new()];
+    first.set_chat(&chats[0]).unwrap();
+    second.set_chat(&chats[1]).unwrap();
+    second.set_session(CHANNEL, "second").unwrap();
+    let _ = fake.wrote(200, OWNER, CHANNEL, "ordinary conversation");
+    fake.owner_exchange(&first).await;
+    fake.connect(&second);
+    fake.read(&second).await;
+    assert!(second.next_ask(CHANNEL).unwrap().is_none());
+    assert!(second.take_exchanges(&chats[1]).is_none());
+    assert!(first.take_exchanges(&chats[0]).is_some());
+    assert_eq!(fake.said().len(), 1);
+}

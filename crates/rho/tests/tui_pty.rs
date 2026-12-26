@@ -488,15 +488,20 @@ fn mcp_reload_restarts_a_failed_server() {
 
 // Covers: a prompt template written while rho runs is offered and runs
 // without a restart: a submit of a name the session's list lacks waits for
-// the daemon to read the files again, refused while none holds it, and
-// mid-turn the palette lists the new template and Enter queues it as a
-// follow-up.
+// the daemon to read the files again, and is refused while none holds it.
 // Owner: interactive TUI as a daemon client (#2470)
 #[test]
 fn prompt_templates_reload_while_rho_runs() {
-    for scenario in ["prompt_template_hot_reload", "prompt_template_during_turn"] {
-        assert_pass(scenario);
-    }
+    assert_pass("prompt_template_hot_reload");
+}
+
+// Covers: a command sent during a turn stays in the message box, neither
+// steered nor queued, and runs once the person sends it afterwards; one that
+// only opens something here opens with either key.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn commands_sent_during_a_turn_stay_in_the_message_box() {
+    assert_pass("command_during_turn");
 }
 
 // Covers: a resource picked from `@` reaches the model as an attachment,
@@ -507,6 +512,16 @@ fn prompt_templates_reload_while_rho_runs() {
 #[test]
 fn mcp_resources_and_prompt_arguments_reach_the_composer() {
     assert_pass("mcp_composer");
+}
+
+// Covers: `/mcp` marks the tools a person chooses as only reading, and takes
+// a mark back, in the daemon's config: nothing is marked by opening the page
+// or by the server's own hints, and it all works during a turn.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn mcp_marks_only_the_tools_a_person_chooses() {
+    assert_pass("daemon_mcp_marks");
 }
 
 // Covers: a daemon session whose only tool sources are OpenAPI sources

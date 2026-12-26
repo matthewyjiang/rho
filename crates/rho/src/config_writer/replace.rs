@@ -11,6 +11,12 @@
 //! leaves the moment between the last read and the rename open too, and so
 //! does Windows when it puts back a file that another program has open.
 //!
+//! Windows has no such step at all: rho names the old file twice and then
+//! renames the new one over it. An editor that renames its save over the file
+//! between the two, well under a millisecond, loses it. Where a file cannot be
+//! named twice, `ReplaceFileW` swaps it, which loses such a save about twice
+//! as often.
+//!
 //! A removal moves the file to a temp name first, and a crash right then
 //! leaves what it held under that name.
 
@@ -234,6 +240,10 @@ fn stage(
         ReplacedAccess::Private | ReplacedAccess::KeptOrPrivate => StagedAccess::Private,
         ReplacedAccess::KeptOrUmask => StagedAccess::Umask,
     };
+    #[cfg(windows)]
+    let list = replaces.then(|| windows::access_list(path)).transpose()?;
+    #[cfg(windows)]
+    let access = list.as_ref().map_or(access, StagedAccess::Listed);
     StagedFile::beside(path, contents, access, WriteDurability::Durable)?.into_path()
 }
 
@@ -383,21 +393,11 @@ fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
     })
 }
 
-/// `ReplaceFileW` keeps the file it replaces under a third name, where it
-/// stays: moving it again could be refused while a program has it open.
 #[cfg(windows)]
-fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
-    let old = unique_temp_path(path);
-    let Err(error) = super::replace_file_w(new, path, Some(&old)) else {
-        return Ok(old);
-    };
-    // It can fail after it moved the file at `path` away.
-    if old.symlink_metadata().is_ok() {
-        move_to_free_path(&old, path)
-            .map_err(|error| ReplaceError::Stranded { kept: old, error })?;
-    }
-    Err(error.into())
-}
+#[path = "replace_windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows::displace;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn displace(_new: &Path, _path: &Path) -> Result<PathBuf, ReplaceError> {

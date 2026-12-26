@@ -401,6 +401,13 @@ impl Links {
         }
     }
 
+    /// Still the same connection even if the machine said it was going away.
+    pub(super) fn current(&self, machine: &DaemonId, client: &Arc<rho_protocol::Client>) -> bool {
+        self.peers().by_id.get(machine).is_some_and(
+            |peer| matches!(&peer.conn, Conn::Live(live) if Arc::ptr_eq(&live.link.client, client)),
+        )
+    }
+
     /// The linked machine `machine` names: by its daemon's id, or by what
     /// this machine calls it. `None` while the supervisor keeps no such
     /// link.
@@ -785,9 +792,11 @@ impl Links {
             (signals, machine)
         };
         self.0.read_paths.notify_one();
+        // A failed subscription ends upkeep so redial obtains a fresh snapshot.
+        let jobs = super::children::follow(&mut upkeep, id, &client);
         halves
             .asking
-            .spawn(routes.serve(notifications.with_session_event_envelopes()));
+            .spawn(routes.serve(notifications.with_session_event_envelopes(), jobs));
         upkeep.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }

@@ -262,6 +262,14 @@ impl App {
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::ChildSessions(update) => self.show_child_sessions(update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
+                DaemonView::McpMarked {
+                    unsaved,
+                    refused,
+                    servers,
+                } => {
+                    drop(unsaved);
+                    self.show_daemon_mcp_marked(refused, servers);
+                }
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
@@ -644,6 +652,7 @@ impl App {
             }
         };
         self.turn.stop_loading();
+        self.unsent_command = None;
         self.turn.set_current_turn_start(None);
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn

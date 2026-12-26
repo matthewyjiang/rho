@@ -38,6 +38,9 @@ pub(super) async fn left_open(page: &str, unfinished: &Unfinished) -> String {
         Unfinished::GoesOn { to } => {
             format!("{page} is about to go on to {}.", named(to).await)
         }
+        Unfinished::KeepsMoving { pages } => {
+            format!("The tab kept moving on by itself, through at least {pages} pages, so the wait for it ended. It may still move on.")
+        }
     }
 }
 

@@ -5,6 +5,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use serde::{Deserialize, Serialize};
@@ -12,9 +13,15 @@ use serde::{Deserialize, Serialize};
 use super::book::Book;
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
-/// The format of the file. A change to its shape that an older rho would
-/// misread bumps it.
-const VERSION: u32 = 1;
+const ORIGINAL: u32 = 1;
+const PROTECTED: u32 = 2;
+
+/// A daemon must understand every requirement before it may rewrite the file.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Requirement {
+    TriggerLimits,
+}
 
 pub(super) struct Store {
     path: PathBuf,
@@ -23,6 +30,10 @@ pub(super) struct Store {
 #[derive(Serialize)]
 struct FileOut<'a> {
     version: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    requires: Vec<Requirement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_at: Option<SystemTime>,
     #[serde(flatten)]
     book: &'a Book,
 }
@@ -30,6 +41,9 @@ struct FileOut<'a> {
 #[derive(Deserialize)]
 struct FileIn {
     version: u32,
+    #[serde(default)]
+    requires: Vec<Requirement>,
+    saved_at: Option<SystemTime>,
     #[serde(flatten)]
     book: Book,
 }
@@ -47,27 +61,48 @@ impl Store {
     ///
     /// When the file is there and can't be read: a write would then lose
     /// what it holds.
-    pub(super) fn load(&self) -> io::Result<Book> {
+    pub(super) fn load(&self) -> io::Result<(Book, Option<SystemTime>)> {
         let read = match fs::read(&self.path) {
             Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Book::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Book::default(), None))
+            }
             Err(error) => return Err(error),
         };
         let file: FileIn = serde_json::from_slice(&read)?;
-        if file.version != VERSION {
+        let valid = match file.version {
+            ORIGINAL => file.requires.is_empty() && file.saved_at.is_none(),
+            PROTECTED => !file.requires.is_empty() && file.saved_at.is_some(),
+            _ => false,
+        };
+        if !valid || file.book.has_unknown_kind() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("it has version {}, not {VERSION}", file.version),
+                format!(
+                    "unsupported trigger state (version {}); use a newer Rho",
+                    file.version
+                ),
             ));
         }
-        Ok(file.book.after_restart())
+        // Upgrade before publishing any work, even if no trigger runs or changes.
+        if file.version == ORIGINAL && file.book.requires_v2() {
+            self.save(&file.book)?;
+        }
+        Ok((file.book.after_restart(), file.saved_at))
     }
 
     /// Replaces the file. Flushed, as a run no session took yet must survive
     /// a crash.
     pub(super) fn save(&self, book: &Book) -> io::Result<()> {
+        let protected = book.requires_v2();
         let file = FileOut {
-            version: VERSION,
+            version: if protected { PROTECTED } else { ORIGINAL },
+            requires: if protected {
+                vec![Requirement::TriggerLimits]
+            } else {
+                Vec::new()
+            },
+            saved_at: protected.then(SystemTime::now),
             book,
         };
         let bytes = serde_json::to_vec(&file)?;

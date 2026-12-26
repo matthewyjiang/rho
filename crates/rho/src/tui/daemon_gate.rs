@@ -2,7 +2,10 @@
 //! session. Keep this match exhaustive: every new builtin needs an
 //! intentional classification.
 
-use crate::commands::CommandId;
+use crate::{
+    app::workflow_cli::discover,
+    commands::{CommandId, CommandInvocation, CommandParseError},
+};
 
 use super::App;
 
@@ -91,7 +94,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
 /// What a message's leading `/word` is, when it names no built-in command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SlashWord {
-    /// A command the session lists, which its daemon runs.
+    /// A command the session lists, a saved plan's or run's, which it leaves
+    /// out, or `/$<skill>`. Its daemon runs them.
     Command,
     /// `/skill:<name>`, for a skill the session may load.
     Skill(String),
@@ -102,6 +106,19 @@ pub(super) enum SlashWord {
     Unsettled,
     /// Meant as a command there is none of, and why.
     Refused(String),
+}
+
+/// What text sent while a turn runs is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SentText {
+    BuiltIn(CommandInvocation),
+    /// The other command of this name, which only the daemon runs, to begin
+    /// a turn.
+    Listed(String),
+    /// See [`SlashWord`] for these.
+    Unsettled,
+    Refused(String),
+    Message,
 }
 
 /// Whether `name` can only be a command's: `<namespace>:<name>`, as a
@@ -136,8 +153,15 @@ impl App {
     /// A daemon sends one it does not know to the model, so only what is
     /// plainly meant as a command is refused.
     pub(super) fn slash_word(&mut self, name: &str) -> SlashWord {
-        if self.daemon_prompt_command_available(name) {
+        if self.daemon_prompt_command_available(name) || discover::names_saved_workflow(name) {
             return SlashWord::Command;
+        }
+        // The protocol's own form of `/skill:<name>`, sent as typed. Any
+        // other is prose, as `/$HOME` is.
+        if let Some(skill) = name.strip_prefix('$') {
+            if self.listed_skills().any(|listed| listed == skill) {
+                return SlashWord::Command;
+            }
         }
         if let Some(skill) = name.strip_prefix("skill:") {
             if self.daemon_may_load_skill(skill) {
@@ -164,6 +188,27 @@ impl App {
             return SlashWord::Refused(format!("unknown command '/{name}'"));
         }
         SlashWord::Message
+    }
+
+    /// What the text in the composer is, sent while a turn runs.
+    pub(super) fn sent_text(&mut self) -> SentText {
+        if self.input_ui.shell_mode().is_some() {
+            return SentText::Message;
+        }
+        let name = match self.parse_input_command() {
+            Ok(Some(invocation)) => return SentText::BuiltIn(invocation),
+            Ok(None) => return SentText::Message,
+            Err(CommandParseError::Unknown(name)) => name,
+        };
+        match self.slash_word(&name) {
+            SlashWord::Command | SlashWord::Skill(_) => {
+                let listed = self.listed_command(&name).map(str::to_owned);
+                SentText::Listed(listed.unwrap_or(name))
+            }
+            SlashWord::Message => SentText::Message,
+            SlashWord::Unsettled => SentText::Unsettled,
+            SlashWord::Refused(notice) => SentText::Refused(notice),
+        }
     }
 
     /// The command `name` is a mistyping of, if any.
@@ -209,24 +254,33 @@ impl App {
     /// skill at all: a session with the skill tool lists the built-in ones,
     /// so that one has no skill tool, and the daemon says so.
     pub(super) fn daemon_may_load_skill(&self, name: &str) -> bool {
-        let mut skills = self
-            .daemon_options
+        let mut skills = self.listed_skills().peekable();
+        skills.peek().is_none() || skills.any(|skill| skill == name)
+    }
+
+    /// The names of the skills the daemon's session lists.
+    fn listed_skills(&self) -> impl Iterator<Item = &str> {
+        self.daemon_options
             .iter()
             .flat_map(|options| &options.commands)
             .filter(|command| command.kind == rho_protocol::CommandKind::Skill)
-            .peekable();
-        skills.peek().is_none() || skills.any(|skill| skill.name == name)
+            .map(|command| command.name.as_str())
     }
 
     /// Dynamic commands must be sent verbatim, not expanded with the local
     /// workflow, MCP, template or skill runtime.
     pub(super) fn daemon_prompt_command_available(&self, name: &str) -> bool {
-        self.daemon_options.as_ref().is_some_and(|options| {
-            options.commands.iter().any(|command| {
-                command.kind == rho_protocol::CommandKind::Slash
-                    && command.name.eq_ignore_ascii_case(name)
-            })
-        })
+        self.listed_command(name).is_some()
+    }
+
+    /// The name the daemon's session lists the command `name` under.
+    fn listed_command(&self, name: &str) -> Option<&str> {
+        self.daemon_options
+            .iter()
+            .flat_map(|options| &options.commands)
+            .filter(|command| command.kind == rho_protocol::CommandKind::Slash)
+            .map(|command| command.name.as_str())
+            .find(|listed| listed.eq_ignore_ascii_case(name))
     }
 }
 

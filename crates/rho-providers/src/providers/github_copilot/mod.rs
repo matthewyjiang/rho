@@ -7,6 +7,7 @@ use reqwest::StatusCode;
 
 use crate::{
     auth::github_copilot_token::{GitHubCopilotAuthManager, GitHubCopilotAuthMaterial},
+    auth::renewal,
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ModelUsage},
     protocol::openai_chat::{ChatRequest, ChatResponse, ChatStreamOptions},
     provider_backend::line_stream::collect_line_stream,
@@ -143,7 +144,7 @@ impl GitHubCopilotProvider {
         let response = self.send_chat_once(&body, &auth).await?;
         post_with_optional_refresh(
             response,
-            || self.auth.force_refresh(&self.client),
+            || renewal::wait_for_turn(self.auth.force_refresh(&self.client)),
             || {
                 if let Some(on_request_event) = on_request_event {
                     on_request_event(
@@ -174,7 +175,7 @@ impl GitHubCopilotProvider {
         request: ModelRequest<'_>,
     ) -> Result<ModelResponse, ModelError> {
         let body = self.chat_request(request, false)?;
-        let auth = self.auth.auth_material(&self.client).await?;
+        let auth = renewal::wait_for_turn(self.auth.auth_material(&self.client)).await?;
         let response = self.send_chat_with_retry(body, auth, None).await?;
         let response = error_for_status(response).await?;
         let response: ChatResponse = response.json().await?;
@@ -208,7 +209,7 @@ impl GitHubCopilotProvider {
                   + Send),
     ) -> Result<ModelResponse, ModelError> {
         let body = self.chat_request(request, true)?;
-        let auth = self.auth.auth_material(&self.client).await?;
+        let auth = renewal::wait_for_turn(self.auth.auth_material(&self.client)).await?;
         let response = self
             .send_chat_with_retry(body, auth, Some(on_request_event))
             .await?;

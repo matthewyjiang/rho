@@ -8,6 +8,10 @@
 //! as a git that outlived its daemon does, and when it holds nothing but
 //! files as the commit has them, and git's record of it no work of its own.
 //! In doubt, or when git gives no answer, both stay.
+//!
+//! A worktree that is a folder by itself is added back by a plain `git
+//! worktree add` ([`super::restore`]). [`ToBringBack::take_half_added`] takes
+//! away what is left of a killed one, by the same rule.
 
 use std::{
     ffi::OsString,
@@ -25,16 +29,20 @@ use super::{
     restore::{add_back, AddBack},
     succeeded,
     unowned::main_checkout,
-    Aside, Checkout, Ran, Unfit, WorktreeError,
+    Aside, Checkout, Head, Ran, Unfit, WorktreeError,
 };
 
 /// Why git keeps a worktree locked while rho adds it back.
 const ADDING: &str = "rho is adding it";
 
+/// Why git itself keeps one locked until it wrote the index, in English.
+const INITIALIZING: &str = "initializing";
+
 /// A worktree to add back.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ToBringBack<'a> {
-    /// The folder of the worktree directory it is in, and its place there.
+    /// The folder of the worktree directory it is in, and its place there:
+    /// empty when it is that folder itself.
     pub(crate) folder: &'a Path,
     pub(crate) place: &'a Path,
     /// The Git directory its repository's worktrees share.
@@ -52,7 +60,7 @@ impl ToBringBack<'_> {
     /// files of a checkout it took away are, which the caller deletes, also
     /// when this fails.
     pub(crate) async fn bring_back(self, left: &mut Vec<PathBuf>) -> Result<(), WorktreeError> {
-        let at = self.folder.join(self.place);
+        let at = self.at();
         if !present(self.git_dir)? {
             return Err(self.failed("the repository is no longer there"));
         }
@@ -105,6 +113,51 @@ impl ToBringBack<'_> {
             Ok(()) => error,
             Err(stays) => self.failed(&format!("{}; {}", detail(error), detail(stays))),
         })
+    }
+
+    /// Takes away what a plain `git worktree add` left there when it was
+    /// killed, as when the machine goes down: git's lock would keep it from
+    /// ever being removed, or added again. Refuses when that may lose work, and
+    /// while git is still at it: what writes the files works in the checkout. A
+    /// file git had written half of can't be told from someone's, so it stays
+    /// too.
+    ///
+    /// Git writes the index last, then unlocks it, then runs the hook. Its
+    /// reason may be in the person's language, so without an index a person's
+    /// own lock can't be told from git's, and with one git's is known in
+    /// English only.
+    pub(crate) async fn take_half_added(
+        self,
+        left: &mut Vec<PathBuf>,
+    ) -> Result<(), WorktreeError> {
+        let Some(linked) = self.kept()? else {
+            // Git makes the folder before it notes whose it is.
+            let at = self.at();
+            if present(&at)? {
+                self.refuse_links()?;
+                self.refuse_worked_in().await?;
+                remove_empty_folders(&at);
+            }
+            return Ok(());
+        };
+        let index = present(&linked.admin.join("index"))?;
+        if !linked.locked() || (index && !is_locked_for(&linked, INITIALIZING)) {
+            return Ok(());
+        }
+        self.refuse_links()?;
+        // Its branch may have moved since it was removed.
+        let head = linked.head().await.ok();
+        let on_branch = head.as_ref().filter(|head| head.branch().is_some());
+        let commit = on_branch.map_or(self.commit, Head::commit);
+        self.take_away(&linked, &self.at(), commit, left).await
+    }
+
+    fn at(&self) -> PathBuf {
+        // Joined, an empty place would end the path in a separator.
+        match self.place.as_os_str().is_empty() {
+            true => self.folder.to_owned(),
+            false => self.folder.join(self.place),
+        }
     }
 
     /// Adds it at `at`, locked until git and its hook are done.
@@ -233,11 +286,12 @@ impl ToBringBack<'_> {
                     format!("git still has the worktree that was at {}", at.display())
                 }
             };
-            let steps = match work.is_empty() {
-                true => vec!["move it away first".to_owned()],
-                false => steps(linked, at, work)?,
+            let last = match work.is_empty() {
+                true => "move it away first".to_owned(),
+                false => last_step(at)?,
             };
-            return Err(self.failed(&format!("{what}; {}", steps.join("; "))));
+            let why: Vec<_> = [what].into_iter().chain(work).chain([last]).collect();
+            return Err(self.failed(&why.join("; ")));
         }
         if present(at)? {
             let (root, name) = self.folder_in_root()?;
@@ -261,12 +315,26 @@ impl ToBringBack<'_> {
         at: &Path,
         commit: &str,
     ) -> Result<WorktreeError, WorktreeError> {
-        let work = own_work(linked, commit).await;
-        Ok(self.failed(&format!(
-            "git has a worktree at {}, but it isn't there whole; {}",
-            at.display(),
-            steps(linked, at, work)?.join("; ")
-        )))
+        let what = format!(
+            "git has a worktree at {}, but it isn't there whole",
+            at.display()
+        );
+        let is_its = matches!(admin_named_by(at), Ok(Some(admin)) if admin == linked.admin);
+        // First, as a checkout that is only elsewhere needs none of the rest.
+        let back = match (is_its, present(at)?) {
+            (true, _) => None,
+            (false, true) => Some(
+                "if you moved it, move away what is there, move it back and try again; else do this",
+            ),
+            (false, false) => Some("if you moved it, move it back and try again; else do this"),
+        };
+        let why: Vec<_> = [what]
+            .into_iter()
+            .chain(back.map(str::to_owned))
+            .chain(own_work(linked, commit).await)
+            .chain([last_step(at)?])
+            .collect();
+        Ok(self.failed(&why.join("; ")))
     }
 
     /// The worktree directory, and the folder's name there.
@@ -298,8 +366,12 @@ impl ToBringBack<'_> {
 
 /// Whether git keeps `linked` as [`ToBringBack::add`] has it until it is done.
 fn is_adding(linked: &Linked) -> bool {
+    is_locked_for(linked, ADDING)
+}
+
+fn is_locked_for(linked: &Linked, reason: &str) -> bool {
     crate::git::read_small(&linked.admin.join("locked"))
-        .is_some_and(|reason| reason.trim_end() == ADDING)
+        .is_some_and(|locked| locked.trim_end() == reason)
 }
 
 /// What a checkout has that keeps it in its place for `commit`, which no
@@ -319,7 +391,7 @@ async fn own_work(linked: &Linked, commit: &str) -> Vec<String> {
         Ok(false) => {
             let unfinished = linked.refuse_unfinished().await;
             vec![
-                refuse_staged(linked, &unfinished).await,
+                refuse_staged(linked, /*may_unstage*/ unfinished.is_ok()).await,
                 unfinished,
                 refuse_own_commit(linked, commit).await,
                 linked.refuse_submodules(),
@@ -355,8 +427,9 @@ async fn refuse_own_commit(linked: &Linked, commit: &str) -> Result<(), Unfit> {
 }
 
 /// Refuses a worktree with anything else staged than it has checked out: the
-/// files there may not have it. `unfinished` is an operation under way in it.
-async fn refuse_staged(linked: &Linked, unfinished: &Result<(), Unfit>) -> Result<(), Unfit> {
+/// files there may not have it. `may_unstage` is whether to say how to unstage
+/// it: not in the middle of a merge, which that would end.
+async fn refuse_staged(linked: &Linked, may_unstage: bool) -> Result<(), Unfit> {
     // Written last: without it git was still at work.
     if !present(&linked.admin.join("index"))? {
         return Ok(());
@@ -375,13 +448,12 @@ async fn refuse_staged(linked: &Linked, unfinished: &Result<(), Unfit>) -> Resul
         // moved got since. Told where git's record is, git needs no checkout.
         None => {
             let admin = linked.admin.display();
-            let unstage = match unfinished {
-                Ok(()) => format!(", then unstage it with `git --git-dir {admin} reset`"),
-                // That would end a merge.
-                Err(_) => String::new(),
+            let unstage = match may_unstage {
+                true => format!(", then unstage it with `git --git-dir \"{admin}\" reset`"),
+                false => String::new(),
             };
             Err(Unfit::Unreadable(format!(
-                "what is staged in it isn't what it has checked out, because someone staged changes or its branch moved; look at it with `git --git-dir {admin} diff --cached --ignore-submodules=none`; save what you need of it{unstage}"
+                "what is staged in it isn't what it has checked out, because someone staged changes or its branch moved; look at it with `git --git-dir \"{admin}\" diff --cached --ignore-submodules=none`; save what you need of it{unstage}"
             )))
         }
     }
@@ -412,30 +484,17 @@ fn other_files(at: &Path) -> String {
     )
 }
 
-/// How a person gets past `linked`, which git has at `at`, step by step, when
-/// it may hold `work`.
-fn steps(linked: &Linked, at: &Path, work: Vec<String>) -> Result<Vec<String>, WorktreeError> {
-    let there = present(at)?;
-    let is_its = matches!(admin_named_by(at), Ok(Some(admin)) if admin == linked.admin);
-    // First, as a checkout that is only elsewhere needs none of the rest.
-    let back = match (is_its, there) {
-        (true, _) => None,
-        (false, true) => Some(
-            "if you moved it, move away what is there, move it back and try again; else do this",
-        ),
-        (false, false) => Some("if you moved it, move it back and try again; else do this"),
-    };
+/// How a person gets past a worktree git has at `at`, whatever it holds.
+fn last_step(at: &Path) -> Result<String, WorktreeError> {
     // The command deletes whatever is there.
-    let away = match there {
+    let away = match present(at)? {
         true => "move away what is there, then ",
         false => "",
     };
-    let last = format!(
-        "once you have all you need of it, {away}run `git worktree remove --force --force {}` in the repository, which deletes all git has of it",
+    Ok(format!(
+        "once you have all you need of it, {away}run `git worktree remove --force --force \"{}\"` in the repository, which deletes all git has of it",
         at.display()
-    );
-    let back = back.map(str::to_owned).into_iter();
-    Ok(back.chain(work).chain([last]).collect())
+    ))
 }
 
 /// What went wrong, without which command it was and where.

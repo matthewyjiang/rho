@@ -169,6 +169,7 @@ mod markdown_image;
 mod masked_input;
 mod mcp_actions;
 mod mcp_argument_completion;
+mod mcp_marks;
 mod mcp_picker;
 mod mcp_resource;
 mod mcp_source;
@@ -604,6 +605,8 @@ struct App {
     /// Tiny disappearing feedback toast. Write only through [`App::set_status`]
     /// / [`App::notify_status`].
     status_overlay: Option<status_overlay::StatusOverlay>,
+    /// The command in the composer that Enter did not send during the turn.
+    unsent_command: Option<during_turn::UnsentCommand>,
     /// Last status text for callers that inspect mode feedback.
     last_status: String,
     /// Who owns `last_status`, so a poll can retire its own message.

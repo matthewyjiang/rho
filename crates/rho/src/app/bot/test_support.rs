@@ -178,6 +178,16 @@ impl Fake {
         bots
     }
 
+    /// Another Discord application, with the very same channel and writer.
+    pub(in crate::app) async fn another_in_channel(&self, bots: &Bots) {
+        bots.add_discord(&SecretValue::new("second-token"))
+            .await
+            .unwrap();
+        self.connect(bots);
+        bots.add_channel(CHANNEL).await.unwrap();
+        self.read(bots).await;
+    }
+
     /// Whether a token is saved.
     pub(in crate::app) fn has_token(&self) -> bool {
         self.credentials.get_secret(ACCOUNT).unwrap().is_some()
@@ -358,7 +368,16 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         .find_map(|line| line.strip_prefix("content-length: "));
     let mut body = vec![0; length.map_or(0, |length| length.parse().unwrap())];
     stream.read_exact(&mut body).await.unwrap();
-    let signed = head.contains(&format!("authorization: bot {TOKEN}"));
+    let signed = if head.contains(&format!("authorization: bot {TOKEN}")) {
+        Some(BOT)
+    } else if head
+        .iter()
+        .any(|line| line == "authorization: bot second-token")
+    {
+        Some(ROBOT)
+    } else {
+        None
+    };
     if head[0].contains("/messages") {
         let meanwhile = world.lock().unwrap().meanwhile.take();
         meanwhile.into_iter().for_each(|happens| happens());
@@ -368,8 +387,8 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
     let is_unmeasured = length.is_none() && !head[0].starts_with("get ");
     let (status, answer) = match signed {
         _ if is_unmeasured => (411, json!({})),
-        true => world.lock().unwrap().answer(&head[0], &body),
-        false => (401, json!({})),
+        Some(bot) => world.lock().unwrap().answer(&head[0], &body, bot),
+        None => (401, json!({})),
     };
     let answer = answer.to_string();
     let head = format!(
@@ -388,7 +407,7 @@ fn id_of(message: &Value) -> u64 {
 }
 
 impl World {
-    fn answer(&mut self, request: &str, body: &[u8]) -> (u16, Value) {
+    fn answer(&mut self, request: &str, body: &[u8], bot: AccountId) -> (u16, Value) {
         if let Some(error) = self.down {
             return (error, json!({}));
         }
@@ -406,6 +425,11 @@ impl World {
         };
         let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
         let answer = match parts[..] {
+            ["applications", _] if bot == ROBOT => {
+                let mut second = app("10");
+                second["bot"]["id"] = json!(ROBOT);
+                second
+            }
             ["applications", _] => {
                 if method == "patch" {
                     let change: Value = serde_json::from_slice(body).unwrap();
@@ -479,7 +503,7 @@ impl World {
                 let last = messages.first().map_or(0, id_of);
                 let message = json!({
                     "id": (last + 1).to_string(), "channel_id": place, "type": 0,
-                    "author": { "id": BOT, "username": name_of(BOT), "bot": true },
+                    "author": { "id": bot, "username": name_of(bot), "bot": true },
                     "content": post["content"], "mentions": [], "nonce": post["nonce"],
                     "referenced_message": messages
                         .iter()

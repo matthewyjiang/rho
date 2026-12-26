@@ -24,7 +24,10 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
-    super::{attach_taking_turns, job_of, native, restart, session_notifications, taking_turns},
+    super::{
+        attach_taking_turns, job_of, joins::turn_answer, native, restart, session_notifications,
+        taking_turns,
+    },
     cut, on_b, restore, Linked,
 };
 use crate::{
@@ -260,6 +263,7 @@ async fn a_starter_and_a_prompter_on_another_machine_each_hear_their_turns_end_o
         script(&[vec![blocked("first")], vec![blocked("second")]]),
     )
     .await;
+    let started = turn_answer(&linked.a, &linked.a_client, &linked.host, &lead).await;
     release(&linked, "first");
     heard(&linked, &lead, 2).await;
     call_as(
@@ -269,9 +273,13 @@ async fn a_starter_and_a_prompter_on_another_machine_each_hear_their_turns_end_o
     )
     .await;
     running_on_b(&linked, &worker).await;
+    let prompted = turn_answer(&linked.a, &linked.a_client, &linked.host, &other).await;
     release(&linked, "second");
     let other_heard = heard(&linked, &other, 1).await;
     let lead_heard = told(&session_notifications(&linked.a, &lead));
+    for answer in [started, prompted] {
+        assert!(answer.lines().nth(1).is_some(), "missing notice: {answer}");
+    }
 
     let at = |session: &SessionId, state: &str| (session.to_string(), state.to_owned());
     assert_eq!(

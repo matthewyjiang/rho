@@ -4,10 +4,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{HooksConfigGet, HooksConfigSet, HooksFileGet},
+    methods::{HooksConfigGet, HooksConfigSet, HooksFileGet, HooksList},
     Client, ClientError, ConfigRevision, ErrorCode, HookConfigChange, HookConfigEntry,
     HooksConfigGetParams, HooksConfigGetResponse, HooksConfigScope, HooksConfigSetParams,
-    HooksFileGetParams,
+    HooksFileGetParams, HooksListParams,
 };
 use serde_json::{json, Value};
 
@@ -151,4 +151,41 @@ async fn a_client_edits_the_user_and_project_hooks_files_one_hook_at_a_time() {
         (get(&client, &user).await, get(&client, &project).await),
         (user_now, project_now)
     );
+}
+
+// Covers: of two wrong hooks, a save that leaves the one it writes wrong is
+// refused, one that fixes it lands, and `rho/hooks/list` then names the other.
+// Owner: daemon hooks config protocol.
+#[tokio::test]
+async fn a_client_fixes_one_wrong_hook_of_two_and_is_told_of_the_other() {
+    let sandbox = Sandbox::new();
+    let wrong = |id: &str| format!("[[hook]]\nid = \"{id}\"\non = \"nope\"\n");
+    std::fs::write(
+        sandbox.isolated.rho_home().join("hooks.toml"),
+        format!("version = 1\n{}{}", wrong("a"), wrong("b")),
+    )
+    .unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let user = HooksConfigScope::User;
+
+    let read = get(&client, &user).await;
+    let as_wrong = HookConfigChange::Put {
+        id: "a".to_owned(),
+        value: json!({"on": "nope"}),
+    };
+    let refused = set(&client, &user, &read.revision, vec![as_wrong]).await;
+    assert_eq!(refused, Err(ErrorCode::InvalidParams));
+    let saved = set(&client, &user, &read.revision, vec![put("a", "logger")]).await;
+    assert_eq!(saved, Ok(get(&client, &user).await.revision));
+
+    let listed = client
+        .request::<HooksList>(&HooksListParams::default())
+        .await
+        .unwrap();
+    let still_wrong: Vec<_> = listed.files[0]
+        .missing
+        .iter()
+        .map(|missing| missing.hook.as_deref())
+        .collect();
+    assert_eq!(still_wrong, [Some("b")]);
 }

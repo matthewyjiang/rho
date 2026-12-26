@@ -813,8 +813,9 @@ impl Replay {
         });
         // Its result's card is drawn from the saved call.
         self.presenter.forget(&call.id);
+        let post = call.name == crate::tools::message_channel::TOOL_NAME;
         let opened = ToolCallUpdate {
-            display: Some(Presentation::Card(card)),
+            display: (!post).then_some(Presentation::Card(card)),
             // A call that waited showed its surface before it had a result,
             // so [`FinishedCalls`] does not hold its open.
             content: surface
@@ -823,7 +824,7 @@ impl Replay {
             ..opened_call(
                 id.clone(),
                 &call.name,
-                Some(call.arguments.clone()),
+                (!post).then(|| call.arguments.clone()),
                 metadata,
                 &self.workspace,
                 &self.mcp_tools,
@@ -859,9 +860,11 @@ impl Replay {
             let shown = self
                 .presenter
                 .historical(&call.call, ok, &result.content, output);
+            let post = call.call.name == crate::tools::message_channel::TOOL_NAME;
             let update = WireEvent::tool_call(ToolCallUpdate {
                 content: Some(call.content()),
-                display: Some(shown.presentation),
+                display: (!post).then_some(shown.presentation),
+                raw_input: (post && ok).then(|| call.call.arguments.clone()),
                 ..status_update(call.id.clone(), Some(status))
             });
             self.push(update);

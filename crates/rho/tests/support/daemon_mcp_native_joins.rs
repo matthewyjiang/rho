@@ -46,7 +46,7 @@ pub(super) fn times(sandbox: &Sandbox, session: &SessionId, text: &str) -> usize
 
 /// What `agent`'s turn answered, once it ended. Unlike [`answer`], it does not
 /// wait for the turns that are to tell the agent of their end.
-async fn turn_answer(
+pub(super) async fn turn_answer(
     sandbox: &Sandbox,
     client: &Client,
     host: &McpClient,

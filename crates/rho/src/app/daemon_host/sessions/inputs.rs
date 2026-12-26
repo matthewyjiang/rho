@@ -198,6 +198,18 @@ impl Inputs {
         self.open.values().any(|open| open.asker == Asker::Turn)
     }
 
+    /// Whether the turn waits on a person to approve something, as what a
+    /// call does or a plan, which its mode decides.
+    fn waiting_for_approval(&self) -> bool {
+        self.open.values().any(|open| {
+            open.asker == Asker::Turn
+                && match open.waiting {
+                    Waiting::Approval(_) | Waiting::Plan { .. } => true,
+                    Waiting::Question { .. } | Waiting::Secret(_) => false,
+                }
+        })
+    }
+
     /// What attached clients learn of the changes since the last call.
     pub(super) fn take_events(&mut self) -> Vec<wire::SessionEvent> {
         std::mem::take(&mut self.events)
@@ -678,6 +690,12 @@ impl Inputs {
 }
 
 impl LoadedSession {
+    /// Whether the session's turn waits on a person's approval.
+    pub(super) fn waits_for_approval(&self) -> bool {
+        let inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        inputs.waiting_for_approval()
+    }
+
     /// Changes the session's open input requests with `change`, tells
     /// attached clients what it opened and resolved, moves the job between
     /// running and waiting for input to match, and only then hands the

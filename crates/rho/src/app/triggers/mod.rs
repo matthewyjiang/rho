@@ -38,11 +38,11 @@ pub(crate) mod test_support;
 mod told;
 mod wording;
 
-pub(crate) use book::{Destination, Undelivered, START_GAP};
+pub(crate) use book::{Activity, Destination, NewSession, Undelivered, START_GAP};
 pub(crate) use delivery::{RunBatch, TriggerInbox};
-pub(crate) use record::{By, HeldTrigger, Refused};
+pub(crate) use record::{By, HeldTrigger, Refused, Saved};
 pub(crate) use rights::{Act, Rights};
-pub(crate) use run::{Opened, RunTurn};
+pub(crate) use run::{Opened, Opening, RunTurn};
 pub(crate) use service::{TriggerHost, Triggers, CLOCK_LOOK};
 pub(crate) use wording::{
     added, added_line, as_trigger, facts, in_full, ran, time_of, when, why_failed, Standing,

@@ -326,14 +326,6 @@ macro_rules! picker_is {
 }
 
 impl UiPicker {
-    pub(in crate::tui) fn login_flow(
-        title: impl Into<String>,
-        items: Vec<PickerItem>,
-        target: crate::tui::login_flow::LoginFlowTarget,
-    ) -> Self {
-        Self::new(title, items, PickerAction::LoginFlow(Box::new(target)))
-    }
-
     pub(in crate::tui::picker) fn new(
         title: impl Into<String>,
         items: Vec<PickerItem>,
@@ -382,7 +374,6 @@ impl UiPicker {
         insert_skill => InsertSkillCommand,
         prompt_history => RecallPrompt,
         view_agent => ViewAgent,
-        view_mcp => ViewMcpServers,
         tree => SelectTreeNode,
         copy_output => CopyOutput,
         rewind_checkpoint => SelectRewindCheckpoint,
@@ -398,7 +389,6 @@ impl UiPicker {
 
     picker_is! {
         is_theme => SelectTheme,
-        is_mcp_inventory => ViewMcpServers,
         is_edit_agent => EditAgent,
         is_view_agent => ViewAgent,
         is_attach_agent => AttachAgent,
@@ -535,8 +525,8 @@ impl UiPicker {
     }
 
     /// Takes over the error `stale`, this picker before a refresh, shows.
-    pub(super) fn keep_error_of(&mut self, stale: &mut UiPicker) {
-        self.error = stale.error.take();
+    pub(super) fn keep_error_of(&mut self, stale: &UiPicker) {
+        self.error.clone_from(&stale.error);
     }
 
     /// Selection changed: show it, and return the nav viewport to it.

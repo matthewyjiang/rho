@@ -24,7 +24,7 @@ const RHO: &str = env!("CARGO_BIN_EXE_rho");
 
 /// Opens a session that takes the daemon's turns, started by `parent` and
 /// limited to `grant`.
-async fn open(
+pub(super) async fn open(
     sandbox: &Sandbox,
     client: &Client,
     parent: Option<&SessionId>,

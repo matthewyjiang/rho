@@ -10,6 +10,7 @@ use super::{
     composer_history::{history_step, HistoryStep},
     composer_layout::{content_width, prompt_width},
     composer_vim::{TextChange, VimMode, VimOutcome},
+    daemon_gate::{command_route, CommandRoute},
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
@@ -449,23 +450,42 @@ impl App {
     }
 
     pub(super) fn input_changed(&mut self) {
+        self.unsent_command = None;
         self.input_ui.set_command_palette_dismissed(false);
         self.input_ui.set_file_palette_dismissed(false);
         self.clamp_command_selection();
         self.clamp_file_selection();
     }
 
+    /// The command the composer's text is. One the daemon runs may span
+    /// lines, follow white space or be pasted whole; any other that does is
+    /// a message.
     pub(super) fn parse_input_command(
         &mut self,
     ) -> Result<Option<CommandInvocation>, commands::CommandParseError> {
         match self.input_ui.take_submission_mode() {
             InputSubmissionMode::ParseCommands => {
                 let result = commands::parse_command(self.input_ui.text());
-                if matches!(result, Ok(Some(_))) {
-                    let command = self.input_ui.text().trim_end().to_string();
-                    self.push_input_history(&command);
+                match result {
+                    Ok(Some(_)) => {
+                        let command = self.input_ui.text().trim_end().to_string();
+                        self.push_input_history(&command);
+                        result
+                    }
+                    Err(_) if self.input_ui.paste_segments().is_empty() => result,
+                    // The marker of a paste right after the name reads as
+                    // part of it.
+                    Ok(None) | Err(_) => {
+                        let text = self.expanded_input();
+                        let first_line = text.trim_start().lines().next().unwrap_or_default();
+                        match commands::parse_command(first_line)? {
+                            Some(command) if command_route(command.id) == CommandRoute::Prompt => {
+                                Ok(Some(command))
+                            }
+                            _ => result,
+                        }
+                    }
                 }
-                result
             }
         }
     }

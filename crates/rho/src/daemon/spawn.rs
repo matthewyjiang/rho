@@ -40,15 +40,14 @@ const START_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// How long a client waits for a daemon that holds the lock without
 /// answering to answer or let go, before it starts its own.
 //
-// Tripwire. Such a daemon is stopping: it removed its socket, and keeps the
-// lock until its turns save, at most `DRAIN_TIMEOUT` (4 s, in
-// `daemon_host::sessions`) after the stop request, then exits in tens of
-// milliseconds. An older daemon this client stops (#1776) is the same stop.
-// Or it restarts where that closes the endpoint, as on Windows, and drains
-// for longer, so this is what every client gives a restart. Where a restart
-// keeps the socket (#1713), a client waits in its backlog instead and never
-// comes here.
-const DRAIN_WAIT_TIMEOUT: Duration = DAEMON_RESTART_TIMEOUT;
+// On Unix a stopped daemon keeps the lock through sign-in renewal, so a
+// racing command must allow the same time as `rho daemon stop`. A restart
+// keeps the socket there. On Windows a restart closes the endpoint too.
+const DRAIN_WAIT_TIMEOUT: Duration = if cfg!(windows) {
+    DAEMON_RESTART_TIMEOUT
+} else {
+    super::stop::DAEMON_STOP_TIMEOUT
+};
 
 /// Starts a daemon process for [`connect_or_spawn`].
 ///

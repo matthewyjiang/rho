@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    paths::BotPlace,
+    paths::{BotPlace, BotRoot},
     sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy, BUSY_TIMEOUT},
 };
 
@@ -198,7 +198,7 @@ pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     Ok(database.into_connection())
 }
 
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(Debug, thiserror::Error)]
 enum OpenError {
@@ -229,14 +229,18 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    if (version, SCHEMA_VERSION) == (7, 8) {
-        // Version 7 lacks `bot` alone, but may hold a bot's session as a
-        // person's. By its folder's name, which others may have too, no search
-        // finds such a one until the next refresh has read it again: an empty
-        // stamp matches no file.
+    if matches!(version, 7 | 8) && SCHEMA_VERSION == 9 {
+        // Version 7 knew no bots; version 8 knew only the legacy folder.
+        // Hide possible bot rows until refresh reclassifies them. Version 8
+        // readers must not interpret a named channel as the legacy bot's.
+        if version == 7 {
+            transaction.execute_batch(
+                r"alter table files add column bot text;
+                  update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bot[/\]*';",
+            )?;
+        }
         transaction.execute_batch(
-            r"alter table files add column bot text;
-              update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bot[/\]*';
+            r"update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bots[/\]*';
               insert or replace into pending(path,attempts)
                   select path,0 from files where stamp='';",
         )?;
@@ -759,7 +763,7 @@ struct Reading {
     cwd: PathBuf,
     scope: Scope,
     person_facing: bool,
-    bot: Option<BotPlace>,
+    bot: Option<(BotRoot, BotPlace)>,
     omitted: usize,
     /// In transcript order.
     evidence: Vec<Evidence>,
@@ -854,7 +858,7 @@ struct Transcript {
     person_facing: bool,
     /// The place of the machine's bot whose folder it works in, whether the
     /// bot is on or off: a search asks that.
-    bot: Option<BotPlace>,
+    bot: Option<(BotRoot, BotPlace)>,
     /// Its display rows along the active branch.
     rows: Vec<ProjectedMessage>,
     /// Records left out: a last one still being written, or the whole
@@ -863,10 +867,10 @@ struct Transcript {
 }
 
 /// `place` as the index names it.
-fn in_index(place: BotPlace) -> &'static str {
+fn in_index((root, place): (BotRoot, BotPlace)) -> String {
     match place {
-        BotPlace::Chat => "chat",
-        BotPlace::Channel(_) => "channel",
+        BotPlace::Chat => "chat".to_owned(),
+        BotPlace::Channel(_) => super::search_scope::channel_key(root),
     }
 }
 
@@ -902,7 +906,7 @@ impl Transcript {
         // person-facing scopes, like an unreadable one's.
         let bot = root
             .parent()
-            .and_then(|rho_home| crate::paths::bot_place(&cwd, rho_home));
+            .and_then(|rho_home| crate::paths::bot_address(&cwd, rho_home));
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);

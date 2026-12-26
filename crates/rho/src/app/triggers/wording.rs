@@ -10,7 +10,10 @@ use rho_protocol::{
 };
 
 use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
-use crate::control_chars::{escape_controls, LineBreaks};
+use crate::{
+    control_chars::{escape_controls, LineBreaks},
+    permission::PermissionMode,
+};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.
@@ -51,10 +54,28 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
     }
 }
 
-/// When `trigger` runs, and which it is: `Every hour, as trigger ci-main`.
+/// When `trigger` runs, which it is, and what its new sessions open as if it
+/// says so: `Every hour, as trigger ci-main, with agent reviewer, in Plan`.
 pub(crate) fn as_trigger(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
-    format!("{time}, as trigger {}", trigger.name)
+    let agent = agent(trigger).map(|agent| format!("with {agent}"));
+    let opens = [agent, mode(trigger)].into_iter().flatten();
+    let opens: String = opens.map(|part| format!(", {part}")).collect();
+    format!("{time}, as trigger {}{opens}", trigger.name)
+}
+
+/// `agent reviewer`, for one that names the agent of its new sessions.
+fn agent(trigger: &Trigger) -> Option<String> {
+    let agent = trigger.agent.as_ref()?;
+    Some(format!("agent {agent}"))
+}
+
+/// `in Plan`, for one that names the mode of its new sessions.
+fn mode(trigger: &Trigger) -> Option<String> {
+    Some(match PermissionMode::try_from(trigger.permission_mode?) {
+        Ok(mode) => format!("in {}", mode.label()),
+        Err(_) => "in a mode this Rho does not know".to_owned(),
+    })
 }
 
 /// [`as_trigger`] with the prompt, for a request that has no other place for
@@ -96,8 +117,9 @@ pub(super) fn ran_at<Z: TimeZone>(at: u64, due: Option<u64>, now: u64, zone: &Z)
 /// How a trigger stands, the most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing<'a> {
-    /// Its last run waits for a person's answer.
-    NeedsYou,
+    /// Its last run waits for a person's answer: for an approval in this
+    /// mode, if its trigger's limit is what put it there.
+    NeedsYou(Option<PermissionMode>),
     CheckFailed(&'a str),
     NotOpened(&'a str),
     Running,
@@ -119,8 +141,12 @@ impl<'a> Standing<'a> {
     pub(crate) fn of(listed: &'a ListedTrigger) -> Self {
         let last = listed.last_run.as_ref().map(|run| run.state);
         let cut_off = last == Some(JobState::Interrupted) && last_run_failed(listed);
+        let mode_limit = listed.last_run.as_ref().and_then(|run| run.mode_limit);
         match &listed.held {
-            _ if last == Some(JobState::WaitingForInput) => Self::NeedsYou,
+            _ if last == Some(JobState::WaitingForInput) => {
+                // A mode this rho does not know has no name to show.
+                Self::NeedsYou(mode_limit.and_then(|mode| mode.try_into().ok()))
+            }
             Some(TriggerHold::CheckFailed { message }) => Self::CheckFailed(message),
             Some(TriggerHold::NotOpened { message }) => Self::NotOpened(message),
             _ if last.is_some_and(JobState::in_progress) => Self::Running,
@@ -139,7 +165,7 @@ impl<'a> Standing<'a> {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::NeedsYou => "Needs you",
+            Self::NeedsYou(_) => "Needs you",
             Self::CheckFailed(_) => "Check failed",
             Self::NotOpened(_) => "Not opened",
             Self::Running => "Running",
@@ -151,7 +177,7 @@ impl<'a> Standing<'a> {
         }
     }
 
-    /// What went wrong, if anything did.
+    /// What went wrong, or why it asks, if there is something to say.
     pub(crate) fn why<Z: TimeZone>(self, now: u64, zone: &Z) -> Option<String> {
         match self {
             Self::CheckFailed(message) | Self::NotOpened(message) => Some(message.to_owned()),
@@ -160,7 +186,8 @@ impl<'a> Standing<'a> {
                 LimitReached::Runs { limit, until },
                 clock(until, now, zone)
             )),
-            Self::NeedsYou
+            Self::NeedsYou(Some(mode)) => Some(format!("{}, as its session was", mode.label())),
+            Self::NeedsYou(None)
             | Self::Running
             | Self::Waiting
             | Self::Failed
@@ -185,7 +212,7 @@ fn daily_limit(trigger: &Trigger) -> Option<String> {
 }
 
 /// When a trigger runs next and did last, when an earlier run failed, its own
-/// limit, where, and whose agent added it. What a narrow list may cut comes
+/// limit, agent and mode, where, and whose agent added it. What a narrow list may cut comes
 /// last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
@@ -217,6 +244,8 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         last,
         failed,
         daily_limit(&listed.trigger),
+        agent(&listed.trigger),
+        mode(&listed.trigger),
         Some(place),
         added_by,
     ]
@@ -229,12 +258,18 @@ fn short(session: &SessionId) -> String {
     session.as_str().chars().take(8).collect()
 }
 
-/// `Added trigger ci-main · Every hour`, and its own limit if it has one.
+/// `Added trigger ci-main · Every hour`, and its own limit, agent and mode if
+/// it has them.
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    let limit = daily_limit(trigger).map_or_else(String::new, |limit| format!(" · {limit}"));
-    format!("Added trigger {} · {time}{limit}{paused}", trigger.name)
+    let own = [daily_limit(trigger), agent(trigger), mode(trigger)];
+    let own: String = own
+        .iter()
+        .flatten()
+        .map(|own| format!(" · {own}"))
+        .collect();
+    format!("Added trigger {} · {time}{own}{paused}", trigger.name)
 }
 
 /// That `trigger` was added, with what its new check `printed`.

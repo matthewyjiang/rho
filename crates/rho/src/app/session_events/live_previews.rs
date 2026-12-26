@@ -54,6 +54,28 @@ impl LiveEvents {
         // The SDK repeats a call's id and name on each delta once known.
         if let (Some(provider), Some(name)) = (id.filter(|id| !id.is_empty()), name) {
             preview.call = Some((provider.to_owned(), name.to_owned()));
+            if name == crate::tools::message_channel::TOOL_NAME {
+                if preview.sent_at != 0 || !self.presenter.post_has_text(index) {
+                    return Vec::new();
+                }
+                preview.sent_at = preview.received;
+                let (wire_id, superseded) = self.announce(provider, CallState::Pending);
+                let opened = ToolCallUpdate {
+                    status: Some(ToolStatus::Pending),
+                    ..named_call(
+                        wire_id,
+                        name,
+                        /*arguments*/ None,
+                        &ToolMetadata::default(),
+                        &self.workspace,
+                        &self.mcp_tools,
+                    )
+                };
+                return superseded
+                    .into_iter()
+                    .chain([WireEvent::tool_call(opened)])
+                    .collect();
+            }
         }
         if preview.sent_at > 0 && preview.received < preview.sent_at + preview.sent_at / 4 {
             return Vec::new();

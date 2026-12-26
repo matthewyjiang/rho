@@ -107,6 +107,9 @@ pub(crate) enum StagedAccess<'a> {
     /// group the file is no more open than before. Staging still fails when
     /// that would cost it its access control list.
     LikeWherePossible(&'a File),
+    /// Whom this list lets, before the file holds anything.
+    #[cfg(windows)]
+    Listed(&'a access::AccessList),
 }
 
 /// A file's whole new contents in a temp file in the same folder, which a
@@ -124,6 +127,10 @@ impl StagedFile {
         let temp_path = unique_temp_path(path);
         let mut file = create_temp_file(&temp_path, &access)?;
         let staged = Self(tempfile::TempPath::try_from_path(temp_path)?);
+        #[cfg(windows)]
+        if let StagedAccess::Listed(list) = access {
+            list.give_to(&file)?;
+        }
         file.write_all(contents)?;
         // Set last: a write clears the set-user-ID bit, and so does a change
         // of owner.
@@ -134,6 +141,8 @@ impl StagedFile {
             StagedAccess::LikeWherePossible(original) => {
                 access::copy_where_possible(original, &file)?;
             }
+            #[cfg(windows)]
+            StagedAccess::Listed(_) => {}
         }
         match durability {
             WriteDurability::Durable => file.sync_all()?,
@@ -175,7 +184,7 @@ fn unique_temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".rho-{}.tmp", uuid::Uuid::new_v4().simple()))
 }
 
-#[cfg_attr(not(unix), expect(unused_variables))]
+#[cfg_attr(not(any(unix, windows)), expect(unused_variables))]
 fn create_temp_file(path: &Path, access: &StagedAccess<'_>) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -188,6 +197,17 @@ fn create_temp_file(path: &Path, access: &StagedAccess<'_>) -> std::io::Result<F
                 0o600
             }
         });
+    }
+    // Only where it is needed: a network share may refuse the right.
+    #[cfg(windows)]
+    if let StagedAccess::Listed(_) = access {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_GENERIC_WRITE, FILE_SHARE_DELETE, WRITE_DAC,
+        };
+        options.access_mode(FILE_GENERIC_WRITE | WRITE_DAC);
+        // Nobody opens it before it has the list, to read it later.
+        options.share_mode(FILE_SHARE_DELETE);
     }
     options.open(path)
 }

@@ -1504,6 +1504,10 @@
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
       "properties": {
+        "additional": {
+          "description": "Permit creation even when the machine already has a bot.",
+          "type": "boolean"
+        },
         "face": {
           "$ref": "#/$defs/BotFace"
         },
@@ -1636,6 +1640,17 @@
           "description": "Whether the bot may read it from now on.",
           "type": "boolean"
         },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1669,6 +1684,17 @@
         "account": {
           "description": "The account's id.",
           "type": "string"
+        },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -1717,6 +1743,17 @@
     "BotChannelParams": {
       "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1745,6 +1782,19 @@
     },
     "BotChannelsParams": {
       "description": "Params of [`BOT_CHANNELS`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotChannelsResponse": {
@@ -1885,6 +1935,21 @@
     "BotDiscordAddParams": {
       "description": "Params of [`BOT_DISCORD_ADD`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
+        "create_only": {
+          "description": "Create only on an empty machine. Mutually exclusive with `bot_id`.",
+          "type": "boolean"
+        },
         "token": {
           "$ref": "#/$defs/SecretValue",
           "description": "The bot's token, which the daemon keeps in its credential store and\nnever returns."
@@ -1897,6 +1962,47 @@
     },
     "BotDiscordRemoveParams": {
       "description": "Params of [`BOT_DISCORD_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
+      "type": "object"
+    },
+    "BotEntry": {
+      "description": "A bot or the unfinished deletion of one.",
+      "properties": {
+        "bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "removal_waits": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "BotFace": {
@@ -1954,6 +2060,10 @@
     "BotGetParams": {
       "description": "Params of [`BOT_GET`].",
       "type": "object"
+    },
+    "BotId": {
+      "description": "Stable opaque identity on one machine, independent of the bot's name and Discord app.",
+      "type": "string"
     },
     "BotLevel": {
       "anyOf": [
@@ -2277,6 +2387,19 @@
     },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotOpenResponse": {
@@ -2409,6 +2532,17 @@
     "BotRemovalParams": {
       "description": "Params of [`BOT_REMOVAL`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "part": {
           "$ref": "#/$defs/BotPart"
         }
@@ -2420,6 +2554,19 @@
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotServer": {
@@ -2441,6 +2588,17 @@
     "BotSetParams": {
       "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "face": {
           "anyOf": [
             {
@@ -2474,7 +2632,7 @@
       "type": "object"
     },
     "BotState": {
-      "description": "The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]\nand [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "description": "With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.\nOtherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
       "properties": {
         "bot": {
           "anyOf": [
@@ -2486,8 +2644,14 @@
             }
           ]
         },
+        "bots": {
+          "description": "The full roster for [`BOT_GET`] and [`BOT_CHANGED`]. Exactly the affected\nentry for [`BOT_ADD`] and [`BOT_DISCORD_ADD`].",
+          "items": {
+            "$ref": "#/$defs/BotEntry"
+          },
+          "type": "array"
+        },
         "removal_waits": {
-          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
           "type": [
             "string",
             "null"
@@ -5869,6 +6033,11 @@
           "type": "string"
         },
         {
+          "const": "linked_job_changes",
+          "description": "A linked machine may follow the jobs of sessions it started. Local\njob followers hear [`super::REMOTE_SESSIONS_CHANGED`].",
+          "type": "string"
+        },
+        {
           "const": "setup_models",
           "description": "It opens a new session on its [`super::SessionSetup::model`]. An\nearlier daemon ignores the field and opens the session on the\nconversation model, so a client sends the model as a\n[`super::SessionChange::Model`] with `setup` after the open instead.",
           "type": "string"
@@ -6129,6 +6298,11 @@
           "type": "string"
         },
         {
+          "const": "multiple_bots",
+          "description": "Bot snapshots carry stable machine-local IDs. Send those IDs on\nmanagement requests; older daemons would ignore them.\n\nNEXT_MAJOR(rho-protocol): require bot IDs without a capability check.",
+          "type": "string"
+        },
+        {
           "const": "linked_bot",
           "description": "It serves `rho/bot/linked/*`, so the bot of a machine it is linked\nwith can use folders here.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.",
           "type": "string"
@@ -6156,6 +6330,11 @@
         {
           "const": "steer_mode_caps",
           "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "trigger_agent_and_mode",
+          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
           "type": "string"
         },
         {
@@ -9608,6 +9787,17 @@
           "description": "Whose call started it: the name of the MCP server token its outside\nagent called with.",
           "type": "string"
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -10143,7 +10333,7 @@
       ]
     },
     "HooksConfigSetParams": {
-      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the\nwhole file must still load as a session would load it, and a change the\ndaemon refuses leaves the file as it was.",
+      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does, and a\nrefused one leaves the file as it was. Each hook a change puts must load\nas a session would load it, and no other may stop loading. One that did not\nload before may stay as it is, so a file with several wrong hooks can be\nfixed one at a time; [`super::HOOKS_LIST`] names those left, or only the\nfirst for a project's file the client does not trust. A daemon before rho\n3.36 refuses the changes while any hook does not load.",
       "properties": {
         "changes": {
           "description": "Applied in order.",
@@ -10283,7 +10473,7 @@
           "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
         },
         "text": {
-          "description": "The file's new text, written atomically once it loads as a session\nwould load it, which includes finding each hook's program when it is\nnamed by an absolute path. Text that does not load is refused with\n[`crate::ErrorCode::InvalidParams`] naming the problem. Absent or\n`null` deletes the file.",
+          "description": "The file's new text, written atomically when each hook of it loads as\na session would load it, which includes finding a program named by an\nabsolute path. A hook that did not load before may stay as it is, and\n[`super::HOOKS_LIST`] names it; a daemon before rho 3.36 refuses that\ntoo. Any other that does not load, or text that is no hooks file, is\nrefused with [`crate::ErrorCode::InvalidParams`] naming the problem.\nAbsent or `null` deletes the file.",
           "type": [
             "string",
             "null"
@@ -13642,6 +13832,16 @@
       "properties": {
         "outcome": {
           "$ref": "#/$defs/McpProbeOutcome"
+        },
+        "tools": {
+          "description": "The tools [`McpProbeOutcome::Connected`] names, in the same order, each\nwith the mark the started server's `tools` table gives it. Absent for\nany other outcome, and from a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.\n\nA variant's field cannot change its type or gain a sibling in a minor.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -14426,6 +14626,33 @@
         }
       ],
       "description": "Where a server's configuration comes from."
+    },
+    "McpToolInfo": {
+      "description": "A tool a server lists and its `tools` filter keeps.",
+      "properties": {
+        "name": {
+          "description": "The name its server gives it.",
+          "type": "string"
+        },
+        "read_only": {
+          "description": "Whether the user says it only reads: `read_only` in the server's\n`tools` table of `config.toml` names it, or holds `*`, which says it of\nthe whole server. Absent when the user can't say so, as for a server\nfrom a plugin or a client. A client changes it with a\n[`super::MCP_CONFIG_SET`] put of the server. A tool a server names `*`\ncan't be marked alone: that name marks the whole server.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "read_only_hint": {
+          "description": "What the server says of itself with `readOnlyHint`; absent when it\nsays nothing. It decides nothing: a client may only suggest it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "McpTransport": {
       "anyOf": [
@@ -20374,6 +20601,17 @@
             "null"
           ]
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -20414,6 +20652,10 @@
         "cwd",
         "updated_at"
       ],
+      "type": "object"
+    },
+    "RemoteSessionsChangedParams": {
+      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows.",
       "type": "object"
     },
     "ReplaceParams": {
@@ -21991,7 +22233,7 @@
           "type": "array"
         },
         "missing": {
-          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, on an\nobserve of a session that is neither loaded nor written by a run\nunder way of a subagent or a workflow's agent, and for a run on an\nexternal agent runtime, which runs none of Rho's hooks.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },
@@ -24778,7 +25020,7 @@
       "type": "object"
     },
     "SessionMcpInventoryAnswer": {
-      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "config_path": {
           "description": "The configuration file the session was opened with, not the client's.",
@@ -24907,7 +25149,7 @@
       "type": "object"
     },
     "SessionMcpReloadAnswer": {
-      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "inventory": {
           "$ref": "#/$defs/SessionMcpInventoryAnswer",
@@ -25170,7 +25412,7 @@
       "type": "object"
     },
     "SessionMcpServerAnswer": {
-      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, and the stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, the stored secrets it waits for, and its tools.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "detail": {
           "description": "Human-readable transport, errors, exported tools, live changes, prompts\nand resources. Presentation only: clients must not parse this text.",
@@ -25207,6 +25449,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "tools": {
+          "description": "The tools a connected server exports to this session, in the order it\nlisted them. A mark set since the session opened shows here at once.\nAbsent for a server that is not connected, and from a daemon that\npredates it.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -30732,6 +30984,13 @@
     "Trigger": {
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
+        "agent": {
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
           "type": [
@@ -30754,6 +31013,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode its new sessions open in; absent for the one any new session\nthere gets. A save that names a [`TriggersSaveParams::session`] and a\nmode more permissive than that session's is refused. A saved one that\nthe daemon does not know counts as the strictest."
         },
         "prompt": {
           "type": "string"
@@ -30916,6 +31186,17 @@
             "integer",
             "null"
           ]
+        },
+        "mode_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode its trigger's limit put that session in, while the\nsession waits there for a person to approve something: it is no more\npermissive than the session whose agent added the trigger was. Absent\notherwise, as when the session waits for the answer to a question or a\nperson raised its mode, and from a daemon before this field."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -35857,6 +36138,11 @@
     "rho/session/event": {
       "params": {
         "$ref": "#/$defs/SessionEventEnvelope"
+      }
+    },
+    "rho/session/remote_changed": {
+      "params": {
+        "$ref": "#/$defs/RemoteSessionsChangedParams"
       }
     },
     "rho/shared/changed": {

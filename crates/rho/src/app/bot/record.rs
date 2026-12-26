@@ -3,7 +3,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    fs, io,
+    path::{Path, PathBuf},
 };
 
 use rho_protocol::{BotFace, BotLevel};
@@ -14,11 +15,196 @@ use super::{
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     removal::Removal,
-    service::{At, Refused, SavedTalk},
+    service::{At, Refused},
     there::FolderThere,
     work::Started,
 };
-use crate::paths::BotPlace;
+use crate::{
+    app::mesh::state_file,
+    paths::{BotPlace, BotRoot},
+};
+use uuid::Uuid;
+
+/// Keep the legacy record at the top level. An empty identified record is a
+/// tombstone: neither the old ID nor its unqualified address can be reused.
+#[derive(Serialize, Deserialize)]
+struct Stored<T> {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(flatten)]
+    record: T,
+}
+
+pub(super) struct Identity {
+    pub(super) root: BotRoot,
+    pub(super) id: Uuid,
+    pub(super) file: PathBuf,
+    pub(super) retired: std::sync::atomic::AtomicBool,
+}
+
+impl Identity {
+    pub(super) fn new(dir: &Path, root: BotRoot) -> Self {
+        Self {
+            root,
+            id: match root {
+                BotRoot::Legacy => Uuid::new_v4(),
+                BotRoot::Named(id) => id,
+            },
+            file: file(dir, root),
+            retired: Default::default(),
+        }
+    }
+
+    pub(super) fn read(&mut self) -> anyhow::Result<Record> {
+        let (id, record) = load(&self.file, self.root)?;
+        if let Some(id) = id {
+            self.id = id;
+            *self.retired.get_mut() = record == Record::default();
+        } else if record != Record::default() {
+            // Persist adoption before exposing the ID, including during cleanup.
+            save(&self.file, self.id, &record)?;
+        }
+        Ok(record)
+    }
+}
+
+fn file(dir: &Path, root: BotRoot) -> PathBuf {
+    match root {
+        BotRoot::Legacy => dir.join("bot.json"),
+        BotRoot::Named(id) => dir.join(format!("bot-{id}.json")),
+    }
+}
+
+pub(super) fn named(dir: &Path) -> anyhow::Result<Vec<Uuid>> {
+    let mut ids = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ids),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if let Some(text) = name
+            .strip_prefix("bot-")
+            .and_then(|n| n.strip_suffix(".json"))
+        {
+            if Uuid::try_parse(text).is_ok() {
+                ids.push(super::canonical_id(text)?);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+pub(crate) fn canonical_id(text: &str) -> anyhow::Result<Uuid> {
+    let id = Uuid::parse_str(text)?;
+    anyhow::ensure!(id.to_string() == text && !id.is_nil(), "invalid bot ID");
+    Ok(id)
+}
+
+fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
+    match path.symlink_metadata() {
+        Ok(meta) => anyhow::ensure!(meta.is_file(), "not a regular bot record"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && root == BotRoot::Legacy => {
+            return Ok((None, Record::default()));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let Stored { id, record }: Stored<Record> = serde_json::from_slice(&fs::read(path)?)?;
+    let id = id.as_deref().map(canonical_id).transpose()?;
+    if let BotRoot::Named(expected) = root {
+        anyhow::ensure!(id == Some(expected), "bot record has the wrong ID");
+    }
+    if let Some(removal) = &record.removal {
+        anyhow::ensure!(removal.whole == record.bot.is_none(), "invalid bot removal");
+    }
+    Ok((id, record))
+}
+
+pub(super) fn save(path: &Path, id: Uuid, record: &Record) -> anyhow::Result<()> {
+    let stored = Stored {
+        id: Some(id.to_string()),
+        record,
+    };
+    state_file::write_over_leftover(path, &stored)
+}
+
+/// What is saved of the bot of `rho_home`: nothing where that is gone or
+/// can't be read.
+fn saved(rho_home: &Path, root: BotRoot) -> Record {
+    let path = file(&crate::daemon::state_dir(rho_home), root);
+    load(&path, root)
+        .map(|(_, record)| record)
+        .unwrap_or_default()
+}
+
+/// A session in which the machine's bot talks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedTalk {
+    /// What the bot is called.
+    pub(crate) bot: String,
+    /// The name of the channel it answers in; none in the private chat.
+    pub(crate) channel: Option<String>,
+}
+
+/// The talk that `session` is, which works in `workspace`.
+pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
+    let rho_home = crate::paths::rho_dir().ok()?;
+    // The folder first, which spares other sessions the read.
+    let (root, place) = crate::paths::bot_address(workspace, &rho_home)?;
+    saved(&rho_home, root).talk(session, place)
+}
+
+/// Whether `session`, which works in `workspace`, is the private chat of this
+/// machine's bot.
+pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
+    let Ok(rho_home) = crate::paths::rho_dir() else {
+        return false;
+    };
+    // The folder first, which spares other sessions the read.
+    let Some((root, BotPlace::Chat)) = crate::paths::bot_address(workspace, &rho_home) else {
+        return false;
+    };
+    saved(&rho_home, root)
+        .bot
+        .and_then(|bot| bot.chat)
+        .as_deref()
+        == Some(session)
+}
+
+/// Read the record for this folder alone. If it is gone or unreadable,
+/// its person can still find the old conversations to read or delete.
+pub(crate) fn bot_sessions(rho_home: &Path, root: BotRoot) -> BTreeSet<String> {
+    sessions_of(&saved(rho_home, root)).collect()
+}
+
+pub(super) fn claimed_sessions(record: &Record) -> impl Iterator<Item = String> + '_ {
+    let channels = record
+        .discord()
+        .ok()
+        .into_iter()
+        .flat_map(|discord| discord.channels.values());
+    let earlier = channels.flat_map(|channel| channel.earlier.iter().cloned());
+    let work = record
+        .discord()
+        .ok()
+        .into_iter()
+        .flat_map(|discord| discord.channels.values())
+        .flat_map(|channel| channel.works.iter().map(|work| work.session.clone()));
+    sessions_of(record).chain(earlier).chain(work)
+}
+
+fn sessions_of(record: &Record) -> impl Iterator<Item = String> + '_ {
+    let channels = record.discord().ok().into_iter();
+    let channels = channels.flat_map(|discord| discord.channels.values());
+    let talks = channels.filter_map(|channel| channel.talk.as_ref());
+    let talks = talks.map(|talk| talk.session.clone());
+    let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
+    let removed = record.removal.iter();
+    let removed = removed.flat_map(|removal| removal.sessions().cloned());
+    talks.chain(chat).chain(removed)
+}
 
 impl Channel {
     /// One just added, whose messages up to `noticed` don't count.

@@ -7,14 +7,15 @@ use rho_protocol::{
     JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun,
     TriggerTarget, TriggerTime, TurnId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::app::session_control::Refusal;
+use crate::{app::session_control::Refusal, caller_context::ModeCap, permission::PermissionMode};
 
 use super::{
     due::{Look, Schedule, Since},
     limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
-    run::{LastRun, Opened, Pending, Run, RunTurn, LATE},
+    rights::Rights,
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn, LATE},
     seen::Seen,
     told::{Problem, Told},
 };
@@ -35,12 +36,27 @@ pub(crate) enum Refused {
     DailyLimit,
     #[error("only a person can set a trigger's daily limit")]
     PersonSetsLimit,
+    #[error("only a trigger with new sessions takes an agent or a permission mode; session {} keeps its own", .0.as_str())]
+    KeepsItsOwn(SessionId),
+    #[error("this session is in {}, so its trigger can't open sessions in {}", .session.label(), .asked.label())]
+    LooserMode {
+        session: PermissionMode,
+        asked: PermissionMode,
+    },
+    #[error("this Rho does not know that permission mode")]
+    UnknownMode,
+    /// The agent of its new sessions can't be found, and why.
+    #[error("{0}")]
+    Agent(String),
     #[error("a time of day is written as 09:00, not `{0}`")]
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
     UnknownKind,
     #[error("no trigger is named `{0}`")]
     NotFound(String),
+    /// Another trigger than the one a person allowed.
+    #[error("trigger `{0}` changed since that was allowed; ask again")]
+    Changed(String),
     #[error("trigger `{name}` runs {elsewhere}; pick another name")]
     Elsewhere { name: String, elsewhere: String },
     #[error(
@@ -87,6 +103,16 @@ impl<'a> By<'a> {
     }
 }
 
+/// A trigger as it was set, and by whom: what a person allows a run of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Saved {
+    pub(crate) trigger: Trigger,
+    /// The session whose agent added it; `None` for a person's.
+    pub(crate) added_by: Option<SessionId>,
+    /// [`Record::max_mode`].
+    pub(super) max_mode: Option<ModeCap>,
+}
+
 /// One trigger as the state file holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -97,6 +123,15 @@ pub(super) struct Record {
     /// The session whose agent added it; `None` for a person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) added_by: Option<SessionId>,
+    /// The mode that session was in then, and the most permissive one of the
+    /// new sessions its runs open; `None` for a person's, which has no such
+    /// limit, and for one an agent added before Rho kept this.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_or_strictest"
+    )]
+    pub(super) max_mode: Option<ModeCap>,
     pub(super) since: Since,
     pub(super) seen: Seen,
     pub(super) runs: RecentRuns,
@@ -132,6 +167,15 @@ pub(crate) struct HeldTrigger {
     pub(crate) held: TriggerHold,
 }
 
+/// A saved mode; the strictest for one that a newer Rho saved and this one
+/// doesn't know, which must not cost every trigger.
+fn known_or_strictest<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ModeCap>, D::Error> {
+    let mode = Option::<String>::deserialize(deserializer)?;
+    Ok(mode.map(|mode| ModeCap::try_from(mode).unwrap_or(ModeCap::STRICTEST)))
+}
+
 /// A check to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Check {
@@ -155,8 +199,17 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
     if trigger.prompt.trim().is_empty() {
         return Err(Refused::NoPrompt);
     }
-    if matches!(trigger.target, TriggerTarget::Unknown) {
-        return Err(Refused::UnknownKind);
+    match &trigger.target {
+        TriggerTarget::Session { session }
+            if trigger.agent.is_some() || trigger.permission_mode.is_some() =>
+        {
+            return Err(Refused::KeepsItsOwn(session.clone()));
+        }
+        TriggerTarget::Session { .. } | TriggerTarget::Workspace { .. } => {}
+        _ => return Err(Refused::UnknownKind),
+    }
+    if let Some(mode) = trigger.permission_mode {
+        PermissionMode::try_from(mode).map_err(|_| Refused::UnknownMode)?;
     }
     if !MAY_RUN_A_DAY.contains(&runs_a_day(trigger)) {
         return Err(Refused::DailyLimit);
@@ -190,17 +243,14 @@ pub(super) fn runs_at(target: &TriggerTarget) -> String {
 }
 
 impl Record {
-    /// `trigger`, which nobody ran yet, with its check to run in `folder`.
-    pub(super) fn new(
-        trigger: Trigger,
-        folder: PathBuf,
-        added_by: Option<SessionId>,
-        now: u64,
-    ) -> Self {
+    /// `trigger`, which nobody ran yet, with its check to run in `folder`,
+    /// added by the agent with the rights `adder`, or by a person.
+    pub(super) fn new(trigger: Trigger, folder: PathBuf, adder: Option<&Rights>, now: u64) -> Self {
         Self {
             trigger,
             folder,
-            added_by,
+            added_by: adder.map(|adder| adder.session.clone()),
+            max_mode: adder.map(|adder| adder.mode),
             since: Since::new(now),
             seen: Seen::default(),
             runs: RecentRuns::default(),
@@ -214,6 +264,15 @@ impl Record {
         }
     }
 
+    /// Whether this is still what `saved` was, whether or not it is paused.
+    pub(super) fn is_still(&self, saved: &Saved) -> bool {
+        let mut trigger = self.trigger.clone();
+        trigger.paused = saved.trigger.paused;
+        trigger == saved.trigger
+            && self.added_by == saved.added_by
+            && self.max_mode == saved.max_mode
+    }
+
     /// Whether `trigger` has this one's check, run in the same place, so
     /// that what is seen stays so.
     pub(super) fn checks_as(&self, trigger: &Trigger) -> bool {
@@ -222,8 +281,9 @@ impl Record {
 
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
-    /// that has seen and the run no turn has read yet. What no hook heard yet
-    /// is still to be told while it is a problem.
+    /// that has seen and the run no turn has read yet, though not the session
+    /// opened for that under another limit. What no hook heard yet is still
+    /// to be told while it is a problem.
     pub(super) fn replace(&mut self, old: Self, now: u64) {
         let checks_as_before = old.checks_as(&self.trigger);
         self.told = old.told;
@@ -236,8 +296,17 @@ impl Record {
             self.told.run_read();
         }
         if checks_as_before {
+            // Who added it and the mode kept with it limit the new sessions.
+            let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
+            let same_sessions = (same_limit
+                && old.trigger.agent == self.trigger.agent
+                && old.trigger.permission_mode == self.trigger.permission_mode)
+                || matches!(self.trigger.target, TriggerTarget::Session { .. });
             self.seen = old.seen;
             self.pending = old.pending;
+            if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
+                pending.leave_session();
+            }
         }
         self.runs = old.runs;
         self.last_run = old.last_run;
@@ -306,8 +375,16 @@ impl Record {
     /// that already does.
     pub(super) fn wait_with(&mut self, text: String, due: Option<u64>, now: u64) {
         match &mut self.pending {
-            Some(pending) => pending.join(&text),
+            Some(pending) => pending.join(&text, due),
             None => self.pending = Some(Pending::new(text, due)),
+        }
+        self.count(now);
+    }
+
+    /// The pending run, whose session could not be opened, waits for one again.
+    pub(super) fn try_again(&mut self, now: u64) {
+        if let Some(pending) = &mut self.pending {
+            pending.start_again();
         }
         self.count(now);
     }
@@ -316,15 +393,15 @@ impl Record {
     fn count(&mut self, now: u64) {
         if let Some(pending) = self.pending.as_mut().filter(|run| !run.counted) {
             pending.counted = true;
-            self.runs.record(now);
+            self.runs.record(pending.counts_from(now), now);
         }
     }
 
     /// The session of the pending run is about to be opened.
-    pub(super) fn opening(&mut self, now: u64) {
+    pub(super) fn opening(&mut self, opening: Opening, now: u64) {
         self.count(now);
         if let Some(pending) = &mut self.pending {
-            pending.opening();
+            pending.opening(opening);
         }
     }
 
@@ -470,14 +547,14 @@ impl Record {
 
     /// Whether a run may start at `now`. One that joins a pending run always
     /// may, unless that starts it again, as one that fails each time must
-    /// not go on for ever.
+    /// not go on for ever, or a turn has that one, as this is then the next.
     pub(super) fn admit(&self, now: u64) -> Result<(), Refused> {
         if let Some(until) = self.waits_until(now) {
             let seconds = until - now;
             return Err(Refused::TriedLater { seconds });
         }
         match &self.pending {
-            Some(pending) if !pending.is_held() => Ok(()),
+            Some(pending) if pending.is_unheard() => Ok(()),
             Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
     }

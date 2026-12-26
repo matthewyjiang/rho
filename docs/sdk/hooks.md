@@ -30,6 +30,12 @@ Wire hooks on `RhoBuilder` or `ToolHostBuilder`:
 - `PreToolUseGate` answers `before_tool_use` once. That event is not also sent to the observer.
 - `HookObserver` receives the other delivered kinds (`session_started`, `after_tool_use`, run and session completion/failure, and workflow-related kinds when the host emits them through the same machinery).
 
+For a renamed source, `CapabilityRequest::with_legacy_hook_source` keeps
+the old name eligible for `applies_to_tool`. A match on either name leads
+to one evaluation. `envelope()` always describes the current source. Pass
+`legacy_envelope()` to handlers matching the previous name, even when
+they match both. The old name does not grant any permissions.
+
 ## Composition with host policy
 
 Hooks sit after host policy and can only keep or tighten the decision.

@@ -5,7 +5,8 @@
 //! the wait goes on to the page that replaces it. One that is ready is left
 //! for the next only if the browser says it is on its way to another address;
 //! a page that reloads itself, as a status page does, is not. Nor is one that
-//! goes on as it did before, as a slideshow does on its second round.
+//! goes on as it did before, as a slideshow does on its second round. A tab
+//! that still moves on after [`MOST_PAGES`] is given up on.
 
 use crate::cdp::page::{
     FrameClearedScheduledNavigation, FrameNavigated, FrameScheduledNavigation,
@@ -21,6 +22,11 @@ const READY_AT: [&str; 2] = ["load", "networkAlmostIdle"];
 /// A refresh this many seconds away or less is waited for. Chosen, not
 /// measured: long enough for "you will be forwarded in 5 seconds".
 const REFRESH_SOON: f64 = 5.0;
+
+/// How many pages in a row may send the tab on before the wait for the last
+/// one ends. Chrome follows as many redirects of one request. A sign-in through
+/// a proxy takes 8 to 10, by its documented steps; none was recorded.
+pub(super) const MOST_PAGES: usize = 20;
 
 /// The first page a wait is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +81,8 @@ pub(super) struct Journey {
     /// Each page the tab went on from, and the URL it went on to, before any
     /// redirect.
     hops: BTreeSet<(String, String)>,
+    /// How many pages the tab has shown.
+    pages: usize,
 }
 
 /// What a wait is waiting for now.
@@ -104,6 +112,8 @@ pub(super) enum Ended {
     Arrived,
     /// The navigation stopped with no new document.
     Stopped,
+    /// At the last of [`MOST_PAGES`] in a row that sent the tab on.
+    KeepsMoving,
     /// The page at `from` sent the tab on to `to`, which did not load, so the
     /// tab shows an error page. `loader` was to load it.
     NextFailed {
@@ -124,6 +134,7 @@ impl Journey {
             before: None,
             has_stopped: false,
             hops: BTreeSet::new(),
+            pages: 0,
         }
     }
 
@@ -187,15 +198,17 @@ impl Journey {
                 self.gave_up();
             }
         }
-        let page = self.page.as_ref().filter(|page| page.is_ready)?;
-        let has_arrived = match (self.goal, &self.next) {
-            (Goal::FirstReady, _) => true,
-            // Chrome holds back the `load` of a page that is replaced while it
-            // is read, so this one began to move on from it, or later.
-            (Goal::Last, Some(next)) => !self.leads_on(page, &next.url),
-            (Goal::Last, None) => false,
-        };
-        has_arrived.then_some(Ended::Arrived)
+        let page = self.page.as_ref()?;
+        if self.goal == Goal::FirstReady {
+            return page.is_ready.then_some(Ended::Arrived);
+        }
+        let next = self.next.as_ref()?;
+        // Chrome holds back the `load` of a page that is replaced while it is
+        // read, so this one began to move on from it, or later.
+        if page.is_ready && !self.leads_on(page, &next.url) {
+            return Some(Ended::Arrived);
+        }
+        (!next.is_due() && self.pages >= MOST_PAGES).then_some(Ended::KeepsMoving)
     }
 
     /// Whether the wait goes along when `page`, which is ready, moves on to
@@ -239,6 +252,7 @@ impl Journey {
                 is_ready: false,
             };
             self.before = self.page.replace(page).map(|page| page.url);
+            self.pages += 1;
             self.next = None;
         }
     }

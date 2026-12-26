@@ -106,6 +106,14 @@ impl Watched {
 }
 
 impl CredentialStore for Watched {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        let (gate, pinned) = self.0.renewal_gate(account)?;
+        // The renewal task owns this pinned store through its save. Counting
+        // that write again here would turn its deadline into an unbounded
+        // wait. Ordinary sign-ins still go through Watched::write.
+        Ok((gate, Some(pinned.unwrap_or_else(|| self.0.clone()))))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.read(|store| store.get_secret(account))
     }
