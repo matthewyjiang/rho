@@ -200,8 +200,8 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
 }
 
 // Covers: a stop from the channel that leaves the work's turn, a process, a
-// trigger, a pull request watch or its news of it going; that waits for that process to end; or that
-// tells work that never began as cancelled part way
+// trigger, a pull request watch or its news of it going; that waits for that
+// process to end; or that tells work that never began as cancelled part way
 // Owner: daemon bot work
 #[tokio::test]
 async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {

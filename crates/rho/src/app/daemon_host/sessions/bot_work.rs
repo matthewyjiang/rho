@@ -297,12 +297,16 @@ impl Sessions {
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                match bot.work_of(session).is_ok_and(|on| on.stop) {
-                    true => {
-                        self.end_wakes(&parse_session(&wire::SessionId::new(session))?);
-                        WorkEnd::Stopped(WorkStop::Cancelled)
+                if bot.work_of(session).is_ok_and(|on| on.stop) {
+                    let id = parse_session(&wire::SessionId::new(session))?;
+                    self.end_wakes(&id);
+                    match self.has_begun(&id) {
+                        true => WorkEnd::Stopped(WorkStop::Cancelled),
+                        // Stopped as it was about to begin.
+                        false => WorkEnd::no_longer(&Refused::HadStopped),
                     }
-                    false => WorkEnd::Stopped(WorkStop::Unknown),
+                } else {
+                    WorkEnd::Stopped(WorkStop::Unknown)
                 }
             }
             end => end?,
