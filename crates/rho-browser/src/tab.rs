@@ -385,9 +385,9 @@ impl Tab {
     /// [`MOST_STOPS`].
     async fn hold(&self, events: &mut EventStream) -> Result<(), LoadError> {
         for _ in 0..MOST_STOPS {
-            stop_loading(&self.page).await;
-            // Those the browser sent before its answer were stopped with it.
+            // A new navigation can queue after Chrome replies but before we resume.
             while let Ok(Some(_)) = events.queued() {}
+            stop_loading(&self.page).await;
             let moves = async {
                 loop {
                     match events.recv().await {
