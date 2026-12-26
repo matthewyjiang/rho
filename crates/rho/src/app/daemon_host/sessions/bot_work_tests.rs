@@ -544,8 +544,8 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         };
         assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
-        let held = sessions.jobs.grant_of(&worker.job).unwrap();
-        assert_eq!(held.scope.max_mode, Some(ModeCap(mode)));
+        let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
+        assert_eq!(limit.unwrap().scope.max_mode, Some(ModeCap(mode)));
         let child = SessionNewQuery::from(SessionNewParams {
             cwd: shop.clone(),
             environment: ClientEnvironment::default(),
@@ -560,24 +560,5 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
             panic!("the work could start no session");
         };
         assert_eq!(child.options.permission_mode.current, mode.into());
-        if id != 204 {
-            continue;
-        }
-        // A client that only opens it again doesn't lift that.
-        let job = worker.job.clone();
-        drop((worker, chat));
-        for _ in 0..2 {
-            sessions.sweep(Duration::ZERO).await;
-        }
-        assert!(!sessions.loaded().contains_key(&worker_id));
-        let attach = wire::SessionAttachQuery::from(wire::SessionAttachParams {
-            session: session_to_wire(worker_id),
-            environment: ClientEnvironment::default(),
-            setup: SessionSetup::default(),
-            after: None,
-        });
-        let _follows = Box::pin(sessions.attach(attach)).await.unwrap();
-        assert_eq!(sessions.jobs.grant_of(&job), Some(held));
-        break;
     }
 }

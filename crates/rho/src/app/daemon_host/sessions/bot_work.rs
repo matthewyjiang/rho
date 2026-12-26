@@ -172,7 +172,9 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent: Some(session_to_wire(chat.id.clone())),
-            grant: None,
+            // Nobody approves what Auto lets it do, so it starts, prompts and
+            // steers no session in a looser mode, as one on a linked machine.
+            grant: Some(at_most(work.mode).into()),
             worktree: true,
         });
         // As the question said, whatever is set by now.
@@ -181,13 +183,6 @@ impl Sessions {
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
             Ok(opened) if opened.options.permission_mode.current == work.mode.into() => {
-                // Nobody approves what Auto lets it do, so it starts, prompts and
-                // steers no session in a looser mode, as one on a linked machine.
-                // Not the job's limit: a prompt of the person's own lifts it.
-                let id = parse_session(&opened.session).map_err(NotOpened::Failed)?;
-                if let SessionJob::Last(job) = self.jobs.session_job(&id) {
-                    self.jobs.set_grant(&job.id, at_most(work.mode));
-                }
                 Ok(opened.session)
             }
             Ok(opened) => {
