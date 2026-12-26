@@ -37,7 +37,7 @@ use std::{
 
 use rho_protocol as wire;
 use rho_sdk::{
-    model::{ContentBlock, ImageContent, Message, ModelIdentity},
+    model::{Message, ModelIdentity},
     CancellationToken, SessionId,
 };
 use rho_tools::cancellation::RunCancellation;
@@ -50,6 +50,7 @@ use super::{
     acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
+    held_context::UnsentContext,
     last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
@@ -62,17 +63,16 @@ use crate::{
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
-        prompt_content::Prompt,
+        prompt_content::{Prompt, PromptContext},
         session_events::ExternalEvents,
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
-        starter_report::StarterReport,
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
-    cli_runtime::{status_sink::RunObserver, CliPrompt},
+    cli_runtime::{status_sink::RunObserver, CliPrompt, PromptKind},
     permission::PermissionMode,
-    run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
+    run_artifacts::{AttachmentReader, JournalStart, PromptRecord},
     session::{
         tree::{MessageKey, ProjectedMessage},
         DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
@@ -83,13 +83,17 @@ use crate::{
 
 mod attendance;
 mod children;
+mod commands;
 mod daemon_turn;
 pub(super) mod handed_off;
+mod heard;
 pub(super) mod settings;
 pub(super) mod started;
 mod unsent;
 
 pub(super) use attendance::{attendance, Opener, StartedAs};
+use commands::AgentCommands;
+use heard::{Told, TurnObserver};
 use unsent::UnsentPrompt;
 
 /// Opens what runs the turns of the session `opening` names, which `agent`,
@@ -181,6 +185,8 @@ pub(super) struct AcpTurns {
     added_dirs: AddedDirs,
     /// The agent's status and attach journal.
     artifacts: PathBuf,
+    /// The slash commands the agent named.
+    commands: AgentCommands,
     /// The conversation the file holds: each prompt, and each reply.
     history: Vec<Message>,
     model: ModelIdentity,
@@ -231,6 +237,7 @@ impl AcpTurns {
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
+            commands: AgentCommands::in_folder(&artifacts),
             artifacts,
             history: Vec::new(),
             agent_session: None,
@@ -304,6 +311,7 @@ impl AcpTurns {
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
+            commands: AgentCommands::in_folder(&artifacts),
             artifacts,
             history,
             prompted: agent_session.is_some(),
@@ -469,7 +477,9 @@ impl AcpTurns {
     /// Runs `prompt`'s turn, which `view` shows, as one run of the agent,
     /// in `environment`, until it ends or `cancel` stops it. The agent reads
     /// who wrote the prompt, `origin`, when the person did not; the session
-    /// saves and shows it as sent.
+    /// saves and shows it as sent. A command of the agent's goes alone: the
+    /// prompt's context, and whatever else the agent is owed, waits for the
+    /// next message.
     pub(super) async fn run_turn(
         &mut self,
         view: &mut DaemonView,
@@ -480,12 +490,20 @@ impl AcpTurns {
     ) -> Result<Ran, wire::TurnError> {
         let Prompt { person, context } = prompt;
         let saved = Message::User(person.blocks().to_vec().into());
-        let sent = prompt_of(&context.clone().before(stamp_origin(person.clone(), origin)))?;
+        // Back to the session, for its next prompt, unless the run sends it.
+        let context = UnsentContext::take_kept(&view.session, &self.artifacts, context);
+        let stamped = stamp_origin(person.clone(), origin);
+        let kind = self.kind_of(&prompt_of(&stamped)?);
+        let ahead = match kind {
+            PromptKind::Message => context.held(),
+            PromptKind::Command => PromptContext::default(),
+        };
+        let sent = prompt_of(&ahead.before(stamped))?;
         // Clients see who wrote it elsewhere, not the line that tells the
         // agent.
         let record = match origin {
             Some(_) => {
-                PromptRecord::ShownAs(prompt_of(&context.before(person))?.to_attachment_event())
+                PromptRecord::ShownAs(prompt_of(&ahead.before(person))?.to_attachment_event())
             }
             None => PromptRecord::Shown,
         };
@@ -495,12 +513,34 @@ impl AcpTurns {
         let asked = TurnPrompt {
             save: PromptSave::First(saved),
             sent,
+            kind,
+            context: match kind {
+                PromptKind::Message => Some(context),
+                // Kept before the run, which the daemon may not outlive.
+                PromptKind::Command => {
+                    drop(context);
+                    None
+                }
+            },
             record,
         };
         // What the served tools' background work left rides ahead of it.
-        let background = self.tools.as_mut().map(ServedTools::deliver_into_turn);
+        let background = self
+            .tools
+            .as_mut()
+            .map(|tools| tools.deliver_into_turn(kind));
         self.run_asked(view, asked, background, environment, cancel)
             .await
+    }
+
+    /// How the agent reads `prompt`. The one that starts its conversation is
+    /// a message, whatever it says: it carries what the agent must have from
+    /// the start, such as a handoff's summary.
+    fn kind_of(&self, prompt: &CliPrompt) -> PromptKind {
+        match self.agent_session {
+            Some(_) => self.commands.kind_of(prompt),
+            None => PromptKind::Message,
+        }
     }
 
     /// Runs `asked`'s turn, which `view` shows, as one run of the agent, in
@@ -516,7 +556,13 @@ impl AcpTurns {
         environment: Ambient,
         cancel: &CancellationToken,
     ) -> Result<Ran, wire::TurnError> {
-        let TurnPrompt { save, sent, record } = asked;
+        let TurnPrompt {
+            save,
+            sent,
+            kind,
+            context,
+            record,
+        } = asked;
         if let Err(error) = self.prepare(&save, &sent) {
             if let (Some(tools), Some(background)) = (&mut self.tools, background) {
                 tools.put_back(background);
@@ -530,10 +576,13 @@ impl AcpTurns {
             }
         }
         let run = self
-            .run(view, sent, record, background, environment, cancel)
+            .run(view, (sent, kind), record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
         if run.prompted {
+            if let Some(context) = context {
+                context.send();
+            }
             self.prompted = true;
             view.session.mark_turn_started();
         }
@@ -669,7 +718,7 @@ impl AcpTurns {
     async fn run(
         &mut self,
         view: &mut DaemonView,
-        prompt: CliPrompt,
+        (prompt, kind): (CliPrompt, PromptKind),
         record: PromptRecord,
         background: Option<TurnBackground>,
         environment: Ambient,
@@ -741,6 +790,7 @@ impl AcpTurns {
         overrides.added_dirs = self.added_dirs.as_slice().to_vec();
         overrides.journal = journal;
         overrides.prompt_record = record;
+        overrides.prompt_kind = kind;
         overrides.person = person;
         overrides.agent_tools = agent_tools;
         overrides.runtime_children = runtime_children;
@@ -760,7 +810,7 @@ impl AcpTurns {
         mailbox.install(&mut launch);
         let run = acp_background::alongside(delivery, launch.run());
         tokio::pin!(run);
-        let mut of_run = Told::default();
+        let mut of_run = Told::new(&mut self.commands);
         let mut cancelled = false;
         let ran = loop {
             tokio::select! {
@@ -820,7 +870,7 @@ impl AcpTurns {
         if left_plan_for.is_none() && mode == PermissionMode::Plan {
             view.session.feed.update_permission_mode(mode.into());
         }
-        let Told { said, prompted } = of_run;
+        let Told { said, prompted, .. } = of_run;
         let ended = ran.map_err(|error| failed(format!("{error:#}"))).map(|()| {
             let status = status.borrow().clone();
             if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
@@ -842,6 +892,11 @@ impl AcpTurns {
 struct TurnPrompt {
     save: PromptSave,
     sent: CliPrompt,
+    /// How the agent reads it.
+    kind: PromptKind,
+    /// The clients' context it carries, which the session holds until the
+    /// run sends it.
+    context: Option<UnsentContext>,
     record: PromptRecord,
 }
 
@@ -867,119 +922,6 @@ struct RunEnd {
     /// replies, one for each of its turns that gave one, and the steers the
     /// agent took); or why it failed to run.
     ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
-}
-
-/// The user message a steer the agent took saves as, if `event` shows one:
-/// its text and images, the only blocks a steer's content holds.
-fn steered(event: &wire::SessionEvent) -> Option<Message> {
-    let wire::SessionEvent::UserMessage {
-        content,
-        steer: Some(_),
-        ..
-    } = event
-    else {
-        return None;
-    };
-    let blocks: Vec<ContentBlock> = content
-        .iter()
-        .filter_map(|block| match block {
-            wire::ContentBlock::Text { text } => Some(ContentBlock::Text(text.clone())),
-            wire::ContentBlock::Image { mime_type, data } => {
-                Some(ContentBlock::Image(ImageContent {
-                    mime_type: mime_type.clone(),
-                    data: data.clone(),
-                }))
-            }
-            _ => None,
-        })
-        .collect();
-    Some(Message::User(blocks.into()))
-}
-
-/// What a turn's run tells the turn as it records it.
-enum TurnNews {
-    Shown(Vec<wire::SessionEvent>),
-    /// The run is about to send its prompt.
-    Prompted,
-    Replied(String),
-}
-
-/// What the turn heard of its run: what was said after its prompt, the
-/// run's replies and the steers the agent took, in order, and whether it
-/// sent its prompt.
-#[derive(Default)]
-struct Told {
-    said: Vec<Message>,
-    prompted: bool,
-}
-
-impl Told {
-    /// Shows `news` to the turn's clients through `view`, noting each reply,
-    /// each steer, and the prompt's going out.
-    fn show(&mut self, view: &mut DaemonView, news: TurnNews) {
-        match news {
-            TurnNews::Shown(events) => {
-                self.said.extend(events.iter().filter_map(steered));
-                let prompt = events
-                    .iter()
-                    .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
-                view.inserted(&events);
-                view.session.feed.publish(events);
-                // The run recorded its prompt: the turn began.
-                if prompt {
-                    view.began();
-                }
-            }
-            TurnNews::Prompted => {
-                self.prompted = true;
-                // The run has met its adapter: its clients learn what it
-                // takes, images and steers, for this turn already.
-                view.session.engine();
-                // A prompt the journal hides begins its turn as it goes out.
-                view.began();
-            }
-            TurnNews::Replied(text) => self.said.push(Message::assistant_text(text)),
-        }
-    }
-}
-
-/// Hears one turn's run, on the run's own task, and tells the turn.
-struct TurnObserver {
-    news: mpsc::UnboundedSender<TurnNews>,
-    mapped: ExternalEvents,
-    /// Cleared as the run sends its prompt, on the run's task, so a daemon
-    /// stopped right after still finds it cleared.
-    unsent: UnsentPrompt,
-    /// Where the turn makes its reports (see `app::starter_report`).
-    report: Option<StarterReport>,
-}
-
-impl RunObserver for TurnObserver {
-    fn recorded(&mut self, event: &AttachmentEvent) {
-        let events = self.mapped.map(event);
-        if !events.is_empty() {
-            // The turn went away: nobody shows the run any more.
-            let _ = self.news.send(TurnNews::Shown(events));
-        }
-    }
-
-    fn prompting(&mut self) {
-        self.unsent.sent();
-        let _ = self.news.send(TurnNews::Prompted);
-    }
-
-    fn replied(&mut self, reply: &str) {
-        if let Some(report) = &self.report {
-            report.replied(reply);
-        }
-        let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
-    }
-
-    fn ended(&mut self, reply: Option<&str>) {
-        if let Some(reply) = reply {
-            let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
-        }
-    }
 }
 
 /// Converts `input` into the text and image blocks an external runtime takes.

@@ -11,7 +11,8 @@
 //! whose instructions differ, because an AGENTS.md file or rho changed,
 //! sends them ahead of its prompt, which clients show as the person wrote
 //! it. One that takes no system prompt (Devin) gets them ahead of its first
-//! run's prompt instead, and later turns as Claude Code's do.
+//! run's prompt instead, and later turns as Claude Code's do. A command of
+//! the agent's carries none, so what it left out goes with the next message.
 //!
 //! An agent that compacts its own conversation keeps a summary of it, which
 //! may drop what a prompt told it. So once a turn sent instructions that
@@ -26,7 +27,7 @@ use std::path::Path;
 
 use crate::{
     app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions},
-    cli_runtime::after_compaction::AfterCompaction,
+    cli_runtime::{after_compaction::AfterCompaction, PromptKind},
     prompt::{agent_session::ServedToolGuide, UnreadInstructions},
 };
 
@@ -62,12 +63,17 @@ pub(super) fn instruct(
     }
     let path = artifacts.join(INSTRUCTIONS_FILE);
     let in_prompt = artifacts.join(IN_PROMPT_FILE);
+    // Nothing goes ahead of a command of the agent's. One that compacts may
+    // still hear changed instructions after it, and again with the next
+    // message, which costs only tokens.
+    let carries = launch.overrides_mut().prompt_kind == PromptKind::Message;
     let (sends, again) = match (resumed, launch.resumes()) {
         (ResumedInstructions::Refreshed, _) => (false, false),
         (ResumedInstructions::KeptFromStart, false) => (true, false),
         (ResumedInstructions::KeptFromStart, true) => {
             // A session that predates the file never got them.
-            let sends = !std::fs::read_to_string(&path).is_ok_and(|kept| kept == instructions);
+            let sends =
+                carries && !std::fs::read_to_string(&path).is_ok_and(|kept| kept == instructions);
             if sends {
                 launch.overrides_mut().preamble = Some(updated(&instructions));
                 write(&in_prompt, "");

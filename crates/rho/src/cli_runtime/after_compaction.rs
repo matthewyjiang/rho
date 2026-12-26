@@ -44,6 +44,12 @@ impl AfterCompaction {
         self.owed.exists()
     }
 
+    /// Whether the run made the message to send it, and the agent has yet
+    /// to take it.
+    pub(crate) fn is_going_out(&self) -> bool {
+        self.sent.is_some()
+    }
+
     /// Marks the message owed, as a compaction completes.
     pub(crate) fn owe(&self) {
         if let Err(error) = crate::config_writer::write_bytes_atomically(&self.owed, b"") {

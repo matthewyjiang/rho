@@ -465,7 +465,7 @@ impl App {
     ) -> Result<Option<CommandInvocation>, commands::CommandParseError> {
         match self.input_ui.take_submission_mode() {
             InputSubmissionMode::ParseCommands => {
-                let result = commands::parse_command(self.input_ui.text());
+                let result = self.parse_command(self.input_ui.text());
                 match result {
                     Ok(Some(_)) => {
                         let command = self.input_ui.text().trim_end().to_string();
@@ -478,7 +478,7 @@ impl App {
                     Ok(None) | Err(_) => {
                         let text = self.expanded_input();
                         let first_line = text.trim_start().lines().next().unwrap_or_default();
-                        match commands::parse_command(first_line)? {
+                        match self.parse_command(first_line)? {
                             Some(command) if command_route(command.id) == CommandRoute::Prompt => {
                                 Ok(Some(command))
                             }
@@ -590,7 +590,7 @@ impl App {
     }
 
     pub(super) fn insert_external_paste(&mut self, text: &str) {
-        let is_command = matches!(commands::parse_command(text), Ok(Some(_)));
+        let is_command = matches!(self.parse_command(text), Ok(Some(_)));
         if is_command || !self.start_pasted_media_path(text) {
             self.insert_paste(text);
         }

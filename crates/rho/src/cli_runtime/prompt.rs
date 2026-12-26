@@ -17,6 +17,18 @@ pub(crate) enum PromptBlock {
     Image { mime_type: String, data: String },
 }
 
+/// How an external agent reads a run's prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PromptKind {
+    /// A message, which can carry what Rho has for the agent ahead of it.
+    #[default]
+    Message,
+    /// A slash command of the agent's own, which it runs only when nothing
+    /// is ahead of it: what Rho has for the agent waits for the next
+    /// message.
+    Command,
+}
+
 /// The content of one external agent run's prompt: text and images, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CliPrompt {

@@ -56,13 +56,17 @@ pub(crate) struct Prompt {
 
 /// A prompt's context blocks, in order. They reach a turn's model only
 /// through [`Self::before`], never its saved message.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct PromptContext(Vec<String>);
 
 impl PromptContext {
     /// Context of one block, `text`, which the daemon adds itself.
     pub(crate) fn of(text: impl Into<String>) -> Self {
         Self(vec![text.into()])
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// This context after `earlier`'s, which no turn sent yet, leaving out

@@ -18,7 +18,7 @@ use crate::{
         read_log_from, read_log_tail,
         status_sink::StatusSink,
         stream_effect::TerminalResult,
-        BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild,
+        BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild, PromptKind,
     },
     run_artifacts::RunArtifactIdentity,
     session_environment::Ambient,
@@ -93,8 +93,15 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 /// which nothing records, then the prompt; and what it carries ahead of
 /// that, each a content block of its own, which shows once it is sent: the
 /// message owed after a compaction, and the background results, which it
-/// takes from the overrides.
+/// takes from the overrides. A command of the agent's goes alone, and what
+/// it would carry stays with the overrides, undelivered.
 fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
+    if request.overrides.prompt_kind == PromptKind::Command {
+        return SentPrompt {
+            prompt: request.prompt.clone(),
+            carried: Vec::new(),
+        };
+    }
     let prompt = match &request.overrides.preamble {
         Some(preamble) => request.prompt.with_preamble(preamble),
         None => request.prompt.clone(),

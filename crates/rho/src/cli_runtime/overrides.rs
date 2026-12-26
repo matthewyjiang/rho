@@ -35,6 +35,11 @@ pub(crate) struct CliSessionOverrides {
     /// attends, which then advertises forms and puts asks its policy
     /// leaves to a person to them ([`crate::acp_runtime::person`]).
     pub(crate) person: Option<crate::acp_runtime::person::Person>,
+    /// Whether the run's first prompt is a command of the agent's, which
+    /// then goes without anything these overrides put ahead of it:
+    /// [`Self::preamble`], [`Self::prompt_results`] and what
+    /// [`Self::after_compaction`] owes. Taken by an ACP run only.
+    pub(crate) prompt_kind: super::PromptKind,
     /// Text the run's first prompt carries for the agent ahead of the
     /// run's prompt, which Rho records and shows nothing of: instructions
     /// Rho gives the agent, not what the person said.

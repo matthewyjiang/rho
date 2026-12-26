@@ -3,6 +3,7 @@
 //! Protocol-neutral presentation and terminal contracts. Rate-limit display
 //! policy stays with the runtime that observes the limits.
 
+use rho_protocol::SessionCommand;
 use serde::{Deserialize, Serialize};
 
 use crate::{run_artifacts::AttachmentEvent, subagent::RunState};
@@ -22,6 +23,8 @@ pub(crate) enum StreamEffect {
     Attachment(AttachmentEvent),
     Status(StatusPatch),
     RateLimit(RateLimitInfo),
+    /// The agent's slash commands, which replace those it named before.
+    Commands(Vec<SessionCommand>),
 }
 
 /// Incremental status fields. The terminal state comes from the sink's finish

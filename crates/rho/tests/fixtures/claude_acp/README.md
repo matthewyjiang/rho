@@ -131,3 +131,18 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `child-1`'s session, `child-2` says `ping` and goes `idle`, `child-1` says
   `pong` and goes `idle`, the root gets the reply back, says
   `rho-claude-v2-child-said-pong`, and goes `idle`.
+- `session_commands.json`: `session_replies.json`'s agent, which names its
+  slash commands as claude-agent-acp 0.114.0 does (`available_commands_update`,
+  here before `session/new` is answered, as local Devin sends it), then one
+  more, `context`, in its first turn. A process that resumes the session names
+  none. It replies `rho-claude-commands-first` and
+  `rho-claude-commands-resumed`.
+- `session_commands_held.json`: `session_commands.json`'s agent, which names
+  all four and `code-review`, with a long argument hint, before `session/new`
+  is answered; the first resumed process to take
+  a prompt makes `prompt-held` and hangs in that turn.
+- `session_commands_unsent.json`: `session_commands.json`'s agent, whose first
+  resumed process makes `resume-stalled` and never answers `session/resume`.
+- `session_v2_commands.json`: `session_v2_answers.json`'s agent, whose
+  `session/new` answer names the commands, and whose turn names one more, as
+  claude-agent-acp 0.114.0 does on v2.
