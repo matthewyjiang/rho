@@ -50,7 +50,7 @@ use crate::{
 pub trait LinkedService: Send + Sync {
     /// Whether a session that works in `folder` is there for a linked
     /// machine. One that isn't is missing from the lists that machine reads,
-    /// of which it can't follow the jobs'.
+    /// including the jobs of its own sessions it follows.
     fn shows_in(&self, folder: &Path) -> bool {
         let _ = folder;
         true

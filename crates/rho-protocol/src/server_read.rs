@@ -305,7 +305,7 @@ where
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         tasks.spawn(in_flight.run(effect, async move {
-                            server_streams::serve(&*service, request, responder, &forwarders).await;
+                            server_streams::serve(&service, request, responder, &forwarders).await;
                         }));
                         while tasks.try_join_next().is_some() {}
                         continue;
