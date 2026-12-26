@@ -148,7 +148,12 @@ fn not_found() -> Vec<u8> {
 /// machine, within `deadline`.
 fn web(port: u16, deadline: Duration) -> Web {
     let here = SocketAddr::from(([127, 0, 0, 1], 0));
-    let hosts = ["forge.test", "img.forge.test", "x.githubusercontent.com"];
+    let hosts = [
+        "forge.test",
+        "img.forge.test",
+        "x.githubusercontent.com",
+        DISCORD_CDN,
+    ];
     Web {
         scheme: "http",
         port: Some(port),
@@ -246,6 +251,53 @@ fn the_token_goes_to_the_forge_alone() {
             "{url}"
         );
     }
+}
+
+// Covers: a Discord picture can neither take a token nor redirect, even on the CDN.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn discord_avatars_are_unsigned_and_never_redirect() {
+    let server = serve(|asked, _| match asked.target.as_str() {
+        "/picture" => picture(b"PNG"),
+        _ => moved("/picture"),
+    })
+    .await;
+    let (machine, caller) = (machine_in(&[]), caller());
+    let web = web(server.port, TEST_BUDGET);
+    let params = |host, at, path| {
+        ForgeFetchParams::new(
+            format!("http://{at}:{}{path}", server.port),
+            host,
+            /*gh*/ None,
+            /*max_bytes*/ 1024,
+        )
+    };
+    let picture = params("discord-avatar", DISCORD_CDN, "/picture");
+    let fetched = fetch(&machine, caller.clone(), picture, &web)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_out(&caller, fetched.stream).await,
+        (b"PNG".to_vec(), HostStreamEnd::Done)
+    );
+    for request in [
+        params("discord-avatar", "x.githubusercontent.com", "/picture"),
+        params("discord-avatar", DISCORD_CDN, "/moved"),
+        params(DISCORD_CDN, DISCORD_CDN, "/moved"),
+    ] {
+        let error = fetch(&machine, caller.clone(), request, &web)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ForgeFetchRefused.code());
+    }
+    assert_eq!(
+        server.asked(),
+        [
+            Asked::new(DISCORD_CDN, "/picture", None),
+            Asked::new(DISCORD_CDN, "/moved", None),
+            Asked::new(DISCORD_CDN, "/moved", None),
+        ]
+    );
 }
 
 // Covers: a fetch follows up to FORGE_FETCH_MAX_REDIRECTS redirects, full

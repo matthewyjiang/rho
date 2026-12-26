@@ -207,7 +207,7 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, read, channel_name, role, my_name) = {
+        let (me, server, read, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
@@ -216,7 +216,14 @@ impl Bots {
             let role = state.live.servers.get(&added.server.id);
             let role = role.and_then(|server| server.role);
             let my_name = state.record.name()?.to_owned();
-            (discord.account, read, added.name.clone(), role, my_name)
+            (
+                discord.account,
+                added.server.id,
+                read,
+                added.name.clone(),
+                role,
+                my_name,
+            )
         };
         let message = match api.message(place, ask.message).await {
             // It waits on, if no message here can be read.
@@ -231,13 +238,13 @@ impl Bots {
             }
             message => message?,
         };
-        let asked = Asked::read(&api, &message, me, ask.thread.is_some()).await;
+        let asked = Asked::read(&api, &message, me, server, ask.thread.is_some()).await;
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&api, &span, me, asked.bytes()).await?;
+        let mut backlog = Backlog::read(&api, &span, me, server, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&api, to, me).await;
         }

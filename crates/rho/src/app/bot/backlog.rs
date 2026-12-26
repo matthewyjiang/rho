@@ -13,7 +13,7 @@ use super::{
         wire::{Attachment, Message},
     },
     history::PAGES,
-    ids::{AccountId, ChannelId, MessageId, RoleId},
+    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
     owed::Sentence,
     shown::cleaned,
 };
@@ -98,8 +98,8 @@ impl File {
 }
 
 /// What was written before an @, as far as it fits.
-#[derive(Default)]
 pub(super) struct Backlog {
+    server: ServerId,
     /// The newest first, for the model and for people. Those see what the
     /// bot's session sent where it did, so here only what Rho itself said.
     lines: Vec<(String, Option<DiscordMessage>)>,
@@ -124,11 +124,14 @@ impl Backlog {
         api: &Api,
         span: &Span,
         me: AccountId,
+        server: ServerId,
         already: usize,
     ) -> Result<Self, ApiError> {
         let mut backlog = Self {
             bytes: already,
-            ..Self::default()
+            server,
+            lines: Vec::new(),
+            left_out: false,
         };
         let mut before = span.ask;
         for _ in 0..PAGES {
@@ -167,7 +170,8 @@ impl Backlog {
         let written = line.with_files(api, message, self.bytes).await;
         self.bytes += written.len();
         let to_show = message.author.id != me || Sentence::is_one(&message.content);
-        self.lines.push((written, to_show.then(|| shown(message))));
+        self.lines
+            .push((written, to_show.then(|| shown(message, self.server))));
         true
     }
 
@@ -241,14 +245,20 @@ pub(super) struct Asked {
 
 impl Asked {
     /// `message` with its text files, as far as they fit. `me` is the bot.
-    pub(super) async fn read(api: &Api, message: &Message, me: AccountId, in_thread: bool) -> Self {
+    pub(super) async fn read(
+        api: &Api,
+        message: &Message,
+        me: AccountId,
+        server: ServerId,
+        in_thread: bool,
+    ) -> Self {
         let line = Line::new(message, me);
         let line = line.with_files(api, message, /*already*/ 0).await;
         Self {
             asker: message.author.id,
             name: cleaned(&message.author.username),
             in_thread,
-            shown: shown(message),
+            shown: shown(message, server),
             line,
         }
     }
@@ -260,7 +270,7 @@ impl Asked {
 }
 
 /// `message` as people see it on Discord, as far as it is text.
-fn shown(message: &Message) -> DiscordMessage {
+fn shown(message: &Message, server: ServerId) -> DiscordMessage {
     let mut text = message.content.clone();
     for someone in &message.mentions {
         let name = format!("@{}", cleaned(&someone.username));
@@ -272,7 +282,23 @@ fn shown(message: &Message) -> DiscordMessage {
         text += &format!("\n[{}]", cleaned(&file.filename));
     }
     let bot = message.author.bot || message.webhook_id.is_some();
-    DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot)
+    let mut shown = DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot);
+    let user = message.author.id;
+    if message.webhook_id.is_none() && user.0 != 0 {
+        shown.avatar_url = message
+            .author
+            .avatar
+            .as_ref()
+            .map(|hash| format!("https://cdn.discordapp.com/avatars/{user}/{hash}.png"));
+        if server.0 != 0 {
+            shown.member_avatar_url = message.member_avatar.as_ref().map(|hash| {
+                format!(
+                    "https://cdn.discordapp.com/guilds/{server}/users/{user}/avatars/{hash}.png"
+                )
+            });
+        }
+    }
+    shown
 }
 
 fn files(attachments: &[Attachment]) -> Vec<File> {
