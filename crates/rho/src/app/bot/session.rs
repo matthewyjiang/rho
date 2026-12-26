@@ -23,7 +23,7 @@ use super::{
     prompts,
     record::{Ask, Level},
     reminder::Reminder,
-    service::Bots,
+    service::{Bots, Refused},
     shown::cleaned,
     work::LONGEST_TASK,
 };
@@ -442,7 +442,7 @@ impl ChannelSession {
             WorkTarget::Lead => {
                 let required = bots
                     .propose(*channel, ask, /*project*/ None, task)
-                    .map_err(|why| format!("Not asked for: {why}."))?;
+                    .map_err(not_asked_for)?;
                 self.turn().wants_work = true;
                 if !required {
                     return Ok("Message requested. Only delivery status will be posted.".to_owned());
@@ -454,7 +454,7 @@ impl ChannelSession {
         let required = bots
             .want_work(*channel, ask, folder.trim(), task)
             .await
-            .map_err(|why| format!("Not asked for: {why}."))?;
+            .map_err(not_asked_for)?;
         self.turn().wants_work = true;
         if !required {
             return Ok("Requested work. Tell the channel it is pending.".to_owned());
@@ -604,6 +604,22 @@ impl ChannelSession {
 /// What the model, and a person who reads along, is told of `error`.
 fn not_sent(error: impl std::fmt::Display) -> String {
     format!("Not sent: {error}.")
+}
+
+/// Why nothing was asked for, for the channel's model, which may post it: no
+/// path of this machine, and no advice for its owner's settings.
+fn not_asked_for(why: Refused) -> String {
+    let why = match why {
+        Refused::NotSaved(_) | Refused::Unreadable(_) => {
+            tracing::warn!(%why, "could not ask for work a channel wants");
+            "Rho could not save it, and its log says why".to_owned()
+        }
+        Refused::WorkApprovalChanged => {
+            "the owner changed this channel's settings meanwhile; it takes a new message".to_owned()
+        }
+        why => why.to_string(),
+    };
+    format!("Not asked for: {why}.")
 }
 
 #[cfg(test)]

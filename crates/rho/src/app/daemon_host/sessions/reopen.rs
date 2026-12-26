@@ -179,18 +179,7 @@ impl Sessions {
         // job's depth and limit, whatever its last turn ran under, so its
         // record never says another than its environment carries. A session
         // no job of the daemon wrote yet has none, so it sits at depth 0.
-        // Work of the bot keeps the grant it was given: a client that only
-        // opens it takes nothing over.
-        let mut asked = with.grant.clone();
-        if self
-            .bots
-            .all()
-            .iter()
-            .any(|bot| bot.has_work_of(id.as_str()))
-        {
-            asked = asked.narrowed_to(&record.grant.scope);
-        }
-        let with = &with.granted(record.held(asked));
+        let with = &with.granted(record.held(with.grant.clone()));
         let record = recorded(JobRecord {
             grant: with.grant.clone(),
             ..record
