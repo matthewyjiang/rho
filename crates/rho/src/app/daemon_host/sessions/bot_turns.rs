@@ -123,8 +123,8 @@ impl Sessions {
         // One of a channel that was removed is named no more.
         let id = parse_session(id)?;
         let loaded = || self.loaded().get(&id).cloned();
-        let is_channels =
-            self.bots.all().iter().any(named) || loaded().is_some_and(|session| session.channel().is_some());
+        let is_channels = self.bots.all().iter().any(named)
+            || loaded().is_some_and(|session| session.channel().is_some());
         if sender == PromptedBy::Person || !is_channels {
             return Ok(());
         }
@@ -169,9 +169,7 @@ impl Sessions {
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
-        let session = self
-            .bot_session(bot, place, Presence::NobodyThere)
-            .await?;
+        let session = self.bot_session(bot, place, Presence::NobodyThere).await?;
         Ok(session_to_wire(session.id.clone()))
     }
 

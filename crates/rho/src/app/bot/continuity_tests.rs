@@ -147,7 +147,13 @@ async fn shared_channel_keeps_exchanges_with_the_addressed_bot() {
     let fake = Fake::start().await;
     let first = fake.in_channel().await;
     let registry = crate::app::bot::BotRegistry::new(first.clone());
-    let second = registry.create("Robin", rho_protocol::BotFace::default(), /*additional*/ true).unwrap();
+    let second = registry
+        .create(
+            "Robin",
+            rho_protocol::BotFace::default(),
+            /*additional*/ true,
+        )
+        .unwrap();
     fake.another_in_channel(&second).await;
     let chats = [SessionId::new(), SessionId::new()];
     first.set_chat(&chats[0]).unwrap();

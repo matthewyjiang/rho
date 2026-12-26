@@ -523,7 +523,9 @@ impl Sessions {
                             Opener::Client
                             | Opener::LinkedMachine(_)
                             | Opener::Trigger
-                            | Opener::Bot(..) => parent.as_ref().and_then(|id| self.loaded_mode(id)),
+                            | Opener::Bot(..) => {
+                                parent.as_ref().and_then(|id| self.loaded_mode(id))
+                            }
                         };
                         Allowed::to_session(with.hooks.decide(trust), mode)
                     }

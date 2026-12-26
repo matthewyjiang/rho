@@ -264,11 +264,7 @@ async fn a_linked_machine_names_nothing_of_this_one() {
     let new = "0d9a4c1e-6a55-4f0b-8b57-b8f2f7f3c0aa";
     let mut may_be = Vec::new();
     for id in [here.as_str(), under_way, "../../config", "", new] {
-        may_be.push(
-            sessions
-                .is_nothing_here(&wire::SessionId::new(id))
-                .await,
-        );
+        may_be.push(sessions.is_nothing_here(&wire::SessionId::new(id)).await);
     }
     assert_eq!(may_be, [false, false, false, false, true]);
 
@@ -294,23 +290,37 @@ async fn a_linked_machine_names_nothing_of_this_one() {
 async fn approvals_stay_in_their_own_chat() {
     let asking = Asking::new().await;
     let first = asking.session(BotPlace::Chat).await;
-    let other = asking.sessions.bots().create("Robin", wire::BotFace::default(), /*additional*/ true).unwrap();
+    let other = asking
+        .sessions
+        .bots()
+        .create("Robin", wire::BotFace::default(), /*additional*/ true)
+        .unwrap();
     asking.fake.another_in_channel(&other).await;
     let second = asking.seat(&other, BotPlace::Chat).await;
     asking.asks().await;
     assert!(open(&second).is_empty());
     let original = open(&first);
     assert_eq!(original.len(), 1);
-    other.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    other
+        .set_level(CHANNEL, JOHN, BotLevel::Work)
+        .await
+        .unwrap();
     asking.fake.asks_for_work(&other, "Another task");
     asking.sessions.show_bot_approvals_now(&other).await;
     assert_eq!(open(&first), original);
     assert_eq!(open(&second).len(), 1);
-    asking.answers(&second, InputAnswer::Deny { reason: None }).await.unwrap();
+    asking
+        .answers(&second, InputAnswer::Deny { reason: None })
+        .await
+        .unwrap();
     assert!(other.open_approvals().is_empty());
     assert_eq!(asking.bots.open_approvals().len(), 1);
     assert_eq!(open(&first), original);
-    asking.bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
+    asking
+        .bots
+        .set_level(CHANNEL, JOHN, BotLevel::Ask)
+        .await
+        .unwrap();
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert!(open(&first).is_empty());
     assert_eq!(lines(&first), ["closed"]);

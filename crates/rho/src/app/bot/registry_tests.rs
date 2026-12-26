@@ -111,9 +111,56 @@ async fn a_named_record_must_match_its_exact_address() {
     let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
     let (legacy, named) = (add(), add());
     assert!(registry.by_root(BotRoot::Named(legacy.id())).is_err());
-    assert!(super::super::record::canonical_id(&named.id().simple().to_string()).is_err());
+    assert!(super::super::canonical_id(&named.id().simple().to_string()).is_err());
     fs::copy(fake.file(), &named.0.identity.file).unwrap();
     let broken = BotRegistry::new(fake.bots());
     assert!(broken.all().is_empty());
     assert!(matches!(broken.single(), Err(Refused::Unreadable(_))));
+}
+
+// Covers: cleanup after restart deleting another bot's active conversation.
+// Owner: registry discovery
+#[tokio::test]
+async fn conflicting_cleanup_keeps_the_whole_registry_offline() {
+    let fake = Fake::start().await;
+    let registry = BotRegistry::new(fake.bots());
+    let add = || registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    let (first, other) = (add(), add());
+    let chat = rho_sdk::SessionId::new();
+    first.set_chat(&chat).unwrap();
+    other.set_chat(&chat).unwrap();
+    other.begin_removal(Part::Whole).await.unwrap();
+    let broken = BotRegistry::new(fake.bots());
+    assert!(broken.all().is_empty());
+    assert!(matches!(broken.get(first.id()), Err(Refused::Unreadable(_))));
+    let hidden = super::super::bot_sessions(fake.home(), first.root()).unwrap();
+    assert!(hidden.contains(chat.as_str()));
+}
+
+// Covers: two approvals receiving the same session from a linked host
+// before either approval's record has been saved.
+// Owner: bot work admission
+#[tokio::test]
+async fn two_approvals_cannot_commit_the_same_linked_session() {
+    use super::super::test_support::{CHANNEL, JOHN};
+    let fake = Fake::start().await;
+    let first = fake.in_channel().await;
+    let registry = BotRegistry::new(first.clone());
+    let second = registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    fake.another_in_channel(&second).await;
+    for bot in [&first, &second] {
+        bot.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work).await.unwrap();
+        fake.asks_for_work(bot, "A task");
+    }
+    let one = first.decide(&first.open_approvals()[0].0).unwrap();
+    let two = second.decide(&second.open_approvals()[0].0).unwrap();
+    let session = "same-session";
+    let competing = || registry.start_work(session, || two.started(session));
+    let started = registry.start_work(session, || {
+        assert_eq!(competing(), Err(Refused::OtherWork));
+        one.started(session)
+    });
+    assert_eq!(started, Ok(true));
+    assert_eq!(competing(), Err(Refused::OtherWork));
+    assert!(first.has_work_of(session) && !second.has_work_of(session));
 }

@@ -391,7 +391,9 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
-    let place = opening.bot_address(services.rho_home).map_err(open_failed)?;
+    let place = opening
+        .bot_address(services.rho_home)
+        .map_err(open_failed)?;
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),

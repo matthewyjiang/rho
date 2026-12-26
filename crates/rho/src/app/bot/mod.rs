@@ -72,7 +72,7 @@ pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
-pub(crate) use record::Ask;
+pub(crate) use record::{canonical_id, Ask};
 pub(crate) use registry::BotRegistry;
 pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};

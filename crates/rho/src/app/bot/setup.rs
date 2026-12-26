@@ -68,8 +68,11 @@ impl Bots {
     pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
         let bot = Bot::new(name_of_bot(name)?, known(face)?);
         let directory = self.directory();
-        let _creating = directory.as_ref().map(|d| d.creating.try_read())
-            .transpose().map_err(|_| Refused::Creating)?;
+        let _creating = directory
+            .as_ref()
+            .map(|d| d.creating.try_read())
+            .transpose()
+            .map_err(|_| Refused::Creating)?;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;
             if let Some(bot) = &record.bot {
@@ -104,7 +107,11 @@ impl Bots {
         self.sign_in(token, /*creating*/ false).await
     }
 
-    pub(super) async fn sign_in(&self, token: &SecretValue, creating: bool) -> Result<BotState, Refused> {
+    pub(super) async fn sign_in(
+        &self,
+        token: &SecretValue,
+        creating: bool,
+    ) -> Result<BotState, Refused> {
         let _signing = self.signing().await?;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;

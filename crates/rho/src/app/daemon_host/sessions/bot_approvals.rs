@@ -46,8 +46,16 @@ impl Sessions {
     }
 
     async fn show_bot_approvals_now(&self, bot: &Bots) {
-        let belongs = |session: &Arc<LoadedSession>| session.bot.as_ref().is_some_and(|seat| seat.owner().root() == bot.root());
-        let is_chat = |session: &Arc<LoadedSession>| belongs(session) && matches!(&session.bot, Some(seat @ BotSession::Chat(_)) if seat.is_current());
+        let belongs = |session: &Arc<LoadedSession>| {
+            session
+                .bot
+                .as_ref()
+                .is_some_and(|seat| seat.owner().root() == bot.root())
+        };
+        let is_chat = |session: &Arc<LoadedSession>| {
+            belongs(session)
+                && matches!(&session.bot, Some(seat @ BotSession::Chat(_)) if seat.is_current())
+        };
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
             // As if they were there: a question runs nothing, and they see
             // what is wrong with a hook beside it (see `bot_hooks`).
@@ -93,7 +101,11 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let seat = session.bot.as_ref().filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current()).ok_or_else(|| not_counted(Refused::NoBot))?;
+        let seat = session
+            .bot
+            .as_ref()
+            .filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current())
+            .ok_or_else(|| not_counted(Refused::NoBot))?;
         let bot = seat.owner();
         let deciding = bot.decide(&answered.question).map_err(not_counted)?;
         let work = &deciding.work;
@@ -119,7 +131,7 @@ impl Sessions {
         };
         let waited = session.change_inputs(|inputs| {
             let waited = match &work {
-                Some(work) => deciding.started(work.as_str()),
+                Some(work) => self.bots.start_work(work.as_str(), || deciding.started(work.as_str())),
                 None => deciding.refused(),
             }?;
             if waited {

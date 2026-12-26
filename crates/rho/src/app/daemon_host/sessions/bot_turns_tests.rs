@@ -39,7 +39,14 @@ impl Answers {
         let home = fake.home();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
         let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
-        let mut session = opened(&sessions, &root, Load::Waking, provider, /*parent*/ None).await;
+        let mut session = opened(
+            &sessions,
+            &root,
+            Load::Waking,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
         session.bot = Some(bots.session_in(CHANNEL.place(), &session.id));
         let session = insert(&sessions, session);
         bots.set_session(CHANNEL, session.id.as_str()).unwrap();
@@ -346,7 +353,11 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         }
         let named = bots.session_of(CHANNEL).unwrap();
         let session = sessions
-            .bot_session(sessions.bots().legacy(), CHANNEL.place(), Presence::NobodyThere)
+            .bot_session(
+                sessions.bots().legacy(),
+                CHANNEL.place(),
+                Presence::NobodyThere,
+            )
             .await
             .unwrap();
         assert!(named.is_none_or(|named| named == session.id.as_str()));
@@ -404,7 +415,10 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
                 answering(&sessions, &bots, told).await;
                 assert_eq!(fake.said()[said..], ["Couldn't answer."], "{opens}");
                 assert!(sessions.loaded().is_empty(), "{opens}");
-                let owner = sessions.open_bot_channel(sessions.bots().legacy(), CHANNEL).await.unwrap_err();
+                let owner = sessions
+                    .open_bot_channel(sessions.bots().legacy(), CHANNEL)
+                    .await
+                    .unwrap_err();
                 assert!(owner.message.contains("hook 'guard'"), "{owner}");
             }
             // As when the owner attaches to it or prompts it: the next @ would
@@ -416,12 +430,18 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
             // His own chat opens, and shows him the warning.
-            let chat = sessions.open_bot_chat(sessions.bots().legacy()).await.unwrap();
+            let chat = sessions
+                .open_bot_chat(sessions.bots().legacy())
+                .await
+                .unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();
             assert_eq!(chat.environment.watch().missing().len(), 1);
             std::fs::remove_file(&hooks).unwrap();
-            sessions.open_bot_channel(sessions.bots().legacy(), CHANNEL).await.unwrap();
+            sessions
+                .open_bot_channel(sessions.bots().legacy(), CHANNEL)
+                .await
+                .unwrap();
         })
     });
     let why = |line: &&str| line.contains("a channel's session") && line.contains("hook 'guard'");
@@ -440,13 +460,36 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
         let checked = answers.sessions.check_bot_folder(folder, &opener);
         checked.is_ok()
     };
-    assert!(may(&folder, Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())) && may(other.path(), Opener::Client));
-    assert!(may(&chat, Opener::Bot(crate::paths::BotRoot::Legacy, BotPlace::Chat)) && !may(&chat, Opener::Client));
-    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())));
-    let second = answers.sessions.bots().create("Robin", wire::BotFace::default(), /*additional*/ true).unwrap();
+    assert!(
+        may(
+            &folder,
+            Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+        ) && may(other.path(), Opener::Client)
+    );
+    assert!(
+        may(
+            &chat,
+            Opener::Bot(crate::paths::BotRoot::Legacy, BotPlace::Chat)
+        ) && !may(&chat, Opener::Client)
+    );
+    assert!(
+        !may(&folder, Opener::Client)
+            && !may(
+                other.path(),
+                Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+            )
+    );
+    let second = answers
+        .sessions
+        .bots()
+        .create("Robin", wire::BotFace::default(), /*additional*/ true)
+        .unwrap();
     let named = Opener::Bot(second.root(), CHANNEL.place());
     assert!(!may(&folder, named));
-    assert!(!may(&second.folder(CHANNEL), Opener::Bot(answers.bots.root(), CHANNEL.place())));
+    assert!(!may(
+        &second.folder(CHANNEL),
+        Opener::Bot(answers.bots.root(), CHANNEL.place())
+    ));
     assert!(!may(&second.chat_folder(), Opener::Client));
     assert!(!may(&second.chat_folder().join("0100"), Opener::Client));
     // One in it goes with the bot, and its session would stay.

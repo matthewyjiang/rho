@@ -153,7 +153,6 @@ impl From<Refused> for RpcError {
     }
 }
 
-
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
 #[derive(Clone)]
 pub(crate) struct Bots(pub(super) Arc<Shared>);
@@ -348,7 +347,15 @@ impl Bots {
             }
         };
         let home = crate::paths::canonicalize(rho_home).unwrap_or_else(|_| rho_home.to_path_buf());
-        Self::new(hosts, home, credentials, Arc::new(lead_name), identity, record, unreadable)
+        Self::new(
+            hosts,
+            home,
+            credentials,
+            Arc::new(lead_name),
+            identity,
+            record,
+            unreadable,
+        )
     }
 
     pub(super) fn named(&self, identity: Identity, record: Record) -> Self {

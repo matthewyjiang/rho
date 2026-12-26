@@ -106,7 +106,10 @@ impl Opening {
     /// Where the session this opens talks, if it is the bot's. A subagent of
     /// the private chat works in the chat's folder and is none; whatever is
     /// in a channel's is held to what the channel may.
-    pub(super) fn bot_address(&self, rho_home: &Path) -> anyhow::Result<Option<(BotRoot, BotPlace)>> {
+    pub(super) fn bot_address(
+        &self,
+        rho_home: &Path,
+    ) -> anyhow::Result<Option<(BotRoot, BotPlace)>> {
         let place = bot_address(self.cwd(), rho_home);
         let is_subagent = match self {
             Self::Saved(stored) => stored.origin()? == Some(SessionOrigin::Subagent),
@@ -189,7 +192,13 @@ impl Sessions {
             match self.session(&session, &with, FirstTurn::Daemon).await {
                 // It was deleted, or had saved nothing as Rho stopped.
                 Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}
-                Ok(opened) if opened.bot.as_ref().is_some_and(|owner| owner.owner().root() == bot.root() && owner.is_current()) => return Ok(opened),
+                Ok(opened)
+                    if opened.bot.as_ref().is_some_and(|owner| {
+                        owner.owner().root() == bot.root() && owner.is_current()
+                    }) =>
+                {
+                    return Ok(opened)
+                }
                 Ok(_) => return Err(Refused::OtherWork.into()),
                 Err(error) => return Err(error),
             }
@@ -251,14 +260,19 @@ impl Sessions {
         let mut changes = self.bots.subscribe();
         let mut tasks = tokio::task::JoinSet::new();
         let mut running = std::collections::HashMap::new();
-        loop {
-            let bots: std::collections::HashMap<_, _> = self.bots.all().into_iter().map(|bot| (bot.root(), bot)).collect();
+        while !self.stopping.is_cancelled() {
+            let bots: std::collections::HashMap<_, _> = self
+                .bots
+                .all()
+                .into_iter()
+                .map(|bot| (bot.root(), bot))
+                .collect();
             running.retain(|root, task: &mut tokio::task::AbortHandle| {
                 let present = bots.contains_key(root);
                 if !present {
                     task.abort();
                 }
-                present
+                present && !task.is_finished()
             });
             for (root, bot) in bots {
                 running.entry(root).or_insert_with(|| {
@@ -269,8 +283,8 @@ impl Sessions {
             tokio::select! {
                 () = self.stopping.cancelled() => break,
                 _ = changes.changed() => {},
-                Some(Err(error)) = tasks.join_next() => {
-                    if !error.is_cancelled() {
+                Some(result) = tasks.join_next() => {
+                    if let Some(error) = result.err().filter(|error| !error.is_cancelled()) {
                         tracing::error!(%error, "bot services stopped");
                     }
                 }

@@ -39,6 +39,7 @@ struct Members {
     named: BTreeMap<Uuid, Bots>,
     ever_named: bool,
     applications: BTreeMap<ApplicationId, Uuid>,
+    starting: std::collections::BTreeSet<String>,
 }
 
 impl Directory {
@@ -67,29 +68,52 @@ impl BotRegistry {
 
     fn restore(&self) -> Result<(), Refused> {
         self.legacy.readable()?;
+        let mut sessions = std::collections::BTreeSet::new();
+        let mut check = |record: &Record| {
+            for session in record::claimed_sessions(record) {
+                if !sessions.insert(session) {
+                    return Err(Refused::Unreadable("two bots claim the same conversation".to_owned()));
+                }
+            }
+            Ok(())
+        };
+        check(&self.legacy.state().record)?;
         self.register(&self.legacy)?;
         let dir = self.state_dir();
-        let unreadable = |error| Refused::Unreadable(format!("could not read bot records: {error}"));
+        let unreadable =
+            |error| Refused::Unreadable(format!("could not read bot records: {error}"));
         for id in record::named(dir).map_err(unreadable)? {
             let mut identity = Identity::new(dir, BotRoot::Named(id));
             let record = identity.read().map_err(unreadable)?;
             if self.legacy.id() == id {
                 return Err(Refused::Unreadable("duplicate bot ID".to_owned()));
             }
+            check(&record)?;
             self.register(&self.legacy.named(identity, record))?;
         }
         Ok(())
     }
 
     fn state_dir(&self) -> &Path {
-        self.legacy.0.identity.file.parent().expect("bot record has a directory")
+        self.legacy
+            .0
+            .identity
+            .file
+            .parent()
+            .expect("bot record has a directory")
     }
 
     fn register(&self, bot: &Bots) -> Result<(), Refused> {
-        bot.0.directory.set(Arc::downgrade(&self.directory))
+        bot.0
+            .directory
+            .set(Arc::downgrade(&self.directory))
             .map_err(|_| Refused::Unreadable("bot already registered".to_owned()))?;
         let state = bot.state();
-        let application = state.record.discord().ok().map(|discord| discord.application)
+        let application = state
+            .record
+            .discord()
+            .ok()
+            .map(|discord| discord.application)
             .or_else(|| state.record.removal.as_ref()?.application);
         let mut members = self.directory.members();
         if let Some(app) = application {
@@ -141,7 +165,12 @@ impl BotRegistry {
         let bot = if id == self.legacy.id() {
             self.legacy.clone()
         } else {
-            self.directory.members().named.get(&id).cloned().ok_or(Refused::UnknownBot)?
+            self.directory
+                .members()
+                .named
+                .get(&id)
+                .cloned()
+                .ok_or(Refused::UnknownBot)?
         };
         if bot.state().record == Record::default() {
             return Err(Refused::UnknownBot);
@@ -161,9 +190,18 @@ impl BotRegistry {
         Ok(bot)
     }
 
-    pub(crate) fn create(&self, name: &str, face: BotFace, additional: bool) -> Result<Bots, Refused> {
+    pub(crate) fn create(
+        &self,
+        name: &str,
+        face: BotFace,
+        additional: bool,
+    ) -> Result<Bots, Refused> {
         self.readable()?;
-        let _creating = self.directory.creating.try_read().map_err(|_| Refused::Creating)?;
+        let _creating = self
+            .directory
+            .creating
+            .try_read()
+            .map_err(|_| Refused::Creating)?;
         if !additional {
             self.single()?.add(name, face)?;
             return Ok(self.legacy.clone());
@@ -189,7 +227,11 @@ impl BotRegistry {
 
     pub(crate) async fn create_discord(&self, token: &SecretValue) -> Result<Bots, Refused> {
         self.readable()?;
-        let _creating = self.directory.creating.try_write().map_err(|_| Refused::Creating)?;
+        let _creating = self
+            .directory
+            .creating
+            .try_write()
+            .map_err(|_| Refused::Creating)?;
         if !self.directory.members().named.is_empty() {
             return Err(Refused::ChooseBot);
         }
@@ -201,13 +243,33 @@ impl BotRegistry {
             }
         }
         let fresh = self.legacy.retired() || self.directory.members().ever_named;
-        let bot = if fresh { self.fresh() } else { self.legacy.clone() };
+        let bot = if fresh {
+            self.fresh()
+        } else {
+            self.legacy.clone()
+        };
         bot.sign_in(token, /*creating*/ true).await?;
         if fresh {
             self.register(&bot)?;
             self.directory.notify();
         }
         Ok(bot)
+    }
+
+    /// Two linked machines can hand back the same session id. Keep that
+    /// id claimed from the final ownership check through the durable save.
+    pub(crate) fn start_work(&self, session: &str, save: impl FnOnce() -> Result<bool, Refused>) -> Result<bool, Refused> {
+        self.readable()?;
+        if !self.directory.members().starting.insert(session.to_owned()) {
+            return Err(Refused::OtherWork);
+        }
+        let result = if self.all().iter().any(|bot| bot.has_work_of(session)) {
+            Err(Refused::OtherWork)
+        } else {
+            save()
+        };
+        self.directory.members().starting.remove(session);
+        result
     }
 
     pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
@@ -243,7 +305,10 @@ impl Bots {
     /// Reserve only this application across Discord and credential-store I/O.
     /// A cancelled first sign-in releases it; a token rotation keeps it.
     pub(super) fn claim(&self, app: ApplicationId) -> Result<Claim, Refused> {
-        let mut claim = Claim { directory: None, app };
+        let mut claim = Claim {
+            directory: None,
+            app,
+        };
         if let Some(directory) = self.directory() {
             let mut members = directory.members();
             match members.applications.get(&app) {

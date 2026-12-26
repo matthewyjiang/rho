@@ -216,7 +216,10 @@ impl Bots {
     pub(crate) fn end_removal(&self, deleted: Result<(), String>) -> Result<(), Refused> {
         let ended = deleted.and_then(|()| {
             let saved = self.change(|record, _| {
-                Ok(record.removal.take().and_then(|removed| removed.application))
+                Ok(record
+                    .removal
+                    .take()
+                    .and_then(|removed| removed.application))
             });
             if let Some(application) = saved.map_err(|error| error.to_string())? {
                 self.release(application);
@@ -312,7 +315,9 @@ impl Bots {
     /// Rho made is there.
     fn own_folder(&self, place: BotPlace) -> Result<Option<PathBuf>, String> {
         let folder = self.folder_in(place);
-        let relative = folder.strip_prefix(&self.0.rho_home).map_err(|error| error.to_string())?;
+        let relative = folder
+            .strip_prefix(&self.0.rho_home)
+            .map_err(|error| error.to_string())?;
         let mut path = self.0.rho_home.clone();
         for component in relative {
             path.push(component);

@@ -83,19 +83,19 @@ pub(super) fn named(dir: &Path) -> anyhow::Result<Vec<Uuid>> {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
         if let Some(text) = name.strip_prefix("bot-").and_then(|n| n.strip_suffix(".json")) {
-            ids.push(canonical_id(text)?);
+            ids.push(super::canonical_id(text)?);
         }
     }
     Ok(ids)
 }
 
-pub(super) fn canonical_id(text: &str) -> anyhow::Result<Uuid> {
+pub(crate) fn canonical_id(text: &str) -> anyhow::Result<Uuid> {
     let id = Uuid::parse_str(text)?;
     anyhow::ensure!(id.to_string() == text && !id.is_nil(), "invalid bot ID");
     Ok(id)
 }
 
-pub(super) fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
+fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
     match path.symlink_metadata() {
         Ok(meta) => anyhow::ensure!(meta.is_file(), "not a regular bot record"),
         Err(error) if error.kind() == io::ErrorKind::NotFound && root == BotRoot::Legacy => {
@@ -157,17 +157,21 @@ pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
     saved(&rho_home, root).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
 }
 
-/// The sessions of the bot of `rho_home`, its private chat's, each that
-/// answers in a channel and those being deleted, as its record names them now:
-/// none without one, so that a list which leaves them out hides none for good.
-pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
-    let mut sessions = BTreeSet::new();
-    let ids = named(&crate::daemon::state_dir(rho_home)).unwrap_or_default();
-    for root in std::iter::once(BotRoot::Legacy).chain(ids.into_iter().map(BotRoot::Named)) {
-        let record = saved(rho_home, root);
-        sessions.extend(sessions_of(&record));
+/// The sessions hidden from ordinary lists by this root. A record we can't
+/// read is not evidence that a conversation is now an ordinary session.
+pub(crate) fn bot_sessions(rho_home: &Path, root: BotRoot) -> Option<BTreeSet<String>> {
+    let path = file(&crate::daemon::state_dir(rho_home), root);
+    match load(&path, root) {
+        Ok((_, record)) => Some(sessions_of(&record).collect()),
+        Err(_) => None,
     }
-    sessions
+}
+
+pub(super) fn claimed_sessions(record: &Record) -> impl Iterator<Item = String> + '_ {
+    let channels = record.discord().ok().into_iter().flat_map(|discord| discord.channels.values());
+    let earlier = channels.flat_map(|channel| channel.earlier.iter().cloned());
+    let work = record.discord().ok().into_iter().flat_map(|discord| discord.channels.values()).flat_map(|channel| channel.works.iter().map(|work| work.session.clone()));
+    sessions_of(record).chain(earlier).chain(work)
 }
 
 fn sessions_of(record: &Record) -> impl Iterator<Item = String> + '_ {
