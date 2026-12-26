@@ -32,6 +32,7 @@ mod due;
 mod forge;
 mod gh;
 mod gh_query;
+mod gitlab;
 mod inbox;
 mod interest;
 mod model;

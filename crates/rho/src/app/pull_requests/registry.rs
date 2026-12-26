@@ -14,6 +14,7 @@ use super::{
     adapter::ExternalForge,
     forge::Forge,
     gh::{GhCli, ReadError},
+    gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
 };
 use crate::{
@@ -28,7 +29,7 @@ pub(crate) type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + 
 /// The forge that serves each host, by one rule ([`Self::serving`]). Hosts
 /// are in lowercase, as [`super::model::RepoId`] holds them.
 ///
-/// github.com and the hosts with an entry in `[forges]` are trusted: a pull
+/// Built-in hosts and the hosts with an entry in `[forges]` are trusted: a pull
 /// request on one may be named from any workspace, and a branch whose
 /// `origin` is on one is looked up. Only the user's config adds entries,
 /// never an agent, because a forge sends the host it reads the user's
@@ -36,6 +37,8 @@ pub(crate) type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + 
 pub(crate) struct ForgeRegistry {
     /// The built-in `gh`, for every host without an entry that it serves.
     gh: Arc<dyn Forge>,
+    /// Providers trusted without configuration, shared by reads and machine calls.
+    builtins: BTreeMap<&'static str, Arc<dyn Forge>>,
     /// Gives an adapter its environment.
     login: Arc<UserLogin>,
     /// Asked before every answer, so an edit applies at once.
@@ -63,17 +66,26 @@ impl ForgeRegistry {
     /// [`Self::following`] the config. Its adapters run with what `login`
     /// gives.
     pub(crate) fn for_daemon(login: Arc<UserLogin>) -> Self {
-        Self {
-            login,
-            ..Self::built_in(Arc::new(GhCli::for_daemon(ForgeProgram::gh())))
-        }
+        Self::new(Arc::new(GhCli::for_daemon(ForgeProgram::gh())), login)
     }
 
-    /// The built-in `gh` alone.
+    #[cfg(test)]
     pub(super) fn built_in(gh: Arc<dyn Forge>) -> Self {
+        Self::new(gh, Arc::new(UserLogin::new(None)))
+    }
+
+    fn new(gh: Arc<dyn Forge>, login: Arc<UserLogin>) -> Self {
+        let builtins = BTreeMap::from([
+            (GITHUB, Arc::clone(&gh)),
+            (
+                GITLAB,
+                Arc::new(GitLabForge(Arc::clone(&login))) as Arc<dyn Forge>,
+            ),
+        ]);
         Self {
             gh,
-            login: Arc::new(UserLogin::new(None)),
+            builtins,
+            login,
             config: None,
             entries: Mutex::default(),
         }
@@ -95,7 +107,7 @@ impl ForgeRegistry {
     /// The forge that serves `host`, in lowercase:
     ///
     /// 1. its entry's;
-    /// 2. for github.com, the built-in `gh`;
+    /// 2. the built-in provider for github.com or gitlab.com;
     /// 3. for any other host, the built-in `gh` while `signed_in` says it
     ///    holds a sign-in for it. A caller asks the `gh` it would run, with
     ///    the environment it would run it in;
@@ -119,7 +131,11 @@ impl ForgeRegistry {
         // `gh` takes an empty host as its default one.
         let named = ForgeHost::try_from(host.to_owned()).is_ok();
         let signed_in = named && signed_in().await?;
-        Ok(signed_in.then(|| self.built_in_for(host, ForgeSource::SignedIn)))
+        Ok(signed_in.then(|| Served {
+            host: host.to_owned(),
+            source: ForgeSource::SignedIn,
+            forge: Arc::clone(&self.gh),
+        }))
     }
 
     /// The forge of `host` for a read, which the daemon makes in its own
@@ -133,22 +149,21 @@ impl ForgeRegistry {
 
     /// The forge of `host` if it is trusted, given `entries`.
     fn trusted_among(&self, entries: &Entries, host: &str) -> Option<Served> {
-        if let Some(forge) = entries.by_host.get(host) {
-            return Some(Served {
-                host: host.to_owned(),
-                source: ForgeSource::Config,
-                forge: Arc::clone(forge),
-            });
-        }
-        (host == GITHUB).then(|| self.built_in_for(host, ForgeSource::BuiltIn))
-    }
-
-    fn built_in_for(&self, host: &str, source: ForgeSource) -> Served {
-        Served {
+        let (source, forge) = match entries.by_host.get(host) {
+            Some(forge) => (ForgeSource::Config, forge),
+            None => (ForgeSource::BuiltIn, self.builtins.get(host)?),
+        };
+        Some(Served {
             host: host.to_owned(),
             source,
-            forge: Arc::clone(&self.gh),
-        }
+            forge: Arc::clone(forge),
+        })
+    }
+
+    pub(super) async fn trusted_host(&self, host: &str) -> Option<Arc<dyn Forge>> {
+        let entries = self.entries().await;
+        self.trusted_among(&entries, host)
+            .map(|served| served.forge)
     }
 
     /// The adapter that serves `host`, if its entry has one.
@@ -168,17 +183,18 @@ impl ForgeRegistry {
 
     /// Whether `host` is trusted.
     pub(super) async fn trusts(&self, host: &str) -> bool {
-        let entries = self.entries().await;
-        self.trusted_among(&entries, host).is_some()
+        self.trusted_host(host).await.is_some()
     }
 
-    /// The forges of the trusted hosts: github.com, then those with an
+    /// The forges of the trusted hosts: built-ins, then those with an
     /// entry, in order.
     pub(crate) async fn trusted(&self) -> Vec<Served> {
         let entries = self.entries().await;
         let others = entries.by_host.keys().map(String::as_str);
-        std::iter::once(GITHUB)
-            .chain(others.filter(|host| *host != GITHUB))
+        self.builtins
+            .keys()
+            .copied()
+            .chain(others.filter(|host| !self.builtins.contains_key(host)))
             .filter_map(|host| self.trusted_among(&entries, host))
             .collect()
     }

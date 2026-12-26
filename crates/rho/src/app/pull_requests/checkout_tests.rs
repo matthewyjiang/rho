@@ -103,9 +103,9 @@ async fn a_workspace_names_its_checkout() {
             Checkout::NoForge { branch: feature() },
         ),
         (
-            "an origin on another forge than github.com",
+            "an origin on an unserved host",
             Given::OnFeature {
-                origin: Some("https://gitlab.com/acme/widgets.git"),
+                origin: Some("https://git.example.com/acme/widgets.git"),
             },
             Checkout::NoForge { branch: feature() },
         ),
@@ -131,6 +131,52 @@ async fn a_workspace_names_its_checkout() {
                 .unwrap(),
             expected,
             "{name}"
+        );
+    }
+}
+
+// Covers: checkout and explicit links agree on a nested GitLab project,
+// including before the first read gives us the merge request's URL.
+// Owner: PR service / git
+#[tokio::test]
+async fn gitlab_checkout_and_links_keep_the_subgroup() {
+    use super::super::target::{self, Named};
+    let dir = TempDir::new().unwrap();
+    make(
+        dir.path(),
+        &Given::OnFeature {
+            origin: Some("git@gitlab.com:team/sub/app.git"),
+        },
+    );
+    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(
+        crate::daemon::user_login::UserLogin::new(None),
+    ));
+    let checkout = resolve(&forges, dir.path(), Worktree::Shared)
+        .await
+        .unwrap();
+    let repo = RepoId {
+        host: "gitlab.com".into(),
+        owner: "team/sub".into(),
+        name: "app".into(),
+    };
+    assert_eq!(checkout.branch().map(|branch| &branch.repo), Some(&repo));
+    let expected = Named {
+        pr: super::super::model::PrId { repo, number: 7 },
+        url: "https://gitlab.com/team/sub/app/-/merge_requests/7".into(),
+    };
+    for text in [
+        "!7",
+        "#7",
+        "team/sub/app!7",
+        "team/sub/app#7",
+        "https://user@gitlab.com/team/sub/app/-/merge_requests/7/diffs?token=x#note",
+    ] {
+        assert_eq!(
+            target::resolve(&forges, text, dir.path(), &[])
+                .await
+                .unwrap(),
+            expected,
+            "{text}"
         );
     }
 }

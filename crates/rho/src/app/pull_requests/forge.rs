@@ -11,7 +11,8 @@ use tokio::time::Instant;
 use super::{
     adapter::ExternalForge,
     gh::ReadError,
-    model::{Batch, FetchPlan},
+    model::{Batch, FetchPlan, PrId, RepoId},
+    target::Named,
     Changes,
 };
 use crate::daemon::user_login::Origin;
@@ -19,6 +20,18 @@ use crate::daemon::user_login::Origin;
 /// One provider for a host's poller reads and machine operations. Reads can
 /// return partial answers in the batch; only a wholly unanswered query fails.
 pub(crate) trait Forge: MachineForge + Send + Sync {
+    /// Parse an absolute URL or a shorthand in `origin`, without sending credentials.
+    /// GitHub's qualified shorthand always names github.com, even on Enterprise.
+    fn reference(&self, text: &str, origin: Option<&RepoId>) -> Result<Named, &'static str> {
+        let pr = PrId::parse(text, None).or_else(|_| PrId::parse(text, origin))?;
+        Ok(Named { url: pr.url(), pr })
+    }
+
+    /// Interpret the path of an origin already matched to this provider's host.
+    fn repository(&self, url: &str) -> Option<RepoId> {
+        RepoId::from_url(url)
+    }
+
     /// Adapter-only extensions for link resolution and checkout discovery.
     fn adapter(self: Arc<Self>) -> Option<Arc<ExternalForge>> {
         None

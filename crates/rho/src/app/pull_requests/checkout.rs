@@ -558,10 +558,10 @@ pub(super) async fn origin(
 /// for its host names repositories.
 async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
     let repo = RepoId::from_url(url)?;
-    if forges.adapter(&repo.host).await.is_some() {
-        return RepoId::from_url_nested(url);
+    match forges.trusted_host(&repo.host).await {
+        Some(forge) => forge.repository(url),
+        None => Some(repo),
     }
-    Some(repo)
 }
 
 /// `git args` in `workspace`, reading it ([`Reader`]) with the daemon's own

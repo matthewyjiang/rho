@@ -329,7 +329,7 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.older_posts = *older_posts;
         sent.threads = threads.iter().map(Into::into).collect();
         sent.older_threads = *older_threads;
-        sent.viewer.clone_from(viewer);
+        sent.viewer = viewer.login().map(str::to_owned);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
         sent.actions.clone_from(actions);

@@ -7543,7 +7543,7 @@
           "type": "object"
         },
         {
-          "description": "A program someone wrote to connect another forge.",
+          "description": "A program connecting another forge, built in or configured by the user.",
           "properties": {
             "kind": {
               "const": "adapter",
@@ -7731,7 +7731,7 @@
       "anyOf": [
         {
           "const": "built_in",
-          "description": "It is `github.com`, which rho serves with no config.",
+          "description": "Rho serves this host without configuration.",
           "type": "string"
         },
         {
