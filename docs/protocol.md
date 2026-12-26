@@ -1604,6 +1604,7 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 
 - `name`, once on the machine, and `prompt`.
 - `when` it runs by itself, by `kind`: `every` with its `seconds`, at least 60, or `daily` with `at`, such as `09:00`, by the daemon's machine's clock. Absent for one that runs only by hand.
+- With the `trigger_once` daemon feature, `when.kind` can also be `once`. Set `at` to a future Unix second for one delivery. With a `check`, set `every_seconds` (at least 60) and optionally `at` for the first check. Otherwise checking starts at setup. The first successful nonempty output wins. Omit `daily_limit`. A daemon without this feature cannot edit any triggers while one-time records remain.
 - `check`, a shell command run first. The lines it did not print before go with the prompt; with none, nothing is sent.
 - `target`, by `kind`: `session` with the `session`, or `workspace` with the `path` each run gets a new session in.
 - `paused`.

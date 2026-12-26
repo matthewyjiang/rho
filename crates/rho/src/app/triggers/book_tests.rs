@@ -350,7 +350,7 @@ fn a_deleted_session_takes_its_triggers_along() {
     let mut book = book_of([checked("in-it"), fresh("a-persons")]);
     let home = session("home");
     add(&mut book, fresh("its-agents"), By::Agent(&home)).unwrap();
-    book.forget(&home);
+    book.forget(&home, NOW);
     let left = book.listed(NOW, &chrono::Utc, |_| None).triggers;
     let names: Vec<_> = left.iter().map(|left| left.trigger.name.as_str()).collect();
     assert_eq!(names, ["a-persons"]);
@@ -378,7 +378,7 @@ fn a_run_outlives_the_session_opened_for_it() {
     book.opened("ci", under_way, Opened::Session(first.clone()), NOW);
     let runs = book.take(&first, NOW);
     book.give_back(&runs);
-    book.forget(&first);
+    book.forget(&first, NOW);
     // Not at once: the next session may close the same way.
     assert_eq!(book.undelivered(), []);
     check(&mut book, "ci", "two\n").unwrap();
@@ -870,7 +870,7 @@ fn a_run_that_joins_a_held_one_counts_for_its_own_day() {
         assert!(runs_at(&mut book, now), "day {day}");
         let under_way = opening(&mut book, "ci", now + 5);
         book.opened("ci", under_way, Opened::Session(new.clone()), now + 5);
-        book.forget(&new);
+        book.forget(&new, NOW);
         let again = book.run("ci", None, MAX_BYTES, now + HOUR).map(|_| ());
         let held = LimitReached::Runs {
             limit: 1,
@@ -1186,6 +1186,13 @@ fn an_unclaimed_result_reopens_with_the_same_bounded_output() {
     check(&mut book, "ci", &large).unwrap();
     let opening = opening(&mut book, "ci", NOW);
     book.opened("ci", opening, Opened::Session(session("lost")), NOW);
+    let mut deleted = book.clone();
+    deleted.forget(&session("lost"), NOW);
+    assert!(deleted.undelivered().is_empty());
+    assert!(matches!(
+        deleted.look(NOW + 60, &chrono::Utc).0,
+        Some(Step::Waits(_))
+    ));
     let mut restored = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap())
         .unwrap()
         .after_restart();

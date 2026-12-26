@@ -432,7 +432,16 @@ async fn only_the_saved_session_receipt_retires_a_one_time_trigger() {
         recovered.run("ci", None).await,
         Err(Refused::AlreadyWaiting)
     );
+    let state = daemon.state_file();
+    let backup = state.with_extension("backup");
+    std::fs::rename(&state, &backup).unwrap();
+    std::fs::create_dir(&state).unwrap();
     recovered.inbox(home()).saved([&receipt]);
+    std::fs::remove_dir(&state).unwrap();
+    std::fs::rename(&backup, &state).unwrap();
+    assert!(matches!(recovered.get("ci"), Err(Refused::NotFound(_))));
+    recovered.save(trigger(None), By::Person).await.unwrap();
+    recovered.remove("ci").unwrap();
     assert_eq!(version(), serde_json::json!(1));
     let retired = daemon.start();
     assert!(matches!(retired.get("ci"), Err(Refused::NotFound(_))));

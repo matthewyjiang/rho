@@ -301,7 +301,7 @@ impl Book {
             if record.once.is_none() {
                 record.seen = Seen::all(printed);
             } else if !printed.trim().is_empty() {
-                record.wait_with(printed.to_owned(), None, now);
+                record.wait_with(printed.to_owned(), /*due*/ None, now);
             }
         }
         self.triggers.push(record);
@@ -762,11 +762,11 @@ impl Book {
 
     /// `session` was deleted: the triggers that run in it, and those its
     /// agent added, go with it.
-    pub(super) fn forget(&mut self, session: &SessionId) {
+    pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
         self.triggers
             .retain(|record| !record.targets(session) && record.added_by.as_ref() != Some(session));
         for record in &mut self.triggers {
-            record.forget(session);
+            record.forget(session, now);
         }
         self.triggered.remove(session);
     }

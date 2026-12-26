@@ -473,8 +473,13 @@ impl Record {
     }
 
     /// `session` is gone.
-    pub(super) fn forget(&mut self, session: &SessionId) {
-        if self.pending.as_mut().is_some_and(|run| run.forget(session)) {
+    pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
+        let retry = (self.once.is_some() && self.claimed.is_none()).then_some(now);
+        if self
+            .pending
+            .as_mut()
+            .is_some_and(|run| run.forget(session, retry))
+        {
             self.tell_not_opened(Problem::Left);
         }
         self.last_run.take_if(|run| &run.session == session);

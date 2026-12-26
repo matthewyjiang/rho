@@ -659,12 +659,9 @@ impl Triggers {
     }
 
     pub(super) fn saved_runs(&self, session: &SessionId, ids: &[&str]) {
-        if let Err(error) = self.change(|book| {
-            book.retire(session, ids);
-            Ok(())
-        }) {
-            tracing::warn!(%error, "could not retire saved trigger runs");
-        }
+        // The receipt is already durable. Keep retirement for the next save
+        // even when the trigger file cannot be written right now.
+        self.record(|book| book.retire(session, ids));
     }
 
     /// No turn read `runs`.
@@ -709,7 +706,7 @@ impl Triggers {
 
     /// `session` was deleted, and its triggers go with it.
     pub(crate) fn forget(&self, session: &SessionId) {
-        self.record(|book| book.forget(session));
+        self.record(|book| book.forget(session, unix_now_secs()));
     }
 
     /// Every session a trigger names.

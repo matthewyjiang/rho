@@ -16,7 +16,7 @@ pub enum TriggersCommand {
     /// Add a trigger, or replace the one of its name.
     ///
     /// Each run gets a new session in the current folder, or goes to the one
-    /// --session names. Without --every or --at, it runs only by `rho
+    /// --session names. Without --every, --at or --once, it runs only by `rho
     /// triggers run`.
     Add {
         /// Names the trigger, once on this machine.
@@ -24,7 +24,7 @@ pub enum TriggersCommand {
         name: String,
         /// What the session is told each time. Multiple words are joined
         /// with spaces.
-        #[arg(value_name = "PROMPT", required = true, num_args = 1..)]
+        #[arg(value_name = "PROMPT", required_unless_present = "once", num_args = 1..)]
         prompt: Vec<String>,
         /// Run it this often, such as 5m, 1h or 1day; at most once a minute.
         #[arg(long, value_name = "TIME", conflicts_with = "at")]
