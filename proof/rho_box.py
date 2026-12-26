@@ -229,7 +229,7 @@ def warnings(limit=60):
         lines = open(os.path.join(RHO_HOME, "logs", "daemon.log"), encoding="utf-8", errors="replace").readlines()
     except FileNotFoundError:
         return "no log"
-    return "".join(line for line in lines if " WARN " in line or "ERROR" in line or "making way" in line)[-limit * 200:]
+    return "".join(line for line in lines if " WARN " in line or "ERROR" in line or "making way" in line or "rho service" in line)[-limit * 200:]
 
 
 def finish():

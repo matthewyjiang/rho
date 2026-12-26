@@ -551,8 +551,17 @@ def part_offrace():
 def part_offback():
     """`service off` in the middle of a move, with no daemon: it gives the address back, and says so."""
     begin("offback"), ends_after("Stopped"), update()
-    got, _ = until(lambda: moves().get(B) == "both" and not pid_on(BRIDGE) or None, 420)
-    remove(one)
+    if WINDOWS:
+        # The task starts rho again within a minute.
+        got, _ = until(lambda: moves().get(B) == "both" and not pid_on(BRIDGE) or None, 420)
+        remove(one)
+    else:
+        # launchd starts it again at once: it then waits for the lock that the move held.
+        import fcntl
+        got, _ = until(lambda: moves().get(B) == "both" or None, 420)
+        with open(os.path.join(STATE, "replaced-services", "moves.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            remove(one)
     until(lambda: rho.pid() is None, 20)
     check("rho ended in the middle of the bridge's move", got and moves().get(B) == "both", moves())
     section("service off")
@@ -681,9 +690,8 @@ def run(part):
     for watching in [box.get("phone"), box.get("hand"), *(box.get("watch") or {}).values()]:
         if watching:
             watching.on = False
-    if failed and SANDBOX:
-        section("rho's log, warnings")
-        print(warnings())
+    section("rho's log, warnings")
+    print(warnings())
     print(f"RESULT {part}: {'FAILED: ' + '; '.join(bad) if failed else 'ok'}", flush=True)
     results[part] = not failed
     bad.clear(), box.clear()

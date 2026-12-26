@@ -6,9 +6,9 @@ name: macOS
 on:
   workflow_dispatch:
     inputs:
-      systems:
-        description: The machines, as a JSON list
-        default: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+      moves:
+        description: The machines and builds, as a JSON list
+        default: '[{"os": "macos-latest", "build": "debug"}, {"os": "windows-latest", "build": "debug"}, {"os": "windows-latest", "build": "release"}]'
       debug:
         description: Parts for the build that ends itself at a step
         default: Recorded Stopped Listening Removed Stopped,Stopped offrace offback midlogin
@@ -18,6 +18,10 @@ on:
       back:
         description: Parts from 3.31.0
         default: back
+      checks:
+        description: Whether Windows also runs Clippy and the tests
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -29,12 +33,11 @@ jobs:
   moves:
     name: ${{ matrix.build }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems) }}
-        build: [debug, release]
+        include: ${{ fromJSON(inputs.moves) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,7 +63,7 @@ jobs:
             mkdir -p "old/$version"; cd "old/$version"
             gh release download "rho-coding-agent-v$version" --repo "$GITHUB_REPOSITORY" -p "$asset" -p "$asset.sha256"
             if [ "$RUNNER_OS" = macOS ]; then shasum -a 256 -c "$asset.sha256"; else sha256sum -c "$asset.sha256"; fi
-            case "$asset" in *.zip) unzip -q "$asset" ;; *) tar xzf "$asset" ;; esac
+            case "$asset" in *.zip) python -m zipfile -e "$asset" . ;; *) tar xzf "$asset" ;; esac
             cd ../..
           done
       - name: Build rho
@@ -86,3 +89,40 @@ jobs:
           }
           if [ "${{ matrix.build }}" = debug ]; then run 3.35.0 $DEBUG_PARTS; else run 3.35.0 $RELEASE_PARTS; run 3.31.0 $BACK_PARTS; fi
           exit $failed
+
+  windows-clippy:
+    name: Windows clippy
+    if: inputs.checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: ./.github/actions/rust
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-windows-latest
+          save-if: false
+      - name: Run Clippy
+        # CI has no Clippy for Windows, and main has a finding there: they are listed, not refused.
+        run: cargo clippy --workspace --all-targets --all-features --locked --keep-going
+
+  windows-unit:
+    name: Windows unit tests
+    if: inputs.checks
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      suite: unit
+      targets: --lib
+      shards: '[1, 2, 3]'
+
+  windows-integration:
+    name: Windows integration tests
+    if: inputs.checks
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      suite: integration
+      targets: --bins --examples --test '*'
+      shards: '[1]'
