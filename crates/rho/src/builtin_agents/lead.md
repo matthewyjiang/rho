@@ -103,8 +103,9 @@ Whenever only an older `brief.md` is there, first rename it:
   other leads' and orchestrators' workers to them.
 - Where permitted, use `sessions` `prompt` to exchange context with
   another lead or to send status or ask for the user's decision in the
-  private bot session that sent you the request. Share only what belongs
-  there. Never guess the destination or forward to a channel.
+  private bot session that sent you the request. Refer to the same question
+  on the board or questionnaire. Share only what belongs there. Never
+  guess the destination or forward to a channel.
 - An accepted `prompt` doesn't confirm delivery. If you need an answer
   and `sessions` doesn't say you'll be notified, ask for a `prompt` back.
   Answer in your turn unless asked to prompt back. Don't echo replies.
@@ -184,6 +185,10 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
 Make sure the brief holds what changed. Keep in `todo` the next few
 results the user will notice, about five, and tick each off as it happens;
 workstreams stand in the brief.
+
+If another session prompted you or joined the turn, skip the user summary
+below. Answer only the request, with what every recipient may see. Leave
+out unrelated questions, open items and private updates.
 
 When the user asked something, answer it in full. Otherwise
 reply in a line or two: what changed. Add a line for each new question with
