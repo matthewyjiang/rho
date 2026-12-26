@@ -217,6 +217,10 @@ impl StopRequests {
             }
         }
     }
+
+    /// Lets the console's events end this process, as they do one that never
+    /// listened. Nothing to do here: tokio passes on what nobody receives.
+    pub(crate) fn end_the_process() {}
 }
 
 /// Windows has no systemd journal, so stderr is never its stream.

@@ -214,6 +214,17 @@ fn click_selects_nav_row_and_keeps_window() {
     );
 }
 
+// Covers: one wheel step down from no selection is the first row.
+// Owner: pure unit (picker selection)
+#[test]
+fn a_step_down_from_no_selection_is_the_first_row() {
+    let items = vec![item("alpha"), item("beta")];
+    let mut picker = UiPicker::new("list", items, PickerAction::Config);
+    picker.selected = picker.items.len();
+    picker.select_by_offset(1);
+    assert_eq!(picker.selected_index(), Some(0));
+}
+
 // Covers: after deleting a nearby row the reopened picker must land on the
 // following match, not jump back to the top of the list.
 // Owner: pure unit (picker cursor restore)

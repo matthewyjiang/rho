@@ -9,7 +9,10 @@ use std::{path::Path, time::Duration};
 
 use serde_json::Value;
 
-use crate::{tool::ToolError, workspace_walk::WalkStop};
+use crate::{
+    tool::ToolError,
+    workspace_walk::{IgnoreRules, WalkStop},
+};
 
 /// Default number of results returned by one search call.
 pub(crate) const DEFAULT_MAX_RESULTS: usize = 200;
@@ -116,12 +119,14 @@ pub(crate) trait WorkspaceSearch: Clone + Send + Sync + 'static {
     fn root(request: &Self::Request) -> &str;
 
     /// Runs the search on a blocking thread. `display_root` is the root as it
-    /// should appear in output; `cancelled` is polled between files.
+    /// should appear in output; `rules` say what the walk leaves out, and
+    /// `cancelled` is polled between files.
     fn run(
         &self,
         root: &Path,
         display_root: &str,
         request: &Self::Request,
+        rules: IgnoreRules,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<crate::Rendered<Self::Output>, ToolError>;
 }

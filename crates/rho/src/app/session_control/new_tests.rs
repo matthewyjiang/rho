@@ -101,3 +101,26 @@ fn only_an_agent_of_rhos_on_claude_code_needs_a_daemon_that_runs_it() {
         [Some("lead".to_owned()), None, None, None, None, None, None]
     );
 }
+
+// Covers: `new` asks for a daemon that adds worktrees of a folder's
+// repositories exactly when it names some: an earlier one ignores the names.
+// Owner: session-control new (the repo-worktrees feature gate).
+#[test]
+fn only_naming_repositories_needs_a_daemon_that_takes_them() {
+    let needs = |worktree: serde_json::Value| {
+        let params = serde_json::json!({"workspace": "/w", "prompt": "go", "worktree": worktree});
+        let needed = needed(&serde_json::from_value(params).unwrap());
+        needed
+            .into_iter()
+            .map(|(feature, _)| feature)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [
+            needs(serde_json::json!(["api"])),
+            needs(serde_json::json!(true))
+        ],
+        [vec![DaemonFeature::RepoWorktrees], vec![]]
+    );
+}

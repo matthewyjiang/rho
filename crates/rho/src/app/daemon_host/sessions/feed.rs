@@ -51,7 +51,7 @@
 //! activity an attach's replay ends with, carry none.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -60,6 +60,7 @@ use std::{
 use rho_protocol::{
     self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
+use tokio::sync::Notify;
 
 use crate::{
     app::{
@@ -72,6 +73,7 @@ use crate::{
 use self::{
     replay::{Replayed, ReplayedFrom},
     subscribers::Subscriber,
+    usage::FeedUsage,
 };
 use super::capabilities::SessionEngine;
 
@@ -100,6 +102,8 @@ const TURN_START_EVICTED: &str =
 /// A loaded session's event stream.
 pub(super) struct Feed {
     state: Mutex<FeedState>,
+    /// Told as the session settles, or as the feed closes.
+    settled: Notify,
 }
 
 struct FeedState {
@@ -131,9 +135,12 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
-    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
-    /// push can tell its spell is still the one under way.
-    spells: u64,
+    /// The waiting spells `inputs` started, for each `Asks`
+    /// (`feed_spells.rs`).
+    spells: [spells::Spells; 2],
+    /// The requests that wait on the person and whose push went, whether or
+    /// not it arrived: none starts a spell again.
+    pushed: BTreeSet<wire::InputRequestId>,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -164,13 +171,13 @@ struct FeedState {
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
-    /// The session's context use and spend, as the last usage event sent
-    /// them.
-    usage: Option<wire::JobUsage>,
+    /// The session's context use, spend and tokens, as the last usage events
+    /// sent or seeded said.
+    usage: FeedUsage,
     /// `usage` as of `turn_start`, which a reset replays with the
     /// transcript: no saved row holds usage, and the turn in progress
     /// replays its own.
-    saved_usage: Option<wire::JobUsage>,
+    saved_usage: FeedUsage,
     /// Whether the session is settled, as the last activity event sent it;
     /// `None` until the first.
     activity: Option<wire::SessionActivity>,
@@ -295,6 +302,7 @@ impl Feed {
         agent: String,
     ) -> Self {
         Self {
+            settled: Notify::new(),
             state: Mutex::new(FeedState {
                 guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
@@ -311,7 +319,8 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
-                spells: 0,
+                spells: Default::default(),
+                pushed: BTreeSet::new(),
                 title,
                 first_message: None,
                 options,
@@ -323,8 +332,8 @@ impl Feed {
                 runtime_options: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
-                usage: None,
-                saved_usage: None,
+                usage: Default::default(),
+                saved_usage: Default::default(),
                 activity: None,
                 browser: None,
                 suggestion: Default::default(),
@@ -401,6 +410,19 @@ impl Feed {
                 commands,
                 ..state.options.clone()
             };
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
+    /// Tells attached clients the session runs in `mode` now, its other
+    /// options as they are, unless it already does.
+    pub(super) fn update_permission_mode(&self, mode: wire::PermissionMode) {
+        let mut state = self.state();
+        if state.options.permission_mode.current != mode {
+            let mut options = state.options.clone();
+            options.permission_mode.current = mode;
             state.push(wire::SessionEvent::OptionsChanged {
                 options: Box::new(options),
             });
@@ -485,6 +507,9 @@ impl Feed {
         };
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
+        }
+        if activity == wire::SessionActivity::Settled {
+            self.settled.notify_waiters();
         }
         activity
     }
@@ -584,7 +609,7 @@ impl Feed {
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
         // The moved conversation's usage arrives as a live event.
-        state.saved_usage = None;
+        state.saved_usage = Default::default();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
@@ -654,16 +679,6 @@ impl Feed {
         }
     }
 
-    /// Starts the session's usage at `usage`, a usage event of the context
-    /// its saved conversation fills, which no saved row holds. Sent to no
-    /// live client, but a reset replays it until a saved turn's usage, with
-    /// the session's cost, replaces it.
-    pub(super) fn seed_usage(&self, usage: &wire::SessionEvent) {
-        let mut state = self.state();
-        state.usage = usage_of(usage);
-        state.saved_usage = state.usage;
-    }
-
     pub(super) fn seed_choices(
         &self,
         (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
@@ -715,7 +730,7 @@ impl Feed {
             turn_elapsed_ms: state
                 .turn_since
                 .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
-            usage: state.usage,
+            usage: state.usage.context,
             inputs: state.inputs.values().cloned().collect(),
         }
     }
@@ -737,6 +752,7 @@ impl Feed {
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
+        self.settled.notify_waiters();
     }
 
     fn state(&self) -> MutexGuard<'_, FeedState> {
@@ -878,7 +894,9 @@ impl FeedState {
             wire::SessionEvent::UserMessage { content, .. } if self.first_message.is_none() => {
                 self.first_message = message_name(content);
             }
-            wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
+            wire::SessionEvent::Usage { .. } | wire::SessionEvent::TokenUsage(_) => {
+                self.usage.follow(event);
+            }
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
             wire::SessionEvent::PersistentReasoning { enabled } => {
@@ -929,38 +947,14 @@ impl FeedState {
     }
 }
 
-/// What `event` says of the session's context use and spend, if it is a
-/// usage event.
-fn usage_of(event: &wire::SessionEvent) -> Option<wire::JobUsage> {
-    match event {
-        wire::SessionEvent::Usage {
-            used_tokens,
-            window_tokens,
-            cost_usd_micros,
-        } => Some(wire::JobUsage {
-            used_tokens: *used_tokens,
-            window_tokens: *window_tokens,
-            cost_usd_micros: *cost_usd_micros,
-        }),
-        _ => None,
-    }
-}
-
-/// The usage event that reports `usage`; [`usage_of`] reverses it.
-fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
-    wire::SessionEvent::Usage {
-        used_tokens: usage.used_tokens,
-        window_tokens: usage.window_tokens,
-        cost_usd_micros: usage.cost_usd_micros,
-    }
-}
-
 #[path = "feed_guest.rs"]
 mod guest;
 #[path = "feed_history.rs"]
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_settled.rs"]
+mod settled;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;
@@ -971,6 +965,8 @@ mod suggestion;
 pub(super) use suggestion::SuggestionAsk;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
+#[path = "feed_usage.rs"]
+mod usage;
 
 #[cfg(test)]
 #[path = "feed_tests.rs"]

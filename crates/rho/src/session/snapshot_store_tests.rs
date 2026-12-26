@@ -1,12 +1,15 @@
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{DiscordMessage, MessageOrigin};
 use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::loaded_history::active_display_from_tree;
+use super::super::search_evidence;
 use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
@@ -175,6 +178,62 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
             row("second", &[&second_start, &second_end], &first_end, false),
             row("other", &[&branch], &first_end, true),
         ]
+    );
+    Ok(())
+}
+
+// Covers: a turn from Discord listed, summed up or found by the JSON its model
+// reads rather than by what people wrote.
+// Owner: session tree projection.
+#[test]
+fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let said = |name: &str, text: &str| DiscordMessage::new(name, text, /*bot*/ false);
+    let mut john = said("john", "@rho why?\nnow");
+    let hash = "0123456789abcdef0123456789abcdef";
+    john.avatar_url = Some(format!("https://cdn.discordapp.com/avatars/1/{hash}.png"));
+    john.member_avatar_url = Some(format!(
+        "https://cdn.discordapp.com/guilds/50/users/1/avatars/{hash}.png"
+    ));
+    let origin = MessageOrigin::discord(
+        "1",
+        "john",
+        "agents",
+        vec![said("matt", "it\rbroke\r\nagain"), john],
+        /*older_left_out*/ false,
+    );
+    let marks = DisplayMarks {
+        origins: vec![(0, origin.clone())],
+        ..DisplayMarks::default()
+    };
+    let snapshot = snapshot(
+        &session,
+        1,
+        vec![Message::user_text(r#"{"text":"@rho why?\\nnow"}"#)],
+    );
+    let node =
+        session.save_snapshot_node(&snapshot, snapshot.history(), marks, UserRow::Context)?;
+
+    let tree = SessionTree::load(session.path())?;
+    let listed = tree.turn_items()?.into_iter().map(|row| match row.content {
+        SessionTreeItemContent::Turn { prompt, .. } => prompt.and_then(|prompt| prompt.text),
+        other => panic!("not a turn: {other:?}"),
+    });
+    let asked = Some("@rho why?\nnow".to_owned());
+    assert_eq!(
+        (listed.collect::<Vec<_>>(), tree.turn_prompt(&node)),
+        (vec![asked.clone()], asked.clone())
+    );
+    let summary = tree.summary_record(session.path(), Path::new("/"))?.summary;
+    assert_eq!(summary.last_user_message, asked);
+    let rows = active_display_from_tree(&tree)?;
+    assert_eq!(rows[0].message_origin.as_ref(), Some(&origin));
+    let locations = vec![None; rows.len()];
+    let found = search_evidence::extract(&rows, locations);
+    let found: Vec<_> = found.iter().map(|found| &*found.text).collect();
+    assert_eq!(
+        found,
+        ["matt: it\n  broke\n  again\n\njohn: @rho why?\n  now"]
     );
     Ok(())
 }
@@ -449,6 +508,7 @@ fn saved_outputs_load_on_their_calls_results() {
             newer,
             diff: Some(diff.into()),
             script_calls: None,
+            todo: None,
             surfaces: Vec::new(),
         })
     };

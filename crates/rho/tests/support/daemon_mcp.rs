@@ -41,6 +41,9 @@ mod answer;
 #[path = "daemon_mcp_caller.rs"]
 mod caller;
 
+#[path = "daemon_mcp_listen.rs"]
+mod listen;
+
 #[path = "daemon_mcp_native.rs"]
 mod native;
 
@@ -150,6 +153,30 @@ async fn stopped(host: &McpClient, session: &SessionId) -> Value {
 /// A bash command that blocks until `go` exists in its workspace, then
 /// prints the depth its session runs at.
 const BLOCKED: &str = "while [ ! -e go ]; do sleep 0.02; done; echo \"depth $RHO_SESSION_DEPTH\"";
+
+/// The daemon of `sandbox`, logging each time a prompt waits to try again.
+async fn daemon_logging_waits(sandbox: &Sandbox) -> (std::process::Child, rho_protocol::Client) {
+    let mut daemon = sandbox.rho("tool-call");
+    daemon.env(
+        "RHO_LOG",
+        "info,rho_coding_agent::app::session_control::prompt=debug",
+    );
+    sandbox.spawn_daemon(daemon, &[]).await
+}
+
+/// Waits until a prompt was refused as busy and waits to try again, in a
+/// daemon of [`daemon_logging_waits`].
+async fn waits_to_try_again(sandbox: &Sandbox) {
+    sandbox
+        .poll_until("the daemon to refuse the prompt once", async || {
+            sandbox
+                .isolated
+                .daemon_log()
+                .contains("waiting to send its message again")
+                .then_some(())
+        })
+        .await;
+}
 
 /// A session a person opens in `sandbox`'s workspace outside MCP, over
 /// `person`, a frontend's connection to its daemon, with its first turn
@@ -993,6 +1020,50 @@ async fn a_host_starts_a_session_in_a_worktree_over_mcp() {
             worktree.clone(),
             String::new(),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: the repositories an MCP host's `new` lists as its `worktree` reach
+// the daemon, which adds a worktree of each, and only those, in one folder;
+// an empty list is refused, not read as `true`.
+// Owner: rho mcp serve (stdio) over the session-control core.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_names_the_repositories_to_add_worktrees_of() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let workspace = elsewhere(&sandbox);
+    for repository in ["api", "docs", "src/web"] {
+        let repository = workspace.join(repository);
+        std::fs::create_dir_all(&repository).unwrap();
+        crate::git_repo::init_repo(&repository);
+    }
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let new = |workspace: PathBuf, worktree: Value| {
+        let arguments =
+            json!({"workspace": workspace, "prompt": bash("true"), "worktree": worktree});
+        call(&host, "new", arguments)
+    };
+
+    // It holds one repository, which `true` takes.
+    let none = new(workspace.join("src"), json!([])).await;
+    let started = new(workspace.clone(), json!(["src/web", "api"]))
+        .await
+        .unwrap();
+
+    let worktree = &started["worktree"];
+    let path = PathBuf::from(worktree["path"].as_str().expect("a worktree path"));
+    let branch = |repository: &str| {
+        crate::git_repo::git(&path.join(repository), &["branch", "--show-current"])
+    };
+    assert_eq!(
+        (
+            none.is_err(),
+            json!([branch("api"), branch("src/web")]),
+            path.join("docs").exists(),
+        ),
+        (true, json!([worktree["branch"], worktree["branch"]]), false),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

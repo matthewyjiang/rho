@@ -91,7 +91,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
-| `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
+| `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
@@ -185,7 +185,7 @@ Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/ini
 | `/config` | Open the [settings](/configuration#changing-settings) screen: the session's own options, then the agent's and the TUI's setting categories, changed through the daemon. |
 | `/child-sessions` | Choose the model and runtime, reasoning level, and permission mode for new child sessions, even during a turn. Choose **Remove override** to follow the starter's settings again. |
 | `/permissions [bypass\|auto\|allow_edits\|plan\|supervised]` | Show or change this session's [permission mode](/configuration/permissions). It isn't saved: `/config` sets the mode new sessions start in. Auto prompts for a classifier model if needed. Available between turns. |
-| `/info` | Open a single-pane overlay immediately with the running Rho version, provider, model, reasoning level, permission mode, advisor mode, added workspace directories, and session usage (including session and latest-request cache hit rates, and re-billed cache misses). Claude Code and Antigravity status and session tree facts fill in after the overlay opens. Press `c` to copy the report, drag to select text, or press `Enter` or `Esc` to close. The report does not stay in the transcript. |
+| `/info` | Open a single-pane overlay immediately with the running Rho version, provider, model, reasoning level, permission mode, advisor mode, added workspace directories, and [session usage](#session-usage-in-info). Claude Code and Antigravity status and session tree facts fill in after the overlay opens. Press `c` to copy the report, drag to select text, or press `Enter` or `Esc` to close. The report does not stay in the transcript. |
 | `/context` | Open a single-pane overlay showing what fills the context window, by source: system prompt sections (Rho instructions, each instruction file, the skills listing, any model prompt), tool schemas (built-in, and each MCP server), messages (including any compaction summary), tool results grouped by tool, and request-only host context. The total matches `/info` and is calibrated to the last provider-reported prompt when available; rows are local estimates (about 4 characters per token) scaled to that total. Press `c` to copy the report, or `Enter` or `Esc` to close. Available between turns. |
 | `/changelog [latest]` | Show release notes for this installed version from the bundled changelog. `/changelog latest` fetches notes for the newest published release. |
 | `/compact [instructions]` | Immediately summarize older conversation history to reduce future model context. Optional instructions tell the summarizer what must survive, such as the current plan, specific file paths, or an unresolved error (`/compact keep the migration plan and the failing test name`). This works even when auto-compaction is disabled. Auto-compaction runs the same job before a turn when the context is over the threshold. Both show a compact card; the composer stays usable. Press `esc` to cancel. |
@@ -216,6 +216,15 @@ Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/ini
 | `/exit` | Quit the TUI. |
 
 Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. A template submitted during a running turn stays in the message box, as [any such command](#commands) does; press `enter` once the turn ends. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
+
+### Session usage in `/info` {#session-usage-in-info}
+
+`/info` shows the session's input, output, cache read and cache write tokens, its cache hit rate, and its cost. The daemon reads them from the [usage ledger](/usage-ledger), so they are still right after you reopen the session or restart the daemon.
+
+- **What they include:** the tokens and the daemon's cost cover the same requests: the session's turns, compactions, titles, suggested messages, advisor and permission classifier, the pings that [keep its prompt cache warm](#status-line), and every request of the sessions it started directly, such as its subagents.
+- **Input tokens** leave out cached ones. Input, cache read, and cache write together are everything the prompts held.
+- **Cache hit** is the share of prompt tokens read from the provider's cache, over the requests whose provider reports cache reads. Without such a request there is no rate.
+- **Missing rows:** a count no provider reported has no row. A daemon before 3.35 reports none of them.
 
 ### Pickers
 
@@ -255,7 +264,7 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
 - **Panels and side chat** (`/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
-- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
+- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
 ## Status line

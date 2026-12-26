@@ -367,6 +367,7 @@ fn session_spend_counts_the_session_and_its_children_once() {
         SessionSpends::default()
             .read(&path, session_id, pricing)
             .unwrap()
+            .spend
     };
     assert_eq!(
         [spend("main"), spend("unpriced"), spend("none")]
@@ -384,7 +385,8 @@ fn session_spend_counts_the_session_and_its_children_once() {
     assert_eq!(
         SessionSpends::default()
             .read(&missing, "main", pricing)
-            .unwrap(),
+            .unwrap()
+            .spend,
         SpendTotals::default()
     );
 }

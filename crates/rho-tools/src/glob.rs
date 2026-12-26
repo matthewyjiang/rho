@@ -10,7 +10,9 @@ use crate::{
         MAX_RESULTS_CEILING, SEARCH_DEADLINE,
     },
     tool::{ToolError, ToolSpec},
-    workspace_walk::{visit_files, HiddenFiles, WalkLimits, WalkOptions, WalkStop, WalkedFile},
+    workspace_walk::{
+        visit_by, HiddenFiles, IgnoreRules, WalkLimits, WalkOptions, WalkStop, WalkedFile,
+    },
 };
 
 /// How glob tells the model to shrink a search.
@@ -88,9 +90,10 @@ impl WorkspaceSearch for GlobSearch {
         root: &Path,
         display_root: &str,
         request: &GlobRequest,
+        rules: IgnoreRules,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<crate::Rendered<GlobOutput>, ToolError> {
-        glob_search(root, display_root, request, cancelled)
+        glob_search(root, display_root, request, rules, cancelled)
     }
 }
 
@@ -105,6 +108,7 @@ pub(crate) fn glob_search(
     root: &Path,
     display_root: &str,
     request: &GlobRequest,
+    rules: IgnoreRules,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<crate::Rendered<GlobOutput>, ToolError> {
     let options = WalkOptions {
@@ -113,7 +117,7 @@ pub(crate) fn glob_search(
     };
 
     let mut matches = Vec::new();
-    let walk_stop = visit_files(root, &options, |file: WalkedFile| {
+    let walk_stop = visit_by(rules, root, &options, |file: WalkedFile| {
         if cancelled() {
             return ControlFlow::Break(WalkStop::Cancelled);
         }

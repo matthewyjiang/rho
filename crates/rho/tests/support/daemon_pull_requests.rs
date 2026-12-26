@@ -3,7 +3,7 @@
 //! attached client hears each change. The daemon reads GitHub with the `gh`
 //! on its own `PATH`, here a script that answers with a captured read.
 
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use std::process::Command;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -91,8 +91,7 @@ pub(super) fn rho_reading_github(sandbox: &Sandbox, mode: &str, captured: &str) 
          *) sed 's/\"p0\":/\"l0\":/' '{captured}' ;;\n\
          esac\n"
     );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(&gh, &script);
     let mut command = sandbox.rho(mode);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     command.env("PATH", path);

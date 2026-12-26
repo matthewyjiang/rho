@@ -127,10 +127,12 @@ async fn tools_list_validates_only_selected_output_schemas() {
             McpToolFilter {
                 allow: vec!["count".into()],
                 deny: vec![],
+                ..McpToolFilter::default()
             },
             McpToolFilter {
                 allow: vec!["count".into(), "broken".into()],
                 deny: vec!["broken".into()],
+                ..McpToolFilter::default()
             },
         ] {
             let discovered = list_tool_definitions(
@@ -310,6 +312,7 @@ fn a_server_reads_its_sessions_environment() {
         // As the client spelled it, relative to its own directory.
         ("RHO_HOME", "rho-dev"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_SESSION_ID", "s1"),
         ("RHO_SESSION_DEPTH", "2"),
         (
             "RHO_SESSION_SCOPE",
@@ -345,6 +348,7 @@ fn a_server_reads_its_sessions_environment() {
         ("HOME", "/home/client"),
         ("RHO_HOME", "/srv/rho"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_SESSION_ID", "s1"),
         ("RHO_SESSION_DEPTH", "2"),
         (
             "RHO_SESSION_SCOPE",

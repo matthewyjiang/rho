@@ -27,9 +27,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use crate::{
-    app::mcp_server::tokens::TokenSet,
+    app::mcp_server::{token_store::Accounts, tokens::TokenSet},
     config_writer::{write_bytes_atomically_with_durability, WriteDurability},
-    credential_store::UntrackedCredentialStore,
 };
 
 const FILE: &str = "token-uses.json";
@@ -204,13 +203,14 @@ impl Pending {
 
 impl UseRecorder {
     /// Starts merging the uses noted into the file in `dir`, `<rho
-    /// home>/mcp-serve`, for as long as the process runs.
-    pub(crate) fn start(dir: PathBuf) -> Self {
+    /// home>/mcp-serve`, for as long as the process runs, those of tokens
+    /// that `accounts` still has.
+    pub(crate) fn start(dir: PathBuf, accounts: Accounts) -> Self {
         let pending = Arc::new(Pending {
             noted: Mutex::default(),
             any: Notify::new(),
         });
-        tokio::spawn(merge_noted(Arc::clone(&pending), dir));
+        tokio::spawn(merge_noted(Arc::clone(&pending), dir, accounts));
         Self(pending)
     }
 
@@ -238,7 +238,7 @@ impl UseRecorder {
 /// noted, then waits out [`WRITE_INTERVAL`], cut short only by a token
 /// noted for the first time, before the next merge. A merge that fails
 /// puts its uses back, to be tried after the interval.
-async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
+async fn merge_noted(pending: Arc<Pending>, dir: PathBuf, accounts: Accounts) {
     loop {
         // A use noted since the last take left a permit, so this waits only
         // while nothing is pending.
@@ -250,13 +250,15 @@ async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
             noted.first = false;
             std::mem::take(&mut noted.uses)
         };
-        let dir = dir.clone();
+        let (dir, accounts) = (dir.clone(), accounts.clone());
         let failed = match tokio::task::spawn_blocking(move || {
             // Filtered under the file's lock, which `forget` takes after
             // the revoke is saved, so a revoked token's use cannot slip in
             // between.
-            update(&dir, |kept| kept.merge(of_live_tokens(uses.clone())))
-                .map_err(|error| (error, uses))
+            update(&dir, |kept| {
+                kept.merge(of_live_tokens(uses.clone(), &accounts))
+            })
+            .map_err(|error| (error, uses))
         })
         .await
         {
@@ -289,8 +291,8 @@ async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
 /// `uses` of the tokens that exist now, so a use noted just before its
 /// token was revoked is not written back after `rho mcp token revoke`
 /// forgot it. A token store that cannot be read keeps them all.
-fn of_live_tokens(mut uses: TokenUses) -> TokenUses {
-    match TokenSet::load(&UntrackedCredentialStore) {
+fn of_live_tokens(mut uses: TokenUses, accounts: &Accounts) -> TokenUses {
+    match accounts.load::<TokenSet>() {
         Ok(tokens) => uses
             .0
             .retain(|name, _| tokens.tokens.iter().any(|token| token.name == *name)),

@@ -164,6 +164,7 @@ impl Branch {
             newer: 0,
             diff: None,
             script_calls: Some(1),
+            todo: None,
             surfaces: vec![Arc::new(ShownSurface {
                 call: nested,
                 surface: shown.surface.clone(),

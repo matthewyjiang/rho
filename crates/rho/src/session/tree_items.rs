@@ -104,7 +104,7 @@ impl SessionTree {
         let mut at = self.node(node);
         while let Some(node) = at {
             if let Some((_, prompt)) = Self::first_prompt(node) {
-                return super::super::persistence::user_message_text(&prompt.message);
+                return prompt.user_text();
             }
             at = node.parent_id().and_then(|parent| self.node(parent));
         }
@@ -198,7 +198,7 @@ impl SessionTree {
                             row,
                         },
                         key: stored.key.clone(),
-                        text: super::super::persistence::user_message_text(&stored.message),
+                        text: stored.user_text(),
                     }),
                     // A turn that compacts part way saves its later steps
                     // after the compaction's node, on its row, which a

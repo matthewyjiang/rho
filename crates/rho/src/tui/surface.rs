@@ -6,7 +6,10 @@
 //! it as a typed [`tree::SurfaceTree`]: what to draw, and the controls the
 //! keyboard reaches, in order. [`render`] turns a tree into transcript
 //! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
-//! of the reader's choices still belong to the same control after an update.
+//! of the reader's choices still belong to the same control after an update,
+//! and [`unsent`] keeps what the user entered until it is sent. [`pictures`]
+//! reads the files that open `Image`s name and keeps them. [`search`] is the
+//! search the terminal adds to a long list.
 //! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
 //! transcript stays a function of its entries; `app` takes a new snapshot
 //! after every change.
@@ -15,13 +18,17 @@ use rho_sdk::ToolCallId;
 
 mod app;
 mod focus;
+mod pictures;
 mod reconcile;
 mod render;
+mod search;
 mod store;
 mod tree;
+mod unsent;
 
 pub(super) use focus::SurfaceFocus;
-pub(super) use render::surface_lines;
+use pictures::{ShownPictures, SurfacePictures};
+pub(super) use render::surface_layout;
 use store::SurfaceStore;
 use tree::SurfaceTree;
 
@@ -46,7 +53,11 @@ pub(super) struct SurfaceEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
+    /// What the reader's searches leave of each of the tree's lists.
+    searches: Vec<search::Shown>,
     keyboard: Keyboard,
+    /// The pictures it draws. `None` where lines stand for all of them.
+    pictures: Option<Box<ShownPictures>>,
     /// Boxed, since every transcript entry has room for a view.
     stands_for: Box<StandsFor>,
 }
@@ -92,23 +103,47 @@ pub(super) struct Surfaces {
     /// live cards. A call that closes takes its surface to the transcript.
     live: Vec<SurfaceEntry>,
     focus: SurfaceFocus,
+    pictures: SurfacePictures,
     /// Reveal the new stop once, without fighting subsequent manual scrolling.
     reveal: bool,
 }
 
+impl SurfaceView {
+    /// Whether it draws a picture, or keeps room for one.
+    pub(super) fn has_pictures(&self) -> bool {
+        self.pictures.is_some()
+    }
+}
+
 impl Surfaces {
+    pub(super) fn reads_pictures(&self) -> bool {
+        self.pictures.has_pending()
+    }
+
     /// Surfaces follow live tool cards, even in zen mode where the cards
     /// themselves are hidden. Their focus rows are relative to the feed.
-    pub(super) fn append_live(&self, live: &mut super::live_history::LiveHistory, width: usize) {
+    pub(super) fn append_live(
+        &self,
+        live: &mut super::live_history::LiveHistory,
+        width: usize,
+        max_image_height: u16,
+    ) {
         use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
         let lines = &mut live.lines;
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
-            let block = render::surface_layout(view, inner_width);
+            let block = surface_layout(view, inner_width, max_image_height);
             if let Some(range) = block.focus {
                 live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
             }
+            let top = lines.len();
+            live.pictures.extend(
+                block
+                    .pictures
+                    .into_iter()
+                    .map(|picture| picture.moved(top, gutter)),
+            );
             lines.extend(
                 block
                     .lines
@@ -117,6 +152,20 @@ impl Surfaces {
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
+    }
+
+    /// `surface` as it is drawn: under its live card, or in `entries`, the
+    /// transcript.
+    fn view<'a>(&'a self, entries: &'a [super::Entry], surface: &str) -> Option<&'a SurfaceView> {
+        let settled = entries.iter().rev().filter_map(|entry| match entry {
+            super::Entry::Surface(shown) => Some(shown),
+            _ => None,
+        });
+        self.live
+            .iter()
+            .chain(settled)
+            .filter(|entry| entry.surface == surface)
+            .find_map(|entry| entry.view.as_ref())
     }
 
     /// Whether the keyboard is on a surface, not the composer.
@@ -141,7 +190,7 @@ impl super::App {
         live: &super::live_history::LiveHistory,
         history_len: usize,
         height: usize,
-        width: usize,
+        settings: super::history_cache::HistoryRenderSettings,
     ) {
         if !std::mem::take(&mut self.surfaces.reveal) {
             return;
@@ -161,9 +210,16 @@ impl super::App {
             else {
                 return;
             };
-            let layout = render::surface_layout(view, super::render::padded_content_width(width));
+            let layout = surface_layout(
+                view,
+                super::render::padded_content_width(settings.width),
+                settings.max_image_height,
+            );
             let Some(focus) = layout.focus else { return };
-            (self.visible_session_header_len(width) + rows.start, focus)
+            (
+                self.visible_session_header_len(settings.width) + rows.start,
+                focus,
+            )
         };
         // Move just far enough to show the opened part, never past its title.
         let current = self

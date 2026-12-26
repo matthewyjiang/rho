@@ -29,19 +29,20 @@
 //! and looks it up again: that reopens an unloaded session, and finds
 //! nothing saved for a discarded one.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Act,
+    engine::Engine,
+    kept_loaded::KeptBy,
+    self_questions::OwnQuestions,
+    worktree::{Act, Prune},
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::app::{
-    background_delivery::CountedWork,
-    daemon_host::{jobs::SessionJob, wire::session_to_wire},
-    peer_sessions::PeerInbox,
+    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
 };
 
 /// How long a session sits idle before the daemon unloads or discards it,
@@ -118,6 +119,37 @@ impl Sessions {
         }
     }
 
+    /// Takes each session, loaded as its id, out of `loaded` and marks it
+    /// unloaded, all or none: none when the daemon is stopping or an id now
+    /// names another session; whether it did. Each comes with its turn
+    /// lock, held, so a request either used the session before this or
+    /// finds it gone and looks it up again. Under the lock `begin_stop`
+    /// takes, so a stop either drains the sessions first or finds them gone.
+    /// Lock order: the turn locks, then `loaded`.
+    pub(super) fn evict(
+        &self,
+        sessions: &mut [(&SessionId, &Arc<LoadedSession>, &mut TurnSlot)],
+    ) -> bool {
+        let mut loaded = self.loaded();
+        let current = sessions.iter().all(|(id, session, _)| {
+            loaded
+                .get(*id)
+                .is_some_and(|loaded| Arc::ptr_eq(loaded, session))
+        });
+        if self.stopping.is_cancelled() || !current {
+            return false;
+        }
+        for (id, _, turn) in sessions {
+            loaded.remove(*id);
+            if let Some(guest) = turn.guest.take() {
+                guest.cancel();
+            }
+            turn.end_settling();
+            turn.residency = Residency::Unloaded;
+        }
+        true
+    }
+
     /// Unloads `session`, loaded as `id`, or discards it when it saved
     /// nothing, if a sweep marked it idle `grace` ago and it is idle still;
     /// marks it idle or in use otherwise. Whether it left.
@@ -137,12 +169,15 @@ impl Sessions {
         let (idle_since, runtime) = loop {
             {
                 let mut turn = session.turn();
-                let busy = session.taken(&turn)
-                    || session.feed.followed()
-                    || session.runtime_keeps_loaded()
-                    || session.waits_on_word()
-                    || session.quiet_compaction_due();
+                let kept_by = session.kept_by(&turn);
+                let busy = !kept_by.is_empty();
                 let now = Instant::now();
+                // One gone since the sweep listed it says nothing more.
+                if turn.residency != Residency::Unloaded {
+                    for long in turn.kept.found(&kept_by, now) {
+                        long.log(id);
+                    }
+                }
                 let idle_since = match turn.residency {
                     Residency::Unloaded => return false,
                     Residency::InUse | Residency::IdleSince(_) if busy => {
@@ -191,6 +226,9 @@ impl Sessions {
                 Err(_) => tracing::warn!("could not retire discarded session uploads"),
             }
         }
+        if saved {
+            session.background.keep_untold();
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
@@ -208,29 +246,15 @@ impl Sessions {
             );
         } else {
             // Nothing on disk could reopen a session that saved nothing, so
-            // its job goes with it, and its worktree when cleanup may
-            // remove it: nothing would remember it after.
+            // its job goes with it, and so does its worktree when cleanup
+            // may remove it unasked; a later pass checks one it keeps.
             let record = self.jobs.get(&session.job);
-            self.jobs.remove(&session.job);
-            self.pull_requests.forget(id);
-            self.triggers.forget(&session_to_wire(id.clone()));
-            self.background_history.forget(id);
-            let kept = match record {
-                Some(record) => self.prune_worktree(&record, Act::Remove).await,
-                None => None,
-            };
-            // No record names it now, so nothing flags it stale later;
-            // cleanup checks it as a worktree no session owns.
-            if let Some(kept) = kept.filter(|kept| !kept.verdict.removes()) {
-                tracing::warn!(
-                    session = %id,
-                    branch = %kept.worktree.branch,
-                    path = %kept.worktree.path.display(),
-                    verdict = ?kept.verdict,
-                    "kept the worktree of a discarded unsaved session; cleanup checks it as one no session owns"
-                );
+            self.forget_session(id);
+            if let Some(record) = record {
+                self.prune_worktree(&record, Prune::Unasked, Act::Remove)
+                    .await;
             }
-            self.remove_dropped_folders(vec![Dropped::of(session)])
+            self.remove_dropped_folders(HashSet::from([session.workspace.clone()]))
                 .await;
             tracing::info!(
                 session = %id,
@@ -273,9 +297,11 @@ impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
     /// own; see [`Sessions::upgrade_blockers`].
     fn keeps_upgrade_waiting(&self) -> bool {
-        if self.turn().hold.is_some() {
+        let turn = self.turn();
+        if turn.hold.is_some() || turn.is_settling() {
             return true;
         }
+        drop(turn);
         match self.engine.try_lock() {
             Ok(runtime) => runtime.as_ref().is_some_and(|runtime| {
                 self.background_keeps(runtime) || (!runtime.is_saved() && self.feed.followed())
@@ -288,9 +314,32 @@ impl LoadedSession {
     /// Whether a turn, a settings change, a delete or a guest has the
     /// session. `turn` is its turn lock, held.
     pub(super) fn taken(&self, turn: &TurnSlot) -> bool {
-        matches!(self.jobs.session_job(&self.id), SessionJob::Busy(_))
-            || turn.hold.is_some()
-            || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
+        self.taken_by(turn).next().is_some()
+    }
+
+    /// What has the session, as [`Self::taken`] says.
+    fn taken_by(&self, turn: &TurnSlot) -> impl Iterator<Item = KeptBy> {
+        let turn_runs = matches!(self.jobs.session_job(&self.id), SessionJob::Busy(_));
+        let guest = turn.guest.as_ref().is_some_and(|end| !end.is_cancelled());
+        holding([
+            (KeptBy::Turn, turn_runs),
+            (KeptBy::Hold, turn.hold.is_some()),
+            (KeptBy::Guest, guest),
+        ])
+    }
+
+    /// Everything that keeps the session from being idle. `turn` is its
+    /// turn lock, held.
+    fn kept_by(&self, turn: &TurnSlot) -> Vec<KeptBy> {
+        self.taken_by(turn)
+            .chain(self.runtime_keeps())
+            .chain(self.word_keeps())
+            .chain(holding([
+                (KeptBy::Settling, turn.is_settling()),
+                (KeptBy::Client, self.feed.followed()),
+                (KeptBy::QuietCompaction, self.quiet_compaction_due()),
+            ]))
+            .collect()
     }
 
     /// Whether the session waits on word only it, loaded, takes or gives,
@@ -298,24 +347,38 @@ impl LoadedSession {
     /// of its work it owes its starter, which it waits loaded to report, or
     /// its own questions, answerable only while it is loaded.
     pub(super) fn waits_on_word(&self) -> bool {
-        self.peer_wake.inbox().is_some_and(PeerInbox::outstanding)
-            || self.peer_wake.owes_word()
-            || self
-                .own_questions
-                .as_ref()
-                .is_some_and(OwnQuestions::outstanding)
+        self.word_keeps().next().is_some()
+    }
+
+    /// The word the session waits on, as [`Self::waits_on_word`] says.
+    fn word_keeps(&self) -> impl Iterator<Item = KeptBy> {
+        let inbox = self.peer_wake.inbox();
+        let own_questions = self.own_questions.as_ref();
+        holding([
+            (
+                KeptBy::AwaitedWord,
+                inbox.is_some_and(PeerInbox::outstanding),
+            ),
+            (KeptBy::OwedWord, self.peer_wake.owes_word()),
+            (
+                KeptBy::OwnQuestion,
+                own_questions.is_some_and(OwnQuestions::outstanding),
+            ),
+            (KeptBy::BotApproval, self.has_bot_approvals()),
+        ])
     }
 
     /// Whether the session's runtime keeps it loaded: background work its
     /// prompts started runs on or holds a result, which a teardown would
-    /// stop or drop (see [`Self::background_keeps`]). So does a runtime a
-    /// turn that just ended still holds.
-    fn runtime_keeps_loaded(&self) -> bool {
+    /// stop or drop (see [`Self::background_keeps`]). So does a runtime in
+    /// use, as by a turn, even one that just ended, or a settings change.
+    fn runtime_keeps(&self) -> Option<KeptBy> {
         match self.engine.try_lock() {
             Ok(runtime) => runtime
                 .as_ref()
-                .is_some_and(|runtime| self.background_keeps(runtime)),
-            Err(_) => true,
+                .is_some_and(|runtime| self.background_keeps(runtime))
+                .then_some(KeptBy::BackgroundWork),
+            Err(_) => Some(KeptBy::RuntimeInUse),
         }
     }
 
@@ -333,6 +396,13 @@ impl LoadedSession {
         };
         !self.wake_held() && runtime.has_background_work(counted)
     }
+}
+
+/// Those of `conditions` that hold.
+fn holding<const N: usize>(conditions: [(KeptBy, bool); N]) -> impl Iterator<Item = KeptBy> {
+    conditions
+        .into_iter()
+        .filter_map(|(by, holds)| holds.then_some(by))
 }
 
 #[cfg(test)]

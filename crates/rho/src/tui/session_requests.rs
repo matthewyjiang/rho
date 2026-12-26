@@ -7,9 +7,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{SessionNew, SessionPrompt, SessionSteer},
+    methods::{SessionNewQueried, SessionPromptQueried, SessionSteer},
     ClientEnvironment, ContentBlock, ErrorCode, PromptAuthor, SessionId, SessionNewParams,
-    SessionPart, SessionPromptParams, SessionSteerParams,
+    SessionNewQuery, SessionPart, SessionPromptParams, SessionPromptQuery, SessionSteerParams,
 };
 
 use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
@@ -52,7 +52,7 @@ pub(super) async fn prompt(
     session: SessionId,
     text: String,
 ) -> Result<(), DaemonFailure> {
-    let params = SessionPromptParams {
+    let query = SessionPromptQuery::from(SessionPromptParams {
         session,
         content: vec![ContentBlock::Text { text }],
         timeout_ms: None,
@@ -60,8 +60,12 @@ pub(super) async fn prompt(
         idempotency_key: None,
         grant: None,
         author: PromptAuthor::Person,
-    };
-    daemon.ask::<SessionPrompt>(&params).await.map(|_| ())
+    });
+    // Nothing here shows what the session would warn of.
+    daemon
+        .ask::<SessionPromptQueried>(&query.unattended())
+        .await
+        .map(|_| ())
 }
 
 /// What opens a session in `workspace`, in a git worktree of its own there
@@ -101,7 +105,9 @@ pub(super) fn new_session(
 
 /// Opens a session as `params` say.
 pub(super) async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
-    let opened = daemon.ask::<SessionNew>(params).await?;
+    // Nothing here shows what the session would warn of.
+    let query = SessionNewQuery::from(params.clone()).unattended();
+    let opened = daemon.ask::<SessionNewQueried>(&query).await?;
     // Nothing runs in a checkout the person kept it out of.
     crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
     Ok(opened.session)

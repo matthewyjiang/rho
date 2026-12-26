@@ -23,15 +23,13 @@
 
 use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionGrant, SessionSetup};
 
-use super::{
-    open::{session_environment, OpenWith},
-    LoadedSession,
-};
+use super::{open::session_environment, LoadedSession};
 use crate::{
     caller_context::{CallerContext, ENV_NAMES},
     client_variables,
+    hooks::{Presence, Watch},
     session_environment::Ambient,
-    workspace::{HooksSaid, ProjectTrusts},
+    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 
 /// The grant a request asks for: the one it names, else the one its
@@ -83,6 +81,25 @@ pub(super) fn carrying(grant: &CallerContext, environment: &Ambient) -> Ambient 
     })
 }
 
+/// What a request brings for the session it names, which applies only when
+/// that request opens the session: a new session, or a saved one it
+/// reopens. A session the daemon has loaded keeps what it opened with, so a
+/// request for it leaves this unused.
+pub(super) struct OpenWith {
+    /// The environment the session's children start in.
+    pub(super) environment: Ambient,
+    /// What it says of the project's hooks, which `environment` alone does
+    /// not tell.
+    pub(super) hooks: HooksSaid,
+    /// The client's choices for the session.
+    pub(super) setup: SessionSetup,
+    /// Who sees what hooks the session misses.
+    pub(super) watch: Watch,
+    /// What a turn the request starts may do through session control, which
+    /// `environment` carries too (see [`carrying`]).
+    pub(super) grant: CallerContext,
+}
+
 impl OpenWith {
     /// What a request with `environment` and `setup` brings a session it
     /// runs under `grant`: the client's variables, with the grant's in place
@@ -92,7 +109,14 @@ impl OpenWith {
         environment: &ClientEnvironment,
         setup: SessionSetup,
     ) -> Result<Self, RpcError> {
+        // A person's client sends no limit; what starts a session under one
+        // says who watches it ([`Self::watched_like`]).
+        let presence = match grant.is_root() {
+            true => Presence::PersonThere,
+            false => Presence::NobodyThere,
+        };
         Ok(Self {
+            watch: Watch::new(presence),
             environment: carrying(&grant, &session_environment(environment)?),
             hooks: HooksSaid::of(environment),
             setup,
@@ -107,29 +131,62 @@ impl OpenWith {
             environment: carrying(&grant, &self.environment),
             hooks: self.hooks,
             setup: self.setup.clone(),
+            watch: self.watch.clone(),
             grant,
         }
+    }
+
+    /// This, for a session that `starter` starts or prompts: watched as that
+    /// one is, or by nobody when it is not loaded here.
+    pub(super) fn watched_like(self, starter: Option<&LoadedSession>) -> Self {
+        let watch = starter.map_or_else(
+            || Watch::new(Presence::NobodyThere),
+            |starter| starter.environment.watch().of_started(),
+        );
+        Self { watch, ..self }
+    }
+
+    /// This, for a fork of `source`, which is told what the fork misses too.
+    pub(super) fn told_in(self, source: &LoadedSession) -> Self {
+        let presence = self.watch.presence();
+        let watch = source.environment.watch().of_started().reopened(presence);
+        Self { watch, ..self }
     }
 
     /// What open `session` ran its last turn with, under `grant`, for a turn
-    /// that no client's request starts.
+    /// that no client's request starts, or to open it again as it is.
     pub(super) fn of_open(session: &LoadedSession, grant: CallerContext) -> Self {
         Self {
             environment: session.environment.current(),
-            hooks: HooksSaid::Nothing,
+            hooks: session.environment.hooks_said(),
             setup: session.setup.clone(),
+            watch: session.environment.watch().clone(),
             grant,
         }
     }
 
+    /// This, kept for a session that is not loaded: it runs nothing, so it
+    /// misses no hook.
+    pub(super) fn unloaded(self) -> Self {
+        let watch = self.watch.reopened(Presence::NobodyThere);
+        Self { watch, ..self }
+    }
+
     /// This, for a session the daemon opens again itself: with exactly
-    /// `trusts`, whatever its environment grants and the settings say.
-    pub(super) fn holding(self, trusts: ProjectTrusts) -> Self {
+    /// `trusts`, what is left of the trust it `had`, whatever its environment
+    /// grants and the settings say, and nobody there. Hooks trust withheld
+    /// before still is.
+    pub(super) fn holding(self, had: ProjectTrusts, trusts: ProjectTrusts) -> Self {
+        let withheld = had.hooks.is_trusted() || self.hooks == HooksSaid::Withheld;
         Self {
             environment: self
                 .environment
                 .edited(|variables| trusts.set_in(variables)),
-            hooks: HooksSaid::Trust(trusts.hooks),
+            hooks: match trusts.hooks {
+                ProjectTrust::Untrusted if withheld => HooksSaid::Withheld,
+                hooks => HooksSaid::Trust(hooks),
+            },
+            watch: self.watch.reopened(Presence::NobodyThere),
             ..self
         }
     }

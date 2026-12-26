@@ -165,6 +165,74 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
     );
 }
 
+// Covers: a bare repository is none of those a folder holds, and its
+// worktrees are, wherever they stand up to two below the folder: beside a
+// bare `.git`, beside a `.git` file that names a bare one, inside a bare
+// repository's own folder, or with `core.bare` moved to its worktree config.
+// Otherwise a client lists a repository with no files to show in place of
+// the ones a person works in. A quoted value elsewhere in its config, as git
+// writes for a Windows path or a branch with a `#`, changes nothing; one
+// whose worktree config makes it not bare, in a way only git reads, is held.
+// Owner: daemon host (`folder_repos`), filesystem and git.
+#[tokio::test]
+async fn a_bare_repositorys_worktrees_are_held_and_it_is_not() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let seed = root.join(".seed");
+    repo(&seed, "main", None, None, 0);
+    git(&seed, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
+    let bare = |at: &Path| {
+        let (from, to) = (seed.to_str().unwrap(), at.to_str().unwrap());
+        git(root, &["clone", "--quiet", "--bare", from, to]);
+    };
+    let worktree = |of: &Path, at: &str| {
+        git(of, &["worktree", "add", "--quiet", at]);
+        of.join(at)
+    };
+    let [beside, pointed, moved] = ["beside", "pointed", "moved"].map(|name| root.join(name));
+    bare(&beside.join(".git"));
+    git(&beside, &["config", "remote.origin.url", r"C:\seed"]);
+    git(
+        &beside,
+        &["config", "branch.one.merge", "refs/heads/fix#12"],
+    );
+    bare(&pointed.join(".bare"));
+    std::fs::write(pointed.join(".git"), "gitdir: ./.bare\n").unwrap();
+    bare(&moved.join(".git"));
+    git(&moved, &["config", "extensions.worktreeConfig", "true"]);
+    git(&moved, &["config", "--unset", "core.bare"]);
+    git(&moved, &["config", "--worktree", "core.bare", "true"]);
+    let checked_out = root.join("checked-out");
+    bare(&checked_out.join(".git"));
+    git(
+        &checked_out,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let own = checked_out.join(".git/config.worktree");
+    std::fs::write(own, "[core]\n\tbare = \"false\"\n").unwrap();
+    let named = root.join("named.git");
+    bare(&named);
+    bare(&root.join("src/alone/.git"));
+    let mut expected = vec![
+        worktree(&beside, "one"),
+        worktree(&beside, "two"),
+        worktree(&pointed, "three"),
+        worktree(&moved, "four"),
+        worktree(&named, "five"),
+        checked_out,
+    ];
+    expected.sort();
+
+    let found = find(&forges(), root).await;
+
+    let Found::Folder { repos, cut_short } = found else {
+        panic!("in no repository");
+    };
+    let mut folders: Vec<_> = repos.into_iter().map(|repo| repo.folder).collect();
+    folders.sort();
+    assert_eq!((folders, cut_short), (expected, None));
+}
+
 // Covers: a folder that is in a repository, or whose `.git` can't be
 // read as one, holds no repositories, whatever git would say of it: a
 // repository's own folder, a folder inside one with a repository below it,
@@ -263,7 +331,7 @@ fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
         ),
     ];
     for (name, repos, expected) in cases {
-        assert_eq!(followed(repos), expected, "{name}");
+        assert_eq!(followed(repos, Worktree::Shared), expected, "{name}");
     }
 }
 
@@ -395,7 +463,9 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
         };
         assert_eq!(cut_short, None, "{says}");
         for repo in repos {
-            let single = resolve(service.forges(), &repo.folder, Worktree::Shared).await;
+            let single = resolve(service.forges(), &repo.folder, Worktree::Shared)
+                .await
+                .unwrap();
             let looked_up = !repo.folder.ends_with("behind");
             assert_eq!(repo.checkout, looked_up.then_some(single), "{says}");
         }
@@ -498,11 +568,12 @@ fn a_search_past_its_limit_answers_what_it_found_and_holds_up_no_stop() {
     assert_eq!((WALKS.load(Ordering::SeqCst), returned), (1, false));
 }
 
-/// Whether [`walk_and_say`] returned.
+/// Whether [`walk_and_say`] told all it tells, its end included.
 static WALKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 fn walk_and_say(folder: &Path, tell: &UnboundedSender<Walked>) {
     walk(folder, tell);
+    let _ = tell.send(Walked::End);
     *WALKED.0.lock().unwrap() = true;
     WALKED.1.notify_all();
 }

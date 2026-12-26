@@ -445,6 +445,7 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
     let connection = ConnectionId::new(1);
     take_over_and_load(&browser, &mut view, connection, &page).await;
     browser.take_over(connection, None).await.unwrap();
+    let turn = browser.takeovers();
 
     let moved = |x, y| BrowserInput::Mouse {
         action: BrowserMouseAction::Moved,
@@ -456,13 +457,18 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
     };
     let mut cursors = Vec::new();
     for y in [15.0, 55.0, 95.0, 135.0, 175.0, 400.0] {
-        cursors.push(person.input("tab-1".into(), moved(20.0, y)).await.unwrap());
+        cursors.push(
+            person
+                .input("tab-1".into(), moved(20.0, y), turn)
+                .await
+                .unwrap(),
+        );
     }
     // Across the line of text, a pixel at a time, up to its end.
     let mut across = Vec::new();
     for x in 1..100 {
         let cursor = person
-            .input("tab-1".into(), moved(f64::from(x), 55.0))
+            .input("tab-1".into(), moved(f64::from(x), 55.0), turn)
             .await
             .unwrap();
         if cursor != Some(BrowserCursor::Text) {
@@ -470,7 +476,7 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
         }
     }
     let key = person
-        .input("tab-1".into(), key(BrowserKeyAction::Down, Some("h")))
+        .input("tab-1".into(), key(BrowserKeyAction::Down, Some("h")), turn)
         .await
         .unwrap();
 

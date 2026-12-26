@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use super::{ask, job_of, native, started};
 use crate::{
     devices::{serve_bridge_at, serve_restartable_bridge},
+    gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
@@ -109,12 +110,41 @@ impl Linked {
         let b = Sandbox::new();
         b.set_config("bypass", b_config);
         let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        Self::link(b, b_client, served, grant, caller).await
+    }
+
+    /// [`Self::start`] with the default grant, and `a` dialing `b`'s bridge
+    /// through a [`Gate`], which is open and `hides` a feature of `b`'s, if
+    /// one is named.
+    async fn start_gated(hides: Option<&'static str>) -> (Self, Gate) {
+        let b = Sandbox::new();
+        b.set_permission_mode("bypass");
+        let b_client = b.start_titling_daemon("tool-call").await;
+        let served = serve_restartable_bridge(&b).await;
+        let gate = Gate::before_hiding(&b, &served.1, hides).await;
+        gate.open();
+        let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
+        (linked, gate)
+    }
+
+    /// Starts machine `a` and links it with `b` over the bridge `b` serves
+    /// and records.
+    async fn link(
+        b: Sandbox,
+        b_client: Client,
+        (bridge, bridge_address): (tokio::process::Child, HeldAddress),
+        grant: LinkGrant,
+        caller: Caller,
+    ) -> Self {
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
-        let (bridge, bridge_address) = serve_restartable_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = a.start_daemon("tool-call").await;
+        // Its log says which calls it took.
+        let mut a_daemon = a.rho("tool-call");
+        a_daemon.env("RHO_LOG", "info,rho_coding_agent=debug");
+        let (_, a_client) = a.spawn_daemon(a_daemon, &[]).await;
         let a_id = named(&a_client, "a").await;
         rho_providers::ensure_rustls_ring_provider();
         let code = b_client
@@ -229,6 +259,10 @@ impl Linked {
     }
 }
 
+#[path = "daemon_mcp_native_mesh_bot.rs"]
+mod bot;
+#[path = "daemon_mcp_native_mesh_history.rs"]
+mod history;
 #[path = "daemon_mcp_native_mesh_machine.rs"]
 mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
@@ -328,15 +362,9 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     let prompted = linked
         .ask(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}))
         .await;
-    // Steerable once its turn reads input, past its start.
-    let steered = linked
-        .a
-        .poll_until("the worker's turn to take a steer", async || {
-            linked
-                .ask(json!({"action": "steer", "session": worker, "prompt": "hurry"}))
-                .await
-                .ok()
-        })
+    // Its turn starts or runs by now, so this one joins it.
+    let joined = linked
+        .ask(json!({"action": "prompt", "session": worker, "prompt": "hurry"}))
         .await;
     let cancelled = linked
         .ask(json!({"action": "cancel", "session": worker}))
@@ -389,13 +417,13 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     assert_eq!(
         (
             prompted.map(|prompted| prompted["session"].clone()),
-            steered["session"].clone(),
+            joined.map(|joined| (joined["session"].clone(), joined["turn"].clone())),
             cancelled.map(|cancelled| cancelled["session"].clone()),
             ended["state"].clone(),
         ),
         (
             Ok(json!(worker)),
-            json!(worker),
+            Ok((json!(worker), json!("joined"))),
             Ok(json!(worker)),
             json!("cancelled"),
         )
@@ -412,7 +440,7 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
-    let linked = Linked::start(LinkGrant::default()).await;
+    let (linked, gate) = Linked::start_gated(/*hides*/ None).await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked
@@ -437,6 +465,9 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
         .await
         .unwrap();
 
+    // `b`'s bridge starts its daemon again for the next dial, so none may
+    // reach it.
+    gate.shut();
     let stopped = tokio::process::Command::from(linked.b.rho("tool-call"))
         .args(["daemon", "stop"])
         .status()

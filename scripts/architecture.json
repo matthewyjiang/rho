@@ -106,6 +106,31 @@
     },
     {
       "roots": ["crates/rho/src"],
+      "sequences": [["Command", "::", "new", "\"git\""]],
+      "allow": [
+        "crates/rho/src/git/reading.rs",
+        "crates/rho/src/git/test_git.rs",
+        "crates/rho/src/worktree/programs.rs",
+        "crates/rho/src/plugins/git_source.rs",
+        "crates/rho/src/app/daemon_host/machine_test_support.rs",
+        "crates/rho/src/app/daemon_host/sessions/test_sessions.rs"
+      ],
+      "production_only": true,
+      "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
+    },
+    {
+      "roots": ["crates/rho/src"],
+      "sequences": [["host_command"]],
+      "allow": [
+        "crates/rho/src/git.rs",
+        "crates/rho/src/git/reading.rs",
+        "crates/rho/src/app/daemon_host/machine_git/clone.rs"
+      ],
+      "production_only": true,
+      "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
+    },
+    {
+      "roots": ["crates/rho/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -162,6 +187,30 @@
         ["app", "as"]
       ],
       "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app"
+    },
+    {
+      "roots": ["crates/rho/src/app"],
+      "sequences": [["tui", "::"], ["::", "tui"], ["tui", "as"]],
+      "allow": [
+        "crates/rho/src/app/bootstrap.rs",
+        "crates/rho/src/app/interactive.rs",
+        "crates/rho/src/app/interactive_daemon.rs",
+        "crates/rho/src/app/model_prompt_cli.rs",
+        "crates/rho/src/app/workflow_cli/runtime_tui.rs"
+      ],
+      "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
+    },
+    {
+      "roots": ["crates/rho/src/terminal_input*"],
+      "sequences": [
+        ["tui", "::"],
+        ["::", "tui"],
+        ["tui", "as"],
+        ["app", "::"],
+        ["::", "app"],
+        ["app", "as"]
+      ],
+      "reason": "reading the terminal is shared by the TUI and by prompts printed outside it; both build on it, never the reverse"
     }
   ]
 }

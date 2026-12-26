@@ -8,12 +8,14 @@
 //! navigation of the tab, until the page it leads to is ready (see
 //! [`Watch::settle`]).
 
+use super::crashed::frame_gone;
 use super::documents::with_parent;
 use super::keys::Chord;
+use super::loading;
 use super::opt_in::{self, Uploads};
 use super::recipient::Asks;
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
-use super::tabs::{answer, execution, on_node, Node, OpenTab};
+use super::tabs::{answer, execution, frame_answer, on_node, Node, OpenTab};
 use super::text;
 use super::typing::{press_keys, type_text};
 use crate::browser::view::Placed;
@@ -507,11 +509,12 @@ async fn uncovered_box(open: &OpenTab, node: &Node<'_>) -> Result<Visible, ToolE
     let element = node.name;
     let drawn = drawn_box(node).await?;
     let (x, y) = drawn.center();
-    let hit = answer(open.tab().node_at(x, y)).await.map_err(|error| {
+    let hit = frame_answer(open.tab().node_at(x, y), |error| {
         execution(format!(
             "rho could not tell what a click on {element} would hit, so it stopped: {error}. Take a screenshot to see the page, then try again."
         ))
-    })?;
+    })
+    .await?;
     match cover(node, &hit).await? {
         None => Ok(drawn),
         Some(cover) => Err(execution(format!(
@@ -634,7 +637,7 @@ fn visible_box(quads: &[Quad], frames: &[Quad], viewport: Viewport) -> Option<Vi
 
 /// Waits for the input sent since `watch` began to take effect in the page
 /// and in `frame`, the one that got it if known, then says `done`, with a note
-/// when the page it led to did not load.
+/// when the page it led to did not load, or still does.
 pub(super) async fn settle(
     open: &mut OpenTab,
     watch: Watch,
@@ -645,13 +648,32 @@ pub(super) async fn settle(
         // A page that cannot run the script has acted all the same.
         let _ = open.drawn(frame).await;
     };
-    let (text, may_download) = match watch.settle(drawn, NAVIGATION_LIMIT).await {
-        Ok(Effect::Stayed | Effect::Navigated) => (done, false),
+    let settled = watch.settle(drawn, NAVIGATION_LIMIT).await;
+    let unfinished = open.tab().take_unfinished();
+    let (mut text, may_download) = match settled {
+        Ok(Effect::Stayed) => (done, false),
+        Ok(Effect::Navigated) => (
+            match unfinished {
+                Some(unfinished) => {
+                    let left_open = loading::left_open("The page it led to", &unfinished).await;
+                    format!("{done} {left_open}")
+                }
+                None => done,
+            },
+            false,
+        ),
         Ok(Effect::Stopped) => (done, true),
+        // The call's reply tells of it: see `crashed`.
+        Err(LoadError::Crashed) => (done, false),
         Err(LoadError::TimedOut(limit)) => (format!(
-            "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.",
-            limit.as_secs()
+            "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.{}",
+            limit.as_secs(),
+            loading::was_missing(unfinished)
         ), false),
+        Err(LoadError::NextFailed { from, to, reason }) => {
+            let failed = loading::next_failed(&from, &to, reason.as_deref()).await;
+            (format!("{done} {failed}"), false)
+        }
         Err(LoadError::Closed) => {
             return Err(execution(format!(
                 "{done} Then the tab closed, or the browser exited."
@@ -668,6 +690,11 @@ pub(super) async fn settle(
             )))
         }
     };
+    // A page that died is told of with any call: see `crashed`.
+    let apart = frame.filter(|frame| open.is_apart(frame));
+    if let Some(crash) = apart.and_then(|frame| frame.session().crash()) {
+        text.push_str(&format!(" {}", frame_gone(&crash)));
+    }
     Ok(Done {
         text,
         placed: None,

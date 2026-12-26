@@ -31,6 +31,7 @@
 
 mod join;
 mod linked;
+mod linked_bot;
 mod remove;
 pub(super) mod revoke;
 mod shared;

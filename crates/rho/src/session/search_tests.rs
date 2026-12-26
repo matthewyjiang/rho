@@ -11,12 +11,19 @@ use crate::{
     session::{search_evidence, tree, Session, SessionOrigin},
 };
 
+fn caller<'a>(cwd: &'a Path, id: &'a str) -> Caller<'a> {
+    Caller {
+        id,
+        cwd,
+        added_dirs: &[],
+    }
+}
+
 fn run(root: &Path, cwd: &Path, current: &str, args: Value) -> Value {
     serde_json::from_str(
         &execute(
             root,
-            cwd,
-            current,
+            caller(cwd, current),
             serde_json::from_value(args).unwrap(),
             rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             row_locations,
@@ -77,8 +84,7 @@ fn paginated_groups_keep_total_and_budget_omissions_visible() {
     let budget = serde_json::to_string(&all).unwrap().len() * 3 / 4;
     let bounded = execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(json!({"action":"search","query":"pageword"})).unwrap(),
         budget,
         row_locations,
@@ -151,8 +157,7 @@ fn indexed_evidence_tracks_source_changes_without_mutating_transcripts() {
     cancelled.cancel();
     assert!(execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(json!({"action":"search","query":"E0308"})).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -189,8 +194,7 @@ fn indexed_evidence_tracks_source_changes_without_mutating_transcripts() {
     );
     assert!(execute(
         root.path(),
-        cwd.path(),
-        "current",
+        caller(cwd.path(), "current"),
         serde_json::from_value(original_read).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -499,18 +503,18 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
         .find(|s| s["id"] == sessions[2].id())
         .unwrap();
     let args = json!({"action":"read","session":foreign["session"],"anchor":foreign["excerpts"][0]["anchor"]});
+    let mut narrow = args.clone();
+    narrow["scope"] = json!("repo");
     assert!(execute(
         root.path(),
-        project.path(),
-        current.id(),
-        serde_json::from_value(args.clone()).unwrap(),
+        caller(project.path(), current.id()),
+        serde_json::from_value(narrow).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
         &CancellationToken::new()
     )
     .is_err());
-    let mut args = args;
-    args["scope"] = json!("all");
+    // A hit reads as it is, whichever repository it is from.
     assert_eq!(
         run(root.path(), project.path(), current.id(), args)["text"],
         "scopeword"
@@ -519,8 +523,7 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
     let args = json!({"action":"read","session":local["session"],"anchor":local["excerpts"][0]["anchor"],"scope":"all"});
     assert!(execute(
         root.path(),
-        project.path(),
-        sessions[0].id(),
+        caller(project.path(), sessions[0].id()),
         serde_json::from_value(args).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
@@ -589,8 +592,7 @@ fn current_scope_pages_only_this_sessions_messages() {
         read["scope"] = json!(scope);
         assert!(execute(
             root.path(),
-            cwd.path(),
-            current.id(),
+            caller(cwd.path(), current.id()),
             serde_json::from_value(read).unwrap(),
             rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             row_locations,
@@ -598,6 +600,105 @@ fn current_scope_pages_only_this_sessions_messages() {
         )
         .is_err());
     }
+}
+
+// Covers: a date limit must go by each message's own time in every scope, with
+// counts and paging that match; a message without a time must not vanish, a
+// text said again shows its later time, and an empty result says that the
+// dates narrowed it.
+// Owner: session search contract.
+#[test]
+fn dates_limit_a_search_by_each_messages_own_time() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    for text in [
+        "dateword first",
+        "dateword second",
+        "dateword third",
+        "dateword undated",
+        "echoword",
+        "echoword",
+    ] {
+        session.append_message(&Message::user_text(text)).unwrap();
+    }
+    let search = |current: &str, args: Value| {
+        let mut all = json!({"action":"search","query":"dateword"});
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        run(root.path(), cwd.path(), current, all)
+    };
+    search("other", json!({}));
+    let index = search_index::open(root.path()).unwrap();
+    for (which, text, day) in [
+        ("min", "dateword first", Some(18)),
+        ("min", "dateword second", Some(19)),
+        ("min", "dateword third", Some(20)),
+        ("min", "dateword undated", None),
+        ("min", "echoword", Some(18)),
+        ("max", "echoword", Some(20)),
+    ] {
+        let noon = day.map(|day| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            let noon = date.and_hms_opt(12, 0, 0).unwrap();
+            noon.and_local_timezone(Local).unwrap().timestamp()
+        });
+        let update = format!(
+            "update evidence set saved_at=?1
+             where rowid=(select {which}(rowid) from evidence where text=?2)"
+        );
+        index.execute(&update, params![noon, text]).unwrap();
+    }
+    let saved = |excerpts: &Value| {
+        let mut saved = excerpts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|excerpt| excerpt["saved"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        saved.sort();
+        saved
+    };
+    let noon = |day: u32| Some(format!("2026-12-{day} 12:00"));
+    for (dates, expected) in [
+        (json!({}), vec![None, noon(18), noon(19), noon(20)]),
+        (
+            json!({"since":"2026-12-19"}),
+            vec![None, noon(19), noon(20)],
+        ),
+        (
+            json!({"until":"2026-12-19"}),
+            vec![None, noon(18), noon(19)],
+        ),
+        (
+            json!({"since":"2026-12-19","until":"2026-12-19"}),
+            vec![None, noon(19)],
+        ),
+    ] {
+        let mut own = dates.clone();
+        own["scope"] = json!("current");
+        let own = search(session.id(), own);
+        assert_eq!(own["total_matches"], expected.len(), "{dates}");
+        assert_eq!(saved(&own["matches"]), expected, "{dates}");
+        let prior = search("other", dates.clone());
+        assert_eq!(
+            prior["sessions"][0]["matching_messages"],
+            expected.len(),
+            "{dates}"
+        );
+    }
+    index
+        .execute("delete from evidence where saved_at is null", [])
+        .unwrap();
+    // Said on the 18th and again on the 20th: it shows the later time.
+    let again = search("other", json!({"query":"echoword"}));
+    assert_eq!(saved(&again["sessions"][0]["excerpts"]), vec![noon(20)]);
+    let past_the_end = search("other", json!({"since":"2026-12-19","offset":5}));
+    assert_eq!(past_the_end["total_sessions"], 1);
+    let late = search("other", json!({"since":"2026-12-21","scope":"all"}));
+    assert_eq!(late["total_sessions"], 0);
+    assert!(late["hint"].is_string());
 }
 
 // Covers: Unicode paging and error evidence must survive compaction envelopes;
@@ -832,7 +933,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     for alone in [false, true] {
         for copy in [
             "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
-                 omitted, person_facing from files where path=?2",
+                 omitted, person_facing, bot from files where path=?2",
             "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
                  select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
                  e.saved_at from evidence e join files f on f.key=e.session
@@ -869,4 +970,76 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
         ([1, 1], [1, 1]),
         "saved by an older rho"
     );
+}
+
+// Covers: agents searching at once must get an answer that says it may be
+// behind, not an error, while another search refreshes the index. Owner:
+// sessions tool lookup.
+#[test]
+fn a_busy_index_answers_and_says_it_may_be_behind() {
+    let busy =
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None);
+
+    let answered = or_behind(Err(busy.into())).unwrap();
+
+    assert_eq!(
+        serde_json::to_value(answered).unwrap()["may_miss_recent"],
+        true
+    );
+    assert!(or_behind(Err(anyhow::anyhow!("sessions indexing cancelled"))).is_err());
+}
+
+// Covers: the bot's chat that can't find what was said in its channels, or
+// takes it for its person's words; the chat or a channel found by any other
+// session's search
+// Owner: session storage/search integration.
+#[test]
+fn only_the_bots_chat_finds_its_channels() {
+    let home = TempDir::new().unwrap();
+    let root = home.path().join("sessions");
+    let chat = home.path().join(crate::paths::BOT);
+    let channel = chat.join("100");
+    let project = TempDir::new().unwrap();
+    fs::create_dir_all(&channel).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let [in_chat, in_channel, in_project] = [&chat, &channel, project.path()].map(|cwd| {
+        let session = Session::create_in_root(&root, cwd).unwrap();
+        session
+            .append_message(&Message::user_text("botneedle"))
+            .unwrap();
+        session.id().to_owned()
+    });
+    let search = |cwd: &Path, current: &str, scope: Value| {
+        let mut args = json!({"action": "search", "query": "botneedle"});
+        args["scope"] = scope;
+        run(&root, cwd, current, args)
+    };
+
+    // It searches everything though its request names a narrower scope.
+    let found = search(&chat, &in_chat, json!("repo"));
+    let mut expected = [in_channel.as_str(), in_project.as_str()];
+    expected.sort_unstable();
+    let mut ids = ids(&found);
+    ids.sort_unstable();
+    assert_eq!(ids, expected);
+    for group in found["sessions"].as_array().unwrap() {
+        let read = json!({
+            "action": "read", "session": group["session"],
+            "anchor": group["excerpts"][0]["anchor"],
+        });
+        let read = run(&root, &chat, &in_chat, read);
+        let of_others = group["id"] == in_channel.as_str();
+        assert_eq!(group["note"].is_string(), of_others);
+        assert_eq!(read["note"], group["note"]);
+    }
+
+    for scope in ["repo", "worktree", "all"] {
+        let found = search(&channel, &in_channel, json!(scope));
+        assert!(
+            !super::tests::ids(&found).contains(&in_chat.as_str()),
+            "{scope}"
+        );
+        let found = search(project.path(), &in_project, json!(scope));
+        assert_eq!(super::tests::ids(&found), [""; 0], "{scope}");
+    }
 }

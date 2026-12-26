@@ -15,16 +15,16 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
 };
 
-use tokio::process::Command;
+use tokio::sync::oneshot;
 
 use super::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
 };
-use crate::git::output_within;
+use crate::git::{git_may_find_repository, output_within, Reader, GIT_DEADLINE};
 
 /// The most workspaces a caller asks `git` about at once with [`resolve`]
 /// or [`held_by_git`].
@@ -52,7 +52,7 @@ const BUILDS_ON_AT_MOST: usize = 64;
 /// What a workspace has checked out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Checkout {
-    /// Not in a git repository, or `git` did not answer.
+    /// Not in a git repository.
     NotGit,
     /// No branch: a commit, abbreviated as `git` abbreviates it. `lookup`
     /// asks for its pull request by commit ([`by_commit`]).
@@ -83,9 +83,10 @@ pub(crate) enum Checkout {
     /// In no repository, but holding some: each on a branch other than its
     /// `origin`'s default, or looked up by its commit, of a repository on a
     /// host the registry trusts, most recently used first, at most
-    /// [`MAX_REPOS`]; `left_out` counts those past it. Each is a checkout
-    /// others share, as [`Worktree::Shared`]: its pull request is shown,
-    /// never linked.
+    /// [`MAX_REPOS`]; `left_out` counts those past it. In a folder others
+    /// share each is [`Worktree::Shared`]: its pull request is shown, never
+    /// linked. In a folder of worktrees the daemon added for the session
+    /// alone each is its own.
     Repos {
         repos: Vec<HeldRepo>,
         left_out: usize,
@@ -96,17 +97,18 @@ pub(crate) enum Checkout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Looked {
     pub(crate) checkout: Checkout,
-    /// How far the search of a workspace in no repository got, when it
-    /// stopped at its time limit: `checkout` is then only what it found, and
-    /// [`Checkout::NotGit`] when that was nothing.
+    /// How far the look got, when it did not get to the end: `checkout` is
+    /// then only what it found, and [`Checkout::NotGit`] when that was
+    /// nothing.
     pub(crate) cut_short: Option<CutShort>,
 }
 
-/// How far a search that stopped at its time limit got.
+/// How far a look got that stopped at its time limit, or that git did not
+/// answer ([`Unanswered`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CutShort {
-    /// Not through the folders: the workspace may hold others, or be in a
-    /// repository.
+    /// Not through the folders, or not to what the repository it may be in
+    /// has checked out: the workspace may hold others, or be in a repository.
     Walking,
     /// Through the folders, but git had not answered for the repositories at
     /// `unread`.
@@ -170,7 +172,11 @@ impl Looked {
             | Checkout::NoForge { .. }
             | Checkout::DefaultBranch { .. }
             | Checkout::Branch { .. } => {
-                if self.checkout == Checkout::NotGit && cut_short == CutShort::Walking {
+                let may_be_in_it = match cut_short {
+                    CutShort::Walking => self.checkout == Checkout::NotGit,
+                    CutShort::Reading { .. } => false,
+                };
+                if may_be_in_it {
                     before.clone()
                 } else {
                     self.checkout
@@ -297,70 +303,85 @@ impl Checkout {
 
 /// What `workspace`, which is `worktree`, has checked out: `git
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
-/// `rev-parse --short HEAD` names the commit; anything else, no
-/// repository), and `origin` its repository, when `forges` trusts its host.
-/// On a host whose adapter goes by commit, a branch is looked up with its
-/// commit, and so are a detached head and the default branch, which have
-/// no pull request of their own, when HEAD has commits `origin`'s default
-/// branch doesn't ([`by_commit`]). It asks `git` alone, never an adapter, so
-/// one that hangs holds up no list of sessions.
+/// `rev-parse --short HEAD` names the commit), and `origin` its repository,
+/// when `forges` trusts its host. On a host whose adapter goes by commit, a
+/// branch is looked up with its commit, and so are a detached head and the
+/// default branch, which have no pull request of their own, when HEAD has
+/// commits `origin`'s default branch doesn't ([`by_commit`]). It asks `git`
+/// alone, never an adapter, so one that hangs holds up no list of sessions.
+///
+/// # Errors
+///
+/// [`Unanswered`] when git did not finish in time, or failed though the
+/// workspace may be in a repository: that says nothing of what it has
+/// checked out.
 pub(crate) async fn resolve(
     forges: &ForgeRegistry,
     workspace: &Path,
     worktree: Worktree,
-) -> Checkout {
-    let Some(head) = git(workspace, &["symbolic-ref", "--short", "-q", "HEAD"]).await else {
-        return Checkout::NotGit;
-    };
+) -> Result<Checkout, Unanswered> {
+    let head = git(workspace, &["symbolic-ref", "--short", "-q", "HEAD"]).await?;
     match head.status.code() {
         Some(0) => {}
         Some(1) => {
-            let commit = git(workspace, &["rev-parse", "--short", "HEAD"]).await;
-            let commit = match commit {
-                Some(commit) if commit.status.success() => stdout(&commit),
-                Some(_) | None => return Checkout::NotGit,
-            };
-            let lookup = match origin(forges, workspace).await {
-                Some(repo) => by_commit(forges, workspace, &repo, None, true).await,
+            let commit = git(workspace, &["rev-parse", "--short", "HEAD"]).await?;
+            if !commit.status.success() {
+                return Err(Unanswered);
+            }
+            let commit = stdout(&commit);
+            let lookup = match origin(forges, workspace).await? {
+                Some(repo) => by_commit(forges, workspace, &repo, None, true).await?,
                 None => None,
             };
-            return Checkout::Detached { commit, lookup };
+            return Ok(Checkout::Detached { commit, lookup });
         }
-        Some(_) | None => return Checkout::NotGit,
+        Some(_) | None => {
+            let (tell, found) = oneshot::channel();
+            let folder = workspace.to_path_buf();
+            // Not a blocking task of the runtime, which its stop would wait
+            // for. One that can't start drops `tell`, which is no answer.
+            let _ = std::thread::Builder::new()
+                .name("git-search".into())
+                .spawn(move || tell.send(git_may_find_repository(&folder)));
+            return match tokio::time::timeout(GIT_DEADLINE, found).await {
+                Ok(Ok(false)) => Ok(Checkout::NotGit),
+                Ok(Ok(true) | Err(_)) | Err(_) => Err(Unanswered),
+            };
+        }
     }
     let branch = stdout(&head);
-    let repo = match origin(forges, workspace).await {
+    let repo = match origin(forges, workspace).await? {
         Some(repo) if forges.trusts(&repo.host).await => repo,
-        Some(_) | None => return Checkout::NoForge { branch },
+        Some(_) | None => return Ok(Checkout::NoForge { branch }),
     };
     if forges.adapter(&repo.host).await.is_some()
-        && default_branch(workspace).await.as_ref() == Some(&branch)
+        && default_branch(workspace).await?.as_ref() == Some(&branch)
     {
-        let lookup = by_commit(forges, workspace, &repo, Some(&branch), true).await;
-        return Checkout::DefaultBranch { branch, lookup };
+        let lookup = by_commit(forges, workspace, &repo, Some(&branch), true).await?;
+        return Ok(Checkout::DefaultBranch { branch, lookup });
     }
-    let (branch, builds_on) = match by_commit(forges, workspace, &repo, Some(&branch), false).await
-    {
-        Some(ByCommit { branch, builds_on }) => (branch, builds_on),
-        None => {
-            let head = Head::Branch(branch);
-            (BranchId { repo, head }, Vec::new())
-        }
-    };
-    Checkout::Branch {
+    let (branch, builds_on) =
+        match by_commit(forges, workspace, &repo, Some(&branch), false).await? {
+            Some(ByCommit { branch, builds_on }) => (branch, builds_on),
+            None => {
+                let head = Head::Branch(branch);
+                (BranchId { repo, head }, Vec::new())
+            }
+        };
+    Ok(Checkout::Branch {
         branch,
         worktree,
         builds_on,
-    }
+    })
 }
 
 /// The default branch of `workspace`'s `origin`, as the clone or a later
 /// `git remote set-head` kept it; `None` when neither did.
-async fn default_branch(workspace: &Path) -> Option<String> {
+async fn default_branch(workspace: &Path) -> Result<Option<String>, Unanswered> {
     let args = ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"];
     let output = git(workspace, &args).await?;
-    let head = output.status.success().then(|| stdout(&output))?;
-    head.strip_prefix("origin/").map(str::to_owned)
+    let head = output.status.success().then(|| stdout(&output));
+    Ok(head.and_then(|head| head.strip_prefix("origin/").map(str::to_owned)))
 }
 
 /// The lookup with its commit of a checkout of `repo` on `branch`, or on
@@ -381,8 +402,10 @@ async fn by_commit(
     repo: &RepoId,
     branch: Option<&str>,
     no_pr: bool,
-) -> Option<ByCommit> {
-    let adapter = forges.adapter(&repo.host).await?;
+) -> Result<Option<ByCommit>, Unanswered> {
+    let Some(adapter) = forges.adapter(&repo.host).await else {
+        return Ok(None);
+    };
     // With `no_pr` there is no lookup by name to keep, and without its commit
     // nothing would ask an edited adapter how it goes now.
     let before_edit = if no_pr {
@@ -392,24 +415,26 @@ async fn by_commit(
     };
     match adapter.goes_by_commit().or(before_edit) {
         Some(true) | None => {}
-        Some(false) => return None,
+        Some(false) => return Ok(None),
     }
-    let (oid, local) = local_commits(workspace).await?;
+    let Some((oid, local)) = local_commits(workspace).await? else {
+        return Ok(None);
+    };
     if no_pr && local.is_empty() {
-        return None;
+        return Ok(None);
     }
     let builds_on = local.into_iter().filter(|commit| *commit != oid).collect();
     let head = Head::Commit {
         oid,
         branch: branch.map(str::to_owned),
     };
-    Some(ByCommit {
+    Ok(Some(ByCommit {
         branch: BranchId {
             repo: repo.clone(),
             head,
         },
         builds_on,
-    })
+    }))
 }
 
 /// The commit HEAD is at, whole, and HEAD with the commits below it that
@@ -417,9 +442,12 @@ async fn by_commit(
 /// [`BUILDS_ON_AT_MOST`] below HEAD at most: none when that branch has
 /// HEAD. When the clone keeps no default branch, git can't tell, and every
 /// commit counts.
-async fn local_commits(workspace: &Path) -> Option<(String, Vec<String>)> {
+async fn local_commits(workspace: &Path) -> Result<Option<(String, Vec<String>)>, Unanswered> {
     let head = git(workspace, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
-    let oid = head.status.success().then(|| stdout(&head))?;
+    if !head.status.success() {
+        return Ok(None);
+    }
+    let oid = stdout(&head);
     let most = format!("--max-count={}", BUILDS_ON_AT_MOST + 1);
     let args = [
         "rev-list",
@@ -436,12 +464,17 @@ async fn local_commits(workspace: &Path) -> Option<(String, Vec<String>)> {
     let local = listed
         .status
         .success()
-        .then(|| stdout(&listed).lines().map(str::to_owned).collect())?;
-    Some((oid, local))
+        .then(|| stdout(&listed).lines().map(str::to_owned).collect());
+    Ok(local.map(|local| (oid, local)))
 }
 
 /// The files of a repository don't say all of what it is looked up by.
 pub(crate) struct AskGit;
+
+/// git did not say what a repository has checked out: it could not start,
+/// ran past its deadline, or failed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unanswered;
 
 /// What a repository that a workspace in none holds has checked out, when
 /// that is looked up, as its `.git` files say: it is on `branch`, or on
@@ -483,13 +516,16 @@ pub(crate) async fn held_by_files(
 
 /// [`held_by_files`] for the repository at `folder`, read by git
 /// ([`resolve`]).
-pub(crate) async fn held_by_git(forges: &ForgeRegistry, folder: &Path) -> Option<Checkout> {
-    let checkout = resolve(forges, folder, Worktree::Shared).await;
+pub(crate) async fn held_by_git(
+    forges: &ForgeRegistry,
+    folder: &Path,
+) -> Result<Option<Checkout>, Unanswered> {
+    let checkout = resolve(forges, folder, Worktree::Shared).await?;
     // With no adapter `resolve` leaves it to the lookup to say which branch
     // is the default.
     let on_default = match &checkout {
         Checkout::Branch { branch, .. } => {
-            let default = default_branch(folder).await;
+            let default = default_branch(folder).await?;
             default.is_some() && default.as_deref() == branch.head.branch()
         }
         Checkout::NotGit
@@ -498,48 +534,48 @@ pub(crate) async fn held_by_git(forges: &ForgeRegistry, folder: &Path) -> Option
         | Checkout::DefaultBranch { .. }
         | Checkout::Repos { .. } => false,
     };
-    (checkout.branch().is_some() && !on_default).then_some(checkout)
+    Ok((checkout.branch().is_some() && !on_default).then_some(checkout))
 }
 
-/// The repository `workspace`'s `origin` remote names on any forge, if
-/// git answers in time, read as the forge `forges` has for its host names
-/// repositories.
-pub(super) async fn origin(forges: &ForgeRegistry, workspace: &Path) -> Option<RepoId> {
+/// The repository `workspace`'s `origin` remote names on any forge, read as
+/// the forge `forges` has for its host names repositories; `None` when it
+/// has none.
+pub(super) async fn origin(
+    forges: &ForgeRegistry,
+    workspace: &Path,
+) -> Result<Option<RepoId>, Unanswered> {
     let output = git(workspace, &["remote", "get-url", "origin"]).await?;
     if !output.status.success() {
-        return None;
+        return Ok(None);
     }
-    let url = std::str::from_utf8(&output.stdout).ok()?;
-    repo_at(forges, url).await
+    match std::str::from_utf8(&output.stdout) {
+        Ok(url) => Ok(repo_at(forges, url).await),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The repository `url` names on any forge, read as the forge `forges` has
 /// for its host names repositories.
 async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
     let repo = RepoId::from_url(url)?;
-    if forges.adapter(&repo.host).await.is_some() {
-        return RepoId::from_url_nested(url);
+    match forges.trusted_host(&repo.host).await {
+        Some(forge) => forge.repository(url),
+        None => Some(repo),
     }
-    Some(repo)
 }
 
-/// `git -C workspace args`, run with the daemon's own environment within
-/// [`crate::git::GIT_DEADLINE`] ([`output_within`]); `None` when it could
-/// not start or did not finish in time. Past the deadline a warning names
-/// the command and the deadline, and the workspace reads as no repository,
-/// or as one with no origin.
-async fn git(workspace: &Path, args: &[&str]) -> Option<Output> {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
+/// `git args` in `workspace`, reading it ([`Reader`]) with the daemon's own
+/// environment within [`GIT_DEADLINE`] ([`output_within`]), whatever its
+/// exit code; one a signal ended has none, and said nothing. Past the
+/// deadline a warning names the command and the deadline.
+async fn git(workspace: &Path, args: &[&str]) -> Result<Output, Unanswered> {
+    let mut command = Reader::of_this_process(workspace)
+        .started_elsewhere()
+        .names(args);
+    match output_within(&mut command, workspace).await {
+        Ok(output) if output.status.code().is_some() => Ok(output),
+        Ok(_) | Err(_) => Err(Unanswered),
     }
-    command
-        .arg("-C")
-        .arg(workspace)
-        .args(args)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    output_within(&mut command, workspace).await.ok()
 }
 
 /// `output`'s stdout, trimmed.

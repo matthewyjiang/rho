@@ -299,7 +299,7 @@ async fn approval_clicks_wait_for_the_prompt_to_be_painted() {
         &mut terminal,
     )
     .unwrap();
-    assert_eq!(active(&app), ApprovalChoice::Deny);
+    assert_eq!(active(&app), Some(ApprovalChoice::Deny));
 
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let (column, row) = allow_once(&mut app);
@@ -310,7 +310,7 @@ async fn approval_clicks_wait_for_the_prompt_to_be_painted() {
         &mut terminal,
     )
     .unwrap();
-    assert_eq!(active(&app), ApprovalChoice::AllowOnce);
+    assert_eq!(active(&app), Some(ApprovalChoice::AllowOnce));
 }
 
 fn sectioned_item(section: &str, label: String) -> crate::tui::PickerItem {

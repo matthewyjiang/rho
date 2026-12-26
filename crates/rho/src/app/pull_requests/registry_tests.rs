@@ -10,7 +10,7 @@ use rho_protocol::{methods::ForgeSource, PullRequestTrouble};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{ForgeRegistry, ReadForges, Runs};
+use super::{ForgeRegistry, ReadForges};
 use crate::{
     app::pull_requests::{
         checkout::{resolve, Worktree},
@@ -19,7 +19,7 @@ use crate::{
         service::PullRequests,
         test_forge::ScriptedForge,
     },
-    config::{ForgeProgram, ForgesConfig},
+    config::ForgesConfig,
     git::test_git::git,
 };
 
@@ -93,7 +93,9 @@ async fn a_branch_is_looked_up_through_its_hosts_entry() {
     for (written, host, through) in cases {
         let fixture = Fixture::with_origin(&format!("https://{written}/acme/widgets.git"));
         let forges = fixture.service.forges();
-        let checkout = resolve(forges, fixture.workspace(), Worktree::Shared).await;
+        let checkout = resolve(forges, fixture.workspace(), Worktree::Shared)
+            .await
+            .unwrap();
 
         fixture.service.list(&SessionId::new(), checkout, NOW);
         fixture.service.tick(NOW).await;
@@ -170,22 +172,16 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
         async move {
             let signed_in = || future::ready(Ok::<_, &str>(signed_in));
             let served = forges.serving(host, signed_in).await.unwrap()?;
-            match served.runs {
-                Runs::Gh(program) => Some((served.source, program)),
-                Runs::Adapter(_) => None,
-            }
+            Some(served.source)
         }
     };
-    let gh = ForgeProgram::gh;
-    let work = || ForgeProgram::Named("gh-work".to_owned());
-
     assert_eq!(
         served("github.com", false).await,
-        Some((ForgeSource::BuiltIn, gh()))
+        Some(ForgeSource::BuiltIn)
     );
     assert_eq!(
         served(UNREGISTERED, true).await,
-        Some((ForgeSource::SignedIn, gh()))
+        Some(ForgeSource::SignedIn)
     );
     assert_eq!(served(UNREGISTERED, false).await, None);
     assert_eq!(served("", true).await, None);
@@ -198,7 +194,7 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
     for host in ["github.com", REGISTERED] {
         assert_eq!(
             served(host, false).await,
-            Some((ForgeSource::Config, work())),
+            Some(ForgeSource::Config),
             "{host}"
         );
     }

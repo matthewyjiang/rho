@@ -14,7 +14,7 @@ use super::*;
 use crate::browser::config::BrowserConfig;
 use crate::browser::{Browsers, VIEWPORT};
 use pretty_assertions::assert_eq;
-use rho_browser::cdp::input::Modifiers;
+use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseEventKind};
 use rho_browser::cdp::target::CreateBrowserContext;
 use rho_browser::tab::Tab;
 use rho_browser::{Browser, LaunchOptions};
@@ -161,6 +161,37 @@ const GIVES: &str = r##"<input id="field"
   oninput="if (value.length === 3) { document.querySelector('iframe').focus(); focus() }">
 <iframe src="http://127.0.0.2:PORT/frame"></iframe>"##;
 
+/// A frame drawn at half its size, with a button across its top and something
+/// to drag and drop across its bottom, that notes in its title what the mouse
+/// and the keyboard do in it. A move with a button held is a `mousemove`, any
+/// other a `pointer`. The page has something to drag too, at its top left, and
+/// counts in its title the moves it hears of, from 1000 once its drag ended.
+const HOLDS: &str = r##"<title>0</title><body style="margin: 0" onmousemove="document.title++">
+<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; width: 80px; height: 40px" ondragend="document.title = 1000">Drag</p>
+<iframe src="http://127.0.0.2:PORT/holding"
+  style="position: absolute; left: 100px; top: 100px; width: 400px; height: 300px; border: 0; transform-origin: 0 0; transform: scale(0.5)"></iframe>"##;
+const HOLDING: &str = r##"<title></title><body style="margin: 0; user-select: none">
+<button onclick="note('pressed')" style="position: absolute; left: 0; top: 0; width: 400px; height: 40px">Press</button>
+<p draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'x')" style="position: absolute; margin: 0; top: 200px; width: 400px; height: 40px" ondragend="note('ended')">Drag</p>
+<button onmousedown="setTimeout(works)" onclick="note('worked')" style="position: absolute; left: 200px; top: 120px; width: 200px; height: 40px">Work</button>
+<p ondragover="event.preventDefault()" ondrop="event.preventDefault(); note('dropped')" style="position: absolute; margin: 0; top: 250px; width: 400px; height: 50px">Drop</p>
+<script>
+const note = (text) => { document.title += text + ";" };
+// Hears of nothing for a while, as when it draws something large.
+const works = () => { for (const end = performance.now() + 400; performance.now() < end;); };
+let last = "";
+for (const type of ["mousedown", "mouseup", "mousemove", "keyup"]) addEventListener(type, (event) => {
+  const what = type === "mousemove" && !event.buttons ? "pointer" : type;
+  const now = `${what} ${event.code ?? `${event.clientX},${event.clientY}`}`;
+  if (now !== last) note(now);
+  last = now;
+}, true);
+</script>"##;
+
+/// A frame that logs a message.
+const LOGS: &str = r##"<iframe src="http://127.0.0.2:PORT/logged"></iframe>"##;
+const LOGGED: &str = "<script>console.log('from the frame')</script>";
+
 async fn serve(moves: Arc<Moves>) -> u16 {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -192,6 +223,10 @@ async fn serve(moves: Arc<Moves>) -> u16 {
                     Some("/button") => BUTTON,
                     Some("/places") => PLACES,
                     Some("/gives") => GIVES,
+                    Some("/holds") => HOLDS,
+                    Some("/holding") => HOLDING,
+                    Some("/logs") => LOGS,
+                    Some("/logged") => LOGGED,
                     Some("/moves") => MOVES,
                     Some("/moved") => MOVED,
                     Some("/go") => {
@@ -373,6 +408,43 @@ impl Fixture {
         values.try_into().expect("a page with one frame")
     }
 
+    /// Waits until the page's frame, at `(x, y)` of the viewport, hears of the
+    /// pointer: the browser drops input to one in a process of its own that has
+    /// not painted yet.
+    pub(in super::super) async fn hears(&self, x: f64, y: f64) {
+        const HEARD: &str = r##"(() => {
+  if (globalThis.heard === undefined) {
+    globalThis.heard = false;
+    addEventListener("mousemove", () => { globalThis.heard = true }, true);
+  }
+  return globalThis.heard;
+})()"##;
+        let mut held = self.tabs.hold().await.unwrap();
+        let open = held.tabs.get(None).unwrap();
+        let hears = async {
+            for step in 0.. {
+                let frames = open.tab().frames(CALL_LIMIT).await.unwrap().frames;
+                if frames[1].evaluate(HEARD).await.unwrap() == json!(true) {
+                    break;
+                }
+                // Another place each time, as a move to the same one is none.
+                let moved = DispatchMouseEvent {
+                    kind: MouseEventKind::Moved,
+                    x: x + f64::from(step % 2),
+                    y,
+                    button: None,
+                    click_count: None,
+                    modifiers: Modifiers::NONE,
+                    delta_x: None,
+                    delta_y: None,
+                };
+                open.call(&moved).await.unwrap();
+            }
+        };
+        let hears = tokio::time::timeout(CALL_LIMIT, hears).await;
+        hears.expect("the frame hears of the pointer");
+    }
+
     /// Waits until no frame shows an address with `path` in it.
     pub(in super::super) async fn gone(&self, path: &str) {
         let mut held = self.tabs.hold().await.unwrap();
@@ -395,15 +467,13 @@ impl Fixture {
 }
 
 /// `executable` with site isolation on.
-fn isolating(executable: &std::path::Path, dir: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+pub(in super::super) fn isolating(executable: &std::path::Path, dir: &std::path::Path) -> PathBuf {
     let script = dir.join("isolating");
     let run = format!(
         "#!/bin/sh\nexec '{}' --site-per-process \"$@\"\n",
         executable.display()
     );
-    std::fs::write(&script, run).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&script, &run);
     script
 }
 
@@ -563,9 +633,15 @@ async fn a_call_stops_when_the_tab_moves_during_its_approval() {
         let mut held = fixture.tabs.hold().await.unwrap();
         let open = held.tabs.get(None).unwrap();
         open.load(&start).await.unwrap();
-        reads::read_page(open, Filter::All, /*depth*/ 15, None, READ_LIMIT)
-            .await
-            .unwrap();
+        reads::read_page(
+            open,
+            Filter::All,
+            /*depth*/ 15,
+            /*element*/ None,
+            READ_LIMIT,
+        )
+        .await
+        .unwrap();
         drop(held);
         let runtime = Rho::builder()
             .workspace_policy(AskFirst)
@@ -612,9 +688,17 @@ async fn a_reply_says_when_the_focus_left_mid_text() {
         let mut replies = Vec::new();
         for text in ["ab", "cdef"] {
             let done = actions::run(open, &Act::Type(text.to_owned()), &asks).await;
-            replies.push(done.unwrap().text.starts_with("Typed"));
+            let reply = done.unwrap().text;
+            replies.push((
+                reply.starts_with("Typed"),
+                reply.contains("check the field"),
+            ));
         }
-        assert_eq!(replies, [true, false], "isolated: {isolated}");
+        assert_eq!(
+            replies,
+            [(true, false), (false, true)],
+            "isolated: {isolated}"
+        );
         drop(held);
         fixture.browsers.close().await;
     }
@@ -664,17 +748,29 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
     let fixture = Fixture::new(/*isolated*/ true, "/turns").await;
+    fixture.hears(50.0, 120.0).await;
     let hosts = [PAGE_HOST, FRAME_HOST, "127.0.0.3"];
     let calls = [click(50, 120), type_text(&"s".repeat(1000))];
     let (outcomes, _) = fixture.call(&hosts, &calls).await;
     fixture.gone("/turning").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let tab = held.tabs.get(None).unwrap().tab();
-    let mut leaked = 0;
-    for frame in &tab.frames(CALL_LIMIT).await.unwrap().frames[1..] {
-        let typed = frame.evaluate("document.getElementById('field')?.value.length ?? 0");
-        leaked += typed.await.unwrap().as_u64().unwrap();
-    }
+    let leaked = async {
+        // The site's frames still load, so one may show another document by
+        // the time it is asked.
+        'read: loop {
+            let mut leaked = 0;
+            for frame in &tab.frames(CALL_LIMIT).await.unwrap().frames[1..] {
+                let typed = frame.evaluate("document.getElementById('field')?.value.length ?? 0");
+                let Ok(typed) = typed.await else {
+                    continue 'read;
+                };
+                leaked += typed.as_u64().unwrap();
+            }
+            break leaked;
+        }
+    };
+    let leaked = tokio::time::timeout(CALL_LIMIT, leaked).await.unwrap();
     drop(held);
     assert_eq!(outcomes, [None, Some(ToolErrorKind::Execution)]);
     assert!(leaked <= 1, "leaked: {leaked}");

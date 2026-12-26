@@ -8,6 +8,7 @@ use std::{
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -25,7 +26,7 @@ pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
 mod background_view;
-mod cache_stats;
+mod bot_talk;
 mod cache_warm;
 mod card_selection;
 mod click_sequence;
@@ -119,6 +120,7 @@ pub(crate) use first_run::SetupEntry;
 pub(crate) use synced_backend::TerminalScreen;
 pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
+mod bedrock_login;
 mod changelog_command;
 mod chat_media;
 mod child_sessions;
@@ -143,22 +145,12 @@ mod hooks_trust;
 mod info_command;
 mod info_overlay;
 mod inline_choice;
-mod inline_prompt_input;
-mod kiro_login;
-mod machines;
-mod machines_failures;
-mod machines_linking;
-mod machines_pages;
-mod proxy_monitor;
-mod request_band;
-mod request_focus;
-pub(crate) use inline_prompt_input::InlinePromptInput;
-mod bedrock_login;
 mod inline_shell;
 mod inline_shell_config;
 mod key_hints;
 mod keybindings;
 mod keyboard_modes;
+mod kiro_login;
 mod limits_command;
 mod local_commands;
 mod local_diff;
@@ -168,6 +160,10 @@ mod login_pending;
 mod login_presentation;
 mod login_secret_input;
 mod login_target;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod markdown;
 mod markdown_image;
 mod masked_input;
@@ -179,10 +175,10 @@ mod mcp_source;
 mod media_attach;
 mod message_history;
 mod message_render;
+mod missing_hooks;
 mod model_actions;
 mod model_cycle;
 mod model_names;
-mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
 mod model_switch;
@@ -198,7 +194,6 @@ mod palette_pointer;
 mod panel_pointer;
 mod panel_text;
 mod paste_burst;
-mod paste_mode;
 mod path_links;
 mod pending_input;
 mod permission_mode;
@@ -214,6 +209,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod proxy_monitor;
 mod pull_request_set;
 mod pull_request_view;
 mod pull_requests;
@@ -223,6 +219,8 @@ mod reasoning_metadata;
 mod remember_command;
 mod render;
 mod rendered_entry;
+mod request_band;
+mod request_focus;
 mod run_lifecycle;
 mod screen_layout;
 mod screen_model;
@@ -279,7 +277,6 @@ mod subagent_attach;
 mod suggestion;
 mod surface;
 mod synced_backend;
-mod terminal_events;
 mod terminal_icons;
 mod terminal_probe;
 mod terminal_session;
@@ -321,7 +318,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };
@@ -359,8 +356,6 @@ use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
-#[cfg(test)]
-use rho_providers::model::ModelUsage;
 use {
     crate::app::config_repository::ConfigRepository,
     crate::commands::{self, CommandId, CommandInvocation},
@@ -405,6 +400,10 @@ pub struct RuntimeModelView {
     pub(crate) added_dirs: crate::added_dirs::AddedDirs,
     pub show_reasoning_output: bool,
     pub zen_mode: bool,
+    /// The talk with the bot that this session is.
+    pub(crate) bot: Option<crate::app::bot::SavedTalk>,
+    /// Show the bot's work in such a talk, not only its messages.
+    pub bot_details: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
     /// Show the keyboard hint block in the session header.
@@ -444,18 +443,9 @@ pub(crate) enum ReasoningChrome {
 }
 
 impl RuntimeModelView {
-    fn model_call_profile(&self) -> rho_sdk::ModelCallProfile {
-        rho_sdk::ModelCallProfile {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
-            reasoning: self.reasoning,
-            service_tier: self.service_tier,
-        }
-    }
-
     /// Exclusive reasoning display policy for the current session settings.
     pub(crate) fn reasoning_chrome(&self) -> ReasoningChrome {
-        if self.zen_mode {
+        if !self.shows_work_chrome() {
             ReasoningChrome::Hidden
         } else if self.show_reasoning_output {
             ReasoningChrome::FullText
@@ -473,9 +463,10 @@ impl RuntimeModelView {
     ///
     /// Zen mode suppresses that work chrome while keeping the live activity rail
     /// and live subagent or process rows so the session still shows progress. Reasoning text vs
-    /// `Thinking...` vs neither is [`Self::reasoning_chrome`].
+    /// `Thinking...` vs neither is [`Self::reasoning_chrome`]. A bot's talk
+    /// without its details suppresses it too.
     pub(crate) fn shows_work_chrome(&self) -> bool {
-        !self.zen_mode
+        !self.is_zen() && !self.shows_only_messages()
     }
 
     pub(crate) fn history_render_settings(
@@ -486,7 +477,8 @@ impl RuntimeModelView {
         history_cache::HistoryRenderSettings {
             width,
             max_tool_output_lines: self.max_tool_output_lines,
-            zen_mode: self.zen_mode,
+            zen_mode: self.is_zen(),
+            only_messages: self.shows_only_messages(),
             show_reasoning_output: self.show_reasoning_output,
             theme_generation: theme::Theme::generation(),
             max_image_height,
@@ -694,6 +686,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// Why the session's hooks did not reload, as the transcript last said.
     hooks_refusal_shown: Option<String>,
+    /// The hooks the session runs without, as last read.
+    missing_hooks: Vec<crate::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

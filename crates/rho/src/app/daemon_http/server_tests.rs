@@ -59,6 +59,7 @@ use crate::app::{
     },
     http_guard::{AllowedHost, AllowedOrigin},
     http_newcomers::Newcomers,
+    http_upgrade::Drain,
     mcp_server::token_store::Accounts,
 };
 use crate::daemon::Opener;
@@ -326,6 +327,8 @@ impl TestHarness {
         let host_env = ClientEnvironment::from_iter([
             ("PATH".to_owned(), "/host/bin".to_owned()),
             ("HOST_ONLY".to_owned(), "yes".to_owned()),
+            // As when a session's command started the bridge.
+            ("RHO_SESSION_ID".to_owned(), "starter".to_owned()),
         ]);
         let loader = SharedTokenLoader::new(accounts.clone());
         let token_changes = Arc::clone(&loader.changes);
@@ -346,6 +349,7 @@ impl TestHarness {
                 loader,
                 accounts.clone(),
                 locks.path().to_owned(),
+                Arc::new(Drain::new()),
             ),
         );
         let server = tokio::spawn({
@@ -578,7 +582,7 @@ async fn only_a_websocket_upgrade_on_ws_is_served() {
 }
 
 // Covers: a real rho_protocol::Client completes rho/hello, calls RPCs (with
-// host environment overlay), and receives live rho/session/event notifications
+// host environment overlay, less the session that started the bridge), and receives live rho/session/event notifications
 // over WebSocket via rho_protocol::frame_channel(), plain or, when it offers
 // zstd, reading the daemon's compressed stream from binary frames.
 // Owner: daemon_http server + bridge + rho-protocol frame_stream.
@@ -842,6 +846,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
                 },
                 accounts.clone(),
                 std::path::PathBuf::new(),
+                Arc::new(Drain::new()),
             ),
         );
         let (stop, stopped) = oneshot::channel::<()>();
@@ -969,6 +974,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
             SharedTokenLoader::new(accounts.clone()),
             accounts,
             std::path::PathBuf::new(),
+            Arc::new(Drain::new()),
         ),
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();

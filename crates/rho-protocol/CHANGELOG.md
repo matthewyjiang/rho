@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.35.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.34.0...rho-protocol-v1.35.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** download the guest page's pack for a frontend ([#2951](https://github.com/matthewyjiang/rho/issues/2951)) ([2898e6d](https://github.com/matthewyjiang/rho/commit/2898e6d0c823519db555a824464ae43250fcfb29))
+* **daemon:** say when something on a session's surfaces waits for the person ([#2828](https://github.com/matthewyjiang/rho/issues/2828)) ([3014cf4](https://github.com/matthewyjiang/rho/commit/3014cf4860d52567919ac9ded64931b1f9a598c3))
+* **daemon:** serve MCP on the network itself ([#2950](https://github.com/matthewyjiang/rho/issues/2950)) ([1a1d077](https://github.com/matthewyjiang/rho/commit/1a1d0778d8fe3822e8f913da4262a79447e00f4d))
+* **machines:** say what a restore allows and check what the person saw ([#2997](https://github.com/matthewyjiang/rho/issues/2997)) ([90ac7ae](https://github.com/matthewyjiang/rho/commit/90ac7aed4b6857799dac1cb1883ed4af11cf2780))
+* **protocol:** read what a pull request changes ([#2940](https://github.com/matthewyjiang/rho/issues/2940)) ([dec4ea7](https://github.com/matthewyjiang/rho/commit/dec4ea7f745a6baa44646e3a6b034da6d7866abe))
+* **protocol:** say which side a review thread's line is on ([#3014](https://github.com/matthewyjiang/rho/issues/3014)) ([a42b2cd](https://github.com/matthewyjiang/rho/commit/a42b2cd2369e308beeac029e9740e43c07e4b9f9))
+* **sessions:** search linked machines ([#2996](https://github.com/matthewyjiang/rho/issues/2996)) ([711e659](https://github.com/matthewyjiang/rho/commit/711e6593c1fa0b2a1d9c93c3ab2968b96c92ae75))
+* **triggers:** count a trigger added from a session's shell as its agent's ([#2979](https://github.com/matthewyjiang/rho/issues/2979)) ([7256b51](https://github.com/matthewyjiang/rho/commit/7256b515ee93af613893dff15d1978e4036193b9))
+* **triggers:** keep failed runs in view and retry sessions that don't open ([#3036](https://github.com/matthewyjiang/rho/issues/3036)) ([47eff95](https://github.com/matthewyjiang/rho/commit/47eff9582ca8fd8cee53b2fa54cb9d8ad0ba791f))
+* **triggers:** keep rho's words and the agent's apart in a trigger's approval ([#3042](https://github.com/matthewyjiang/rho/issues/3042)) ([5063d1f](https://github.com/matthewyjiang/rho/commit/5063d1ffc7bf2487b1c34439ed1b27e2d63fda20))
+* **triggers:** let a person set a trigger's daily limit ([#2988](https://github.com/matthewyjiang/rho/issues/2988)) ([6471b1c](https://github.com/matthewyjiang/rho/commit/6471b1c4d1920ba945fe67d8fe8c6d39e480d83f))
+* **triggers:** say what a trigger does when it asks for approval ([#3009](https://github.com/matthewyjiang/rho/issues/3009)) ([9075152](https://github.com/matthewyjiang/rho/commit/9075152f89fbbda1818b551d2cf6d9999c56d7c0))
+* **tui:** show a session's token counts and cache hit rate in /info ([#2949](https://github.com/matthewyjiang/rho/issues/2949)) ([c298bdc](https://github.com/matthewyjiang/rho/commit/c298bdcec5ce7ae17cba78ab8cd13336b13667c1))
+* **worktree:** give a session in a folder of repositories a worktree of each named ([#2831](https://github.com/matthewyjiang/rho/issues/2831)) ([9963238](https://github.com/matthewyjiang/rho/commit/9963238c78b7a021bdf69e3b57971a7e5b97a14b))
+* **worktree:** treat a session's folder of worktrees like the folder it came from ([#3018](https://github.com/matthewyjiang/rho/issues/3018)) ([3d3ae7c](https://github.com/matthewyjiang/rho/commit/3d3ae7cb5472f81a6091f62529df3be9c13d474b))
+
+
+### Bug Fixes
+
+* **daemon:** forget a session's job when the session is deleted ([#2896](https://github.com/matthewyjiang/rho/issues/2896)) ([8a46fef](https://github.com/matthewyjiang/rho/commit/8a46fef349ad2a566b0c6d1b00665bd6dc9e92aa))
+* **daemon:** have an update wait for sessions being opened ([#3032](https://github.com/matthewyjiang/rho/issues/3032)) ([a737f41](https://github.com/matthewyjiang/rho/commit/a737f418160b301ef4dceef4042944571c1829a5))
+* **daemon:** limit how much waits for a client that doesn't read ([#2942](https://github.com/matthewyjiang/rho/issues/2942)) ([9ca360c](https://github.com/matthewyjiang/rho/commit/9ca360c8df65b881a9c5ab36fcec39719af8376e))
+* **git:** list a bare repository's worktrees in place of the repository ([#3010](https://github.com/matthewyjiang/rho/issues/3010)) ([d5ec6ec](https://github.com/matthewyjiang/rho/commit/d5ec6ec2449bfb095ed4f24a88c2ebdfdb1f45b8))
+* **hooks:** skip only the wrong entry of a hooks file and tell the person ([#3022](https://github.com/matthewyjiang/rho/issues/3022)) ([5026d58](https://github.com/matthewyjiang/rho/commit/5026d58625c28175c1233edce1c58fcde6eb742b))
+* **mesh:** show a stopped machine as stopped though it was still connecting ([#2998](https://github.com/matthewyjiang/rho/issues/2998)) ([e440341](https://github.com/matthewyjiang/rho/commit/e440341d20eaef5801814a0b3d491331a7297393))
+* **pull-requests:** don't take a git that didn't answer for no repository ([#2975](https://github.com/matthewyjiang/rho/issues/2975)) ([5bdfc61](https://github.com/matthewyjiang/rho/commit/5bdfc6124fbedfd6d9641ee286e39475ab9735ad))
+
 ## [1.34.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.33.0...rho-protocol-v1.34.0) (2026-12-25)
 
 

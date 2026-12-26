@@ -1,6 +1,6 @@
 [package]
 name = "rho-providers"
-version = "3.21.0"
+version = "3.22.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Model provider runtimes, credentials, and model catalog for Rho"
@@ -28,7 +28,7 @@ zstd = { version = "0.14", default-features = false }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { workspace = true }
 rustls-platform-verifier = "0.7"
-rusqlite = { version = "0.41", features = ["fallible_uint"] }
+rusqlite = { version = "0.44", features = ["fallible_uint"] }
 memchr = "2"
 keyring = "4.1.2"
 libc = "0.2"
@@ -58,7 +58,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dev-dependencies]
-zbus = { version = "5.16", features = ["p2p"] }
+zbus = { version = "5.19", features = ["p2p"] }
 
 [dev-dependencies]
 # The `rho` binary enables this through starlark; test the same number shape.

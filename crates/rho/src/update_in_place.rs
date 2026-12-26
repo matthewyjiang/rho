@@ -16,6 +16,7 @@ use std::{
     fs,
     io::{self, Cursor, Read},
     path::{Path, PathBuf},
+    sync::{PoisonError, RwLock, RwLockWriteGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -110,7 +111,7 @@ async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> 
 
 /// Checks `archive` against `checksum`, a `.sha256` file's text: the hex
 /// digest, then optionally whitespace and the file name.
-fn verify_checksum(archive: &[u8], checksum: &str) -> anyhow::Result<()> {
+pub(crate) fn verify_checksum(archive: &[u8], checksum: &str) -> anyhow::Result<()> {
     let Some(expected) = checksum.split_whitespace().next() else {
         anyhow::bail!("the published checksum is empty");
     };
@@ -163,10 +164,21 @@ enum SwapError {
     },
 }
 
+/// Each [`swap`] holds it shared, and [`hold_swaps`] alone.
+static SWAPS: RwLock<()> = RwLock::new(());
+
+/// Waits for the swap under way, if any, and lets no other begin until the
+/// guard drops: a process that exited between a swap's renames would leave
+/// no rho installed.
+pub(crate) fn hold_swaps() -> RwLockWriteGuard<'static, ()> {
+    SWAPS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Puts `staged` at `installed`, moving the file there aside first, and
 /// returns where it went. Unless the error says otherwise, a failure leaves
 /// `installed` as it was.
 fn swap(installed: &Path, staged: &Path) -> Result<PathBuf, SwapError> {
+    let _whole = SWAPS.read().unwrap_or_else(PoisonError::into_inner);
     let aside = sibling(installed, &format!("{MOVED_ASIDE}{}", unique_suffix()));
     fs::rename(installed, &aside).map_err(|error| SwapError::MoveAside {
         installed: installed.to_path_buf(),

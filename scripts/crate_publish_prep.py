@@ -16,25 +16,36 @@ patches. Rule:
 - crates.io transport or HTTP failures fail the check. A timeout or 500 is not
   treated as "unpublished".
 
-Used by scripts/check_crate_publish_prep.sh and the dry-run path in
-scripts/publish_workspace_crates.sh.
+Used by scripts/check_crate_publish_prep.sh and by
+scripts/publish_workspace_crates.sh, which also asks here whether a version is
+published and waits here until cargo can use a crate's dependencies.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from functools import partial
 from pathlib import Path
-from typing import Callable, Sequence
-from urllib.parse import quote
+from typing import Callable, Sequence, TypeVar
 
 ROOT = Path(__file__).resolve().parents[1]
+INDEX_URL = "https://index.crates.io"
 CRATES_IO_UA = "rho-crate-publish-prep/1.0 (https://github.com/matthewyjiang/rho)"
+# How long a release waits for crates.io over one crate. crates.io lets its CDN
+# keep an index file for 600 s (CACHE_CONTROL_INDEX in its src/storage.rs) and
+# only logs a failed purge, so a new version can stay hidden that long. The
+# minute on top is what cargo itself grants an upload to reach the index.
+CRATES_IO_WAIT_SECONDS = 660
+LONGEST_PAUSE_SECONDS = 30
 PUBLISH_CRATES = (
     "rho-sdk",
     "rho-protocol",
@@ -82,8 +93,13 @@ class PathPatch:
 class RegistryError(RuntimeError):
     """crates.io could not be queried reliably."""
 
+    def __init__(self, message: str, *, retry_after: float = 0) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
 
 VersionProbe = Callable[[str, str], bool]
+Answer = TypeVar("Answer")
 
 
 def run(*arguments: str, cwd: Path = ROOT) -> None:
@@ -174,56 +190,136 @@ def internal_dependencies_for(
     return tuple(deps)
 
 
-def crates_io_version_available(
+def sparse_index_url(package_name: str) -> str:
+    """Where crates.io's sparse index lists the versions of package_name."""
+    name = package_name.lower()
+    if len(name) < 4:
+        raise ValueError(
+            f"{package_name!r}: the index files names under 4 letters differently"
+        )
+    return f"{INDEX_URL}/{name[:2]}/{name[2:4]}/{name}"
+
+
+def retry_after_seconds(value: str | None) -> float:
+    """Seconds a Retry-After header asks for: a number or an HTTP date."""
+    if value is None:
+        return 0
+    try:
+        return max(0, int(value))
+    except ValueError:
+        pass
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except ValueError:
+        return 0
+
+
+def published_versions(
     package_name: str,
-    version: str,
     *,
     opener: Callable[..., object] = urllib.request.urlopen,
     timeout_seconds: float = 20.0,
-) -> bool:
-    """Return True when crates.io has the exact version document.
+) -> dict[str, bool]:
+    """Return each version crates.io's index lists, with whether it is yanked.
 
-    Yanked releases still count as present: publish verification should see the
-    registry boundary rather than silently path-patching over it. 404 means the
-    version is absent. Any other HTTP or transport failure raises RegistryError
-    so callers fail closed.
+    This is the index cargo itself reads, so both see the same registry. Unlike
+    the crates.io API, it is made of static files: the API answered a release
+    check with HTTP 429 (run 51738599828).
+
+    404 means the crate is absent. Any other HTTP status, a transport failure or
+    an answer that is no index file raises RegistryError so callers fail closed.
     """
-    url = (
-        "https://crates.io/api/v1/crates/"
-        f"{quote(package_name, safe='')}/{quote(version, safe='')}"
-    )
+    url = sparse_index_url(package_name)
     request = urllib.request.Request(url, headers={"User-Agent": CRATES_IO_UA})
     try:
         with opener(request, timeout=timeout_seconds) as response:
-            status = getattr(response, "status", None)
-            if status is None:
-                status = response.getcode()
-            if status != 200:
-                raise RegistryError(
-                    f"crates.io returned HTTP {status} for {package_name}@{version}"
-                )
-            # Consume the body so keep-alive connections close cleanly.
-            response.read()
+            if response.status != 200:
+                raise RegistryError(f"{url} returned HTTP {response.status}")
+            body = response.read()
     except urllib.error.HTTPError as error:
-        try:
-            if error.code == 404:
-                return False
-            raise RegistryError(
-                f"crates.io HTTP {error.code} for {package_name}@{version}: "
-                f"{error.reason}"
-            ) from error
-        finally:
-            error.close()
-    except urllib.error.URLError as error:
+        error.close()
+        if error.code == 404:
+            return {}
         raise RegistryError(
-            f"crates.io request failed for {package_name}@{version}: {error.reason}"
+            f"{url} returned HTTP {error.code}: {error.reason}",
+            retry_after=retry_after_seconds(error.headers.get("Retry-After")),
         ) from error
-    except TimeoutError as error:
-        raise RegistryError(
-            f"crates.io request timed out for {package_name}@{version}"
-        ) from error
+    except (OSError, http.client.HTTPException) as error:
+        raise RegistryError(f"{url} request failed: {error!r}") from error
 
-    return True
+    try:
+        # One JSON object per version. A crate in the index has at least one.
+        lines = [json.loads(line) for line in body.splitlines()]
+        versions = {line["vers"]: line["yanked"] for line in lines}
+    except (ValueError, KeyError, TypeError) as error:
+        raise RegistryError(f"{url} is no index file: {error!r}") from error
+    if not versions:
+        raise RegistryError(f"{url} is empty")
+    return versions
+
+
+def crates_io_version_available(package_name: str, version: str) -> bool:
+    """Return True when crates.io's index lists the exact version.
+
+    Yanked releases still count as present: publish verification should see the
+    registry boundary rather than silently path-patching over it.
+    """
+    return version in published_versions(package_name)
+
+
+def ask_until_answered(question: Callable[[], Answer]) -> Answer:
+    """Ask again after growing pauses while question raises RegistryError.
+
+    Raises when CRATES_IO_WAIT_SECONDS are over, or at once when crates.io asks
+    for a longer pause than is left.
+    """
+    deadline = time.monotonic() + CRATES_IO_WAIT_SECONDS
+    next_pause = 1
+    while True:
+        try:
+            return question()
+        except RegistryError as error:
+            left = deadline - time.monotonic()
+            if left <= 0 or error.retry_after > left:
+                asked = error.retry_after
+                raise RegistryError(
+                    f"{error}{f' (asks for {asked:.0f} s)' if asked else ''}. "
+                    f"Gave up at the limit of {CRATES_IO_WAIT_SECONDS} s. Rerun the "
+                    "release job later: it keeps what is already published and goes "
+                    "on with the rest."
+                ) from error
+            pause = max(error.retry_after, min(next_pause, left))
+            print(f"{error}; asking again in {pause:.0f} s", file=sys.stderr, flush=True)
+        time.sleep(pause)
+        next_pause = min(next_pause * 2, LONGEST_PAUSE_SECONDS)
+
+
+def is_published(package_name: str, version: str) -> bool:
+    """crates_io_version_available, asked again while there is no clear answer."""
+    return ask_until_answered(
+        lambda: crates_io_version_available(package_name, version)
+    )
+
+
+def check_usable(package_name: str, version: str) -> None:
+    """Raise RegistryError while cargo can't build against this version."""
+    crate = f"{package_name}@{version}"
+    versions = published_versions(package_name)
+    if version not in versions:
+        raise RegistryError(
+            f"{crate} is not in crates.io's index yet (if it was never uploaded, "
+            "publish it first)"
+        )
+    if versions[version]:
+        # It stays yanked, so waiting is no use. The dry run that follows shows
+        # whether cargo can take a newer compatible version instead.
+        print(f"{crate} is yanked, not waiting for it", flush=True)
+        return
+    command = ["cargo", "info", "--registry", "crates-io", crate]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RegistryError(f"cargo can't use {crate} yet: {result.stderr.strip()}")
+    print(f"{crate} is ready for cargo", flush=True)
 
 
 def path_patches_for_dependencies(
@@ -396,7 +492,9 @@ def verify_all_packages(
 
 def print_cargo_config_flags(package_name: str, *, root: Path = ROOT) -> int:
     """Print cargo --config flags for package_name, one token per line."""
-    patches = select_path_patches(package_name, root=root)
+    patches = select_path_patches(
+        package_name, root=root, version_available=is_published
+    )
     print(describe_patch_plan(package_name, patches), file=sys.stderr, flush=True)
     for flag in cargo_config_flags(patches, relative_to=root):
         print(flag)
@@ -494,6 +592,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="print cargo --config flags for PACKAGE (one token per line)",
     )
     parser.add_argument(
+        "--is-published",
+        nargs=2,
+        metavar=("PACKAGE", "VERSION"),
+        help="print published or unpublished; fail when crates.io gives no answer",
+    )
+    parser.add_argument(
+        "--wait-for-dependencies",
+        metavar="PACKAGE",
+        help="wait until cargo can use PACKAGE's internal dependencies",
+    )
+    parser.add_argument(
         "--self-test",
         action="store_true",
         help="run the local publish-boundary fixture checks",
@@ -513,6 +622,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if options.print_cargo_config:
         return print_cargo_config_flags(options.print_cargo_config)
+
+    if options.is_published:
+        print("published" if is_published(*options.is_published) else "unpublished")
+        return 0
+
+    if options.wait_for_dependencies:
+        package = options.wait_for_dependencies
+        for dep in internal_dependencies_for(package, load_metadata()):
+            ask_until_answered(
+                partial(check_usable, dep.package_name, dep.version)
+            )
+        return 0
 
     if options.self_test:
         run_boundary_fixture(options.fixture_root)

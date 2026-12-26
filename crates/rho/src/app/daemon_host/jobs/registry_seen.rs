@@ -47,7 +47,7 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
 }
 
 /// The session `record`'s job runs the turns of, if it is a session job.
-pub(super) fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
+fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
     match &record.subject {
         JobSubject::Session { session } => Some(session),
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
@@ -58,7 +58,7 @@ impl JobRegistry {
     /// Records that a person saw `session` now, on the latest job of its
     /// turns, when its last turn ended since they last did, and wakes the
     /// job list's followers. Answers what that job says after; `None` when
-    /// no job ran the session's turns.
+    /// no job ran the session's turns, or the session is not there.
     pub(in crate::app::daemon_host) fn see(
         &self,
         session: &rho_sdk::SessionId,
@@ -71,7 +71,7 @@ impl JobRegistry {
         let mut jobs = self.lock();
         let record = jobs
             .values_mut()
-            .filter(|record| turns_of(record) == Some(session))
+            .filter(|record| turns_of(record) == Some(session) && record.presence.is_there())
             .max_by(|a, b| a.order().cmp(&b.order()))?;
         let unseen = record.seen.ended_unseen();
         let ended = record.seen.turn_ended_at_ms;

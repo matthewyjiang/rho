@@ -1,15 +1,9 @@
 use std::io::{self, IsTerminal, Write};
 
 use crossterm::style::Stylize;
-use rho_providers::model::{ModelMetadata, ModelUsage};
+use rho_protocol::TokenUsage;
 
-use super::{
-    usage_cost::{
-        cache_hit_percent, display_input_tokens, resolved_usage_cost_usd_micros,
-        session_total_cost_usd_micros,
-    },
-    App,
-};
+use super::{usage_cost::session_total_cost_usd_micros, App};
 use crate::presentation::label::short_id;
 use crate::presentation::number::{format_token_count, format_usd};
 
@@ -28,19 +22,20 @@ impl ExitReceipt {
     pub(super) fn capture(
         session_id: String,
         title: Option<String>,
-        usage: Option<&ModelUsage>,
-        model_metadata: Option<&ModelMetadata>,
+        main_cost_usd_micros: Option<u64>,
+        tokens: Option<TokenUsage>,
         extra_cost_usd_micros: u64,
     ) -> Self {
-        let main_cost =
-            usage.and_then(|usage| resolved_usage_cost_usd_micros(usage, model_metadata));
         Self {
             session_id,
             title,
-            total_cost_usd_micros: session_total_cost_usd_micros(main_cost, extra_cost_usd_micros),
-            input_tokens: usage.and_then(display_input_tokens),
-            output_tokens: usage.and_then(|usage| usage.output_tokens),
-            cache_hit_percent: usage.and_then(cache_hit_percent),
+            total_cost_usd_micros: session_total_cost_usd_micros(
+                main_cost_usd_micros,
+                extra_cost_usd_micros,
+            ),
+            input_tokens: tokens.and_then(|tokens| tokens.input_tokens),
+            output_tokens: tokens.and_then(|tokens| tokens.output_tokens),
+            cache_hit_percent: tokens.and_then(|tokens| tokens.cache_hit_percent()),
         }
     }
 }
@@ -78,8 +73,8 @@ impl App {
             ExitReceipt::capture(
                 session_id,
                 self.session_title(),
-                self.usage.cumulative_usage.as_ref(),
-                self.model_metadata.as_ref(),
+                self.usage.main_cost_usd_micros,
+                self.usage.tokens,
                 self.usage.extra_cost_usd_micros(),
             )
         });

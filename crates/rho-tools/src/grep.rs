@@ -13,7 +13,9 @@ use crate::{
     },
     text_view::read_searchable_lines,
     tool::{ToolError, ToolSpec},
-    workspace_walk::{visit_files, HiddenFiles, WalkLimits, WalkOptions, WalkStop, WalkedFile},
+    workspace_walk::{
+        visit_by, HiddenFiles, IgnoreRules, WalkLimits, WalkOptions, WalkStop, WalkedFile,
+    },
 };
 
 /// Default emitted match lines per file in `content` mode.
@@ -185,9 +187,10 @@ impl WorkspaceSearch for GrepSearch {
         root: &Path,
         display_root: &str,
         request: &GrepRequest,
+        rules: IgnoreRules,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<crate::Rendered<GrepOutput>, ToolError> {
-        grep_search(root, display_root, request, cancelled)
+        grep_search(root, display_root, request, rules, cancelled)
     }
 }
 
@@ -260,6 +263,7 @@ pub(crate) fn grep_search(
     root: &Path,
     display_root: &str,
     request: &GrepRequest,
+    rules: IgnoreRules,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<crate::Rendered<GrepOutput>, ToolError> {
     let options = WalkOptions {
@@ -270,8 +274,9 @@ pub(crate) fn grep_search(
     let mut hits = Vec::new();
     let mut shown = 0usize;
     let mut per_file_truncated = 0usize;
+    let mut root_error = None;
 
-    let walk_stop = visit_files(root, &options, |file: WalkedFile| {
+    let walk_stop = visit_by(rules, root, &options, |file: WalkedFile| {
         if cancelled() {
             return ControlFlow::Break(WalkStop::Cancelled);
         }
@@ -286,8 +291,15 @@ pub(crate) fn grep_search(
                 return ControlFlow::Continue(());
             }
         }
-        let Some(mut hit) = scan_file(request, &file, display_root, retained_per_file) else {
-            return ControlFlow::Continue(());
+        let mut hit = match scan_file(request, &file, display_root, retained_per_file) {
+            Ok(Some(hit)) => hit,
+            Ok(None) => return ControlFlow::Continue(()),
+            Err(error) => {
+                if file.relative.is_empty() {
+                    root_error = Some(error);
+                }
+                return ControlFlow::Continue(());
+            }
         };
         // Count max_per_file cuts before the result-budget trim, so a file
         // split only by max_results does not look like a per-file truncation.
@@ -317,6 +329,10 @@ pub(crate) fn grep_search(
     // returned Continue. ResultLimit is reported by the visitor Break.
     let walk_stop = if cancelled() {
         WalkStop::Cancelled
+    } else if let Some(error) = root_error {
+        return Err(ToolError::Message(format!(
+            "could not search {display_root}: {error}"
+        )));
     } else {
         walk_stop
     };
@@ -345,7 +361,7 @@ pub(crate) fn grep_search(
 
 /// Scans one file, keeping at most `retain` match lines for display.
 ///
-/// Returns `None` for unreadable, oversized, binary, or non-matching files.
+/// Only a completed search with no matches returns `Ok(None)`.
 /// Size is gated by `metadata().len()` up front and by bytes read, so a
 /// `files_with_matches` hit on line 1 of a huge file is still excluded.
 /// Encoding is per-line: invalid UTF-8 drops the file only if the scan
@@ -356,12 +372,18 @@ fn scan_file(
     file: &WalkedFile,
     display_root: &str,
     retain: usize,
-) -> Option<FileHit> {
-    let metadata = std::fs::metadata(&file.absolute).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-        return None;
+) -> std::io::Result<Option<FileHit>> {
+    let metadata = std::fs::metadata(&file.absolute)?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
     }
-    let reader = std::fs::File::open(&file.absolute).ok()?;
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(std::io::Error::other(format!(
+            "{} bytes, over the {MAX_FILE_BYTES}-byte limit",
+            metadata.len()
+        )));
+    }
+    let reader = std::fs::File::open(&file.absolute)?;
     let stop_early = request.output_mode.stops_at_first_match();
     let mut total = 0usize;
     let mut lines = Vec::new();
@@ -387,7 +409,7 @@ fn scan_file(
         },
     )?;
     if total == 0 {
-        return None;
+        return Ok(None);
     }
     // Normalize once so text and structured results identify the same file.
     // Single-file walks have an empty relative path and use the named root.
@@ -404,7 +426,7 @@ fn scan_file(
         GrepOutputMode::FilesWithMatches => MatchCount::ExistenceOnly,
         GrepOutputMode::Content | GrepOutputMode::Count => MatchCount::Counted(total),
     };
-    Some(FileHit { path, count, lines })
+    Ok(Some(FileHit { path, count, lines }))
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {

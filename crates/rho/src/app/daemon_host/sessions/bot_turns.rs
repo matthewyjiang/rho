@@ -1,0 +1,400 @@
+//! The turns that answer the @s of the machine's bot (see `crate::app::bot`).
+//! Each channel has one lasting session, in the channel's own folder, and
+//! one turn at a time: a task for each channel where an @ waits starts them
+//! in order and stays until none does.
+//!
+//! What such a session may do is the channel's to say, not its client's: it
+//! opens with no tools but those the channel gives it (`Setup::confine`,
+//! `ChannelSession`), in an environment that trusts no project. Nothing else
+//! opens a session in that folder, and one whose place another took runs no
+//! more turns.
+//!
+//! An asker hears back whatever happens: what a turn owes is saved as it
+//! starts, so one that a stop or a crash cut short is owned up to by the
+//! next daemon.
+
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
+use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
+use rho_sdk::{StopReason, UserInput};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
+
+use super::{
+    super::{
+        jobs::{SessionJob, TurnEnd},
+        wire::session_to_wire,
+    },
+    errors::stopping,
+    grant::OpenWith,
+    hold::Hold,
+    marks,
+    new::Opener,
+    prompt_keys::PromptMessage,
+    reopen::parse_session,
+    start::Entered,
+    turn::DAEMON_COMMANDS,
+    unattended::cannot_open,
+    LoadedSession, Sessions, TurnTask,
+};
+use crate::{
+    app::{
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
+        prompt_content::Prompt,
+        session_commands::{BuiltInCommand, CommandSet, Hosting},
+    },
+    config::searches_x,
+    hooks::Presence,
+    paths::BotPlace,
+};
+
+/// The first wait before a channel is tried again, doubled each time.
+const MIN_PAUSE: Duration = Duration::from_secs(2);
+
+/// The longest: what a person who mended it may be made to wait.
+const MAX_PAUSE: Duration = Duration::from_secs(2 * 60);
+
+/// How often Discord is told that the bot is writing, which it shows for
+/// ten seconds.
+const TYPING: Duration = Duration::from_secs(8);
+
+/// The commands of a session that answers in a channel, for the person who
+/// prompts it in Rho: those that start nothing with more rights.
+const CHANNEL_COMMANDS: CommandSet = CommandSet {
+    built_ins: &[BuiltInCommand::Compact, BuiltInCommand::Handoff],
+    workflows: Hosting::Refused,
+    agents: Hosting::Refused,
+    sessions_label: "sessions that answer in a Discord channel",
+};
+
+/// What the next turn in a channel is for.
+enum Next {
+    Ask(Ask),
+    Over(OverWork),
+}
+
+impl Next {
+    /// No turn can be for it: it waits no more, and Rho says so.
+    fn give_up(&self, bot: &Bots, channel: ChannelId) {
+        match self {
+            Self::Ask(ask) => bot.cannot_answer(channel, ask),
+            Self::Over(over) => bot.cannot_tell(over),
+        }
+    }
+}
+
+impl LoadedSession {
+    /// The commands the person's prompts may be.
+    pub(super) fn commands(&self) -> CommandSet {
+        match self.channel() {
+            Some(_) => CHANNEL_COMMANDS,
+            None => DAEMON_COMMANDS,
+        }
+    }
+
+    /// Refuses a model of `provider` to a session that answers in a channel,
+    /// if it [`searches_x`]: before one is switched to, which may hand it the
+    /// conversation, and before each turn, as a config or an agent can name
+    /// one too.
+    pub(super) fn check_channel_model(&self, provider: &str) -> Result<(), String> {
+        if self.channel().is_some() && searches_x(provider) {
+            return Err("A session that answers in a Discord channel can't run on xAI, whose models search X by themselves.".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The turn's model stopped for `reason`, before another turn can begin.
+    pub(super) fn channel_turn_stopped(&self, reason: StopReason) {
+        if let (Some(channel), StopReason::EndTurn) = (self.channel(), reason) {
+            channel.finished();
+        }
+    }
+}
+
+impl Sessions {
+    /// Refuses what another session or a program sends to session `id`, open
+    /// or not, if that answers in a channel, or did: what is said elsewhere
+    /// must not get there.
+    pub(super) fn check_channel_sender(
+        &self,
+        id: &wire::SessionId,
+        sender: PromptedBy,
+    ) -> Result<(), RpcError> {
+        let named = |bot: &Bots| bot.has_session(id.as_str());
+        // One of a channel that was removed is named no more.
+        let id = parse_session(id)?;
+        let loaded = || self.loaded().get(&id).cloned();
+        let is_channels =
+            named(&self.bot) || loaded().is_some_and(|session| session.channel().is_some());
+        if sender == PromptedBy::Person || !is_channels {
+            return Ok(());
+        }
+        Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "This session answers in a Discord channel. Only its owner can prompt it, in Rho.",
+        ))
+    }
+
+    /// Refuses a `folder` of the bot to all but the bot, and any other to the
+    /// bot, as where a link leads: only in the folder itself is a session
+    /// held to what its place may.
+    pub(super) fn check_bot_folder(
+        &self,
+        folder: &std::path::Path,
+        opener: &Opener,
+    ) -> Result<(), RpcError> {
+        let place = crate::paths::bot_place(folder, &self.rho_home);
+        let refused = match (place, opener) {
+            (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
+            (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            // It would lose its folder with the bot.
+            (None, _) if crate::paths::is_in_bot(folder, &self.rho_home) => {
+                "That folder is in the bot's, which goes when the bot is deleted."
+            }
+            (None, _) => return Ok(()),
+            (Some(BotPlace::Channel(_)), _) => {
+                "That folder is a Discord channel's. `rho bot` opens its one session."
+            }
+            (Some(BotPlace::Chat), _) => {
+                "That folder is the bot's. `rho bot chat` opens its one session."
+            }
+        };
+        Err(RpcError::new(ErrorCode::InvalidParams, refused))
+    }
+
+    /// The session that answers in `channel`, for a person to read or
+    /// prompt, started if there is none yet.
+    pub(in crate::app::daemon_host) async fn open_bot_channel(
+        &self,
+        channel: ChannelId,
+    ) -> Result<wire::SessionId, RpcError> {
+        let place = channel.place();
+        let session = self
+            .bot_session(&self.bot, place, Presence::NobodyThere)
+            .await?;
+        Ok(session_to_wire(session.id.clone()))
+    }
+
+    /// Has each channel's session answer its @s, until the daemon starts
+    /// stopping. What a turn under way then owes stays saved.
+    pub(super) async fn answer_channels(self: &Arc<Self>, bot: &Bots) {
+        bot.no_turn_runs();
+        let mut tasks = JoinSet::new();
+        let mut answered = HashSet::new();
+        loop {
+            let changed = bot.changed();
+            tokio::pin!(changed);
+            // Before the look, so no change after it is missed.
+            for channel in bot.channels_to_answer() {
+                if answered.insert(channel) {
+                    tasks.spawn(Arc::clone(self).answer_channel(bot.clone(), channel));
+                }
+            }
+            tokio::select! {
+                () = self.stopping.cancelled() => return,
+                () = changed => {}
+                Some(done) = tasks.join_next() => match done {
+                    Ok(channel) => drop(answered.remove(&channel)),
+                    // Its channel is not tried again before Rho restarts.
+                    Err(error) => tracing::error!(%error, "a bot channel's task panicked"),
+                },
+            }
+        }
+    }
+
+    /// Answers in `channel`, which it returns, until nothing waits there.
+    async fn answer_channel(self: Arc<Self>, bot: Bots, channel: ChannelId) -> ChannelId {
+        let mut pause = MIN_PAUSE;
+        loop {
+            match self.answer_next(&bot, channel).await {
+                Ok(true) => pause = MIN_PAUSE,
+                Ok(false) => return channel,
+                Err(error) => {
+                    tracing::warn!(%channel, %error, ?pause, "could not answer in a channel, which is tried again");
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(MAX_PAUSE);
+                }
+            }
+        }
+    }
+
+    /// Says what is owed in `channel` and runs the turn of the next @, if
+    /// one waits. Returns whether to look again.
+    async fn answer_next(&self, bot: &Bots, channel: ChannelId) -> Result<bool, RpcError> {
+        let place = channel.place();
+        // First, as an @ over a limit gives Rho something to say.
+        let next = match bot.next_over(channel)? {
+            Some(over) => Some(Next::Over(over)),
+            None => bot.next_ask(channel)?.map(Next::Ask),
+        };
+        bot.say_owed(channel).await?;
+        let Some(mut next) = next else {
+            return Ok(false);
+        };
+        let ask = match &next {
+            Next::Ask(ask) => ask.clone(),
+            Next::Over(over) => over.ask.clone(),
+        };
+        let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
+            Ok(session) => session,
+            Err(error) if cannot_open(&error) => {
+                tracing::warn!(%channel, %error, "could not open a channel's session");
+                next.give_up(bot, channel);
+                return Ok(true);
+            }
+            Err(error) => return Err(error),
+        };
+        // Once a turn under way, or a compaction, let go of it.
+        drop(session.engine.lock().await);
+        let read = match &mut next {
+            Next::Over(over) => bot.read_over(channel, over).await.map(Some),
+            Next::Ask(ask) => bot.read_ask(channel, ask).await,
+        };
+        let asked = match read {
+            Ok(Some(asked)) => asked,
+            Ok(None) => return Ok(true),
+            Err(error) if error.is_lasting() => {
+                tracing::warn!(%channel, %error, "could not read what a turn is for");
+                next.give_up(bot, channel);
+                return Ok(true);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let started =
+            self.start_bot_turn(&session, Asker::At(ask.clone()), /*key*/ None, || {
+                let answers = session.id.as_str();
+                let taken = match &next {
+                    Next::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                    Next::Over(over) => bot.take_over_work(channel, over, answers)?,
+                };
+                Ok(taken.then_some(asked))
+            });
+        let (turn, prompt) = match started {
+            Ok(Some(started)) => started,
+            not_started => {
+                // Should it have been taken by then.
+                bot.turn_was(channel, TurnWas::Unread);
+                return not_started.map(|_| true);
+            }
+        };
+        let ended = self.follow_answer(bot, channel, &session, &ask, turn).await;
+        let was = match ended {
+            // The next daemon says so.
+            Ok(TurnEnd::Interrupted) => return Ok(false),
+            _ if prompt.get().is_none() => TurnWas::Unread,
+            Ok(TurnEnd::Completed) => TurnWas::Finished,
+            Ok(TurnEnd::Cancelled | TurnEnd::TimedOut { .. } | TurnEnd::Failed(_)) => {
+                TurnWas::CutShort
+            }
+            Err(error) => {
+                tracing::error!(%channel, %error, "a channel's turn panicked");
+                TurnWas::CutShort
+            }
+        };
+        if bot.wants_work(channel) {
+            let modes = self.modes_of_work(bot).await.inspect_err(|error| {
+                tracing::warn!(%channel, %error, "could not tell in which mode work would run");
+            });
+            bot.turn_with_work_was(channel, was, modes.ok());
+        } else {
+            bot.turn_was(channel, was);
+        }
+        self.name_bot_session(bot, place, session_to_wire(session.id.clone()))
+            .await;
+        Ok(true)
+    }
+
+    /// Starts a turn of `session` that `asker` asked for, on what `take`
+    /// gives, and tells once the session has that. `take` runs once nothing
+    /// refuses a turn any more, and `None` from it starts none. Nor does a
+    /// `key` that an earlier one had.
+    pub(super) fn start_bot_turn(
+        &self,
+        session: &Arc<LoadedSession>,
+        asker: Asker,
+        key: Option<IdempotencyKey>,
+        take: impl FnOnce() -> Result<Option<AskedTurn>, RpcError>,
+    ) -> Result<Option<(JoinHandle<TurnEnd>, PromptMessage)>, RpcError> {
+        let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
+        let with = OpenWith::of_open(session, grant);
+        let (turn, asked) = {
+            let Some(mut turn) = session.enter() else {
+                return Ok(None);
+            };
+            self.refuse_when_stopping()?;
+            Hold::admits_turn(turn.hold)?;
+            if let SessionJob::Busy(job) = self.jobs.session_job(&session.id) {
+                return Err(super::writing(&job, &session.id));
+            }
+            let Some(asked) = take()? else {
+                return Ok(None);
+            };
+            let by = Some(PromptedBy::Agent);
+            match self.start_turn(session, &mut turn, &with, key, /*limit*/ None, by)? {
+                Entered::Started(turn) => {
+                    self.background_history.prompted(&session.id);
+                    (turn, asked)
+                }
+                // Sent before with its key. There is no wake wait.
+                Entered::SentAgain(_) | Entered::BehindWakeWait => return Ok(None),
+            }
+        };
+        let AskedTurn { prompt, origin } = asked;
+        let message = turn.message.clone();
+        let turn = TurnTask {
+            session: Arc::clone(session),
+            turn,
+            stopping: self.stopping.clone(),
+            pull_requests: self.pull_requests.at_turn_end(),
+        }
+        .spawn(
+            Prompt {
+                person: UserInput::text(prompt),
+                context: Default::default(),
+            },
+            wire::PromptAuthor::Person,
+            marks::Sender::SessionControl,
+            Some(origin),
+            asker,
+        );
+        Ok(Some((turn, message)))
+    }
+
+    /// Shows that the bot writes until `turn`, which answers `ask`, ended,
+    /// and stops it at once when its asker may not ask any more. Returns how
+    /// it ended.
+    async fn follow_answer(
+        &self,
+        bot: &Bots,
+        channel: ChannelId,
+        session: &LoadedSession,
+        ask: &Ask,
+        mut turn: JoinHandle<TurnEnd>,
+    ) -> Result<TurnEnd, JoinError> {
+        // On its own, so that a slow Discord delays no cancel.
+        let mut typing = Box::pin(async {
+            let mut due = tokio::time::interval(TYPING);
+            loop {
+                due.tick().await;
+                bot.show_typing(channel, ask).await;
+            }
+        });
+        loop {
+            let changed = bot.changed();
+            if !bot.may_still_ask(channel, ask) {
+                session.cancel_turn();
+                // Half a request would hold up all others.
+                drop(typing);
+                return turn.await;
+            }
+            tokio::select! {
+                ended = &mut turn => return ended,
+                () = &mut typing => {}
+                () = changed => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bot_turns_tests.rs"]
+mod tests;

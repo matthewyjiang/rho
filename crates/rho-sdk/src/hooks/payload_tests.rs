@@ -258,6 +258,19 @@ fn externally_supplied_capability_fields_are_bounded() {
                 "payload.capability.workspace",
             ],
         ),
+        // It sends nothing, so its text is what it does.
+        (
+            CapabilityRequest::session_control(
+                SessionControlTarget::on(
+                    SessionControlAction::Prompt,
+                    SessionId::from_string("s-1").unwrap(),
+                    "/w",
+                ),
+                CapabilitySource::built_in_tool("sessions"),
+            )
+            .with_purpose(long),
+            vec!["payload.capability.text"],
+        ),
     ];
 
     for (request, expected_fields) in cases {

@@ -1,8 +1,16 @@
 //! Compact model-facing text for the process tool.
 
-use super::types::{Snapshot, State, Stream};
+use super::{
+    stop::{StopEnd, Stopped},
+    types::{Snapshot, State, Stream},
+};
 
 pub(super) fn format_snapshot(snapshot: &Snapshot) -> String {
+    format_with_facts(snapshot, Vec::new())
+}
+
+/// [`format_snapshot`] with `facts` as further header lines.
+fn format_with_facts(snapshot: &Snapshot, facts: Vec<String>) -> String {
     let mut lines = vec![
         format!("process_id: {}", snapshot.process_id),
         format!("command: {}", encode_header_value(&snapshot.command)),
@@ -21,6 +29,8 @@ pub(super) fn format_snapshot(snapshot: &Snapshot) -> String {
     if let Some(detail) = &snapshot.terminal_detail {
         lines.push(format!("detail: {detail}"));
     }
+    lines.extend(facts);
+    lines.extend(snapshot.note.clone());
     let header_len = lines.len();
     push_stream(&mut lines, "stdout", snapshot, Stream::Stdout);
     push_stream(&mut lines, "stderr", snapshot, Stream::Stderr);
@@ -30,7 +40,6 @@ pub(super) fn format_snapshot(snapshot: &Snapshot) -> String {
     lines.join("\n")
 }
 
-/// Stop is an accepted request, not a fabricated process state.
 #[derive(Clone, serde::Serialize, schemars::JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum ProcessOutput {
@@ -40,8 +49,14 @@ pub(super) enum ProcessOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         output_budget: Option<OutputBudget>,
     },
+    /// An agent's stop, answered with the process's end.
+    Stopped(StopEnd),
+    /// Stop is an accepted request here, not a fabricated process state.
     StopRequested {
         process_id: String,
+        /// Set when the process outlived the stop's wait, this long.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        still_running_after_seconds: Option<u64>,
     },
 }
 
@@ -54,12 +69,17 @@ pub(super) struct OutputBudget {
     omitted_chunks: usize,
 }
 
-pub(super) fn render_snapshot(snapshot: Snapshot) -> rho_tools::Rendered<ProcessOutput> {
-    let failed = match snapshot.state {
-        State::Starting | State::Running => false,
+/// Whether the process failed, other than by being stopped.
+fn failed_by_itself(snapshot: &Snapshot) -> bool {
+    match snapshot.state {
+        State::Starting | State::Running | State::Terminated => false,
         State::Exited => snapshot.exit_code != Some(0),
-        State::Terminated | State::TimedOut | State::FailedToStart => true,
-    };
+        State::TimedOut | State::FailedToStart => true,
+    }
+}
+
+pub(super) fn render_snapshot(snapshot: Snapshot) -> rho_tools::Rendered<ProcessOutput> {
+    let failed = snapshot.state == State::Terminated || failed_by_itself(&snapshot);
     rho_tools::Rendered::new(
         format_snapshot(&snapshot),
         ProcessOutput::Snapshot {
@@ -122,6 +142,12 @@ pub(super) fn limit_process_data(
                 omitted_chunks: 0,
             });
         }
+        // Its text is already within the limit and has the output.
+        ProcessOutput::Stopped(end) => {
+            end.leave_out_output();
+            let text = rendered.text().to_owned();
+            return Ok(rho_tools::Rendered::new(text, data).failed_if(rendered.is_failure()));
+        }
         ProcessOutput::StopRequested { .. } => return Ok(rendered),
     }
     let mut bytes = serialized_bytes(&data)?;
@@ -164,7 +190,9 @@ pub(super) fn limit_process_data(
                 // serializing the unchanged command, detail, or retained chunks.
                 bytes = bytes - previous + mutable_bytes(snapshot, budget)?;
             }
-            ProcessOutput::StopRequested { .. } => unreachable!("snapshot budget initialized"),
+            ProcessOutput::Stopped(_) | ProcessOutput::StopRequested { .. } => {
+                unreachable!("snapshot budget initialized")
+            }
         }
     }
     Ok(rho_tools::Rendered::new(rendered.text().to_owned(), data).failed_if(rendered.is_failure()))
@@ -181,8 +209,71 @@ fn serialized_bytes(value: &impl serde::Serialize) -> Result<usize, rho_sdk::too
         })
 }
 
-pub(super) fn format_stop(process_id: &str) -> String {
-    format!("process_id: {process_id}\nstop requested")
+/// The answer to an agent's stop. The end it asked for is no failure, whatever
+/// the exit code.
+pub(super) fn render_stop(
+    process_id: String,
+    stopped: Stopped,
+) -> rho_tools::Rendered<ProcessOutput> {
+    let requested = format!("process_id: {process_id}\nstop requested");
+    match stopped {
+        Stopped::Ended(end) => {
+            let failed = failed_by_itself(&end.snapshot);
+            rho_tools::Rendered::new(format_stop_end(&end), ProcessOutput::Stopped(end))
+                .failed_if(failed)
+        }
+        Stopped::Requested => {
+            let still_running_after_seconds = None;
+            rho_tools::Rendered::new(
+                requested,
+                ProcessOutput::StopRequested {
+                    process_id,
+                    still_running_after_seconds,
+                },
+            )
+        }
+        Stopped::StillRunning(waited) => {
+            let waited = waited.as_secs();
+            rho_tools::Rendered::new(
+                format!(
+                    "{requested}\nstill running: after {waited}s; its result is delivered when it exits"
+                ),
+                ProcessOutput::StopRequested {
+                    process_id,
+                    still_running_after_seconds: Some(waited),
+                },
+            )
+        }
+    }
+}
+
+fn format_stop_end(end: &StopEnd) -> String {
+    let mut facts = vec![format!(
+        "ran: {}",
+        crate::subagent::format_elapsed_secs(end.snapshot.runtime_seconds as u64)
+    )];
+    if let Some(signal) = end.signal {
+        facts.push(format!("signal: {signal}"));
+    }
+    match end.left_out_from {
+        Some(cursor) => facts.push(format!(
+            "start left out: poll from cursor {cursor}, then each `next`, reads all output"
+        )),
+        None if end.unread_from > 0 => facts.push(format!(
+            "output: from cursor {}, after your last poll",
+            end.unread_from
+        )),
+        None => {}
+    }
+    format_with_facts(&end.snapshot, facts)
+}
+
+/// The most bytes [`format_stop_end`] adds to the output of `end`, which has
+/// none yet.
+pub(super) fn stop_header_len(end: &StopEnd) -> usize {
+    let mut widest = end.clone();
+    widest.left_out_from = Some(end.snapshot.next_cursor);
+    format_stop_end(&widest).len() + "\n\nstdout:\n\nstderr:\n".len()
 }
 
 /// Encode a snapshot header value so it cannot inject extra header lines.

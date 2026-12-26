@@ -27,14 +27,17 @@ use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    grant::OpenWith,
     keyed_locks::{KeyGuard, KeyedLocks},
-    open::{config_for_saved, open_session, OpenWith, Opening, OpensUnder},
+    open::{config_for_saved, open_session, Opening, OpensUnder},
+    open_count::CountedOpen,
     open_failed,
     store::{store_blocking, store_failed},
     worktree::{Restore, Restored},
     writing, LoadedSession, SessionJobRecord, Sessions, TurnSlot,
 };
 use crate::{
+    agent::AgentCatalog,
     app::{
         daemon_host::{
             jobs::{JobId, JobRecord, Keeping, SessionJob},
@@ -44,7 +47,11 @@ use crate::{
         session_runtime::kept_model,
     },
     caller_context::ModeCap,
-    session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
+    session::{
+        InUseBy, SavedAgent, SavedRoot, Session as StoredSession, SessionEngine, SessionInUse,
+        SessionOrigin,
+    },
+    workspace::{ProjectTrust, ProjectTrusts},
 };
 
 impl Sessions {
@@ -63,12 +70,13 @@ impl Sessions {
         if let Some(session) = self.loaded().get(&id) {
             return Ok(Arc::clone(session));
         }
+        let open = self.begin_open();
         let _reopening = self.reopening.lock(&id).await;
         // A request that held the lock first may have opened it.
         let loaded = self.loaded().get(&id).cloned();
         match loaded {
             Some(session) => Ok(session),
-            None => self.reopen(&id, with, first, /*within*/ None).await,
+            None => self.reopen(&open, &id, with, first, /*within*/ None).await,
         }
     }
 
@@ -119,9 +127,13 @@ impl Sessions {
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
     /// no daemon has run it. One no client opens runs on its own model, in
-    /// no more permissive a mode than `within` (see `unattended.rs`).
+    /// no more permissive a mode than `within` (see `unattended.rs`). The
+    /// caller counts the open from before it waits for the session's reopen
+    /// lock, or, if it unloads the session itself, from before that: an
+    /// unloaded session is counted nowhere else.
     pub(super) async fn reopen(
         &self,
+        _open: &CountedOpen<'_>,
         id: &SessionId,
         with: &OpenWith,
         first: FirstTurn,
@@ -136,15 +148,19 @@ impl Sessions {
             SessionJob::Last(record) => Some(*record),
             SessionJob::New => None,
         };
+        let global = config_for_saved(&self.settings).await?;
         if let Some(record) = &mut last {
+            // Its job may outlive it, and a worktree is added back for a
+            // session that is there only.
+            saved_workspace(id).await?;
+            let trust = with.hooks.decide(ProjectTrust::of_hooks_setting(&global));
             // Turns never get a checkout for reading.
-            let _: Restored = self.restore_worktree(record, Restore::Turns).await?;
+            let _: Restored = self.restore_worktree(record, Restore::Turns, trust).await?;
         }
         let stored = saved_session(id, SavedFor::Turns).await?;
         self.refuse_half_back(stored.cwd())?;
         // Until it is loaded: its folder may be another session's worktree.
         let _opening = crate::worktree::opening(stored.cwd());
-        let global = config_for_saved(&self.settings).await?;
         let (record, recorded): (_, fn(JobRecord) -> SessionJobRecord) = match last {
             Some(record) => (record, SessionJobRecord::Reuse),
             None => (
@@ -406,4 +422,27 @@ pub(super) fn not_found(id: &SessionId) -> RpcError {
         ErrorCode::SessionNotFound,
         format!("no session is saved under {id}"),
     )
+}
+
+/// The project trust `stored` is read under, which no client is there to
+/// grant: none when the agents it was saved as are found without, so a
+/// project file never stands in for an agent saved without trust; else the
+/// project's agents and plugins, which a session saved as one of them
+/// needs. A read only parses them: it starts no hooks, tool sources, or
+/// turns.
+pub(super) fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
+    let catalog = AgentCatalog::discover(stored.cwd(), ProjectTrusts::UNTRUSTED)?;
+    let found = |saved: &SavedAgent| catalog.find(&saved.id).is_ok();
+    let (root, delegated) = (stored.root_agent()?, stored.delegated_agent()?);
+    let root = root.as_ref().map(SavedRoot::agent);
+    let found_untrusted = root.into_iter().chain(delegated.iter()).all(found);
+    Ok(if found_untrusted {
+        ProjectTrusts::UNTRUSTED
+    } else {
+        ProjectTrusts {
+            agents: ProjectTrust::Trusted,
+            plugins: ProjectTrust::Trusted,
+            ..ProjectTrusts::UNTRUSTED
+        }
+    })
 }

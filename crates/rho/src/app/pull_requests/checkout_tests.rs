@@ -9,7 +9,9 @@ use rho_protocol::ClientEnvironment;
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS};
+use super::{
+    resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Unanswered, Worktree, MAX_REPOS,
+};
 use crate::app::pull_requests::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
@@ -101,9 +103,9 @@ async fn a_workspace_names_its_checkout() {
             Checkout::NoForge { branch: feature() },
         ),
         (
-            "an origin on another forge than github.com",
+            "an origin on an unserved host",
             Given::OnFeature {
-                origin: Some("https://gitlab.com/acme/widgets.git"),
+                origin: Some("https://git.example.com/acme/widgets.git"),
             },
             Checkout::NoForge { branch: feature() },
         ),
@@ -124,9 +126,57 @@ async fn a_workspace_names_its_checkout() {
         }
 
         assert_eq!(
-            resolve(&forges, dir.path(), Worktree::Shared).await,
+            resolve(&forges, dir.path(), Worktree::Shared)
+                .await
+                .unwrap(),
             expected,
             "{name}"
+        );
+    }
+}
+
+// Covers: checkout and explicit links agree on a nested GitLab project,
+// including before the first read gives us the merge request's URL.
+// Owner: PR service / git
+#[tokio::test]
+async fn gitlab_checkout_and_links_keep_the_subgroup() {
+    use super::super::target::{self, Named};
+    let dir = TempDir::new().unwrap();
+    make(
+        dir.path(),
+        &Given::OnFeature {
+            origin: Some("git@gitlab.com:team/sub/app.git"),
+        },
+    );
+    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(
+        crate::daemon::user_login::UserLogin::new(None),
+    ));
+    let checkout = resolve(&forges, dir.path(), Worktree::Shared)
+        .await
+        .unwrap();
+    let repo = RepoId {
+        host: "gitlab.com".into(),
+        owner: "team/sub".into(),
+        name: "app".into(),
+    };
+    assert_eq!(checkout.branch().map(|branch| &branch.repo), Some(&repo));
+    let expected = Named {
+        pr: super::super::model::PrId { repo, number: 7 },
+        url: "https://gitlab.com/team/sub/app/-/merge_requests/7".into(),
+    };
+    for text in [
+        "!7",
+        "#7",
+        "team/sub/app!7",
+        "team/sub/app#7",
+        "https://user@gitlab.com/team/sub/app/-/merge_requests/7/diffs?token=x#note",
+    ] {
+        assert_eq!(
+            target::resolve(&forges, text, dir.path(), &[])
+                .await
+                .unwrap(),
+            expected,
+            "{text}"
         );
     }
 }
@@ -154,7 +204,7 @@ async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
         &[&head[..], &["refs/remotes/origin/main"]].concat(),
     );
     assert_eq!(
-        resolve(&forges, workspace, Worktree::Shared).await,
+        resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
         Checkout::Branch {
             branch: BranchId {
                 repo: RepoId {
@@ -174,7 +224,7 @@ async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
         &[&head[..], &["refs/remotes/origin/feature"]].concat(),
     );
     assert_eq!(
-        resolve(&forges, workspace, Worktree::Shared).await,
+        resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
         Checkout::DefaultBranch {
             branch: "feature".to_owned(),
             lookup: None,
@@ -377,7 +427,7 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
             },
         };
         assert_eq!(
-            resolve(&forges, workspace, Worktree::Shared).await,
+            resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
             expected,
             "{name}"
         );
@@ -488,7 +538,11 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             let mut checkouts = Vec::new();
             for (_, workspace, _) in &sessions {
                 let workspace = workspace.path();
-                checkouts.push(resolve(service.forges(), workspace, Worktree::Shared).await);
+                checkouts.push(
+                    resolve(service.forges(), workspace, Worktree::Shared)
+                        .await
+                        .unwrap(),
+                );
             }
             checkouts
         };
@@ -581,6 +635,36 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
     }
 }
 
+// Covers: git that fails in a repository, as one whose config or `HEAD`
+// can't be read, says nothing of what it has checked out; a folder with no
+// repository, or that is gone, as a worktree its session removed, or whose
+// repository is, is in none. Otherwise a repository reads as none, and its branch's pull request
+// is forgotten or never linked.
+// Owner: OS/process (git)
+#[tokio::test]
+async fn git_that_fails_in_a_repository_is_no_answer() {
+    let forges = ForgeRegistry::from(ScriptedForge::new());
+    let dir = TempDir::new().unwrap();
+    let [repo, plain, orphan] = ["repo", "plain", "orphan"].map(|name| dir.path().join(name));
+    for folder in [&repo, &plain, &orphan] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    std::fs::write(orphan.join(".git"), "gitdir: ../gone/.git/worktrees/a\n").unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch=feature"]);
+    std::fs::write(repo.join(".git/config"), "[not a config\n").unwrap();
+
+    let cases = [
+        ("a repository", repo, Err(Unanswered)),
+        ("no repository", plain, Ok(Checkout::NotGit)),
+        ("its repository gone", orphan, Ok(Checkout::NotGit)),
+        ("gone", dir.path().join("gone"), Ok(Checkout::NotGit)),
+    ];
+    for (name, folder, expected) in cases {
+        let resolved = resolve(&forges, &folder, Worktree::Shared).await;
+        assert_eq!(resolved, expected, "{name}");
+    }
+}
+
 // Covers: a folder whose search was cut short has what it found, then each
 // repository it may still hold as it was before, once and at most
 // `MAX_REPOS`, with the rest counted. One that git alone kept from ending
@@ -650,6 +734,13 @@ fn a_search_cut_short_leaves_what_it_did_not_reach_as_it_was() {
             Checkout::NotGit,
             reading(&[0]),
             Checkout::NotGit,
+        ),
+        (
+            "in a repository git says nothing of",
+            on("old"),
+            Checkout::NotGit,
+            CutShort::Walking,
+            on("old"),
         ),
     ];
     for (case, before, checkout, cut_short, known) in cases {

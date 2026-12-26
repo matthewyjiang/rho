@@ -10,9 +10,10 @@ use rho_protocol::{DetachReason, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    cost::Spend,
     engine::Engine,
     engine_replay::saved_engine,
-    open::open_to_read,
+    open::{config_for_saved, open_to_read},
     opening::{command_menu, opening_feed},
     options::available_auths,
     reopen::{saved_to_read, saved_workspace, ReopenGuard},
@@ -22,6 +23,7 @@ use super::{
 use crate::{
     app::daemon_host::jobs::{JobId, JobRecord, SessionJob},
     session::{HandedOff, SessionEngine, TurnEngine},
+    workspace::ProjectTrust,
 };
 
 impl Sessions {
@@ -52,13 +54,18 @@ impl Sessions {
             });
         }
         let restored = match &mut last {
-            Some(record) => self.restore_worktree(record, Restore::Reading).await?,
+            Some(record) => {
+                let settings = config_for_saved(&self.settings).await?;
+                let trust = ProjectTrust::of_hooks_setting(&settings);
+                self.restore_worktree(record, Restore::Reading, trust)
+                    .await?
+            }
             None => Restored::Nothing,
         };
         let read = self.read_saved(id, last.clone()).await;
         // Removed again however the read went.
         if let (Restored::ForReading, Some(record)) = (restored, &last) {
-            Self::end_read_checkout(record).await;
+            self.end_read_checkout(record).await;
         }
         read
     }
@@ -91,6 +98,7 @@ impl Sessions {
             &available_auths(runtime.credentials()).await,
             &command_menu(&runtime, &opened.config),
         );
+        feed.seed_spend(Spend::recorded(id).await);
         let starter = opened
             .local_starter
             .as_ref()

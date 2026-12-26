@@ -155,6 +155,8 @@ mod suggestion;
 mod supervised_approval;
 mod surface;
 #[cfg(unix)]
+mod surface_unsent;
+#[cfg(unix)]
 mod terminal_ownership;
 mod text_selection;
 mod todo_card;
@@ -209,7 +211,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO, MISSING_HOOK_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -312,6 +314,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     STARTUP_PROMPT_STREAM_EXIT_SCENARIO,
     NO_SAVE_SESSION_SCENARIO,
     remember::REMEMBER_SCENARIO,
+    remember::REFUSED_SCENARIO,
     #[cfg(unix)]
     REASONING_OUTPUT_RETROACTIVE_SCENARIO,
     ZEN_TOOL_RUN_SUMMARY_SCENARIO,
@@ -421,6 +424,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::RESET,
     surface::ZEN,
     surface::BOARD,
+    #[cfg(unix)]
+    surface_unsent::SCENARIO,
+    surface::SENT_CHOICE,
+    surface::SEARCH,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
@@ -571,6 +578,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
     HOOK_FAILURE_SCENARIO,
+    MISSING_HOOK_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,

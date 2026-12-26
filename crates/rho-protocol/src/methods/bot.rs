@@ -1,5 +1,6 @@
-//! `rho/bot/*`: the machine's bot, which people can @ in a Discord channel.
-//! The daemon signs in to Discord as it, and keeps its channels there and
+//! `rho/bot/*`: the machine's bot. Its person talks to it in a private chat,
+//! a session of its own, and it can also be on Discord, where people @ it in
+//! a channel: the daemon signs in there as it, and keeps its channels and
 //! what each account may do in them.
 //! Discord's ids travel as strings; its names are other people's text,
 //! which the daemon cleans of control characters.
@@ -9,18 +10,42 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SecretValue;
+use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
 
 /// Read the bot, and follow it: from then on the connection hears
 /// [`BOT_CHANGED`].
 pub const BOT_GET: &str = "rho/bot/get";
 
-/// Put the bot on Discord, signed in with this token. A bot is one Discord
-/// app: another token of it replaces the one it has, and another app's is
+/// Add a bot that lives in Rho alone, until [`BOT_DISCORD_ADD`] puts it on
+/// Discord. A machine has one bot, so one that has a bot refuses.
+pub const BOT_ADD: &str = "rho/bot/add";
+
+/// Change the bot's name, its face, or both.
+pub const BOT_SET: &str = "rho/bot/set";
+
+/// Open the bot's private chat, started if there is none yet or it was
+/// deleted. Attach to it to read it, or to prompt it.
+pub const BOT_OPEN: &str = "rho/bot/open";
+
+/// Put the bot on Discord, signed in with this token. A machine without a
+/// bot gets one, with the name it has there. A bot is one Discord app:
+/// another token of it replaces the one it has, and another app's is
 /// refused.
 pub const BOT_DISCORD_ADD: &str = "rho/bot/discord/add";
 
-/// Remove the bot, with its token and channels.
+/// Read what deleting the bot, or a part of it, would delete: what to show
+/// before [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] or [`BOT_CHANNEL_REMOVE`].
+pub const BOT_REMOVAL: &str = "rho/bot/removal";
+
+/// Take the bot off Discord, and delete its token and all that
+/// [`BOT_CHANNEL_REMOVE`] deletes of each channel. The bot stays, and so do
+/// its private chat and its memory.
+pub const BOT_DISCORD_REMOVE: &str = "rho/bot/discord/remove";
+
+/// Delete the bot and everything Rho holds of it: its private chat, its
+/// memory, its folder, and all that [`BOT_DISCORD_REMOVE`] deletes. Sessions
+/// it started stay. It answers once all is deleted. What fails is tried again,
+/// after a restart too, and [`BotState::removal_waits`] says why meanwhile.
 pub const BOT_REMOVE: &str = "rho/bot/remove";
 
 /// List the channels the bot can see on its servers.
@@ -29,7 +54,8 @@ pub const BOT_CHANNELS: &str = "rho/bot/channels";
 /// Add a channel, in which only the bot's owner may ask at first.
 pub const BOT_CHANNEL_ADD: &str = "rho/bot/channel/add";
 
-/// Remove a channel.
+/// Remove a channel, and delete its conversations and its folder. The bot's
+/// memory stays, which it has for all its channels.
 pub const BOT_CHANNEL_REMOVE: &str = "rho/bot/channel/remove";
 
 /// List who wrote in an added channel of late, with everyone who has a
@@ -42,23 +68,31 @@ pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
 
+/// Open the session that answers in an added channel, started if there is
+/// none yet. Attach to it to read it, or to prompt it.
+pub const BOT_CHANNEL_OPEN: &str = "rho/bot/channel/open";
+
 /// The bot changed: sent, whole, to each connection that read it with
 /// [`BOT_GET`].
 pub const BOT_CHANGED: &str = "rho/bot/changed";
 
-/// The machine's bot, if it has one: the result of [`BOT_GET`] and
-/// [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].
+/// The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]
+/// and [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<Bot>,
+    /// Why Rho couldn't delete all of the bot, or of a part of it, yet, for
+    /// the person. While it is there, no bot, Discord or channel can be added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal_waits: Option<String>,
 }
 
 impl BotState {
     /// Builds it from each of its fields.
-    pub fn new(bot: Option<Bot>) -> Self {
-        Self { bot }
+    pub fn new(bot: Option<Bot>, removal_waits: Option<String>) -> Self {
+        Self { bot, removal_waits }
     }
 }
 
@@ -67,6 +101,11 @@ impl BotState {
 #[non_exhaustive]
 pub struct Bot {
     pub name: String,
+    pub face: BotFace,
+    /// The session of its private chat; absent until it is first opened, and
+    /// once that session was deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<SessionId>,
     /// The bot on Discord; absent for one that isn't there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discord: Option<BotDiscord>,
@@ -74,12 +113,37 @@ pub struct Bot {
 
 impl Bot {
     /// Builds it from each of its fields.
-    pub fn new(name: impl Into<String>, discord: Option<BotDiscord>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        face: BotFace,
+        chat: Option<SessionId>,
+        discord: Option<BotDiscord>,
+    ) -> Self {
         Self {
             name: name.into(),
+            face,
+            chat,
             discord,
         }
     }
+}
+
+/// The drawing a client shows as the bot. Protocol minors may add faces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotFace {
+    #[default]
+    Chat,
+    Cat,
+    Bunny,
+    Cloud,
+    Shield,
+    Sprout,
+    /// A face a newer daemon sends; draw [`Self::Chat`] for it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// The machine's bot on Discord, and where it stands there.
@@ -175,6 +239,14 @@ pub struct BotChannel {
     /// lost its access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// The permission the bot needs there and doesn't have, as Discord calls
+    /// it. Until it can read the channel's history, the @s wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<String>,
+    /// The session that answers here now; absent until someone first @s the
+    /// bot or it is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
 }
 
 impl BotChannel {
@@ -194,6 +266,8 @@ impl BotChannel {
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,
+            lacks: None,
+            session: None,
         }
     }
 }
@@ -248,16 +322,31 @@ pub enum BotLevel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotFolder {
+    /// Its path, on `machine` if there is one.
     pub path: PathBuf,
+    /// The linked machine it is on, by the name it had last. Absent for one
+    /// on the daemon's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<DaemonIdentity>,
     /// The name of the lead whose folder it is, if it is one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
 }
 
 impl BotFolder {
-    /// Builds it from each of its fields.
+    /// One on the daemon's own machine.
     pub fn new(path: PathBuf, lead: Option<String>) -> Self {
-        Self { path, lead }
+        Self {
+            path,
+            machine: None,
+            lead,
+        }
+    }
+
+    /// The same path on the linked machine `machine`.
+    pub fn on(mut self, machine: DaemonIdentity) -> Self {
+        self.machine = Some(machine);
+        self
     }
 }
 
@@ -265,6 +354,82 @@ impl BotFolder {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotGetParams {}
+
+/// Params of [`BOT_ADD`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotAddParams {
+    pub name: String,
+    pub face: BotFace,
+}
+
+impl BotAddParams {
+    /// Builds it from each of its fields.
+    pub fn new(name: impl Into<String>, face: BotFace) -> Self {
+        Self {
+            name: name.into(),
+            face,
+        }
+    }
+}
+
+/// Params of [`BOT_SET`]: what is absent stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotSetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<BotFace>,
+}
+
+impl BotSetParams {
+    /// Builds it from each of its fields.
+    pub fn new(name: Option<String>, face: Option<BotFace>) -> Self {
+        Self { name, face }
+    }
+}
+
+/// Result of [`BOT_SET`], once the bot has what was set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotSetResponse {
+    /// Why Discord didn't take the new face as the bot's picture there, for
+    /// the person. Only this answer tells of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_picture_failed: Option<String>,
+}
+
+impl BotSetResponse {
+    /// Builds it from each of its fields.
+    pub fn new(discord_picture_failed: Option<String>) -> Self {
+        Self {
+            discord_picture_failed,
+        }
+    }
+}
+
+/// Params of [`BOT_OPEN`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotOpenParams {}
+
+/// Result of [`BOT_OPEN`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotOpenResponse {
+    pub session: SessionId,
+    /// The folder the session works in, an absolute path. A session that has
+    /// saved nothing yet is in no list that would tell it.
+    pub folder: PathBuf,
+}
+
+impl BotOpenResponse {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId, folder: PathBuf) -> Self {
+        Self { session, folder }
+    }
+}
 
 /// Params of [`BOT_DISCORD_ADD`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -282,12 +447,85 @@ impl BotDiscordAddParams {
     }
 }
 
+/// The bot, or a part of it that can be deleted by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotPart {
+    /// As [`BOT_REMOVE`] deletes it.
+    Whole,
+    /// As [`BOT_DISCORD_REMOVE`] deletes it.
+    Discord,
+    /// As [`BOT_CHANNEL_REMOVE`] deletes it.
+    Channel { channel: String },
+}
+
+/// Params of [`BOT_REMOVAL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotRemovalParams {
+    pub part: BotPart,
+}
+
+impl BotRemovalParams {
+    /// Builds it from each of its fields.
+    pub fn new(part: BotPart) -> Self {
+        Self { part }
+    }
+}
+
+/// What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotRemoval {
+    /// Its private chat.
+    pub chat: bool,
+    /// How many conversations in channels, earlier ones included.
+    pub channel_conversations: u64,
+    /// Its `MEMORY.md`.
+    pub memory: bool,
+    /// Its Discord token.
+    pub token: bool,
+    /// Some of the files in the folder that goes which Rho didn't put there,
+    /// by their path in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// How many such files there are.
+    pub file_count: u64,
+}
+
+impl BotRemoval {
+    /// Builds it from each of its fields.
+    pub fn new(
+        chat: bool,
+        channel_conversations: u64,
+        memory: bool,
+        token: bool,
+        files: Vec<String>,
+        file_count: u64,
+    ) -> Self {
+        Self {
+            chat,
+            channel_conversations,
+            memory,
+            token,
+            files,
+            file_count,
+        }
+    }
+}
+
+/// Params of [`BOT_DISCORD_REMOVE`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotDiscordRemoveParams {}
+
 /// Params of [`BOT_REMOVE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotRemoveParams {}
 
-/// Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes
+/// Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes
 /// something.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -333,8 +571,8 @@ impl BotVisibleChannel {
     }
 }
 
-/// Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and
-/// [`BOT_CHANNEL_WRITERS`].
+/// Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],
+/// [`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelParams {
@@ -348,6 +586,20 @@ impl BotChannelParams {
         Self {
             channel: channel.into(),
         }
+    }
+}
+
+/// Result of [`BOT_CHANNEL_OPEN`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelOpenResponse {
+    pub session: SessionId,
+}
+
+impl BotChannelOpenResponse {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
     }
 }
 
@@ -397,18 +649,30 @@ pub struct BotChannelCanReadParams {
     /// The channel's id.
     pub channel: String,
     /// An absolute path. A folder of Rho's own is refused, except a lead's.
+    /// On a linked `machine` it may also start with `~`, its home there.
     pub path: PathBuf,
+    /// The linked machine the folder is on, which has to name
+    /// [`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<DaemonId>,
     /// Whether the bot may read it from now on.
     pub allowed: bool,
 }
 
 impl BotChannelCanReadParams {
-    /// Builds it from each of its fields.
+    /// For a folder on the daemon's own machine.
     pub fn new(channel: impl Into<String>, path: PathBuf, allowed: bool) -> Self {
         Self {
             channel: channel.into(),
             path,
+            machine: None,
             allowed,
         }
+    }
+
+    /// For `path` on the linked machine `machine`.
+    pub fn on(mut self, machine: DaemonId) -> Self {
+        self.machine = Some(machine);
+        self
     }
 }

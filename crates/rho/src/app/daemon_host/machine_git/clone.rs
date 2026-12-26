@@ -21,13 +21,14 @@ use tokio::{
 #[cfg(unix)]
 use super::kill_group;
 use super::{
-    absolute, blocking, canonical, check_name, failed, git_answer, git_command, host_path,
-    log_call, make_root, spawn_stream, toplevel, Machine, PIPE_READ_BYTES,
+    absolute, blocking, canonical, check_name, failed, git_answer, host_path, log_call, make_root,
+    spawn_stream, toplevel, Machine, PIPE_READ_BYTES,
 };
 use crate::{
     client_variables,
     git::{
-        forbid_prompts, git_failure, output_within, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
+        forbid_prompts, git_failure, host_command, output_within, Reader, SshCommand,
+        SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
     },
 };
 
@@ -146,7 +147,7 @@ async fn ssh_command(folder: &Path, environment: &ClientEnvironment) -> SshComma
         return SshCommand::UserConfigured;
     }
     let exit = output_within(
-        git_command(folder, environment).args(SSH_COMMAND_CONFIG),
+        &mut Reader::of_client(folder, environment).names(&SSH_COMMAND_CONFIG),
         folder,
     )
     .await
@@ -219,7 +220,7 @@ fn clone_command(
     url: &str,
     dest: &Path,
 ) -> Command {
-    let mut command = git_command(root, environment);
+    let mut command = host_command(root, environment);
     forbid_prompts(command.as_std_mut(), ssh);
     // It outranks every `protocol.*.allow`, the one below included.
     command.env_remove("GIT_ALLOW_PROTOCOL");

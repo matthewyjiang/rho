@@ -11,16 +11,20 @@
 //! it back. A new item starts a grace period, which later ones join, so any
 //! number shown together sends one push. Once one was sent, no other is
 //! until the person came back to the session ([`WaitingOnSurfaces::person_came`]),
-//! so ids that change every turn send none either. And a job remembers
-//! [`REMEMBERED`] items, so its record stays small, and is written only when
-//! something in it changed.
+//! so ids that change every turn send none either. One that reached no device
+//! holds back none, but is not sent again: only the next new item tries. And
+//! a job remembers [`REMEMBERED`] items, so its record stays small, and is
+//! written only when something in it changed.
 
 use rho_protocol::JobWaiting;
 use serde::{Deserialize, Serialize};
 
-use super::{persist, seen::turns_of, JobRegistry};
+use super::{persist, JobRegistry};
 use crate::{
-    app::daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
+    app::{
+        daemon_host::jobs::{unix_now_ms, JobId, JobRecord},
+        push::Reach,
+    },
     tools::ui::{Found, WaitingItem, WaitingItemId},
 };
 
@@ -73,7 +77,16 @@ enum ItemsPush {
     /// A grace period runs for these, of which those that wait at its end
     /// send the push.
     Due(Vec<DueItem>),
-    /// One was sent, and the person has not come back since.
+    /// One is being sent, which takes minutes while Apple can't be reached.
+    /// No other is sent until it ends ([`WaitingOnSurfaces::push_ended`]).
+    Sending {
+        /// What began to wait since, which gets a grace period of its own if
+        /// this one doesn't hold it back.
+        joined: Vec<DueItem>,
+        /// Whether the person came back since.
+        back: bool,
+    },
+    /// One reached a device, and the person has not come back since.
     Sent,
 }
 
@@ -138,7 +151,7 @@ impl WaitingOnSurfaces {
     ) -> Grace {
         self.count = u32::try_from(waiting.len()).unwrap_or(u32::MAX);
         let new = self.learn(waiting);
-        if let ItemsPush::Due(due) = &mut self.push {
+        if let ItemsPush::Due(due) | ItemsPush::Sending { joined: due, .. } = &mut self.push {
             // Only known ones, so ids an agent makes up cannot pile up here.
             due.retain(|due| self.known.contains(&due.id));
             for due in due {
@@ -166,12 +179,14 @@ impl WaitingOnSurfaces {
             title: item.title.as_deref().and_then(crate::title::label),
         });
         match (&mut self.push, pushes) {
-            (ItemsPush::Due(joined), _) => joined.extend(due),
+            (ItemsPush::Due(joined), _) | (ItemsPush::Sending { joined, .. }, Pushes::On) => {
+                joined.extend(due);
+            }
             (ItemsPush::Ready, Pushes::On) => {
                 self.push = ItemsPush::Due(due.collect());
                 return Grace::Began;
             }
-            (ItemsPush::Ready, Pushes::Off) | (ItemsPush::Sent, _) => {}
+            (ItemsPush::Ready | ItemsPush::Sending { .. }, Pushes::Off) | (ItemsPush::Sent, _) => {}
         }
         Grace::No
     }
@@ -198,17 +213,50 @@ impl WaitingOnSurfaces {
 
     /// The grace period ended: what its push says, if one is due. `send`
     /// says whether one may go, and an item it was due for still waits. Of
-    /// two ends of one period only the first gets it.
+    /// two ends of one period only the first gets it, and says how its send
+    /// ended ([`Self::push_ended`]).
     fn end_grace(&mut self, send: bool) -> Option<String> {
         let ItemsPush::Due(due) = &self.push else {
             return None;
         };
         let question = question_of(due).filter(|_| send);
         self.push = match question {
-            Some(_) => ItemsPush::Sent,
+            Some(_) => ItemsPush::Sending {
+                joined: Vec::new(),
+                back: false,
+            },
             None => ItemsPush::Ready,
         };
         question
+    }
+
+    /// The push being sent ended with `reach`. One that reached a device
+    /// holds back the next until the person comes back, unless they did
+    /// meanwhile. Otherwise what began to wait since is due now.
+    fn push_ended(&mut self, reach: Reach) -> Grace {
+        let ItemsPush::Sending { joined, back } = &mut self.push else {
+            return Grace::No;
+        };
+        let (push, grace) = match (reach, *back) {
+            (Reach::Device, false) => (ItemsPush::Sent, Grace::No),
+            (Reach::Device, true) | (Reach::Nobody, _) if joined.is_empty() => {
+                (ItemsPush::Ready, Grace::No)
+            }
+            (Reach::Device, true) | (Reach::Nobody, _) => {
+                (ItemsPush::Due(std::mem::take(joined)), Grace::Began)
+            }
+        };
+        self.push = push;
+        grace
+    }
+
+    /// The daemon that was sending a push stopped, so no one knows whether it
+    /// arrived. It counts as one that didn't: at worst the next new item
+    /// sends one push more, where the other way it might send none. What it
+    /// was about is not sent again.
+    pub(super) fn sending_daemon_stopped(&mut self) {
+        // What is due is found by `JobRegistry::graces_left_open`.
+        let _ = self.push_ended(Reach::Nobody);
     }
 
     /// The person came back to the session, so its next new item may send a
@@ -223,6 +271,13 @@ impl WaitingOnSurfaces {
                 let before = due.len();
                 due.retain(|due| due.waits);
                 due.len() != before
+            }
+            // What began to wait before they came they have seen by now.
+            ItemsPush::Sending { joined, back } => {
+                let changed = !*back || !joined.is_empty();
+                joined.clear();
+                *back = true;
+                changed
             }
             ItemsPush::Sent => {
                 self.push = ItemsPush::Ready;
@@ -258,21 +313,28 @@ impl JobRegistry {
     }
 
     /// Ends the grace period of job `id`'s items and gives the push to send,
-    /// if one is due and `send` lets it go
-    /// ([`WaitingOnSurfaces::end_grace`]).
+    /// if one is due and `send` lets it go. The caller sends it and says how
+    /// that ended ([`Self::push_ended`]).
     pub(in crate::app::daemon_host) fn end_grace(
         &self,
         id: &JobId,
         send: bool,
     ) -> Option<ItemsDue> {
         self.change_waiting(id, |record| {
-            let question = record.waiting.end_grace(send)?;
+            let session = record.subject.session()?.clone();
             Some(ItemsDue {
-                session: record.subject.session()?.clone(),
+                session,
                 title: record.title.clone(),
-                question,
+                question: record.waiting.end_grace(send)?,
             })
         })?
+    }
+
+    /// The push [`Self::end_grace`] gave for job `id` ended with `reach`.
+    /// Says whether what began to wait meanwhile began a grace period.
+    pub(in crate::app::daemon_host) fn push_ended(&self, id: &JobId, reach: Reach) -> Grace {
+        self.change_waiting(id, |record| record.waiting.push_ended(reach))
+            .unwrap_or(Grace::No)
     }
 
     /// The jobs whose items' grace period no one ends, as the daemon
@@ -283,18 +345,6 @@ impl JobRegistry {
             .filter(|record| matches!(record.waiting.push, ItemsPush::Due(_)))
             .map(|record| record.id.clone())
             .collect()
-    }
-
-    /// Forgets what waited in `session`, which was deleted.
-    pub(in crate::app::daemon_host) fn forget_waiting(&self, session: &rho_sdk::SessionId) {
-        let mut jobs = self.lock();
-        for record in jobs.values_mut() {
-            if turns_of(record) == Some(session) && !record.waiting.is_empty() {
-                record.waiting = WaitingOnSurfaces::default();
-                persist(&self.store, record);
-                self.changed.notify_waiters();
-            }
-        }
     }
 
     /// Changes job `id`'s record with `change`, which touches only what

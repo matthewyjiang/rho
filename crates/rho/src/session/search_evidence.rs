@@ -8,9 +8,11 @@ use std::collections::HashSet;
 
 use rho_protocol::SearchLocation;
 use rho_providers::model::{ContentBlock, Message};
+use rusqlite::{params, Row, Transaction};
 use sha2::{Digest, Sha256};
 
 use super::{
+    persistence::discord_text,
     search::TOOL_NAME,
     search_window::{CLOSE, OPEN},
     tree::ProjectedMessage,
@@ -39,6 +41,83 @@ impl Evidence {
         digest.update((omitted_blocks as u64).to_le_bytes());
         format!("{position}:{}", hex::encode(digest.finalize()))
     }
+
+    /// `at` as the index's `at_kind` and `at_id` columns hold it.
+    fn at_columns(&self) -> (Option<&'static str>, Option<&str>) {
+        match &self.at {
+            Some(SearchLocation::Message { id }) => (Some("message"), Some(id.as_str())),
+            Some(SearchLocation::ToolCall { id }) => (Some("tool_call"), Some(id.as_str())),
+            Some(_) | None => (None, None),
+        }
+    }
+
+    /// Whether `row`, a [`write`] select's, holds this evidence.
+    fn is_stored_as(&self, row: &Row<'_>) -> rusqlite::Result<bool> {
+        let (at_kind, at_id) = self.at_columns();
+        Ok(row.get_ref("anchor")?.as_str()? == self.anchor
+            && row.get_ref("role")?.as_str()? == self.role
+            && row.get_ref("text")?.as_str()? == self.text
+            && row.get::<_, usize>("omitted")? == self.omitted_blocks
+            && row.get_ref("at_kind")?.as_str_or_null()? == at_kind
+            && row.get_ref("at_id")?.as_str_or_null()? == at_id
+            && row.get::<_, Option<u64>>("saved_at")? == self.saved_at)
+    }
+}
+
+/// Makes `evidence`, in transcript order, all the index holds of `session`.
+///
+/// Rows are read in rowid order, so rowids must follow transcript order: the
+/// rows before the first that differs stay, and every one after it is
+/// written again, never patched in place.
+pub(super) fn write(
+    transaction: &Transaction<'_>,
+    session: &str,
+    evidence: &[Evidence],
+) -> rusqlite::Result<()> {
+    let mut kept = 0;
+    let mut differs_from: Option<i64> = None;
+    {
+        let mut stored = transaction.prepare(
+            "select rowid,anchor,role,text,omitted,at_kind,at_id,saved_at
+             from evidence where session=?1 order by rowid",
+        )?;
+        let mut rows = stored.query([session])?;
+        while let Some(row) = rows.next()? {
+            let same = match evidence.get(kept) {
+                Some(evidence) => evidence.is_stored_as(row)?,
+                None => false,
+            };
+            if !same {
+                differs_from = Some(row.get(0)?);
+                break;
+            }
+            kept += 1;
+        }
+    }
+    if let Some(rowid) = differs_from {
+        transaction.execute(
+            "delete from evidence where session=?1 and rowid>=?2",
+            params![session, rowid],
+        )?;
+    }
+    let mut insert = transaction.prepare(
+        "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
+         values(?1,?2,?3,?4,?5,?6,?7,?8)",
+    )?;
+    for evidence in &evidence[kept..] {
+        let (at_kind, at_id) = evidence.at_columns();
+        insert.execute(params![
+            session,
+            evidence.anchor,
+            evidence.role,
+            evidence.text,
+            evidence.omitted_blocks,
+            at_kind,
+            at_id,
+            evidence.saved_at,
+        ])?;
+    }
+    Ok(())
 }
 
 /// The evidence of `rows`, a session's display rows as a load replays them,
@@ -56,7 +135,10 @@ pub(super) fn extract(
         .zip(locations)
         .filter_map(|(row, at)| {
             let origin = row.origin.as_ref()?;
-            let (role, text, omitted_blocks) = row_text(&row.message, &mut sessions_calls)?;
+            let (role, text, omitted_blocks) = match discord_text(row.message_origin.as_ref()) {
+                Some(said) => ("user", said, 0),
+                None => row_text(&row.message, &mut sessions_calls)?,
+            };
             // Excerpts find matches by the markers `highlight()` puts around
             // them (`search_window`), which a matched phrase could otherwise
             // hold as text. Invisible control characters, shown as spaces.

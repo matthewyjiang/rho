@@ -6,8 +6,10 @@
 //! close under it, and lets go when it returns, so an idle session leaves
 //! the browser free to close.
 
+mod holding;
 mod sizing;
 
+use super::crashed::frame_gone;
 use super::documents::ANSWER_LIMIT;
 use super::recipient::ActedIn;
 use super::redact;
@@ -16,17 +18,17 @@ use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::view::ViewTab;
 use crate::browser::{SessionBrowser, VIEWPORT};
+use holding::Holding;
 use rho_browser::capture::{Capture, TabCapture};
 use rho_browser::cdp::dom::ScrollIntoViewIfNeeded;
-use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::Command;
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
-use rho_browser::frames::{Argument, DocumentId, Frame, FramePath};
+use rho_browser::frames::{Argument, DocumentId, Frame, FrameError, FramePath};
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
-use rho_browser::CdpError;
+use rho_browser::{CdpError, Crash};
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -80,8 +82,6 @@ pub(super) struct Tabs {
     /// The capture of the browser's tabs, unless it could not start.
     capture: Option<Capture>,
     current: Option<String>,
-    /// The mouse button a person driving the browser holds down.
-    pub(super) person_button: super::person::HeldButton,
     opened: usize,
     /// The tab list the model was last shown, so a call shows it again only
     /// when it changed.
@@ -104,6 +104,8 @@ pub(super) struct OpenTab {
     size: Viewport,
     /// Where the agent's keys may go besides the page.
     pub(super) acted_in: ActedIn,
+    /// What a person driving the tab holds down in it.
+    holding: Holding,
     /// What its pages log and request, once found. Kept, so that it can
     /// still be read when a page closed the tab.
     capture: Option<TabCapture>,
@@ -318,6 +320,7 @@ impl SessionTabs {
         // with the browser that closed, or with the context the session
         // released.
         let lost_tabs = tabs.follow(context.id());
+        tabs.let_go(&self.browser).await;
         // Before the context's first tab opens, so that a tab is captured
         // from its start, and so is one a page opens.
         tabs.capture = match answer(Capture::of(context.connection(), redact::text)).await {
@@ -526,12 +529,8 @@ impl Tabs {
     pub(super) async fn close(&mut self, id: &str, downloads: &Downloads) -> Result<(), ToolError> {
         let closing = self.get(Some(id))?;
         let mut frames = vec![closing.tab.frame().clone()];
-        // Of a tab that cannot say in time, only its main frame's.
         if downloads.is_running() {
-            let tree = closing.tab.page().call(&GetFrameTree {});
-            if let Ok(Ok(tree)) = tokio::time::timeout(FRAMES_LIMIT, tree).await {
-                frames = tree.frame_tree.0.into_iter().map(|it| it.id).collect();
-            }
+            frames = closing.tab.frame_ids(FRAMES_LIMIT).await;
         }
         let index = self
             .open
@@ -558,6 +557,16 @@ impl Tabs {
         self.open.iter().any(|tab| tab.id == id)
     }
 
+    /// How the process of the page in tab `id` died, unless it runs.
+    pub(super) fn crash(&self, id: &str) -> Option<Crash> {
+        self.open
+            .iter()
+            .find(|tab| tab.id == id)?
+            .tab
+            .page()
+            .crash()
+    }
+
     /// The open tabs with their titles and URLs now, in the order of
     /// `open`.
     pub(super) async fn lines(&self) -> Vec<TabLine> {
@@ -571,6 +580,8 @@ impl Tabs {
                 id: open.id.clone(),
                 title,
                 url,
+                // After the answer, as the browser then has said why.
+                crash: open.tab.page().crash(),
             });
         }
         lines
@@ -606,6 +617,7 @@ impl OpenTab {
             loads: Arc::default(),
             size,
             acted_in: ActedIn::default(),
+            holding: Holding::default(),
             capture: None,
         }
     }
@@ -615,10 +627,11 @@ impl OpenTab {
     pub(super) async fn node<'a>(&self, name: &'a str) -> Result<Node<'a>, ToolError> {
         let stale = |error: StaleRef| execution(error.to_string());
         let element = self.refs.element(name).map_err(stale)?;
-        let path = answer(self.tab.path_to(&element.document, ANSWER_LIMIT))
-            .await
-            .map_err(|error| execution(format!("the browser could not do that: {error}")))?
-            .ok_or_else(|| stale(StaleRef(name.to_owned())))?;
+        let path = frame_answer(self.tab.path_to(&element.document, ANSWER_LIMIT), |error| {
+            execution(format!("the browser could not do that: {error}"))
+        })
+        .await?
+        .ok_or_else(|| stale(StaleRef(name.to_owned())))?;
         Ok(Node {
             path,
             id: element.node,
@@ -655,13 +668,13 @@ impl OpenTab {
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn load(&mut self, url: &str) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.load(url, NAVIGATION_LIMIT).await
+        self.tab.load_and_follow(url, NAVIGATION_LIMIT).await
     }
 
     /// Takes `step` through the tab's history; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn go(&mut self, step: Step) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.go(step, NAVIGATION_LIMIT).await
+        self.tab.go_and_follow(step, NAVIGATION_LIMIT).await
     }
 
     /// The tab's URL, or empty if the browser did not say.
@@ -703,7 +716,7 @@ impl OpenTab {
     }
 
     /// Whether `frame` runs in a process of its own.
-    fn is_apart(&self, frame: &Frame) -> bool {
+    pub(super) fn is_apart(&self, frame: &Frame) -> bool {
         frame.session().session_id() != self.tab.page().session_id()
     }
 
@@ -778,6 +791,18 @@ pub(super) async fn answer<T, E: std::fmt::Display>(
     call: impl std::future::Future<Output = Result<T, E>>,
 ) -> Result<T, String> {
     within_limit(call).await.map_err(|error| error.to_string())
+}
+
+/// As [`answer`], for a call that may need a frame: [`frame_gone`] when that
+/// one's process died, or else what `failed` makes of the reason.
+pub(super) async fn frame_answer<T>(
+    call: impl std::future::Future<Output = Result<T, FrameError>>,
+    failed: impl FnOnce(String) -> ToolError,
+) -> Result<T, ToolError> {
+    within_limit(call).await.map_err(|error| match error {
+        CallError::Browser(FrameError::Crashed(crash)) => execution(frame_gone(&crash)),
+        error => failed(error.to_string()),
+    })
 }
 
 /// Why a call to the browser failed.

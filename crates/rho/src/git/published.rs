@@ -7,8 +7,9 @@
 use std::path::Path;
 
 use rho_protocol::ClientEnvironment;
+use tokio::process::Command;
 
-use super::{host_command, output_within};
+use super::{output_within, Reader};
 
 /// What a folder's checkout has published.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,18 +70,12 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
         return Ok(Checkout::NotARepository);
     }
     let git = Git { dir, environment };
+    let reader = Reader::of_client(dir, environment);
     // One read for the branch, its upstream, how far apart they are, and
-    // every change, untracked files included. With no optional locks, so
-    // it never holds `index.lock` against a person's own git.
-    let status = git
-        .output(&[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "--untracked-files=normal",
-        ])
-        .await?;
+    // every change, untracked files included.
+    let mut status = reader.contents().await?.status(reader);
+    status.args(["--porcelain=v2", "--branch", "--untracked-files=normal"]);
+    let status = git.run(status).await?;
     let clean = match classify(&status)? {
         Ok(clean) => clean,
         Err(unpublished) => return Ok(Checkout::Unpublished(unpublished)),
@@ -190,8 +185,12 @@ impl Git<'_> {
     /// What `git args` printed, trimmed, run within the git deadline; why
     /// it did not run or failed, for people.
     async fn output(&self, args: &[&str]) -> Result<String, String> {
-        let mut command = host_command(self.dir, self.environment);
-        command.args(args);
+        self.run(Reader::of_client(self.dir, self.environment).names(args))
+            .await
+    }
+
+    /// [`Self::output`] of `command`, git in this checkout.
+    async fn run(&self, mut command: Command) -> Result<String, String> {
         let output = output_within(&mut command, self.dir)
             .await
             .map_err(|missing| missing.message(self.dir))?;

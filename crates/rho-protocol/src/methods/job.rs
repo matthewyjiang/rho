@@ -312,6 +312,11 @@ pub struct JobSummary {
     /// where [`Self::agent`] says a daemon does not know or send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The Discord channel the session of a [`JobKind::Session`] job answers
+    /// in as the machine's bot, by id ([`super::BotChannel::id`]), also once
+    /// another session has taken its place; absent for any other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_channel: Option<String>,
 }
 
 /// What waits for a person on a session's surfaces, as
@@ -505,9 +510,8 @@ pub struct JobUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_tokens: Option<u64>,
     /// The session's whole spend so far in millionths of a US dollar.
-    /// Absent while no request has a price, for a subagent run, whose
-    /// spend its parent session's counts, and for a session the daemon
-    /// reopened, until its next turn reports usage.
+    /// Absent while no request has a price, and for a subagent run, whose
+    /// spend its parent session's counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd_micros: Option<u64>,
 }
@@ -550,12 +554,12 @@ pub struct JobListParams {}
 /// Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and
 /// whether to follow the list. Send it with
 /// [`crate::methods::JobListQueried`]. A daemon without
-/// [`super::DaemonFeature::JobChanges`] ignores both fields and answers
+/// [`super::DaemonFeature::JobChanges`] ignores every field and answers
 /// every job once.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+/// NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
 ///
 /// [`JobListParams`] is a public struct with no private field, so a minor
 /// cannot add fields to it; until the major, send this through
@@ -575,6 +579,17 @@ pub struct JobListQuery {
     /// [`FinishedJobs::Omit`] for one followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished: Option<FinishedJobs>,
+    /// Whether the client counts the time of running turns itself, from
+    /// each [`JobLive::turn_elapsed_ms`] it receives. A job whose
+    /// `turn_elapsed_ms` only grew with the time that passed is then no
+    /// change, and goes out in no [`JOB_CHANGED`] until something else of
+    /// it changes. A turn that starts, ends or starts over still is one,
+    /// and so is a running turn after the daemon's machine slept. The
+    /// client's clock may stop while its machine sleeps, so a client that
+    /// slept follows the list again. Read only with `follow`. Absent means
+    /// false: a running turn's job is sent about every half second.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_turn_time: bool,
 }
 
 impl JobListQuery {
@@ -585,7 +600,15 @@ impl JobListQuery {
             params: JobListParams {},
             follow: true,
             finished: Some(finished),
+            counts_turn_time: false,
         }
+    }
+
+    /// This query, for a client that counts the time of running turns
+    /// itself ([`Self::counts_turn_time`]).
+    pub fn counting_turn_time(mut self) -> Self {
+        self.counts_turn_time = true;
+        self
     }
 
     /// A query that reads the list once, listing finished jobs as
@@ -595,6 +618,7 @@ impl JobListQuery {
             params: JobListParams {},
             follow: false,
             finished: Some(finished),
+            counts_turn_time: false,
         }
     }
 
@@ -679,7 +703,8 @@ impl JobListResponse {
 #[non_exhaustive]
 pub struct JobChangedParams {
     /// Each job that is new or changed, whole. A job that is still under
-    /// way changes as its [`JobLive::turn_elapsed_ms`] does.
+    /// way changes as its [`JobLive::turn_elapsed_ms`] does, unless the
+    /// client counts that time itself ([`JobListQuery::counts_turn_time`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobSummary>,
     /// Each listed job the daemon no longer keeps.

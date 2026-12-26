@@ -39,6 +39,7 @@ pub(super) fn incremental_entry_source(entry: &Entry) -> Option<(&str, EntryCont
         }
         Entry::Assistant(_)
         | Entry::Reasoning(_)
+        | Entry::Said(_)
         | Entry::User(_)
         | Entry::Tool(_)
         | Entry::Surface(_)
@@ -90,6 +91,8 @@ pub(crate) struct HistoryRenderSettings {
     pub width: usize,
     pub max_tool_output_lines: usize,
     pub zen_mode: bool,
+    /// Of a bot's talk, only what was said and how a turn failed.
+    pub only_messages: bool,
     pub show_reasoning_output: bool,
     /// Active theme generation so palette switches rebuild styled lines.
     pub theme_generation: u64,
@@ -105,14 +108,20 @@ impl HistoryRenderSettings {
     /// only reasoning that has no duration receipt left to show.
     pub(super) fn hides_entry(self, entry: &Entry) -> bool {
         match entry {
-            Entry::Tool(tool) => self.zen_mode && !tool.visible_in_zen(),
-            Entry::Reasoning(reasoning) => {
-                self.zen_mode || (!self.show_reasoning_output && reasoning.thought_for.is_none())
+            Entry::Tool(tool) => {
+                (self.zen_mode && !tool.visible_in_zen()) || (self.only_messages && !tool.is_said())
             }
+            Entry::Reasoning(reasoning) => {
+                self.zen_mode
+                    || self.only_messages
+                    || (!self.show_reasoning_output && reasoning.thought_for.is_none())
+            }
+            // Its receipt says how the turn ended.
+            Entry::Assistant(assistant) => self.only_messages && assistant.receipt.is_none(),
             // A surface stays in zen mode: the user is asked to act on it.
             Entry::Surface(surface) => surface.view.is_none(),
             Entry::User(_)
-            | Entry::Assistant(_)
+            | Entry::Said(_)
             | Entry::Notice(_)
             | Entry::Alert(_)
             | Entry::Changelog(_)
@@ -120,11 +129,13 @@ impl HistoryRenderSettings {
         }
     }
 
-    /// Width, theme, or path icon changes reflow or restyle every cached line.
+    /// Width, theme, or path icon changes reflow or restyle every cached line,
+    /// and a bot's details add rows all over.
     pub(super) fn requires_full_rebuild(self, previous: Self) -> bool {
         self.width != previous.width
             || self.theme_generation != previous.theme_generation
             || self.path_icons != previous.path_icons
+            || self.only_messages != previous.only_messages
     }
 }
 
@@ -418,21 +429,11 @@ impl HistoryLineCache {
             let Some(placements) = &entry.image_placement else {
                 continue;
             };
-            for placement in placements.iter() {
-                let abs_start = range.start.saturating_add(placement.rows.start);
-                let abs_end = range.start.saturating_add(placement.rows.end);
-                let visible_start = abs_start.max(start);
-                let visible_end = abs_end.min(end);
-                if visible_start < visible_end {
-                    visible.push(super::feed_image::VisibleImagePlacement {
-                        image: placement.image.clone(),
-                        row: visible_start - start,
-                        height: visible_end - visible_start,
-                        total_height: abs_end - abs_start,
-                        skip_rows: visible_start - abs_start,
-                    });
-                }
-            }
+            visible.extend(
+                placements
+                    .iter()
+                    .filter_map(|placement| placement.visible(range.start, &(start..end))),
+            );
         }
         visible
     }
@@ -785,6 +786,9 @@ fn render_cache_entry(
 ) -> CachedEntry {
     let entry = &entries[entry_index];
     let substitute = if settings.hides_entry(entry) {
+        if settings.only_messages {
+            return CachedEntry::default();
+        }
         let Some(summary) =
             zen_tool_run::summary_row_at(entries, entry_index, |entry| settings.hides_entry(entry))
         else {
@@ -798,6 +802,11 @@ fn render_cache_entry(
             Entry::Reasoning(reasoning) if !settings.show_reasoning_output => reasoning
                 .thought_for
                 .map(|duration| Entry::Reasoning(super::ReasoningEntry::summary_only(duration))),
+            Entry::Assistant(assistant) if settings.only_messages => assistant
+                .receipt
+                .map(|receipt| Entry::Assistant(super::AssistantEntry::receipt_only(receipt))),
+            // The details show the text itself, just above.
+            Entry::Said(said) if !settings.only_messages => said.note_only().map(Entry::Said),
             _ => None,
         }
     };
@@ -837,10 +846,15 @@ fn render_cache_entry(
     // is reserved. Unloaded markdown placeholders stay one row tall.
     let depends_on_image_height = match entry {
         Entry::Tool(tool) => tool.image.is_some(),
+        // A picture still being read has its box already.
+        Entry::Surface(surface) => surface
+            .view
+            .as_ref()
+            .is_some_and(super::surface::SurfaceView::has_pictures),
         Entry::User(_)
         | Entry::Assistant(_)
+        | Entry::Said(_)
         | Entry::Reasoning(_)
-        | Entry::Surface(_)
         | Entry::Notice(_)
         | Entry::Alert(_)
         | Entry::Changelog(_)

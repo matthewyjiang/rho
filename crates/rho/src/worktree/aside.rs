@@ -59,6 +59,13 @@ impl Aside {
         root.join(format!("{CHECKING}{name}"))
     }
 
+    /// Where the worktree of `path` waits, if a delete set it aside and could
+    /// not put it back.
+    pub(crate) fn waiting_for(path: &Path) -> Option<PathBuf> {
+        let checking = Self::checking(path.parent()?, path.file_name()?.to_str()?);
+        checking.exists().then_some(checking)
+    }
+
     /// Where in `root` the folder `name` waits for its files to go: a new
     /// place each time, since files of an earlier one may be left there.
     pub(crate) fn deleted(root: &Path, name: &str) -> PathBuf {

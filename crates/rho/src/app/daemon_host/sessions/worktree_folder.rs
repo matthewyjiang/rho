@@ -7,8 +7,9 @@
 //! They are added back one after another, and the job keeps saying that they
 //! are removed until the last is there. When one can't be, those before it
 //! stay, and the next try goes on from there (see
-//! [`crate::worktree::ToBringBack`]). Until then nothing forks the session or
-//! reopens a fork of it there ([`Sessions::refuse_half_back`]).
+//! [`crate::worktree::ToBringBack`]). Until then nothing forks the session,
+//! reopens a fork of it, or opens a new session there
+//! ([`Sessions::refuse_half_back`]).
 //!
 //! Reading a session adds none of them back: it only needs its directory,
 //! which is made empty for the read and removed after.
@@ -26,8 +27,8 @@ use super::{
     Sessions,
 };
 use crate::{
-    app::daemon_host::jobs::{JobRecord, Removed, RemovedInFolder},
-    worktree::{Folder, InFolder, ToBringBack},
+    app::daemon_host::jobs::{JobRecord, Presence, Removed, RemovedInFolder},
+    worktree::{Allowed, Folder, InFolder, ToBringBack},
 };
 
 /// What cleanup finds the folder of `worktrees` to be, which loses `loss`,
@@ -195,6 +196,7 @@ impl Sessions {
         folder: &Path,
         removed: &[RemovedInFolder],
         purpose: Restore,
+        allowed: Allowed,
     ) -> Result<Restored, RpcError> {
         let failed = |why: String| {
             RpcError::new(
@@ -229,6 +231,7 @@ impl Sessions {
                 git_dir: &one.git_dir,
                 commit: &one.commit,
                 branch: one.branch.as_deref(),
+                allowed,
             }
             .bring_back(&mut left)
             .await;
@@ -257,6 +260,14 @@ impl Sessions {
         Ok(Restored::OnBranch)
     }
 
+    /// [`Self::end_folder_read`] for a single worktree at `path`. A checkout
+    /// there is no such directory, and may hold `workspace`, empty.
+    pub(super) fn end_directory_read(workspace: &Path, path: &Path) {
+        if !path.join(".git").exists() {
+            Self::end_folder_read(workspace, path);
+        }
+    }
+
     /// Removes the empty directories made for a read of `workspace` in
     /// `folder`.
     pub(super) fn end_folder_read(workspace: &Path, folder: &Path) {
@@ -273,10 +284,13 @@ impl Sessions {
 
     /// Refuses to open a session in `cwd` while it is in a folder whose
     /// worktrees aren't all back, for a session other than the one that gets
-    /// them back: a fork of that one, which would work on half of them.
+    /// them back: a fork of that one, or a new one, which would work on half of
+    /// them. Once that one is deleted nothing brings the rest back, so what is
+    /// there is all there is.
     pub(super) fn refuse_half_back(&self, cwd: &Path) -> Result<(), RpcError> {
         let half_back = self.jobs.list().into_iter().find(|job| {
-            matches!(job.removed_worktree(), Some(Removed::Folder(_)))
+            job.presence != Presence::Deleted
+                && matches!(job.removed_worktree(), Some(Removed::Folder(_)))
                 && job
                     .worktree
                     .as_ref()

@@ -42,12 +42,17 @@ enum StartupSession<'a> {
     List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
+    /// `rho bot chat`: the private chat of the machine's bot.
+    BotChat,
     /// `--continue`: the newest session in the current workspace.
     Latest(SessionTarget),
 }
 
 impl<'a> StartupSession<'a> {
     fn from_cli(cli: &'a Cli, cwd: &std::path::Path) -> anyhow::Result<Self> {
+        if cli.opens_bot_chat() {
+            return Ok(Self::BotChat);
+        }
         if cli.continue_latest {
             // An empty workspace starts fresh so `rho -c` is always safe to run.
             let latest = Session::list(cwd)?
@@ -145,6 +150,8 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             added_dirs,
             show_reasoning_output: settings.show_reasoning_output,
             zen_mode: settings.zen_mode,
+            bot: None,
+            bot_details: false,
             advisor_mode: config.advisor_mode,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,

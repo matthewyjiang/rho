@@ -551,13 +551,204 @@ const BOARD_STEPS: &[Step] = &[
         text: r#"surface action delivered: answer choice="keyring""#,
         timeout: STREAM,
     },
+    Step::Phase("the_answer_is_one_line_that_opens"),
+    Step::AssertText("↳ Second item: Keyring"),
+    Step::AssertTextGone("on surface board"),
+    Step::Key(Key::Esc),
+    Step::Key(Key::Ctrl('o')),
+    Step::WaitText {
+        text: "on surface board",
+        timeout: STREAM,
+    },
     Step::ExitCommand,
 ];
 
 pub(super) const BOARD: Scenario = Scenario::new(
     "surface_board",
-    "An open item and the keyboard on its answer stay when another item goes",
+    "An open item and the keyboard on its answer stay when another item goes, and the answer shows",
     TALL,
     BOARD_STEPS,
+    /*smoke*/ false,
+);
+
+/// One turn that shows two questions with one Send button, and runs until
+/// [`BOARD_RELEASE`].
+const SHOW_QUESTIONS: &str = concat!(
+    r#"fixture tools call [{"tool":"ui","arguments":{"surface":"board","express":""#,
+    r#"root = Column([q1, q2, send])\n"#,
+    r#"q1 = Collapsible(\"Token store?\", Text(\"first details\"), actions=[store])\n"#,
+    r#"store = ChoicePicker(variant=\"mutuallyExclusive\", options=[{label: \"File\", value: \"file\"}, {label: \"Keyring\", value: \"keyring\"}], value=$/a/store, displayStyle=\"chips\")\n"#,
+    r#"q2 = Collapsible(\"Changelog?\", Text(\"second details\"), actions=[log])\n"#,
+    r#"log = ChoicePicker(variant=\"mutuallyExclusive\", options=[{label: \"Yes\", value: \"yes\"}, {label: \"No\", value: \"no\"}], value=$/a/log, displayStyle=\"chips\")\n"#,
+    r#"send = Button(Text(\"Send answers\"), \"primary\", Event(\"answers\", {a: $/a}))"}},"#,
+    r#"{"tool":"bash","arguments":{"command":"until [ -e .rho-fixture-release-board ]; do sleep 0.05; done"}}]"#,
+);
+
+/// Keyboard stops: Token store?, File, Keyring, Changelog?, Yes, No, Send.
+/// `Alt+U` starts at the first.
+const SENT_CHOICE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(SHOW_QUESTIONS),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Phase("answer_one_question_and_send"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "● File",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "✓ Send answers",
+        timeout: STREAM,
+    },
+    Step::Phase("the_sent_choice_is_locked_and_the_open_question_is_not"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // File, which takes back a choice not sent
+    Step::WaitText {
+        text: "answer already sent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // Keyring
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // Yes
+    Step::WaitText {
+        text: "● Yes",
+        timeout: STREAM,
+    },
+    Step::AssertText("● File"),
+    Step::AssertText("○ Keyring"),
+    Step::Phase("the_turn_ends_and_the_choice_is_open_again"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Custom(|harness| release_fixture(harness, BOARD_RELEASE)),
+    Step::WaitText {
+        text: r#"surface action delivered: answers a={"store":["file"]}"#,
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "Type a message",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "● Keyring",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const SENT_CHOICE: Scenario = Scenario::new(
+    "surface_sent_choice",
+    "A choice Send carried can't be changed until the turn ends; others can",
+    TALL,
+    SENT_CHOICE_STEPS,
+    /*smoke*/ false,
+);
+
+/// One turn that shows twenty items, enough for a search, and leaves them.
+const SHOW_LONG_LIST: &str = concat!(
+    r#"fixture tools call [{"tool":"ui","arguments":{"surface":"branches","express":""#,
+    r#"$/items = [{t:\"item-01\"},{t:\"item-02\"},{t:\"item-03\"},{t:\"item-04\"},"#,
+    r#"{t:\"item-05\"},{t:\"item-06\"},{t:\"item-07\"},{t:\"item-08\"},{t:\"item-09\"},"#,
+    r#"{t:\"item-10\"},{t:\"item-11\"},{t:\"item-12\"},{t:\"item-13\"},{t:\"item-14\"},"#,
+    r#"{t:\"item-15\"},{t:\"item-16\"},{t:\"item-17\"},{t:\"item-18\"},{t:\"item-19\"},"#,
+    r#"{t:\"item-20\"}]\n"#,
+    r#"root = List(_template($/items, row))\n"#,
+    r#"row = Collapsible($t, Text(\"Stale\"), actions=[keep])\n"#,
+    r#"keep = Button(Text(\"Keep\"), action=Event(\"keep\", {item: $t}))"}}]"#,
+);
+
+/// The space tells it from `11 of 20`, which one typed character finds.
+const ONE_MATCH: &str = " 1 of 20";
+
+const SEARCH_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(SHOW_LONG_LIST),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Phase("typing_searches"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Char('1')),
+    Step::Key(Key::Char('8')),
+    Step::WaitText {
+        text: ONE_MATCH,
+        timeout: STREAM,
+    },
+    Step::AssertText("▸ item-18"),
+    Step::AssertTextGone("▸ item-01"),
+    Step::Phase("esc_clears_and_keeps_the_keyboard"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "▸ item-01",
+        timeout: STREAM,
+    },
+    Step::AssertText(FOCUSED),
+    Step::Phase("the_found_items_button_answers_for_it"),
+    Step::Key(Key::Char('1')),
+    Step::Key(Key::Char('8')),
+    Step::WaitText {
+        text: ONE_MATCH,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: r#"surface action delivered: keep item="item-18""#,
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const SEARCH: Scenario = Scenario::new(
+    "surface_search",
+    "Search a long list from the keyboard and press a found item's button",
+    TALL,
+    SEARCH_STEPS,
     /*smoke*/ false,
 );

@@ -8,7 +8,9 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
 
-use super::{DaemonView, PromptStart, StartedTurn, TurnLimit, TurnTask, UNEXPECTED_STOP};
+use super::{
+    AtTurnEnd, DaemonView, PromptStart, StartedTurn, TurnLimit, TurnTask, UNEXPECTED_STOP,
+};
 use crate::app::daemon_host::sessions::{
     prompt_keys::PromptMessage,
     queued::Queued,
@@ -84,13 +86,17 @@ fn view_of(
     )
 }
 
-/// The turn `session` has under way, as a prompt starts it, which `cancel`
-/// cancels, and where it tells how it began.
-/// A pull request service over `home`'s state that reads no forge.
-fn test_pull_requests(home: &Path) -> PullRequests {
-    PullRequests::open(&home.join("daemon"), ScriptedForge::new())
+/// What a turn's end reads pull requests through, over `home`'s state and no
+/// forge.
+fn test_pull_requests(home: &Path) -> AtTurnEnd {
+    AtTurnEnd {
+        service: PullRequests::open(&home.join("daemon"), ScriptedForge::new()),
+        folder_repos: Default::default(),
+    }
 }
 
+/// The turn `session` has under way, as a prompt starts it, which `cancel`
+/// cancels, and where it tells how it began.
 fn started_turn(
     session: &LoadedSession,
     cancel: rho_sdk::CancellationToken,
@@ -490,6 +496,7 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
         rho_protocol::PromptAuthor::Person,
         super::marks::Sender::Person,
         /*written_by*/ None,
+        crate::app::bot::Asker::Other,
     );
     let start = began(start).await;
     // Released once the turn recorded its end.
@@ -544,6 +551,7 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
             rho_protocol::PromptAuthor::Client,
             super::marks::Sender::Person,
             /*written_by*/ None,
+            crate::app::bot::Asker::Other,
         );
         let start = began(start).await;
         // Released once the turn recorded its end.
@@ -661,6 +669,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             rho_protocol::PromptAuthor::Person,
             super::marks::Sender::Person,
             /*written_by*/ None,
+            crate::app::bot::Asker::Other,
         );
         if case.cancelled_first {
             session.cancel_turn();

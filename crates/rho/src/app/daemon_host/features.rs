@@ -19,9 +19,12 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::EndedBackground,
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
+        DaemonFeature::ForgeDiff,
         DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
+        DaemonFeature::Bot,
         DaemonFeature::GuestHost,
+        DaemonFeature::GuestPackInstall,
         DaemonFeature::Host,
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,
@@ -32,6 +35,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
         DaemonFeature::JoinOnce,
+        DaemonFeature::LinkedBot,
         DaemonFeature::MachineStarter,
         DaemonFeature::McpStatus,
         DaemonFeature::Mesh,
@@ -41,21 +45,25 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptRetries,
         DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
+        DaemonFeature::RepoWorktrees,
         DaemonFeature::RuntimeOptions,
         DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
+        DaemonFeature::SharedChecks,
         DaemonFeature::SharedSetup,
         DaemonFeature::StartedSessionReasoning,
         DaemonFeature::StartedSessionRuntimes,
         DaemonFeature::StartedSessionsInherit,
         DaemonFeature::SteerAttachments,
+        DaemonFeature::SteerModeCaps,
         DaemonFeature::SteerRetries,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SessionExport,
         DaemonFeature::StoredMcpSecrets,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
+        DaemonFeature::TriggerDailyLimit,
         DaemonFeature::Triggers,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
@@ -73,9 +81,6 @@ impl super::DaemonHost {
         let mut features = always();
         if self.machine.uploads.available() {
             features.insert(DaemonFeature::SessionUploads);
-        }
-        if self.sessions.has_bot() {
-            features.insert(DaemonFeature::Bot);
         }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);

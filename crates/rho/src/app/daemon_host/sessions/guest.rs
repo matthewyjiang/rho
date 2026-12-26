@@ -1,5 +1,6 @@
 //! A single guest grant follows one in-memory session. No open, attach or resume path.
 
+mod install;
 mod pack;
 mod server;
 
@@ -20,10 +21,12 @@ use super::{
     marks, mode_cap, reopen::parse_session, Entered, LoadedSession, OpenWith, Sessions, TurnTask,
 };
 use crate::app::{
+    bot::Asker,
     daemon_http::{bridge_store, tokens::DaemonTokenSet},
     http_guard::sha256_hex,
     prompt_content::Prompt,
 };
+pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
 
 const ADDRESS: &str = "127.0.0.1:8788";
@@ -33,7 +36,8 @@ pub(super) const MAX_TEXT: usize = 200 << 10;
 #[derive(Default)]
 pub(super) struct Sharing {
     active: Mutex<Option<Listener>>,
-    loading: Mutex<()>,
+    /// Held while the pack is read, or replaced by an install.
+    loading: Arc<Mutex<()>>,
 }
 
 struct Listener {
@@ -205,6 +209,15 @@ impl Sessions {
         GuestStatusResponse::new(active, pack_error)
     }
 
+    /// The installs of the pack these sessions are shared with, which
+    /// `stop` cuts short.
+    pub(in crate::app::daemon_host) fn guest_installs(
+        &self,
+        stop: CancellationToken,
+    ) -> GuestInstalls {
+        GuestInstalls::new(&self.rho_home, Arc::clone(&self.sharing.loading), stop)
+    }
+
     pub(in crate::app::daemon_host) async fn guest_revoke(&self, id: Option<&str>) {
         let mut active = self.sharing.active.lock().await;
         if let Some(listener) = active
@@ -287,7 +300,8 @@ impl Grant {
             // Revoke takes this same lock before cancellation. Never wait on it:
             // it may be joining this very connection.
             let _admission = sessions.sharing.active.try_lock().map_err(|_| Busy)?;
-            if !self.open() {
+            // The bot's session has nobody but its askers and its owner.
+            if !self.open() || session.bot.is_some() {
                 return Err(Closed);
             }
             let Entered::Started(started) = sessions
@@ -303,6 +317,7 @@ impl Grant {
             else {
                 return Err(Busy);
             };
+            sessions.background_history.prompted(&session.id);
             session.show_until_titled(&content);
             session.feed.person_prompt(&content);
             started
@@ -312,9 +327,16 @@ impl Grant {
             session,
             turn: started,
             stopping: sessions.stopping.clone(),
-            pull_requests: sessions.pull_requests.service().clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
         }
-        .spawn(prompt, PromptAuthor::Person, marks::Sender::Person, None);
+        .spawn(
+            prompt,
+            PromptAuthor::Person,
+            marks::Sender::Person,
+            /*written_by*/ None,
+            // A guest is not the owner.
+            Asker::Other,
+        );
         sessions
             .answer_prompt(sent, /*sent_again*/ false)
             .await

@@ -18,6 +18,7 @@ use {
         daemon_listen::Network,
         daemon_start_report::StartReport,
     },
+    crate::credential_store::under_way,
     crate::daemon::{
         self, AfterStop, ConnectAs, DaemonPaths, Ending, Executable, Handed, Served, Shutdown,
         StopRequests, DAEMON_RESTART_TIMEOUT,
@@ -477,6 +478,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.sweep_sync_journal().await }
     });
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.sweep_guest_installs().await }
+    });
     let pull_request_polls = {
         let host = Arc::clone(&host);
         // The same grace: both leave a client time to come back.
@@ -485,6 +490,10 @@ async fn run_foreground(
     let triggers = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
+    };
+    let lost_tasks = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
     };
     let bot = {
         let host = Arc::clone(&host);
@@ -531,7 +540,6 @@ async fn run_foreground(
         let own_store = || crate::credential_store::current_selection(store_environment).backend;
         network.listen(paths, pipes, own_store, &shutdown)
     });
-    let listened = listening.is_some();
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -596,6 +604,7 @@ async fn run_foreground(
     kept_up.abort();
     pull_request_polls.abort();
     triggers.abort();
+    lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
@@ -618,28 +627,58 @@ async fn run_foreground(
         // ends, as a stop does; the next client starts a new daemon.
         (served, ..) => served.release().map_err(Into::into),
     };
-    // The network's own reads of the credential store are on no connection
-    // the host hears of, and one can hang, as on a keychain that asks.
-    if host.abandoned_reads() || listened {
-        exit_past_abandoned_reads(i32::from(ended.is_err()));
-    }
+    exit_past_unfinished_work(paths, i32::from(ended.is_err()));
     ended
 }
 
-/// How long a stopped daemon's process may take to end where a read it no
-/// longer waits for may still run.
+/// How long a stopped daemon's process may take to end once it let go of its
+/// lock.
 //
 // Tripwire: ending the runtime drops every task at once and then waits for
-// its blocking threads, which finish in milliseconds unless one runs such a
-// read, as a list of the sessions on a slow disk, for minutes.
-const ABANDONED_READS_GRACE: Duration = Duration::from_secs(2);
+// its blocking threads, which finish in milliseconds unless one hangs, as on
+// a slow disk or a keychain that asks the user.
+const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
 
-/// Exits with `code` [`ABANDONED_READS_GRACE`] from now, unless the process
-/// ended by then. Another daemon may already run, but whoever watches this
-/// process, as a service manager does, would think it never stopped.
-fn exit_past_abandoned_reads(code: i32) {
+/// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
+/// ended by then, and says in the log what it gave up. Whoever watches this
+/// process, as a service manager does, would else think it never stopped. A
+/// signal ends it at once.
+///
+/// A credential write under way is still waited for, until it ends or
+/// another daemon runs: a sign-in saved through that one must not be
+/// replaced by this older write. Where another can start only once this
+/// process is gone, a write is given up with the rest.
+fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
+    let paths = paths.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(ABANDONED_READS_GRACE);
+        // First, so that no signal ends the process halfway through a swap.
+        let _no_swap = crate::update::hold_swaps();
+        StopRequests::end_the_process();
+        // Also for a write while another daemon runs already: a client
+        // starts one within milliseconds, but a person signs in through it
+        // only seconds later.
+        std::thread::sleep(UNFINISHED_WORK_GRACE);
+        match (under_way::reads(), under_way::writing()) {
+            (0, true) => {}
+            (0, false) => tracing::warn!(
+                "gave up on a call other than a credential read that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+            (reads, _) => tracing::warn!(
+                reads,
+                "gave up on credential reads that did not end within UNFINISHED_WORK_GRACE ({UNFINISHED_WORK_GRACE:?})"
+            ),
+        }
+        let written = under_way::finish_writes(
+            || {
+                tracing::warn!(
+                    "waiting to exit until a credential is saved, or another daemon runs"
+                )
+            },
+            || !daemon::STARTS_BESIDE_A_STOPPED_ONE || daemon::successor_runs(&paths),
+        );
+        if written == under_way::Writes::GivenUp {
+            tracing::warn!("gave up on saving a credential: another daemon runs, or can start only once this process ends");
+        }
         std::process::exit(code);
     });
 }

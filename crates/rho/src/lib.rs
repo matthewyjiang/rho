@@ -82,6 +82,7 @@ mod skills;
 mod sqlite_support;
 mod stdio;
 mod subagent;
+mod terminal_input;
 mod title;
 mod tls;
 mod toml_text;
@@ -97,6 +98,8 @@ pub(crate) mod workflow;
 mod workspace;
 mod worktree;
 
+#[doc(hidden)]
+pub use app::runtime;
 pub use app::{run, AutomationExit, AutomationInterrupted};
 pub use cli::Cli;
 pub use rho_providers as providers_lib;

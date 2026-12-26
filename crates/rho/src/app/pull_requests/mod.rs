@@ -2,11 +2,13 @@
 //!
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
-//! - [`gh`]: the [`gh::Forge`] seam and `GhCli`, which runs `gh` for it.
+//! - [`forge`]: the provider interface for reads and machine operations.
+//! - [`gh`]: `GhCli`, which runs `gh` for GitHub.
 //! - [`adapter`]: programs that connect other forges, run as another one.
 //! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
 //! - [`target`]: which pull request a text names.
 //! - [`watch`]: the pure evaluator of one watch against one read.
+//! - [`patch`]: what a pull request changes, as a patch cut to a limit.
 //! - [`news`]: news as the model reads it and as clients show it.
 //! - [`record`]: what the daemon keeps for one session: links, watches, news.
 //! - [`store`]: the per-session record files, replaced atomically.
@@ -15,6 +17,7 @@
 //! - [`interest`]: the leases clients take on what they list and show.
 //! - [`due`]: what a poll pass reads, from the state and the leases.
 //! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
+//! - [`line`]: who waits for a host, and the task that reads it in batches.
 //! - [`reader`]: the one door to the forges, a host at a time.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
@@ -27,12 +30,16 @@
 pub(crate) mod adapter;
 pub(crate) mod checkout;
 mod due;
+mod forge;
 mod gh;
 mod gh_query;
+mod gitlab;
 mod inbox;
 mod interest;
+mod line;
 mod model;
 mod news;
+mod patch;
 mod poller;
 mod reader;
 mod reads;
@@ -49,25 +56,27 @@ mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
+    forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
     gh::{
-        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, Sought, GH_ACTIONS,
-        GH_TOKEN_DEADLINE,
+        gh_failure, holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli, Sought,
+        GH_ACTIONS, GH_TOKEN_DEADLINE,
     },
     inbox::{
         CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
     interest::LISTED_LEASE,
-    model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
+    model::{Mergeable, PrId, PrState, Rollup, GITHUB},
+    patch::{quoted, Changes, Cut, Cutter},
     poller::WATCH_POLL,
     record::LinkOrigin,
-    registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
+    registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
     target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]
 pub(crate) use self::{
-    model::{BranchId, Head},
+    model::{BranchId, Head, RepoId},
     test_forge::ScriptedForge,
 };

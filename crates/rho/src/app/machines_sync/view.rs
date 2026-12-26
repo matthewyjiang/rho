@@ -18,6 +18,9 @@ use crate::app::mesh::vouch::full_grant;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View {
     pub(super) setup: SharedSetup,
+    /// Whether the daemon says what a restore allows, and checks what the
+    /// person saw ([`rho_protocol::methods::DaemonFeature::SharedChecks`]).
+    pub(super) checks: bool,
     pub(super) labels: Labels,
     pub(crate) this_machine: DaemonIdentity,
     /// The linked machines; why they can't be read otherwise, as while the
@@ -201,6 +204,7 @@ impl View {
         }
         Self {
             setup,
+            checks: false,
             labels: Labels::new(settings),
             this_machine,
             machines,

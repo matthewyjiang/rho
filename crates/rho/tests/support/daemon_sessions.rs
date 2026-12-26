@@ -301,6 +301,50 @@ impl Sandbox {
         .unwrap();
     }
 
+    /// Holds up every read and save of the sandbox's credentials, as a
+    /// keychain that asks the user does, until the returned file drops.
+    #[cfg(unix)]
+    pub(super) async fn hold_credentials(&self) -> std::fs::File {
+        use std::os::unix::fs::PermissionsExt;
+        // The one read of the credentials the daemon begins on its own.
+        self.poll_until("the daemon to look for push's setup", async || {
+            let log = self.isolated.daemon_log();
+            log.contains("push notifications are off").then_some(())
+        })
+        .await;
+        let lock = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(self.credentials_lock())
+            .unwrap();
+        self.poll_until("the credentials to be free", async || {
+            fs2::FileExt::try_lock_exclusive(&lock).ok()
+        })
+        .await;
+        // What `credentials_asked` sees change.
+        lock.set_permissions(std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        lock
+    }
+
+    /// Waits until a read or a save of the held credentials began: opening
+    /// the lock file, before it waits for the lock, makes it private again.
+    #[cfg(unix)]
+    pub(super) async fn credentials_asked(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        self.poll_until("the held credentials to be asked for", async || {
+            let lock = std::fs::metadata(self.credentials_lock()).unwrap();
+            (lock.permissions().mode() & 0o777 == 0o600).then_some(())
+        })
+        .await;
+    }
+
+    /// The file whose lock each read and save of the credentials takes.
+    #[cfg(unix)]
+    fn credentials_lock(&self) -> PathBuf {
+        self.isolated.rho_home().join("credentials/secrets.lock")
+    }
+
     /// Calls `attempt` every [`POLL_INTERVAL`] until it returns `Some`, and
     /// fails with the daemon log once [`DEADLINE`] passes.
     pub(super) async fn poll_until<T>(
@@ -1348,8 +1392,6 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 /// the request that opens a session to `--log-file`.
 #[cfg(unix)]
 pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
     let agents = sandbox.isolated.rho_home().join("agents");
     std::fs::create_dir_all(&agents).unwrap();
@@ -1361,17 +1403,15 @@ pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> Clien
     let bin = sandbox.workspace.parent().unwrap().join("fake-agy-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let agy = bin.join("agy");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &agy,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nafter=; for arg in \"$@\"; do [ \"$after\" != --log-file ] || echo session/new > \"$arg\"; after=\"$arg\"; done\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_antigravity_journal(sandbox).display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     sandbox
         .client_environment()
@@ -2901,6 +2941,7 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
                 SessionEvent::State { .. }
                     | SessionEvent::ProviderRequest
                     | SessionEvent::Usage { .. }
+                    | SessionEvent::TokenUsage(_)
                     | SessionEvent::TitleChanged { .. }
                     | SessionEvent::OptionsChanged { .. }
                     | SessionEvent::Background { .. }
@@ -3193,8 +3234,9 @@ async fn the_job_list_tells_what_a_waiting_job_asks() {
 }
 
 // Covers: a session a later daemon reopens lists the context its saved
-// conversation fills, with no cost, before it runs another turn; until it
-// is reopened the daemon follows nothing of its job.
+// conversation fills before it runs another turn, with no cost as none of its
+// requests had a price; until it is reopened the daemon follows nothing of its
+// job.
 // Owner: daemon job list.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_session_lists_its_context() {
@@ -3399,8 +3441,10 @@ async fn a_turn_that_asks_tells_the_hooks() {
     let home = sandbox.isolated.rho_home();
     let events = home.join("asked.jsonl");
     let hook = home.join("on-input-requested");
-    std::fs::write(&hook, format!("#!/bin/sh\ncat >> '{}'\n", events.display())).unwrap();
-    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(
+        &hook,
+        &format!("#!/bin/sh\ncat >> '{}'\n", events.display()),
+    );
     std::fs::write(
         home.join("hooks.toml"),
         format!(

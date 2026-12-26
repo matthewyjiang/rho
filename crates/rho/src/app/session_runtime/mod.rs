@@ -76,6 +76,7 @@ mod prompt_gate;
 mod prompt_turn;
 mod providers;
 mod pump;
+mod ran_on;
 mod saved_settings;
 mod session_tools;
 mod settings;
@@ -89,6 +90,7 @@ mod title;
 mod tool_sources;
 mod tree;
 mod turn;
+mod turn_anchor;
 mod workflow;
 mod workspace_rewind;
 
@@ -507,11 +509,21 @@ impl SessionRuntime {
         }
     }
 
+    /// The session as one of the machine's bot, if it is one.
+    pub(crate) fn bot(&self) -> Option<&crate::app::bot::BotSession> {
+        self.build.host.bot.as_ref()
+    }
+
     /// Whether running background work holds a prompt open, or the host
     /// wakes the idle session once it finishes, as the session's host says
     /// (see [`BackgroundWait::of`]).
     pub(crate) fn background_wait(&self) -> BackgroundWait {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+    }
+
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) fn lost_work(&self) -> Option<&crate::app::lost_work::LostInbox> {
+        self.build.host.lost_work.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

@@ -32,7 +32,7 @@ use rho_protocol::{
 use serde_json::json;
 
 pub(crate) use sender::{PushSender, Sent, SharedSender};
-use trigger::Due;
+use trigger::{Category, Due};
 
 /// One device a notification goes to, as its registration holds it.
 #[derive(Clone)]
@@ -135,50 +135,76 @@ impl Push {
     }
 
     /// Sends the push a waiting spell made `due` once `grace` resolves, if
-    /// push is still on and `still_waiting` says its request still waits on
-    /// the person, to the devices `context` names then; `title` gives the
-    /// session's title then. Returns the task, which tests wait on; `None`
-    /// while push is off.
+    /// push is still on and `begin` lets it go, to the devices `context` names
+    /// then; `title` gives the session's title then. `begin` is called once,
+    /// just before the push goes: it says whether the request still waits on
+    /// the person, and if so records its push as gone. `sending`, the
+    /// session's, lets one of its pushes go at a time. Returns the task, which
+    /// gives whom the push reached: `Nobody` also if its request was answered
+    /// first, `None` if push was off by then. No task while push is off.
     pub(crate) fn schedule(
         self: &Arc<Self>,
         due: Due,
         context: Arc<dyn PushContext>,
+        sending: Arc<tokio::sync::Mutex<()>>,
         grace: impl Future<Output = Duration> + Send + 'static,
-        still_waiting: impl Fn() -> bool + Send + 'static,
+        begin: impl FnOnce() -> bool + Send + 'static,
         title: impl Fn() -> Option<String> + Send + 'static,
-    ) -> Option<tokio::task::JoinHandle<()>> {
+    ) -> Option<tokio::task::JoinHandle<Option<Reach>>> {
         self.sender()?;
         let push = Arc::clone(self);
         Some(tokio::spawn(async move {
             tokio::time::sleep(grace.await).await;
             if !push.is_on() {
-                return;
+                return None;
             }
-            if !still_waiting() {
-                tracing::debug!(session = %due.session.as_str(), "answered within the push grace period");
-                return;
+            let _one_at_a_time = sending.lock().await;
+            if !begin() {
+                // It told no one, so it must not hold back the requests that
+                // still wait.
+                tracing::debug!(session = %due.session.as_str(), "answered before its push went");
+                return Some(Reach::Nobody);
             }
             let title = title().unwrap_or_default();
-            push.send(&Notification::request(&due, &title), &context)
-                .await;
+            let notification = Notification::request(&due, &title);
+            Some(push.send(&notification, &context).await)
         }))
     }
 
     /// Sends `notification` to the devices `context` names now, if push is
-    /// on.
-    pub(crate) async fn send(&self, notification: &Notification, context: &Arc<dyn PushContext>) {
+    /// on, and says whether any got it. Logs why one didn't.
+    pub(crate) async fn send(
+        &self,
+        notification: &Notification,
+        context: &Arc<dyn PushContext>,
+    ) -> Reach {
         let Some(sender) = self.sender() else {
-            return;
+            return Reach::Nobody;
         };
-        match read_targets(context).await {
-            Ok(targets) => {
-                send_to(notification, targets, sender.as_ref(), context).await;
-            }
+        let targets = match read_targets(context).await {
+            Ok(targets) => targets,
             Err(error) => {
                 tracing::warn!("could not read the devices registered for push: {error:#}");
+                return Reach::Nobody;
             }
+        };
+        if targets.is_empty() {
+            tracing::warn!("could not push a notification: no device is registered for push");
+        }
+        let deliveries = send_to(notification, targets, sender.as_ref(), context).await;
+        match deliveries.iter().any(|to| to.sent == Sent::Delivered) {
+            true => Reach::Device,
+            false => Reach::Nobody,
         }
     }
+}
+
+/// Whom a push reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// At least one device: Apple took it for that one.
+    Device,
+    Nobody,
 }
 
 /// One notification, before it is sealed to a device.
@@ -204,7 +230,15 @@ impl Notification {
         Self {
             session: due.session.clone(),
             category: due.category.aps(),
-            collapse_id: hashed_id(&due.session),
+            collapse_id: match due.category {
+                Category::Bot => crate::app::http_guard::sha256_hex(&format!(
+                    "the bot in {}",
+                    due.session.as_str()
+                )),
+                Category::Approval | Category::Plan | Category::Question | Category::Secret => {
+                    hashed_id(&due.session)
+                }
+            },
             content: due.content(title).map(Content::Request),
         }
     }

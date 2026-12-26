@@ -26,6 +26,20 @@ CREATE TABLE draft_attachments (
 );
 "#;
 
+/// Not a new schema version: a rho from before it refuses a newer file, and
+/// would lose its drafts over a table it never reads. Such a rho leaves the
+/// rows of a session it deletes.
+const SURFACE_INPUTS: &str = "
+CREATE TABLE IF NOT EXISTS surface_inputs (
+    owner    TEXT NOT NULL,
+    surface  TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    value    TEXT NOT NULL,
+    replaced TEXT NOT NULL,
+    PRIMARY KEY (owner, surface, path)
+) WITHOUT ROWID;
+";
+
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), DraftError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Read under the write lock: two processes may both find a new file.
@@ -40,6 +54,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), DraftError> {
         transaction.execute_batch(MIGRATION_1)?;
         transaction.pragma_update(None, "user_version", 1)?;
     }
+    transaction.execute_batch(SURFACE_INPUTS)?;
     transaction.commit()?;
     Ok(())
 }

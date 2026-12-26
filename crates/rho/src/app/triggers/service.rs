@@ -9,7 +9,9 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TurnId,
+};
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
@@ -19,8 +21,9 @@ use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
-    record::{By, Check, Refused},
-    run::{Opened, Run},
+    record::{By, Check, HeldTrigger, Refused},
+    rights::{Act, Rights},
+    run::{Opened, Run, RunTurn},
     store::Store,
 };
 
@@ -58,11 +61,19 @@ pub(crate) trait TriggerHost: Send + Sync {
     /// `output.max_output_bytes`, as the settings have it now.
     fn max_output_bytes(&self) -> usize;
 
+    /// `session`'s last turn, if Rho stopped during it.
+    fn cut_off_turn(&self, session: &SessionId) -> Option<TurnId>;
+
+    /// `session`'s rights over others; `None` for one it does not know.
+    fn rights(&self, session: &SessionId) -> Option<Rights>;
+
     /// The environment a check runs with: that of the user's login shell,
-    /// as a session's commands would get it.
-    fn check_environment(
-        &self,
-    ) -> std::pin::Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + '_>>;
+    /// as the commands of `session`, whose agent added its trigger, would get
+    /// it, or for a person's trigger those of no session.
+    fn check_environment<'a>(
+        &'a self,
+        session: Option<&'a SessionId>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>>;
 }
 
 /// The machine's triggers. Cheap to clone; clones share them.
@@ -201,14 +212,22 @@ impl Triggers {
     /// counts as seen.
     pub(crate) async fn save(
         &self,
-        trigger: Trigger,
+        mut trigger: Trigger,
         by: By<'_>,
     ) -> Result<Option<String>, Refused> {
+        if let (By::Agent(_), TriggerTarget::Workspace { path }) = (by, &mut trigger.target) {
+            // Resolved, so that the folder its rights reach is the one it
+            // runs in. One that isn't there, or is relative, is refused below.
+            if path.is_absolute() {
+                *path = crate::paths::canonicalize(&*path).unwrap_or_else(|_| path.clone());
+            }
+        }
+        self.permit(by, Act::Run, &trigger.target)?;
         let check_is_new = self.book().admit(&trigger, by)?;
         let folder = self.folder(&trigger.target)?;
         let printed = match &trigger.check {
             Some(command) if check_is_new => Some(
-                self.output_of(command, &folder)
+                self.output_of(command, &folder, by.agent())
                     .await
                     .map_err(Refused::Check)?,
             ),
@@ -218,10 +237,36 @@ impl Triggers {
         Ok(printed)
     }
 
+    /// Whether `by` may `act` on a trigger that sends to `target`.
+    pub(crate) fn permit(
+        &self,
+        by: By<'_>,
+        act: Act,
+        target: &TriggerTarget,
+    ) -> Result<(), Refused> {
+        match by {
+            By::Person => Ok(()),
+            By::Agent(session) => self.rights(session)?.permit(session, act, target),
+        }
+    }
+
+    /// `session`'s rights. One the daemon doesn't know is refused, never
+    /// taken for a person.
+    fn rights(&self, session: &SessionId) -> Result<Rights, Refused> {
+        let rights = self.0.host.rights(session);
+        rights.ok_or_else(|| Refused::UnknownSession(session.clone()))
+    }
+
     /// The trigger `name`, as it was set.
     pub(crate) fn get(&self, name: &str) -> Result<Trigger, Refused> {
         self.readable()?;
         self.book().trigger(name)
+    }
+
+    /// The session whose agent added the trigger `name`; `None` for a
+    /// person's.
+    pub(crate) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
+        self.book().added_by(name)
     }
 
     /// The folder a trigger that sends to `target` runs its check in.
@@ -241,18 +286,25 @@ impl Triggers {
         }
     }
 
-    /// `trigger`'s check, if it has one, as it runs in `folder`.
+    /// `trigger`'s check, if it has one, as it runs in `folder` for a trigger
+    /// `added_by` a session's agent or a person.
     pub(crate) async fn check_of(
         &self,
         trigger: &Trigger,
         folder: &Path,
+        added_by: Option<&SessionId>,
     ) -> Option<ProcessExecution> {
         let command = trigger.check.as_ref()?;
-        Some(self.execution(command, folder).await)
+        Some(self.execution(command, folder, added_by).await)
     }
 
-    async fn execution(&self, command: &str, folder: &Path) -> ProcessExecution {
-        let environment = self.0.host.check_environment().await;
+    async fn execution(
+        &self,
+        command: &str,
+        folder: &Path,
+        added_by: Option<&SessionId>,
+    ) -> ProcessExecution {
+        let environment = self.0.host.check_environment(added_by).await;
         check::execution(command, folder, environment)
     }
 
@@ -261,15 +313,26 @@ impl Triggers {
     }
 
     pub(crate) fn pause(&self, name: &str, paused: bool, by: By<'_>) -> Result<(), Refused> {
+        match by {
+            By::Agent(session) if paused && self.book().belongs_to(name, session) => {
+                self.rights(session)?;
+            }
+            By::Person | By::Agent(_) => {
+                let act = if paused { Act::End } else { Act::Run };
+                self.permit(by, act, &self.get(name)?.target)?;
+            }
+        }
         self.change(|book| book.pause(name, paused, by, unix_now_secs()))
     }
 
     /// Runs the trigger `name` now, with `text` in place of its check, and
-    /// says which session has the run once there is one.
+    /// says which session has the run once there is one. A person is not held
+    /// up by a session that could not be opened before.
     pub(crate) async fn run(
         &self,
         name: &str,
         text: Option<&str>,
+        by: By<'_>,
     ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
@@ -279,7 +342,13 @@ impl Triggers {
             TriggerTarget::Session { session } => self.is_busy(&session),
             _ => false,
         };
-        match self.change(|book| book.run(name, text, max_bytes, started))? {
+        let run = |book: &mut Book| {
+            if by == By::Person {
+                book.end_wait(name);
+            }
+            book.run(name, text, max_bytes, started)
+        };
+        match self.change(run)? {
             Step::Waits(name) => self.tell_arrived(&name),
             Step::Check(check) => match self.check(check).await? {
                 Checked::Waits => {}
@@ -332,14 +401,27 @@ impl Triggers {
         }
     }
 
-    /// What `command` prints in `folder`.
-    async fn output_of(&self, command: &str, folder: &Path) -> Result<String, String> {
-        check::run(&self.execution(command, folder).await).await
+    /// What `command` prints in `folder`, for a trigger `added_by` a
+    /// session's agent or a person.
+    async fn output_of(
+        &self,
+        command: &str,
+        folder: &Path,
+        added_by: Option<&SessionId>,
+    ) -> Result<String, String> {
+        if let Some(session) = added_by {
+            // Never without the limits of a session that had some.
+            self.rights(session)
+                .map_err(|unknown| unknown.to_string())?;
+        }
+        check::run(&self.execution(command, folder, added_by).await).await
     }
 
     /// Runs `check`; what it finds new waits for a session.
     pub(crate) async fn check(&self, check: Check) -> Result<Checked, Refused> {
-        let printed = self.output_of(&check.command, &check.folder).await;
+        let printed = self
+            .output_of(&check.command, &check.folder, check.added_by.as_ref())
+            .await;
         let max_bytes = self.0.host.max_output_bytes();
         self.book().check_ended(&check);
         self.tell_changed();
@@ -356,7 +438,7 @@ impl Triggers {
         let now = unix_now_secs();
         let mut book = self.book();
         let (step, next) = book.look(now, &chrono::Local);
-        if let Some(Step::Waits(_)) = step {
+        if matches!(step, Some(Step::Waits(_))) || book.has_held() {
             self.save_or_warn(&book);
         }
         drop(book);
@@ -371,6 +453,12 @@ impl Triggers {
         };
         let wait = next.map(|next| Duration::from_secs(next.saturating_sub(now)).min(CLOCK_LOOK));
         (check, wait)
+    }
+
+    /// What keeps triggers from running and is to be told now, each once.
+    /// Call after [`Self::look`], which saves that it was told.
+    pub(crate) fn take_held(&self) -> Vec<HeldTrigger> {
+        self.book().take_held()
     }
 
     /// Saves where each trigger's clock stands as the daemon stops, which a
@@ -389,13 +477,13 @@ impl Triggers {
 
     /// The session of the run of `name` is about to be opened.
     pub(crate) fn opening(&self, name: &str) {
-        self.record(|book| book.opening(name));
+        self.record(|book| book.opening(name, unix_now_secs()));
     }
 
     /// What came of opening the session of the run of `name`.
     pub(crate) fn opened(&self, name: &str, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(name, opened));
+        self.record(|book| book.opened(name, opened, unix_now_secs()));
         if is_there {
             self.tell_arrived(name);
         }
@@ -424,9 +512,35 @@ impl Triggers {
         self.record(|book| book.taken(session, runs));
     }
 
-    /// A person spoke in `session`: its agent may add triggers again.
-    pub(crate) fn person_spoke(&self, session: &SessionId) {
-        self.record(|book| book.person_spoke(session));
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
+        // Asked at the end of each turn.
+        if self.book().is_read_in(session) {
+            self.record(|book| book.turn_ended(session, turn));
+        }
+    }
+
+    /// Finds the runs whose turn was cut off as Rho last stopped, which their
+    /// sessions' jobs say. Call once, as Rho starts, before any is continued.
+    pub(crate) fn find_cut_off(&self) {
+        for session in self.sessions() {
+            if let Some(turn) = self.0.host.cut_off_turn(&session) {
+                self.turn_ended(&session, &RunTurn::CutOff(turn));
+            }
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off: how that ends is how the
+    /// turn ended for the runs it read.
+    pub(crate) fn continued(&self, turn: &TurnId) {
+        self.record(|book| book.continued(turn));
+    }
+
+    /// `by` sent `session` a message: after a person's, its agent may add
+    /// triggers again, and after one of an agent that may not, it may not
+    /// either.
+    pub(crate) fn spoke(&self, by: By<'_>, session: &SessionId) {
+        self.record(|book| book.spoke(by, session));
     }
 
     /// `session` was deleted, and its triggers go with it.

@@ -44,8 +44,7 @@ impl Fixture {
             format!("version = 1\n\n{}", self.entries.join("\n")),
         )
         .unwrap();
-        let catalog =
-            HookCatalog::discover(Some(self.home.path()), None, ProjectTrust::Untrusted).unwrap();
+        let catalog = HookCatalog::discover(Some(self.home.path()), None, ProjectTrust::Untrusted);
         (
             self.home,
             Arc::new(HookEngine::new(

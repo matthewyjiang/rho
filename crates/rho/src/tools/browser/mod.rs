@@ -12,11 +12,13 @@
 mod actions;
 mod calls;
 mod captured;
+mod crashed;
 mod cursor;
 mod documents;
 mod downloads;
 mod inputs;
 mod keys;
+mod loading;
 mod opt_in;
 mod person;
 mod reads;

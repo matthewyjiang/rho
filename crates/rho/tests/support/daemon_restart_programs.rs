@@ -1,7 +1,5 @@
 //! `rho daemon restart` while a program prints a credential.
 
-use std::os::unix::fs::PermissionsExt;
-
 use super::{
     bedrock::{client_with_aws, prompt, start_bedrock_daemon},
     sessions::Sandbox,
@@ -76,8 +74,7 @@ async fn a_restart_leaves_no_aws_behind() {
 async fn a_restart_leaves_no_credential_command_behind() {
     let sandbox = Sandbox::new();
     let token = sandbox.workspace.join("token");
-    std::fs::write(&token, format!("#!/bin/sh\n{}\n", hanging(&sandbox))).unwrap();
-    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(&token, &format!("#!/bin/sh\n{}\n", hanging(&sandbox)));
     std::fs::write(
         &sandbox.isolated.config_path,
         format!(

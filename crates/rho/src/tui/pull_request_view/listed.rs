@@ -99,7 +99,7 @@ pub(super) fn none_text(set: &SessionPullRequests, now: i64) -> String {
     let name = branch.branch.as_deref().unwrap_or("this branch");
     match &branch.lookup {
         BranchLookup::NotGit if set.repos_cut_short => {
-            "No pull request: could not search all of this folder in time".to_owned()
+            "No pull request: could not read all of this folder".to_owned()
         }
         BranchLookup::NotGit if !set.repos.is_empty() => {
             "No pull request in this folder's repositories".to_owned()

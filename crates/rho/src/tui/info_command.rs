@@ -1,17 +1,13 @@
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{borrow::Cow, path::PathBuf};
 
 use ratatui::text::Line;
-use rho_protocol::SessionCapability;
-use rho_providers::model::{ContextUsage, ContextUsageSource, ModelMetadata, ModelUsage};
+use rho_protocol::{SessionCapability, TokenUsage};
+use rho_providers::model::{ContextUsage, ContextUsageSource, ModelMetadata};
 
 use super::{
     command_block::CommandBlock,
-    model_performance::ModelPerformanceSummary,
     types::ExtraCosts,
-    usage_cost::{
-        cache_hit_percent, context_fill_percent, display_input_tokens, resolved_context_window,
-        resolved_usage_cost_usd_micros, session_total_cost_usd_micros, CostSource,
-    },
+    usage_cost::{context_fill_percent, resolved_context_window, session_total_cost_usd_micros},
     workspace::git_branch,
     App,
 };
@@ -85,21 +81,15 @@ pub(super) struct RuntimeInfo {
     permission_mode: String,
     advisor: String,
     billing: BillingInfo,
-    cost_source: CostSource,
+    /// The cost adds an estimate of the response under way.
+    cost_estimated: bool,
     cwd: PathBuf,
     /// Directories added to the session's workspace scope.
     added_dirs: Vec<PathBuf>,
     branch: Option<String>,
-    usage: Option<ModelUsage>,
-    latest_usage: Option<ModelUsage>,
-    /// Session cache hit rate over durable usage only.
-    ///
-    /// Kept separate from [`Self::usage`], which folds in the display-only live
-    /// stream estimate. That estimate reports fabricated uncached input and no
-    /// cache fields, so folding it in would dilute the rate mid-turn.
-    session_cache_hit_percent: Option<f64>,
-    cache_rebilled: super::cache_stats::CacheRebilled,
-    model_performance: ModelPerformanceSummary,
+    main_cost_usd_micros: Option<u64>,
+    /// The session's tokens as its daemon counted them, if it did.
+    tokens: Option<TokenUsage>,
     context_usage: Option<ContextUsage>,
     /// The Compaction section, read from the daemon after the overlay
     /// opens.
@@ -204,30 +194,16 @@ impl App {
                 &self.info.runtime.provider,
                 &self.info.runtime.auth,
             ),
-            cost_source: if self.usage.live_stream.is_active() {
-                CostSource::Estimated
-            } else {
-                self.usage.usage_cost_tracker.cumulative_source()
-            },
+            cost_estimated: self.usage.live_stream.is_active(),
             cwd: self.info.runtime.cwd.clone(),
             added_dirs: self.info.runtime.added_dirs.as_slice().to_vec(),
             branch: git_branch(&self.info.runtime.cwd),
-            usage: super::usage_cost::display_usage_with_live(
-                self.usage.cumulative_usage.as_ref(),
+            main_cost_usd_micros: super::usage_cost::main_cost_with_live(
+                self.usage.main_cost_usd_micros,
                 &self.usage.live_stream,
                 self.model_metadata.as_ref(),
             ),
-            latest_usage: self.usage.latest_usage.clone(),
-            session_cache_hit_percent: self
-                .usage
-                .cumulative_usage
-                .as_ref()
-                .and_then(cache_hit_percent),
-            cache_rebilled: self.usage.cache_stats.rebilled().clone(),
-            model_performance: self
-                .usage
-                .model_performance
-                .summary(&self.info.runtime.model_call_profile()),
+            tokens: self.usage.tokens,
             context_usage: self.usage.current_context.clone(),
             // The daemon reports it once asked, below.
             compaction: CompactionSection::Absent,
@@ -347,38 +323,6 @@ pub(super) fn runtime_info_lines(info: &RuntimeInfo, width: usize) -> Vec<Line<'
         CompactionSection::Report(_) | CompactionSection::Absent => {}
     }
 
-    if let Some(metrics) = info.model_performance.latest_call {
-        block.push_section("Last model call");
-        if let Some(duration) = metrics.time_to_first_token {
-            block.push_field("First event", &format_duration(duration));
-        }
-        if let Some(duration) = metrics.generation_time {
-            block.push_field("Generation", &format_duration(duration));
-        }
-        push_optional_number(
-            &mut block,
-            "Generation tokens",
-            metrics.resolved_generation_tokens(),
-        );
-        push_optional_number(&mut block, "Output tokens", metrics.output_tokens);
-        if let Some(rate) = metrics.generation_tokens_per_second() {
-            block.push_field("Generation rate", &format!("{rate:.1} tok/s"));
-        }
-        if let Some(rate) = metrics.response_tokens_per_second() {
-            block.push_field("Response rate", &format!("{rate:.1} tok/s"));
-        }
-        block.push_field("Total latency", &format_duration(metrics.total_latency));
-    }
-
-    if let Some(rate) = info.model_performance.average_generation_tokens_per_second {
-        block.push_section("Model performance");
-        block.push_field("Average generation", &format!("{rate:.1} tok/s"));
-        block.push_field(
-            "Samples",
-            &info.model_performance.eligible_calls.to_string(),
-        );
-    }
-
     block.push_section("Workspace");
     block.push_field("Directory", &info.cwd.display().to_string());
     for dir in &info.added_dirs {
@@ -419,37 +363,42 @@ fn push_usage_fields(block: &mut CommandBlock, info: &RuntimeInfo) {
         block.push_field("Context", "not reported");
     }
 
-    let Some(usage) = info.usage.as_ref() else {
-        if info.extra.total() == 0 {
-            block.push_note("No token usage recorded yet.");
-        } else {
-            push_cost_fields(block, info, None);
-        }
-        return;
-    };
-
-    push_optional_number(block, "Input tokens", display_input_tokens(usage));
-    push_optional_number(block, "Output tokens", usage.output_tokens);
-    push_optional_number(block, "Cache read", usage.cache_read_tokens);
-    push_optional_number(block, "Cache write", usage.cache_write_tokens);
-    if let Some(hit) = format_cache_hit(info) {
-        block.push_field("Cache hit", &hit);
+    // A daemon that reports a context but no tokens predates them.
+    if info.tokens.is_none() && info.context_usage.is_none() {
+        block.push_note("No token usage recorded yet.");
     }
-    if let Some(rebilled) = format_cache_rebilled(&info.cache_rebilled, info.billing) {
-        block.push_field("Cache re-billed", &rebilled);
+    if let Some(tokens) = info.tokens {
+        push_token_fields(block, tokens);
     }
-
-    let main_cost_micros = resolved_usage_cost_usd_micros(usage, info.model_metadata.as_ref());
-    push_cost_fields(block, info, main_cost_micros);
+    push_cost_fields(block, info);
 }
 
-fn push_cost_fields(block: &mut CommandBlock, info: &RuntimeInfo, main_cost_micros: Option<u64>) {
+/// The counts the session's daemon reported; a count no provider reported
+/// has no row.
+fn push_token_fields(block: &mut CommandBlock, tokens: TokenUsage) {
+    for (label, count) in [
+        ("Input tokens", tokens.input_tokens),
+        ("Output tokens", tokens.output_tokens),
+        ("Cache read", tokens.cache_read_tokens),
+        ("Cache write", tokens.cache_write_tokens),
+    ] {
+        if let Some(count) = count {
+            block.push_field(label, &format_number(count));
+        }
+    }
+    if let Some(percent) = tokens.cache_hit_percent() {
+        block.push_field("Cache hit", &format!("{percent:.1}%"));
+    }
+}
+
+fn push_cost_fields(block: &mut CommandBlock, info: &RuntimeInfo) {
+    let main_cost_micros = info.main_cost_usd_micros;
     let extra = info.extra;
     let Some(total_micros) = session_total_cost_usd_micros(main_cost_micros, extra.total()) else {
         return;
     };
     let equivalent = cost_equivalent_suffix(info.billing);
-    let main_qualifier = if info.cost_source == CostSource::Estimated {
+    let main_qualifier = if info.cost_estimated {
         " estimated"
     } else {
         ""
@@ -514,55 +463,6 @@ fn cost_equivalent_suffix(billing: BillingInfo) -> &'static str {
     }
 }
 
-fn push_optional_number(block: &mut CommandBlock, label: &str, value: Option<u64>) {
-    if let Some(value) = value {
-        block.push_field(label, &format_number(value));
-    }
-}
-
-/// Single cache-hit line covering session and latest-request rates.
-fn format_cache_hit(info: &RuntimeInfo) -> Option<String> {
-    let latest = info.latest_usage.as_ref().and_then(cache_hit_percent);
-    match (info.session_cache_hit_percent, latest) {
-        (Some(session), Some(latest)) => Some(format!(
-            "{session:.1}% session · {latest:.1}% latest request"
-        )),
-        (Some(session), None) => Some(format!("{session:.1}% session")),
-        (None, Some(latest)) => Some(format!("{latest:.1}% on the latest request")),
-        (None, None) => None,
-    }
-}
-
-/// Session re-bill line for `/info`. Hidden until at least one counted miss.
-fn format_cache_rebilled(
-    rebilled: &super::cache_stats::CacheRebilled,
-    billing: BillingInfo,
-) -> Option<String> {
-    if rebilled.miss_count == 0 {
-        return None;
-    }
-    let miss_label = if rebilled.miss_count == 1 {
-        "1 miss".to_string()
-    } else {
-        format!("{} misses", rebilled.miss_count)
-    };
-    let tokens = format_number(rebilled.missed_tokens);
-    Some(if rebilled.extra_cost_usd_micros > 0 {
-        let cost = format_usd(rebilled.extra_cost_usd_micros);
-        let cost = if rebilled.unpriced_miss_count > 0 {
-            format!("{cost} partial")
-        } else {
-            cost
-        };
-        format!(
-            "{cost} ({tokens} tokens, {miss_label}){}",
-            cost_equivalent_suffix(billing)
-        )
-    } else {
-        format!("{tokens} tokens ({miss_label})")
-    })
-}
-
 /// Formats the `/info` context row; shows consumption even when no limit is
 /// reported.
 fn format_context_row(
@@ -594,14 +494,6 @@ fn format_context_row(
         format_number(tokens),
         format_number(window)
     ))
-}
-
-fn format_duration(duration: Duration) -> String {
-    if duration < Duration::from_secs(1) {
-        format!("{} ms", duration.as_millis())
-    } else {
-        format!("{:.1} s", duration.as_secs_f64())
-    }
 }
 
 #[cfg(test)]
@@ -654,80 +546,6 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn cache_hit_percent_uses_total_prompt_tokens() {
-        let usage = ModelUsage {
-            input_tokens: Some(5_000),
-            cache_read_tokens: Some(95_000),
-            cache_write_tokens: Some(0),
-            ..ModelUsage::default()
-        };
-        assert_eq!(
-            cache_hit_percent(&usage).map(|percent| format!("{percent:.1}")),
-            Some("95.0".into())
-        );
-        // Providers that do not report cache accounting have no rate at all.
-        assert_eq!(cache_hit_percent(&ModelUsage::default()), None);
-    }
-
-    #[test]
-    fn cache_rebilled_field_covers_cost_and_count_forms() {
-        use super::super::cache_stats::CacheRebilled;
-
-        assert_eq!(
-            format_cache_rebilled(&CacheRebilled::default(), BillingInfo::Metered),
-            None
-        );
-        assert_eq!(
-            format_cache_rebilled(
-                &CacheRebilled {
-                    missed_tokens: 45_230,
-                    miss_count: 3,
-                    extra_cost_usd_micros: 324_000,
-                    unpriced_miss_count: 0,
-                },
-                BillingInfo::Metered,
-            ),
-            Some("$0.324 (45,230 tokens, 3 misses)".into())
-        );
-        assert_eq!(
-            format_cache_rebilled(
-                &CacheRebilled {
-                    missed_tokens: 1_000,
-                    miss_count: 1,
-                    extra_cost_usd_micros: 0,
-                    unpriced_miss_count: 1,
-                },
-                BillingInfo::Metered,
-            ),
-            Some("1,000 tokens (1 miss)".into())
-        );
-        assert_eq!(
-            format_cache_rebilled(
-                &CacheRebilled {
-                    missed_tokens: 2_000,
-                    miss_count: 2,
-                    extra_cost_usd_micros: 100_000,
-                    unpriced_miss_count: 0,
-                },
-                BillingInfo::Subscription,
-            ),
-            Some("$0.100 (2,000 tokens, 2 misses) API equivalent".into())
-        );
-        assert_eq!(
-            format_cache_rebilled(
-                &CacheRebilled {
-                    missed_tokens: 8_000,
-                    miss_count: 2,
-                    extra_cost_usd_micros: 1_800,
-                    unpriced_miss_count: 1,
-                },
-                BillingInfo::Metered,
-            ),
-            Some("$0.002 partial (8,000 tokens, 2 misses)".into())
-        );
     }
 
     // Covers: the /info context row shows consumption without a reported

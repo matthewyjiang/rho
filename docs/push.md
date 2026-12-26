@@ -39,6 +39,8 @@ All three use the daemon's credential store, the one its config selects, even wh
 
 A session's **waiting spell** starts when it opens a request a person must answer, while none was open, the same moment the `input_requested` [hook](/hooks) fires. It ends once every such request is answered or withdrawn. The daemon sends at most one notification per spell, to every registered device. A question the daemon gave the session that started the asking one, which may answer it, starts no spell.
 
+A spell also ends when its notification tells no one: you answered its request before the notification went, or it reached no device, as when the daemon can't read the registered devices, none is registered, or every one failed after the retries. The oldest other request that waits for you and has had no notification then starts a new spell, with a grace period and one notification of its own; if there is none, the next one to open does. What the machine's bot asks can wait for days, so it and a turn's requests each have a spell of their own, and neither holds back the other's notification. A notification that reached no device isn't sent again while its request waits for you. A session sends one notification about its requests at a time.
+
 The notification waits out a **grace period** first and goes only if the request that started the spell is still open, so one you answer at your desk doesn't buzz your phone. The period is the `push.grace_secs` setting, 10 seconds by default; a change applies from the next spell.
 
 **Delivery** is HTTP/2 to Apple's endpoint for the device's environment, with an ES256 provider token signed by your key and renewed every 40 minutes. A `429` or `5xx`, or no answer, is retried 5 times with a doubling gap from 1 second; anything else is not. When APNs answers `410 Unregistered` or `400 BadDeviceToken`, the device's token is dead and its registration is dropped; the app registers again when it next runs. The daemon logs failures by device name, never with a token or the payload.
@@ -51,10 +53,11 @@ Any agent can mark as much as it likes, so these hold it back:
 
 - **One for everything new.** What begins to wait during the grace period joins the same notification, which names the first and says how many more there are.
 - **Then none until you come back** to the session: you open it, prompt or steer it, answer a request, or act on a surface. Having the session on screen as its turn ends doesn't count: the daemon ignores a `rho/session/seen` that comes within about 5 seconds of the session's job changing `state` for this. It learns that you opened the session only from a client that says so each time ([seen sessions](/protocol#seen-sessions)).
+- **One that reaches no device doesn't count.** When the daemon can't read the registered devices, none is registered, or every one failed after the retries, the next thing that begins to wait sends a notification again. The lost one isn't sent again. What begins to wait while a notification is still being sent goes in one of its own, after a grace period, if that one fails or you came back to the session first.
 - **Only for something new.** A surface written again, a part that comes back under its id, a reload and a restart send nothing. The daemon remembers the last 256 parts of each session.
 - **Not for a session you put away:** one you snoozed, or marked done with nothing happening in it since.
 
-If the daemon stops during the grace period, the next one waits a whole one again and then sends. What begins to wait while push is off is never sent later.
+If the daemon stops during the grace period, the next one waits a whole one again and then sends. If it stops while sending, that notification counts as one that reached no device. What begins to wait while push is off is never sent later.
 
 ## Registering a device
 
@@ -115,7 +118,7 @@ The request carries these headers:
 | --- | --- | --- |
 | `apns-push-type` | `alert` | A notification the person sees. |
 | `apns-topic` | the setup's `--topic` | The app it's for. |
-| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session's requests replaces an older one. One about its surfaces has an id of its own, so it replaces only its own kind, never a request you can still answer. |
+| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session's requests replaces an older one. One about its surfaces, and one about what the machine's bot asks, has an id of its own, so it replaces only its own kind, never a request you can still answer. |
 | `apns-expiration` | now + 1 hour | Apple keeps trying a device it can't reach for an hour. Past that, "needs you" is likely stale: you've answered elsewhere or the turn moved on. |
 | `apns-priority` | `10` | Delivered at once. |
 
@@ -134,7 +137,7 @@ The request carries these headers:
 | `request` | The open request's number, which an answer names. A daemon with the `unique_input_ids` feature never gives it to another of the session's requests; an earlier one starts the numbers over when it restarts or reloads the session. |
 | `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
-| `question` | What the request asks, cut to fit: the command a tool would run, the plan's summary, or the first question. |
+| `question` | What the request asks, cut to fit: the command a tool would run, followed by the reason in parentheses if it has one and then the text it sends to a session, the plan's summary, or the first question. A reason can end with text an agent wrote, such as the prompt of a trigger with a check, in quotes. |
 | `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.

@@ -4,12 +4,12 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
-use super::{migrations, Draft, DraftAttachment, DraftError, DraftMessage, DraftOwner};
+use super::{inputs, migrations, Draft, DraftAttachment, DraftError, DraftMessage, DraftOwner};
 
 /// The drafts database. Rho processes write it concurrently through WAL.
 #[derive(Clone, Debug)]
 pub(crate) struct DraftStore {
-    db: OwnerOnlySqlite,
+    pub(super) db: OwnerOnlySqlite,
 }
 
 impl DraftStore {
@@ -117,15 +117,16 @@ impl DraftStore {
         read(&self.db.open_write_connection()?, owner)?.shown
     }
 
-    /// Drops the drafts of `owners`, those that have one.
+    /// Drops the drafts of `owners` and what they entered on surfaces.
     pub(crate) fn remove<'a>(
         &self,
         owners: impl IntoIterator<Item = &'a DraftOwner>,
     ) -> Result<(), DraftError> {
         self.db.with_immediate_transaction(|transaction| {
-            owners
-                .into_iter()
-                .try_for_each(|owner| remove(transaction, owner, Slots::All))
+            owners.into_iter().try_for_each(|owner| {
+                remove(transaction, owner, Slots::All)?;
+                inputs::remove(transaction, owner)
+            })
         })
     }
 

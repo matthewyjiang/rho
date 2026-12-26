@@ -23,7 +23,36 @@ pub(in crate::app) fn read<T: DeserializeOwned + Default>(
 /// directory that names it.
 pub(in crate::app) fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     let dir = path.parent().context("the file has no directory")?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    persist(tempfile::NamedTempFile::new_in(dir)?, path, value)
+}
+
+/// As [`write`], for a file with one writer at a time whose content a person
+/// can delete. It is staged under one name, so what a Rho that was killed
+/// while writing left there is gone with the next write.
+pub(in crate::app) fn write_over_leftover(
+    path: &Path,
+    value: &impl Serialize,
+) -> anyhow::Result<()> {
+    let dir = path.parent().context("the file has no directory")?;
+    let mut name = path.file_name().context("the file has no name")?.to_owned();
+    name.push(".tmp");
+    match fs::remove_file(dir.join(&name)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        Ok(()) | Err(_) => {}
+    }
+    let staged = tempfile::Builder::new()
+        .prefix(&name)
+        .rand_bytes(0)
+        .tempfile_in(dir)?;
+    persist(staged, path, value)
+}
+
+fn persist(
+    mut staged: tempfile::NamedTempFile,
+    path: &Path,
+    value: &impl Serialize,
+) -> anyhow::Result<()> {
+    let dir = path.parent().context("the file has no directory")?;
     serde_json::to_writer(&mut staged, value)?;
     staged.as_file().sync_all()?;
     staged.persist(path)?;

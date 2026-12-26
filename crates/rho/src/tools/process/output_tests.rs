@@ -28,6 +28,7 @@ fn snapshot() -> Snapshot {
         ],
         exit_code: None,
         terminal_detail: None,
+        note: None,
     }
 }
 
@@ -64,7 +65,8 @@ fn snapshot_text_keeps_id_command_state_cursor_and_streams() {
 }
 
 // Covers: every terminal failure reaches callers as a failed tool output;
-// live snapshots remain successful observations.
+// live snapshots remain successful observations, and a stop that ended the
+// process did what was asked.
 // Owner: process output adapter
 #[test]
 fn rendered_process_outcomes_flag_failures() {
@@ -81,10 +83,21 @@ fn rendered_process_outcomes_flag_failures() {
         let mut snapshot = snapshot();
         snapshot.state = state;
         snapshot.exit_code = exit_code;
+        let stopped = Stopped::Ended(StopEnd {
+            snapshot: snapshot.clone(),
+            signal: None,
+            unread_from: 0,
+            left_out_from: None,
+        });
         let output = render_snapshot(snapshot)
             .into_tool_output(rho_sdk::tool::ToolMetadata::new())
             .unwrap();
         assert_eq!(output.is_failure(), failed, "{state:?}, {exit_code:?}");
+        assert_eq!(
+            render_stop("proc-1".into(), stopped).is_failure(),
+            failed && state != State::Terminated,
+            "stop: {state:?}, {exit_code:?}"
+        );
     }
 }
 

@@ -255,6 +255,12 @@ branch, when all of these are true:
   checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
+- For the daemon's own pass, a worktree on no branch has no commits that no
+  branch or tag has, even when your branch has the same changes, as after a
+  squash merge.
+- For the daemon's own pass, no session that still exists worked in it, or in
+  a folder in it, for a day: the worktree's own, a fork, or any other. If the
+  daemon can't tell, the worktree stays.
 - `git worktree lock` hasn't locked it.
 - The worktree has no uncommitted or untracked changes, those `git status`
   doesn't show included: edits to files marked `assume-unchanged` or
@@ -271,14 +277,15 @@ path, Rho checks again that nothing uses it and that nothing in it changed.
 
 Rho checks only local git and fetches nothing for cleanup. The next worktree
 that starts from the remote fetches its default branch, and so does a `git
-fetch` of your own. A squash merge whose base changed nearby lines first
-needs git 2.38 or later to detect. Files git ignores, such as `.env` or
+fetch` of your own. A squash merge whose base changed nearby lines first needs
+git 2.38 or later to detect. Files git ignores, such as `.env` or
 `node_modules`, go with the worktree, and Rho doesn't look inside folders git
 ignores: a repository in one goes too. So do commits that only the worktree's
-reflog names, such as ones you amended. A worktree on no branch goes once its
-changes are merged, and nothing keeps its own commits after a squash or rebase
-merge. If the repository has a git clean filter, such as one that strips the
-output from notebooks, what it left out of your commits goes too.
+reflog names, such as ones you amended. A prune you run removes a worktree on
+no branch once its changes are merged, and nothing keeps its own commits after
+a squash or rebase merge. If the repository has a git clean filter, such as one
+that strips the output from notebooks, what it left out of your commits goes
+too.
 
 If you reopen a daemon session later, the daemon restores its worktree on the
 branch. A worktree no session owns doesn't come back.
@@ -559,9 +566,18 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
 | `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
-| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. |
+| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID] [--daily-limit COUNT]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |
 | `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
 | `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
+| `rho bot [--json]` | Show the machine's [bot](/bot), its Discord channels, and who has access. |
+| `rho bot add --name <NAME> [--face FACE]` | Add a bot that lives in Rho, without Discord. |
+| `rho bot add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
+| `rho bot chat` | Open your private chat with the bot in the terminal. |
+| `rho bot set [--name NAME] [--face FACE]` | Change the bot's name or face. |
+| `rho bot channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
+| `rho bot access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
+| `rho bot can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
+| `rho bot rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |

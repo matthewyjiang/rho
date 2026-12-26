@@ -38,10 +38,10 @@ async fn a_restart_reads_the_history_since_and_only_threads_with_news() {
     fake.read(&bots).await;
     let work = Level::Work;
     let asks = [
-        ask(201, None, JOHN, Level::Ask),
+        ask(201, /*thread*/ None, JOHN, Level::Ask),
         ask(202, Some(ChannelId(300)), JOHN, Level::Ask),
         ask(203, Some(ChannelId(301)), JOHN, Level::Ask),
-        ask(204, None, OWNER, work),
+        ask(204, /*thread*/ None, OWNER, work),
     ];
     assert_eq!(take_all(&bots), asks);
     let requests = [

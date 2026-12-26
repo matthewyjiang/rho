@@ -56,6 +56,21 @@ impl LongText {
         }
     }
 
+    /// Without a character that `last`, the raw bytes the text ends with,
+    /// holds only a part of: the rest may still come.
+    pub(crate) fn without_partial_end(mut self, last: &[u8]) -> Self {
+        if without_partial_char(last).len() < last.len() {
+            let end = if self.lost == 0 {
+                &mut self.start
+            } else {
+                &mut self.end
+            };
+            // Decoded, it is one replacement character.
+            end.pop();
+        }
+        self
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.start.len() + self.lost + self.end.len()
     }

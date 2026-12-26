@@ -22,14 +22,17 @@ use std::{
 
 use rho_a2ui::{
     parse_payload, Action, AgentMessage, AllowedMessage, Catalog, Express, Framing, Functions,
-    MessageProcessor, PromptOptions, Property, Resolved, ResolvedComponent, Scope, Validation,
-    ValidationConfig,
+    MessageProcessor, PromptOptions, Property, Resolved, ResolvedComponent, Scope, Surface,
+    Validation, ValidationConfig,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
-use super::reach::{misplaced, reached, removed};
+use super::{
+    answers::{answers, SurfaceAnswer},
+    reach::{misplaced, reached, removed},
+};
 use crate::session::tree::ShownSurface;
 
 #[path = "waiting.rs"]
@@ -48,7 +51,7 @@ const ALLOWED: [AllowedMessage; 4] = [
 /// How many components one call resolves. A template over a long list
 /// resolves a component per item, and a surface that large is checked only
 /// this far.
-const MAX_RESOLVED: usize = 2_000;
+pub(super) const MAX_RESOLVED: usize = 2_000;
 
 static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
     Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
@@ -81,6 +84,14 @@ pub(crate) struct SurfaceRequest {
 }
 
 impl SurfaceRequest {
+    fn compile(&self, call_id: &str) -> Result<Vec<Value>, String> {
+        EXPRESS
+            .compile(&self.express, &self.surface_id(call_id))
+            .map_err(|error| {
+                format!("{error}\nTo read the notation, call this tool with `notation: true`.")
+            })
+    }
+
     /// The request of a saved `ui` call's arguments, or `None` when they
     /// are not a request, which the live call refused too.
     pub(crate) fn of_arguments(arguments: &Value) -> Option<Self> {
@@ -129,13 +140,15 @@ impl SurfaceContent {
     }
 }
 
-/// Something the user did on a surface, as the model reads it.
+/// Something the user did on a surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SurfaceAction {
     pub(crate) surface: String,
     /// The body of A2UI's `action` message, with the surface's data model
-    /// as `dataModel` when the client sent one.
+    /// as `dataModel` when the client sent one: what the model reads.
     pub(crate) action: Value,
+    /// What it answers, as the transcript shows it.
+    pub(crate) answers: Vec<SurfaceAnswer>,
 }
 
 /// A session's surfaces, shared by its `ui` tool, its replay and its host.
@@ -269,7 +282,7 @@ impl SurfaceHost {
         call_id: &str,
         request: &SurfaceRequest,
     ) -> Result<Arc<SurfaceContent>, String> {
-        self.state().show(call_id, request, Shows::Anything)
+        self.state().show(call_id, request, Shows::Replay)
     }
 
     /// Shows again what a saved call showed, unless the session has it from
@@ -294,28 +307,39 @@ impl SurfaceHost {
         taken
     }
 
-    /// [`Self::show`], for a call that then waits for the user's next
-    /// action on the surface. Showing and starting to wait are one step,
+    /// Checks new calls before changing the session. Saved calls can still
+    /// show old fields. Showing and starting to wait are one step,
     /// so no action on the surface falls between them: a client that
     /// already shows the surface can send one at any moment.
     ///
-    /// Refused, showing nothing, while no client that draws surfaces
+    /// Waiting is refused while no client that draws surfaces
     /// follows the session, since nobody could answer, and for a block
     /// that leaves no surface to act on.
-    pub(super) fn show_waiting(
+    pub(super) fn show_live(
         &self,
         call_id: &str,
         request: &SurfaceRequest,
-    ) -> Result<(Arc<SurfaceContent>, Waiting), String> {
+        wait: bool,
+        asks: super::SessionSecretAsks,
+    ) -> Result<(Arc<SurfaceContent>, Option<Waiting>), String> {
+        let messages = request.compile(call_id)?;
+        if super::reach::definitions(&messages)
+            .any(|field| field["component"] == "TextField" && field["variant"] == "obscured")
+        {
+            return Err(super::notation::secret_guidance(asks));
+        }
         let mut state = self.state();
-        if Arc::strong_count(&self.0.viewers) == 1 {
+        if wait && Arc::strong_count(&self.0.viewers) == 1 {
             return Err(
                 "no client that draws surfaces is following the session, so nobody could act \
                  on one; ask in text, or show the surface without `wait`"
                     .to_owned(),
             );
         }
-        let content = state.show(call_id, request, Shows::ToActOn)?;
+        let content = state.show(call_id, request, Shows::Live { messages, wait })?;
+        if !wait {
+            return Ok((content, None));
+        }
         let (sender, action) = oneshot::channel();
         let item = WaitingItemId::call(&content.surface, call_id);
         state
@@ -325,7 +349,7 @@ impl SurfaceHost {
             host: self.clone(),
             action,
         };
-        Ok((content, waiting))
+        Ok((content, Some(waiting)))
     }
 
     /// Counts a client that draws surfaces among the session's followers
@@ -347,7 +371,8 @@ impl SurfaceHost {
         data_model: Option<Value>,
     ) -> Result<(), String> {
         let mut state = self.state();
-        let mut action = state.checked_action(surface, message)?;
+        let (shown, mut action) = state.checked_action(surface, message)?;
+        let answers = answers(shown, &action);
         state.answered(surface, &action);
         if let Some(data_model) = data_model {
             action.insert("dataModel".to_owned(), data_model);
@@ -355,6 +380,7 @@ impl SurfaceHost {
         let mut action = SurfaceAction {
             surface: surface.to_owned(),
             action: Value::Object(action),
+            answers,
         };
         let waiting = state.waiting.remove(surface);
         state.tell(Found::New);
@@ -417,13 +443,11 @@ impl SurfaceHost {
     }
 }
 
-/// What a call's block has to leave behind.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Live messages are checked before taking the lock. Replay only needs
+/// to compile a saved block if the host hasn't already shown it.
 enum Shows {
-    /// Whatever it does, a block that deletes its surface included.
-    Anything,
-    /// A surface, which the call waits on.
-    ToActOn,
+    Replay,
+    Live { messages: Vec<Value>, wait: bool },
 }
 
 impl State {
@@ -473,13 +497,10 @@ impl State {
         request: &SurfaceRequest,
         shows: Shows,
     ) -> Result<Arc<SurfaceContent>, String> {
-        let surface = request.surface_id(call_id);
-        let messages = EXPRESS
-            .compile(&request.express, &surface)
-            // The agent may have skipped the notation, or lost it since.
-            .map_err(|error| {
-                format!("{error}\nTo read the notation, call this tool with `notation: true`.")
-            })?;
+        let (messages, wait) = match shows {
+            Shows::Replay => (request.compile(call_id)?, false),
+            Shows::Live { messages, wait } => (messages, wait),
+        };
         let surface = one_surface(&messages)?;
         let before = self.processor.surface(&surface).cloned();
         let processed = self.processor.process(&Value::Array(messages.clone()));
@@ -493,7 +514,7 @@ impl State {
         let shown = self.processor.surface(&surface);
         let refused = if !refused.is_empty() {
             Some(refused.join("; "))
-        } else if shows == Shows::ToActOn && shown.is_none() {
+        } else if wait && shown.is_none() {
             Some(format!(
                 "the block leaves no surface `{surface}`, so there is nothing to wait on; \
                  call again without `wait`"
@@ -545,13 +566,13 @@ impl State {
         None
     }
 
-    /// The body of `message`, A2UI's `action` message for `surface`, once
-    /// a component of the surface is found to send it.
+    /// The surface, and the body of `message`, A2UI's `action` message for
+    /// it, once a component of the surface is found to send it.
     fn checked_action(
         &self,
         surface: &str,
         message: &Value,
-    ) -> Result<serde_json::Map<String, Value>, String> {
+    ) -> Result<(&Surface, serde_json::Map<String, Value>), String> {
         let Some(shown) = self.processor.surface(surface) else {
             return Err(format!("the session has no surface `{surface}`"));
         };
@@ -579,7 +600,7 @@ impl State {
         {
             return Err(format!("component `{source}` has no action `{name}`"));
         }
-        Ok(action.clone())
+        Ok((shown, action.clone()))
     }
 }
 

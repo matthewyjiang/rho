@@ -6,15 +6,15 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshRename, SharedFollow, SharedFollowParams, SharedGet, SharedGetParams, SharedItem,
-        SharedOnlyHere, SharedOnlyHereParams, SharedSettings, SharedStart, SharedStartParams,
-        SharedStatus, SharedUnavailable,
+        SharedOnlyHere, SharedOnlyHereParams, SharedSet, SharedSetParams, SharedSettings,
+        SharedStart, SharedStartParams, SharedStatus, SharedUnavailable,
     },
     MeshRenameParams, SettingChange, SettingKey, SettingValue,
 };
 use rho_tui_pty::{Key, PtyHarness, PtySize, WaitTimeout};
 
 use super::{
-    machines_sync::left_bypass,
+    machines_sync::{in_bypass_beside, left_bypass, make_stricter, mode},
     mesh_join::{link, Machine},
     sessions::DEADLINE,
 };
@@ -23,6 +23,7 @@ const MODE: &str = "behavior.permission_mode";
 const THRESHOLD: &str = "compaction.compact_threshold_percent";
 const RETRIES: &str = "behavior.provider_max_retries";
 const TIMEOUT: &str = "questionnaire.timeout_seconds";
+const WARM: &str = "behavior.keep_cache_warm";
 
 const WAIT: WaitTimeout = WaitTimeout {
     duration: DEADLINE,
@@ -153,6 +154,15 @@ impl Terminal {
 
     fn sees(&mut self, text: &str) {
         self.0.wait_for_text(text, WAIT).unwrap();
+    }
+
+    /// Waits until the row named `row` shows `value` too.
+    fn row_shows(&mut self, row: &str, value: &str) {
+        (self.0)
+            .wait_for_screen(&format!("{value} on {row}"), WAIT, |screen| {
+                (screen.rows_text().iter()).any(|line| line.contains(row) && line.contains(value))
+            })
+            .unwrap();
     }
 
     fn gone(&mut self, text: &str) {
@@ -332,6 +342,8 @@ async fn a_mode_that_became_bypass_is_not_shared_unseen() {
     // The daemon notices the edit when it is asked.
     wait_held(&machine, MODE, mode("bypass"), SharedStatus::Separate).await;
     terminal.gone("→ Sync the other");
+    // A search that finds it again doesn't select it.
+    terminal.key(Key::Backspace);
     terminal.key(Key::Enter);
     // Selects it on the page, which that Enter left open.
     terminal.key(Key::Down);
@@ -341,6 +353,28 @@ async fn a_mode_that_became_bypass_is_not_shared_unseen() {
     assert_eq!(held(&machine, MODE).await, separate);
     terminal.key(Key::Enter);
     wait_held(&machine, MODE, mode("bypass"), SharedStatus::Following).await;
+}
+
+// Covers: a person's own flip of a switch leaves its row selected, so that the
+// next Enter flips it back.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_stays_selected_through_its_own_flips() {
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.enter("Keep cache warm", "Not synced yet");
+    terminal.0.type_into_field("Keep cache warm").unwrap();
+    // It is on by default.
+    for shows in ["off", "on", "off"] {
+        terminal.key(Key::Enter);
+        (terminal.0)
+            .wait_for_screen("the flip on its row", WAIT, |screen| {
+                (screen.rows_text().iter())
+                    .any(|row| row.contains("→ Keep cache warm") && row.trim_end().ends_with(shows))
+            })
+            .unwrap();
+    }
+    let flipped = (Some(SettingValue::Bool(false)), SharedStatus::Following);
+    assert_eq!(held(&machine, WARM).await, flipped);
 }
 
 // Covers: a setting that is kept for this machine alone is asked about
@@ -411,7 +445,8 @@ async fn a_yes_shares_nothing_once_a_kept_value_changed() {
 
 // Covers: a change from elsewhere never puts Enter on Bypass, first of the
 // permission modes, for all machines: not while a search matches nothing,
-// which stays as it is, nor when it takes away the row the person was on.
+// which stays as it is, nor when it takes away the row the person was on, or
+// has it take over Bypass.
 // Owner: the TUI over a real daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_from_elsewhere_never_puts_enter_on_bypass() {
@@ -450,12 +485,82 @@ async fn a_change_from_elsewhere_never_puts_enter_on_bypass() {
     terminal.key(Key::Backspace);
     terminal.gone("> R");
     terminal.sees("→ Remove override");
+    // It would take over Bypass now, which it didn't say.
+    share_mode(&machine, "bypass").await;
+    terminal.sees("Plan → Bypass");
+    terminal.key(Key::Enter);
+    // A search typed after it is this page's, which is still open.
+    terminal.0.type_into_field("R").unwrap();
+    terminal.sees("> R");
+    assert_eq!(
+        held(&machine, MODE).await,
+        (Some(mode("plan")), SharedStatus::Override)
+    );
+    terminal.key(Key::Backspace);
+    terminal.gone("> R");
+    // Neither found it again.
+    terminal.key(Key::Down);
+    terminal.sees("→ Remove override");
     follow_mode(&machine).await;
     terminal.gone("Remove override");
     terminal.key(Key::Char(' '));
     terminal.key(Key::Enter);
     terminal.enter("Supervised", "Agent ·");
     wait_held(&machine, MODE, mode("supervised"), SharedStatus::Following).await;
+}
+
+// Covers: Enter on the Bypass in force, which keeps it, doesn't bring it back
+// for all machines once Supervised took its place.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bypass_replaced_elsewhere_is_not_brought_back() {
+    let mode = |mode: &str| SettingValue::Text(mode.into());
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.enter("Provider retries", "Agent ·");
+    terminal.enter("^Permission mode", "Permission mode ·");
+    terminal.enter("Bypass", "Agent ·");
+    wait_held(&machine, MODE, mode("bypass"), SharedStatus::Following).await;
+    terminal.row_shows("Permission mode", "Bypass");
+    terminal.key(Key::Enter);
+    terminal.sees("Permission mode ·");
+    terminal.sees("→ Bypass");
+
+    share_mode(&machine, "supervised").await;
+    let supervised = (Some(mode("supervised")), SharedStatus::Following);
+    wait_held(&machine, MODE, mode("supervised"), SharedStatus::Following).await;
+    terminal.row_shows("Supervised", "current");
+    terminal.key(Key::Enter);
+    // The page is still open, and takes what is typed.
+    terminal.0.type_into_field("S").unwrap();
+    terminal.sees("> S");
+    assert_eq!(held(&machine, MODE).await, supervised);
+}
+
+/// Changes the permission mode for all machines, as another window of
+/// `machine` does; an override there stays.
+async fn share_mode(machine: &Machine, to: &str) {
+    let setup = (machine.client)
+        .request::<SharedGet>(&SharedGetParams::default())
+        .await
+        .unwrap();
+    let shared = item(machine, MODE).await.records.remove(0);
+    let mut value = shared.value;
+    for change in &mut value {
+        if change.key().as_str() == MODE {
+            *change = SettingChange::Set {
+                key: change.key().clone(),
+                value: SettingValue::Text(to.into()),
+            };
+        }
+    }
+    let edit = SharedSetParams::Edit {
+        writer: setup.writer.unwrap(),
+        item: shared.item,
+        seen: shared.counts,
+        value,
+        local: None,
+    };
+    (machine.client).request::<SharedSet>(&edit).await.unwrap();
 }
 
 /// Takes the shared permission mode in place of `machine`'s own, as another
@@ -510,15 +615,65 @@ async fn keep_threshold(machine: &Machine, percent: u64) {
 }
 
 // Covers: the choice to restore this machine's previous settings says what
-// Bypass allows when that may come back.
+// Bypass allows when that comes back.
 // Owner: the TUI over two real daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_choice_to_restore_says_that_bypass_may_come_back() {
+async fn the_choice_to_restore_says_that_bypass_comes_back() {
     let (node, _workstation) = left_bypass().await;
     let mut terminal = Terminal::open(&node, 100);
     terminal.command("/machines", "Stop syncing…");
     terminal.enter("Stop syncing", "restore previous settings");
     terminal.sees("Bypass: ");
+}
+
+// Covers: a restore chosen while it allowed nothing does nothing once another
+// machine made this one stricter. It isn't asked about again by itself, so an
+// Enter right after ends nothing; the question it opens says what is so now.
+// Owner: the TUI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_that_was_refused_is_chosen_again_with_what_is_so_now() {
+    let (node, workstation) = in_bypass_beside("bypass").await;
+    let mut terminal = Terminal::open(&node, 100);
+    terminal.command("/machines", "Stop syncing…");
+    terminal.enter("Stop syncing", "restore previous settings");
+    assert!(!terminal.0.screen().contains_text("Bypass: "));
+
+    let stricter = make_stricter(&node, &workstation).await;
+    // The page has read the setup again once it shows this name.
+    (node.client)
+        .request::<MeshRename>(&MeshRenameParams::new("laptop"))
+        .await
+        .unwrap();
+    terminal.key(Key::Char('r'));
+    terminal.sees("changed meanwhile");
+    terminal.sees("laptop");
+    terminal.key(Key::Enter);
+    terminal.sees("restore previous settings");
+    terminal.sees("Bypass: ");
+
+    let (writer, here) = mode(&node).await;
+    assert_eq!(here.local.unwrap().value, stricter);
+    assert!(writer.is_some(), "it still syncs");
+}
+
+// Covers: while what a restore allows can't be told, as when config.toml is
+// broken, the choice says why and its key does nothing; stopping without it
+// still works.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_nobody_can_judge_cannot_be_chosen() {
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.close("Config ·");
+    std::fs::write(&machine.sandbox.isolated.config_path, "not = = toml\n").unwrap();
+    wait_config(&machine, ConfigFile::Broken).await;
+    terminal.command("/machines", "Can't be read");
+    terminal.enter("Stop syncing", "Not now: ");
+    terminal.key(Key::Char('r'));
+    // Had `r` stopped it, the question would be gone and this typed elsewhere.
+    terminal.key(Key::Char('w'));
+    terminal.sees("stopped syncing on workstation");
+    terminal.gone("and restored");
+    wait_not_syncing(&machine).await;
 }
 
 // Covers: when a machine that syncs can't read its settings any more, the
@@ -625,8 +780,8 @@ async fn a_person_syncs_and_settles_settings_from_the_terminal() {
     joining.sees("Keep 120s on node0");
     // The first choice keeps the value here, and it was the last one.
     joining.key(Key::Enter);
+    // The list below was searched for the row that is gone now.
     joining.sees("Machines ·");
-    joining.clear_search();
     joining.sees("Stop syncing…");
     joining.gone("to choose");
     wait_held(&node, TIMEOUT, Integer(120), Override).await;

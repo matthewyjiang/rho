@@ -17,7 +17,8 @@ fn the_methods_that_need_answer_are_in_name_order() {
 }
 
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
-// manage guest links or change plugins, triggers or the bot, while an agent may still read those.
+// read a pull request's changes with the person's sign-in, manage guest links or change
+// plugins, triggers or the bot, while an agent may still read those.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
 fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
@@ -73,7 +74,9 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             AUTH_CLIPROXYAPI_GET,
             AUTH_CLIPROXYAPI_SET,
             DEVICE_VOUCH,
+            FORGE_DIFF,
             GUEST_CREATE,
+            GUEST_INSTALL,
             GUEST_STATUS,
             GUEST_REVOKE,
             PLUGINS_INSTALL,
@@ -84,14 +87,20 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             TRIGGERS_REMOVE,
             TRIGGERS_RUN,
             TRIGGERS_SAVE,
+            BOT_ADD,
             BOT_CHANNEL_ADD,
             BOT_CHANNEL_CAN_READ,
             BOT_CHANNEL_LEVEL,
+            BOT_CHANNEL_OPEN,
             BOT_CHANNEL_REMOVE,
             BOT_CHANNEL_WRITERS,
             BOT_CHANNELS,
             BOT_DISCORD_ADD,
+            BOT_DISCORD_REMOVE,
+            BOT_OPEN,
+            BOT_REMOVAL,
             BOT_REMOVE,
+            BOT_SET,
         ] {
             assert_eq!(
                 client

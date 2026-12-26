@@ -19,14 +19,26 @@
 //! Every live load of a session shares one record, so a load torn down
 //! late never writes over a newer one's, and each owns the runs it saw
 //! start, so neither marks the other's lost.
+//!
+//! The record also says which processes and subagents the session's agent
+//! has yet to be told of. What a daemon leaves untold as it stops, restarts or
+//! dies, the next one tells the agent ([`BackgroundHistory::lost`]). An end
+//! still untold as an idle session is unloaded waits there too, for the
+//! session's next turn ([`LoadHistory::keep_untold`]). What else goes while
+//! the daemon runs on is told to nobody.
+//!
+//! A clean restart hands off only its own untold runs. The next daemon
+//! claims that permission once, before opening any sessions. The records
+//! themselves survive until the conversation saves the results.
 
 mod record;
 
 use std::{
     collections::HashMap,
-    path::Path,
+    fs, io,
+    path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, Weak,
     },
 };
@@ -35,21 +47,62 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 
 pub(crate) use self::record::Sighting;
-use self::record::{InFlight, LoadId, Record};
-use crate::{app::session_files::SessionFiles, config_writer::WriteDurability};
+use self::record::{DaemonPhase, InFlight, LoadId, Record};
+use crate::{
+    app::{
+        lost_subagents::{LostSubagent, SavedRun},
+        lost_work::LostInbox,
+        session_files::SessionFiles,
+    },
+    config_writer::{write_bytes_atomically, WriteDurability},
+    session::Session as StoredSession,
+    subagent,
+};
 
 /// The format of a record file. A change to [`Record`]'s shape that an
 /// older rho would misread bumps it.
 const RECORD_VERSION: u32 = 1;
 
-/// Every session's record of its ended background work.
-pub(super) struct BackgroundHistory {
+/// Every session's record of its ended background work. Cheap to clone;
+/// clones share it.
+#[derive(Clone)]
+pub(super) struct BackgroundHistory(Arc<Shared>);
+
+struct Shared {
+    /// Where subagents' runs are kept.
+    rho_home: PathBuf,
     /// `None` when the directory could not be made: records then live only
     /// as long as their session is loaded.
     files: Option<SessionFiles>,
     /// The record the live loads of each session share (see the module
     /// docs).
     loads: Mutex<HashMap<SessionId, Weak<SessionHistory>>>,
+    /// What an earlier daemon left each session that opened since this one
+    /// started; none for a session without any, so that what this daemon's
+    /// own loads record is never taken for it.
+    lost: Mutex<HashMap<SessionId, LostInbox>>,
+    handoff: Handoff,
+    /// The daemon began to stop or restart.
+    ending: Arc<AtomicBool>,
+}
+
+type Handoff = HashMap<SessionId, Vec<record::WorkId>>;
+const HANDOFF: &str = "daemon/background-restart.json";
+
+fn claim_handoff(home: &Path) -> io::Result<Handoff> {
+    let path = home.join(HANDOFF);
+    // The daemon owns its state directory exclusively. Never use the
+    // permission unless we also took it away from subsequent starts.
+    let claimed = path.with_extension("claimed");
+    match fs::rename(&path, &claimed) {
+        Ok(()) => {
+            let bytes = fs::read(&claimed);
+            fs::remove_file(claimed)?;
+            Ok(serde_json::from_slice(&bytes?)?)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Handoff::new()),
+        Err(error) => Err(error),
+    }
 }
 
 /// One session's record, shared by its live loads.
@@ -58,6 +111,7 @@ struct SessionHistory {
     state: Mutex<State>,
     /// The id the next load to share the record takes.
     next_load: AtomicU64,
+    ending: Arc<AtomicBool>,
 }
 
 /// A session's record, and where it is written.
@@ -72,39 +126,104 @@ struct State {
 /// loaded. Dropping it, as the session leaves, marks the runs the load saw
 /// running and never saw end ended out of sight.
 pub(super) struct LoadHistory {
+    shared: Arc<Shared>,
     history: Arc<SessionHistory>,
     load: LoadId,
 }
 
 impl BackgroundHistory {
-    /// The records in the daemon's `state_dir`. A directory that cannot be
-    /// made is logged, and the records are kept in memory only.
-    pub(super) fn open(state_dir: &Path) -> Self {
-        let dir = state_dir.join("background");
+    /// The records in the state dir of the daemon of `rho_home`. A directory
+    /// that cannot be made is logged, and the records are kept in memory
+    /// only.
+    pub(super) fn open(rho_home: &Path) -> Self {
+        let dir = rho_home.join("daemon/background");
         let files = SessionFiles::open(dir, RECORD_VERSION, "ended background work records")
             .inspect_err(|error| {
-                let dir = state_dir.display();
-                tracing::warn!(%dir, %error, "could not open the ended background work records");
+                let home = rho_home.display();
+                tracing::warn!(%home, %error, "could not open the ended background work records");
             })
             .ok();
-        Self {
+        Self(Arc::new(Shared {
+            rho_home: rho_home.to_path_buf(),
             files,
             loads: Mutex::default(),
+            lost: Mutex::default(),
+            handoff: claim_handoff(rho_home).unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not claim background work after restart");
+                Handoff::new()
+            }),
+            ending: Arc::default(),
+        }))
+    }
+
+    /// The daemon begins to stop or restart: what it ends from now on, a
+    /// later daemon tells the sessions' agents.
+    pub(super) fn begin_stop(&self) {
+        self.0.ending.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) fn hand_off(&self) {
+        let mut handoff = Handoff::new();
+        for (id, load) in self.0.loads().iter() {
+            if let Some(load) = load.upgrade() {
+                let work = load.state().record.handoff();
+                if !work.is_empty() {
+                    handoff.insert(id.clone(), work);
+                }
+            }
         }
+        if handoff.is_empty() {
+            return;
+        }
+        let path = self.0.rho_home.join(HANDOFF);
+        let saved = serde_json::to_vec(&handoff)
+            .map_err(io::Error::from)
+            .and_then(|bytes| write_bytes_atomically(&path, &bytes));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "background work will wait for a prompt after restart");
+        }
+    }
+
+    pub(super) fn prompted(&self, session: &SessionId) {
+        if let Some(inbox) = self.0.lost().get(session) {
+            inbox.prompted();
+        }
+    }
+
+    /// The work an earlier daemon's end took from `session`, or an idle
+    /// unload left untold, that its agent has yet to be told of; the same
+    /// ones for every load.
+    pub(super) fn lost(&self, session: &SessionId) -> LostInbox {
+        let mut lost = self.0.lost();
+        self.0.lost_of(&mut lost, session).clone()
+    }
+
+    /// Reads what the runs of `session`'s lost subagents last wrote of
+    /// themselves, for the turn that tells of them. Blocks on the disk.
+    pub(super) fn read_lost_runs(&self, session: &SessionId) {
+        // The files are read with no lock held.
+        let inbox = self.lost(session);
+        let mut subagents = inbox.subagents();
+        self.0.read_runs(&mut subagents);
+        inbox.set_read(subagents);
+    }
+
+    pub(super) fn sessions_with_lost_tasks(&self) -> Vec<SessionId> {
+        self.0.handoff.keys().cloned().collect()
     }
 
     /// A new load's hold on `session`'s record: the one another live load
     /// shares, or the one in its file.
     pub(super) fn load(&self, session: &SessionId) -> LoadHistory {
-        let mut loads = self.loads();
+        let mut loads = self.0.loads();
         loads.retain(|_, history| history.strong_count() > 0);
         let history = match loads.get(session).and_then(Weak::upgrade) {
             Some(history) => history,
             None => {
-                let (record, lost) = self.read(session).reopened();
+                let (record, lost) = self.0.read(session).reopened();
                 let state = State {
                     record,
-                    files: self.files.clone(),
+                    files: self.0.files.clone(),
                 };
                 if lost {
                     state.save(session);
@@ -113,35 +232,145 @@ impl BackgroundHistory {
                     session: session.clone(),
                     state: Mutex::new(state),
                     next_load: AtomicU64::new(0),
+                    ending: Arc::clone(&self.0.ending),
                 });
                 loads.insert(session.clone(), Arc::downgrade(&history));
                 history
             }
         };
         let load = LoadId(history.next_load.fetch_add(1, Ordering::Relaxed));
-        LoadHistory { history, load }
+        LoadHistory {
+            shared: Arc::clone(&self.0),
+            history,
+            load,
+        }
     }
 
     /// `rho/session/background/ended` for `session`.
     pub(super) fn ended(&self, session: &SessionId) -> wire::SessionBackgroundEndedResponse {
-        let loaded = self.loads().get(session).and_then(Weak::upgrade);
+        let loaded = self.0.loads().get(session).and_then(Weak::upgrade);
         match loaded {
             Some(history) => history.state().record.listing(InFlight::Running),
-            None => self.read(session).listing(InFlight::Lost),
+            None => self.0.read(session).listing(InFlight::Lost),
         }
     }
 
     /// Forgets deleted `session`'s record, and deletes its file.
     pub(super) fn forget(&self, session: &SessionId) {
-        if let Some(history) = self.loads().remove(session).and_then(|load| load.upgrade()) {
+        self.0.lost().remove(session);
+        if let Some(history) = self
+            .0
+            .loads()
+            .remove(session)
+            .and_then(|load| load.upgrade())
+        {
             history.state().files = None;
         }
-        let Some(files) = &self.files else {
+        let Some(files) = &self.0.files else {
             return;
         };
         if let Err(error) = files.forget(session) {
             tracing::warn!(%session, %error, "could not delete the session's ended background work");
         }
+    }
+}
+
+impl Shared {
+    /// What an earlier daemon left `session`, read from its file the first
+    /// time, before any load of this daemon's writes there.
+    fn lost_of<'a>(
+        self: &Arc<Self>,
+        lost: &'a mut HashMap<SessionId, LostInbox>,
+        session: &SessionId,
+    ) -> &'a mut LostInbox {
+        lost.entry(session.clone()).or_insert_with(|| {
+            let record = self.read(session);
+            let history = Arc::downgrade(self);
+            let told_to = session.clone();
+            let handoff = self.handoff.get(session).map_or(&[][..], Vec::as_slice);
+            let (ready, deferred) = record.recover(handoff);
+            let inbox = LostInbox::new(ready, move |told| {
+                if let Some(history) = history.upgrade() {
+                    history.update_logged(&told_to, |record| record.tell(told));
+                }
+            });
+            inbox.defer_until_prompt(deferred);
+            inbox
+        })
+    }
+
+    /// Fills in what the run of each of `subagents` last wrote of itself, and
+    /// drops its session if nothing was saved there: a run cut off before its
+    /// first step has only the id.
+    fn read_runs(&self, subagents: &mut [LostSubagent]) {
+        for subagent in subagents.iter_mut() {
+            let run = &subagent.run;
+            match subagent::resolve_run_directory_in(&self.rho_home, run) {
+                Ok(directory) => {
+                    let file = directory.join(subagent::RESULT_FILE_NAME);
+                    if let Some(status) = subagent::read_status(&file) {
+                        subagent.set_saved(SavedRun { status, file });
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%run, %error, "could not find a lost subagent's run");
+                }
+            }
+        }
+        let sessions = subagents.iter_mut().map(|subagent| &mut subagent.session);
+        let sessions: Vec<_> = sessions.filter(|session| session.is_some()).collect();
+        let ids: Vec<_> = sessions
+            .iter()
+            .filter_map(|session| Some(session.as_ref()?.to_string()))
+            .collect();
+        // Together, as looking for one that isn't there reads every session.
+        let saved = StoredSession::workspaces_of(&self.rho_home, &ids);
+        for (session, saved) in sessions.into_iter().zip(saved) {
+            match saved {
+                Ok(Some(_)) => {}
+                Ok(None) => *session = None,
+                Err(error) => {
+                    tracing::warn!(%error, "could not look for a lost subagent's session");
+                }
+            }
+        }
+    }
+
+    /// [`Self::update`], not flushed, with a failed write only logged.
+    fn update_logged(&self, session: &SessionId, change: impl FnOnce(&mut Record) -> bool) {
+        if let Err(error) = self.update(session, WriteDurability::Replaceable, change) {
+            tracing::warn!(%session, %error, "could not save the session's ended background work");
+        }
+    }
+
+    /// Changes `session`'s record, loaded or not, and writes it if `change`
+    /// says that it did.
+    fn update(
+        &self,
+        session: &SessionId,
+        durability: WriteDurability,
+        change: impl FnOnce(&mut Record) -> bool,
+    ) -> io::Result<()> {
+        // Held to the end, so no load reads the file meanwhile.
+        let loads = self.loads();
+        if let Some(history) = loads.get(session).and_then(Weak::upgrade) {
+            let mut state = history.state();
+            return match change(&mut state.record) {
+                true => state.write(session, durability),
+                false => Ok(()),
+            };
+        }
+        let mut record = self.read(session);
+        if !change(&mut record) {
+            return Ok(());
+        }
+        let files = self.files.clone();
+        State { record, files }.write(session, durability)
+    }
+
+    /// Taken before `loads`, never after.
+    fn lost(&self) -> MutexGuard<'_, HashMap<SessionId, LostInbox>> {
+        self.lost.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn read(&self, session: &SessionId) -> Record {
@@ -166,18 +395,55 @@ impl LoadHistory {
             state.save(&self.history.session);
         }
     }
+
+    /// Whether a client asked that the session's results wait for its next
+    /// turn, which a later daemon keeps to for what this one leaves untold.
+    pub(super) fn set_held(&self, held: bool) {
+        let mut state = self.history.state();
+        if state.record.set_held(held) {
+            state.save(&self.history.session);
+        }
+    }
+
+    /// The load is about to go while the daemon runs on, with the ends of
+    /// its work the agent was not told of: its next turn takes them.
+    pub(super) fn keep_untold(&self) {
+        let session = &self.history.session;
+        // Before the record has them: a first read of its file would take
+        // them too.
+        let inbox = {
+            let mut lost = self.shared.lost();
+            self.shared.lost_of(&mut lost, session).clone()
+        };
+        let kept = {
+            let mut state = self.history.state();
+            let kept = state.record.keep_untold(self.load);
+            if !kept.is_empty() {
+                state.save(session);
+            }
+            kept
+        };
+        inbox.add(kept);
+    }
 }
 
 impl Drop for LoadHistory {
     fn drop(&mut self) {
         let mut state = self.history.state();
-        if state.record.unload(self.load) {
+        if state.record.unload(self.load, self.history.phase()) {
             state.save(&self.history.session);
         }
     }
 }
 
 impl SessionHistory {
+    fn phase(&self) -> DaemonPhase {
+        match self.ending.load(Ordering::Relaxed) {
+            true => DaemonPhase::Ending,
+            false => DaemonPhase::Running,
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -189,11 +455,19 @@ impl State {
     /// of the machine costs only the latest ends. A failed write is logged;
     /// the next change writes the record whole again.
     fn save(&self, session: &SessionId) {
-        let Some(files) = &self.files else {
-            return;
-        };
-        if let Err(error) = files.save(session, &self.record, WriteDurability::Replaceable) {
+        if let Err(error) = self.write(session, WriteDurability::Replaceable) {
             tracing::warn!(%session, %error, "could not save the session's ended background work");
         }
     }
+
+    fn write(&self, session: &SessionId, durability: WriteDurability) -> io::Result<()> {
+        match &self.files {
+            Some(files) => files.save(session, &self.record, durability),
+            None => Ok(()),
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "wake_tests.rs"]
+mod tests;

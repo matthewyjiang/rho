@@ -12,7 +12,7 @@ use super::{
     gh::ReadError,
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
@@ -218,6 +218,19 @@ fn trouble(
     })
 }
 
+impl From<&wire::PullRequestId> for PrId {
+    fn from(id: &wire::PullRequestId) -> Self {
+        Self {
+            repo: RepoId {
+                host: id.host.clone(),
+                owner: id.owner.clone(),
+                name: id.name.clone(),
+            },
+            number: id.number,
+        }
+    }
+}
+
 impl From<&PrId> for wire::PullRequestId {
     fn from(pr: &PrId) -> Self {
         Self::new(&pr.repo.host, &pr.repo.owner, &pr.repo.name, pr.number)
@@ -316,7 +329,7 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.older_posts = *older_posts;
         sent.threads = threads.iter().map(Into::into).collect();
         sent.older_threads = *older_threads;
-        sent.viewer.clone_from(viewer);
+        sent.viewer = viewer.login().map(str::to_owned);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
         sent.actions.clone_from(actions);
@@ -372,6 +385,7 @@ impl From<&Thread> for wire::PullRequestThread {
             id,
             path,
             line,
+            side,
             state,
             comments,
             more_comments,
@@ -384,6 +398,8 @@ impl From<&Thread> for wire::PullRequestThread {
             comments.iter().map(Into::into).collect(),
             *more_comments,
         )
+        // It says how to count the line, so without one there is none.
+        .with_side(line.and(*side).map(Into::into))
     }
 }
 
@@ -474,6 +490,15 @@ impl From<Verdict> for wire::PullRequestVerdict {
             Verdict::ChangesRequested => Self::ChangesRequested,
             Verdict::Commented => Self::Commented,
             Verdict::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
+impl From<ThreadSide> for wire::PullRequestThreadSide {
+    fn from(side: ThreadSide) -> Self {
+        match side {
+            ThreadSide::Old => Self::Old,
+            ThreadSide::New => Self::New,
         }
     }
 }

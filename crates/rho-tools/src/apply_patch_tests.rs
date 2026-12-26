@@ -415,10 +415,47 @@ async fn preserves_untouched_ending_before_deleted_final_line() {
     assert_eq!(std::fs::read(path).unwrap(), b"one\r\n");
 }
 
+// Covers: a patch at the end of a file without a final newline, or one that
+// changes nothing, is described as what it did.
+// Owner: apply_patch content derivation
+#[tokio::test]
+async fn describes_edits_at_an_unterminated_end() {
+    let (_dir, ctx) = test_context();
+    // (chunk, new text, the file's line in the result)
+    let cases = [
+        ("@@ }\n+}", "x\n}\n}", "M f (3 lines): line 3"),
+        ("@@ }\n+", "x\n}\n", "M f (2 lines): line 2"),
+        ("@@\n x\n-}", "x", "M f (1 line): after line 1"),
+        (
+            "@@\n x\n }",
+            "x\n}",
+            "M f (2 lines): the patch changed no lines",
+        ),
+    ];
+    for (chunk, expected, summary) in cases {
+        let path = ctx.cwd.join("f");
+        std::fs::write(&path, "x\n}").unwrap();
+        let outcome = apply(
+            &format!("*** Begin Patch\n*** Update File: f\n{chunk}\n*** End Patch"),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                std::fs::read_to_string(&path).unwrap().as_str(),
+                outcome.content.lines().nth(1),
+            ),
+            (expected, Some(summary)),
+            "{chunk}"
+        );
+    }
+}
+
 // Covers: one transaction applies add/update/delete and returns current metadata/output shapes.
 // Owner: apply_patch application
 #[tokio::test]
-async fn applies_mixed_operations_with_numbered_snapshots() {
+async fn applies_mixed_operations_and_shows_the_changed_lines() {
     let (_dir, ctx) = test_context();
     std::fs::write(ctx.cwd.join("modify.txt"), "line1\nline2\n").unwrap();
     std::fs::write(ctx.cwd.join("delete.txt"), "obsolete\n").unwrap();
@@ -443,9 +480,10 @@ async fn applies_mixed_operations_with_numbered_snapshots() {
         outcome.display_paths,
         vec!["nested/new.txt", "delete.txt", "modify.txt"]
     );
-    assert!(outcome.content.contains("nested/new.txt"));
-    assert!(outcome.content.contains("modify.txt"));
-    assert!(!outcome.content.contains("@@"));
+    assert_eq!(
+        outcome.content,
+        "Success. Updated the following files:\nA nested/new.txt (1 line)\nD delete.txt\nM modify.txt (2 lines): line 2\n\nmodify.txt\n1:line1\n2:changed"
+    );
     assert!(outcome.diff.contains("--- a/modify.txt"));
 }
 
@@ -533,6 +571,7 @@ async fn rollback_preserves_a_concurrent_external_change() {
         display_path: "shared.txt".into(),
         old_content: "before\n".into(),
         new_content: "ours\n".into(),
+        places: Vec::new(),
         move_from: None,
         route: crate::host_files::TextRoute::Disk,
     };
@@ -683,7 +722,7 @@ async fn host_formatted_updates_roll_back_and_show_the_saved_text() {
                 Some(&host_files),
             )
             .await
-            .map(|outcome| outcome.file_changes)
+            .map(|outcome| (outcome.file_changes, outcome.content))
             .map_err(|error| {
                 error
                     .to_string()
@@ -699,10 +738,13 @@ async fn host_formatted_updates_roll_back_and_show_the_saved_text() {
         (
             (Err(true), Some("ALPHA\n".to_string())),
             (
-                Ok(vec![
-                    rho_sdk::tool::ToolFileChange::modified(&first, "alpha\n", "EDITED\n"),
-                    rho_sdk::tool::ToolFileChange::modified(&second, "beta\n", "EDITED\n"),
-                ]),
+                Ok((
+                    vec![
+                        rho_sdk::tool::ToolFileChange::modified(&first, "alpha\n", "EDITED\n"),
+                        rho_sdk::tool::ToolFileChange::modified(&second, "beta\n", "EDITED\n"),
+                    ],
+                    "Success. Updated the following files:\nM a.txt (1 line): line 1\nM b.txt (1 line): line 1\n\na.txt\nThe editor changed the text as it saved the file. It differs from what you sent: line 1\n1:EDITED\n\nb.txt\nThe editor changed the text as it saved the file. It differs from what you sent: line 1\n1:EDITED".to_string(),
+                )),
                 Some("EDITED\n".to_string())
             ),
         )

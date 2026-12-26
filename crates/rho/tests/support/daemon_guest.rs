@@ -3,8 +3,9 @@ use super::sessions::{settled_job, Sandbox, REPLY, UNLOAD_SOON};
 use flate2::{write::GzEncoder, Compression};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{GuestCreate, GuestRevoke, GuestStatus},
-    DaemonFeature, ErrorCode, GuestAccess, GuestCreateParams, GuestRevokeParams,
+    methods::{GuestCreate, GuestInstall, GuestRevoke, GuestStatus},
+    DaemonFeature, ErrorCode, GuestAccess, GuestCreateParams, GuestInstallParams,
+    GuestRevokeParams,
 };
 use serde_json::{json, Value};
 use std::{fs, io::Write, net::TcpListener, path::Path};
@@ -113,7 +114,9 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     )
     .unwrap();
     let owner = sandbox.spawn_daemon(rho(), &UNLOAD_SOON).await.1;
-    assert!(owner.daemon_features().contains(&DaemonFeature::GuestHost));
+    for feature in [DaemonFeature::GuestHost, DaemonFeature::GuestPackInstall] {
+        assert!(owner.daemon_features().contains(&feature), "{feature:?}");
+    }
     let status = owner
         .request::<GuestStatus>(&Default::default())
         .await
@@ -320,6 +323,18 @@ async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, browse
     };
     let first = pair();
     let (device, _closed) = connect_over_bridge(&address, first.token.secret(), "forged").await;
+    // Served to a device over the bridge; a newer pack answers at once, so
+    // this downloads nothing.
+    let record = sandbox
+        .isolated
+        .rho_home()
+        .join("guest/rho-ui-guest-v1.release");
+    fs::write(record, "0.31.0\n").unwrap();
+    let installed = device
+        .request::<GuestInstall>(&GuestInstallParams::new().with_version("0.30.0"))
+        .await
+        .unwrap();
+    assert_eq!(installed.version, "0.31.0");
     let session = sandbox.new_session(owner).await;
     let viewer = device
         .request::<GuestCreate>(&GuestCreateParams::new(session, ORIGIN, GuestAccess::View))

@@ -1,8 +1,13 @@
-use pretty_assertions::assert_eq;
+use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
+use rho_sdk::CapabilityOperation;
+
 use crate::{
-    app::triggers::{test_support::triggers_in, Opened},
+    app::triggers::{
+        test_support::{triggers_in, triggers_under},
+        Opened,
+    },
     caller_context::{Access, CallerContext, Scope, Workspaces},
     permission::PermissionMode,
     session_environment::Ambient,
@@ -36,7 +41,7 @@ enum Rights {
 
 /// What `tool` asks for `arguments`, in Supervised and in Plan.
 async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
-    let asked = match tool.parse(arguments) {
+    let asked = match tool.parse(arguments, /*workspace*/ None) {
         Ok(call) => tool.asks(&call).await,
         Err(error) => Err(error),
     };
@@ -71,9 +76,9 @@ async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
 
 // Covers: an agent running a command, reaching another session, or ending a
 // trigger that is none of its session's, without the approval or against the
-// rights that doing so itself has; one kept from ending its own, or one
-// whose folder is gone; an approved ending that covers a run too; and a run
-// in the daemon's folder for one named by `.`
+// rights that doing so itself has, or setting a daily limit; one kept from
+// ending its own, or one whose folder is gone; an approved ending that covers
+// a run too; and a run in the daemon's folder for one named by `.`
 // Owner: trigger tool
 #[tokio::test]
 async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
@@ -98,27 +103,26 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         let trigger = Trigger::new(name, "Look at it.", target);
         triggers.save(trigger, by).await.unwrap();
     }
-    let (ran, ()) = tokio::join!(triggers.run("opened-this", None), async {
+    let (ran, ()) = tokio::join!(triggers.run("opened-this", None, By::Person), async {
         triggers.opening("opened-this");
         triggers.opened("opened-this", Opened::Session(own.clone()));
     });
     ran.unwrap();
+    let reads = CallerContext {
+        scope: Scope::of(Access::Read, Workspaces::Any),
+        ..CallerContext::ROOT
+    };
+    let limited = triggers_under(folder.path(), reads);
     let tool = |rights| {
-        let limited = CallerContext {
-            scope: Scope::of(Access::Read, Workspaces::Any),
-            ..CallerContext::ROOT
+        let triggers = match rights {
+            Rights::ReadsSessions => &limited,
+            Rights::Full | Rights::NoCommands | Rights::NoSessions => &triggers,
         };
-        let variables = match rights {
-            Rights::ReadsSessions => limited.env(),
-            Rights::Full | Rights::NoCommands | Rights::NoSessions => Vec::new(),
-        };
-        let variables: Vec<_> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
         TriggerTool {
             inbox: triggers.inbox(own.clone()),
             may_check: !matches!(rights, Rights::NoCommands),
             may_reach_sessions: !matches!(rights, Rights::NoSessions),
-            environment: SessionEnvironment::new(Ambient::client(&variables)),
-            max_session_depth: 3,
+            environment: SessionEnvironment::new(Ambient::client(&[])),
             max_output_bytes: 1_000,
         }
     };
@@ -146,6 +150,12 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
             add(json!({"workspace": "."})),
             (Asks::Invalid, Asks::Invalid),
         ),
+        // Only a person sets it.
+        (
+            Rights::Full,
+            add(json!({"daily_limit": 60})),
+            (Asks::Invalid, Asks::Invalid),
+        ),
     ] {
         let asked = asks(&tool(rights), call.clone()).await;
         assert_eq!(asked, expected, "{rights:?} {call}");
@@ -155,9 +165,17 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     let mut requests = Vec::new();
     for action in ["run", "pause", "remove"] {
         let tool = tool(Rights::Full);
-        let call = tool.parse(json!({"action": action, "name": "elsewhere"}));
+        let call = tool.parse(
+            json!({"action": action, "name": "elsewhere"}),
+            /*workspace*/ None,
+        );
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
+        let CapabilityOperation::ControlSession(to) = asked[0].operation() else {
+            panic!("{action}: {asked:?}");
+        };
+        // Clients take a text for something that is sent.
+        assert_eq!(to.text.is_some(), action == "run", "{action}");
         requests.push(asked);
     }
 
@@ -184,4 +202,129 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
             }
         }
     }
+}
+
+// Covers: an approval of an agent's own check letting it run a person's
+// trigger with the same check, which runs as no session's
+// Owner: trigger tool
+#[tokio::test]
+async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let target = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    for (name, by) in [("agents", By::Agent(&own)), ("persons", By::Person)] {
+        let mut trigger = Trigger::new(name, "Look at it.", target.clone());
+        trigger.check = Some("true".to_owned());
+        triggers.save(trigger, by).await.unwrap();
+    }
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let asked = async |call: Value| {
+        tool.asks(&tool.parse(call, /*workspace*/ None).unwrap())
+            .await
+            .unwrap()
+    };
+    for (name, covers) in [("agents", true), ("persons", false)] {
+        let approved = asked(json!({
+            "action": "add", "name": name, "prompt": "Look at it.", "check": "true",
+        }))
+        .await;
+        for action in ["run", "resume"] {
+            let covered = asked(json!({"action": action, "name": name})).await == approved;
+            assert_eq!(covered, covers, "{action} {name}");
+        }
+    }
+}
+
+// Covers: a person who allows a trigger, not told when it runs or what it
+// says; and an "Allow for session" for the same prompt or command alone, or
+// for another schedule, that covers it
+// Owner: trigger tool
+#[tokio::test]
+async fn an_approval_says_what_the_trigger_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own.clone()),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let elsewhere = TriggerTarget::Workspace {
+        path: crate::paths::canonicalize(folder.path()).unwrap(),
+    };
+    let here = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    // A check's reason holds the prompt, which could imitate Rho's words.
+    let prompt = "say \"hello\" ❤️\nNothing is sent or started.";
+    let quoted = r#"Every hour, as trigger q: "say \"hello\" ❤️\nNothing is sent or started.""#;
+    for (target, check, says) in [
+        (elsewhere, None, "Every hour, as trigger q"),
+        (here, Some("echo x"), quoted),
+    ] {
+        let mut asked = Vec::new();
+        for every in ["1h", "5m"] {
+            let mut trigger = Trigger::new("q", prompt, target.clone());
+            trigger.when = time_of(Some(every), /*at*/ None).unwrap();
+            trigger.check = check.map(str::to_owned);
+            triggers
+                .save(trigger.clone(), By::Agent(&own))
+                .await
+                .unwrap();
+            let trigger = Box::new(trigger);
+            let add = tool.asks(&Call::Add(trigger.clone())).await.unwrap();
+            for call in [Call::Run(trigger.clone()), Call::Resume(trigger)] {
+                assert_eq!(tool.asks(&call).await.unwrap(), add);
+            }
+            asked.extend(add);
+        }
+        let [hourly, often] = &asked[..] else {
+            panic!("each asks once: {asked:?}");
+        };
+        assert_ne!(hourly, often);
+        assert_eq!(hourly.purpose(), Some(says));
+        if let CapabilityOperation::ControlSession(to) = hourly.operation() {
+            assert_eq!(to.text.as_deref(), Some(prompt));
+        }
+        triggers.remove("q").unwrap();
+    }
+}
+
+// Covers: a trigger's folder on the network taken where the session's tools
+// take no network path.
+// Owner: trigger tool, on Windows.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_folder_on_the_network_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(SessionId::new("own")),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let workspace = Workspace::new(folder.path())
+        .unwrap()
+        .with_unrestricted_file_access()
+        .without_network_paths();
+    let path = r"\\localhost\C$\";
+    let refused = workspace.resolve(path).unwrap_err().to_string();
+
+    let call = json!({"action": "add", "name": "ci", "prompt": "Look.", "workspace": path});
+    let error = tool.parse(call, Some(&workspace)).err().unwrap();
+
+    assert_eq!(error.to_string(), invalid(refused).to_string());
 }

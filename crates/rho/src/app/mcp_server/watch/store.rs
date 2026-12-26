@@ -153,10 +153,14 @@ impl WatchStore {
                 return Err(error).with_context(|| format!("could not read {}", path.display()))
             }
         };
-        serde_json::from_str(&text).with_context(|| {
-            format!(
-                "{} does not parse; fix or remove it to start the server",
-                path.display()
+        // Where it breaks, not serde's own error, which can quote the file,
+        // and this one goes to logs.
+        serde_json::from_str(&text).map_err(|error| {
+            anyhow::anyhow!(
+                "{} does not parse: line {}, column {}; fix or remove it, then start the server again",
+                path.display(),
+                error.line(),
+                error.column()
             )
         })
     }
@@ -184,15 +188,16 @@ pub(super) struct Snapshot {
 #[derive(Debug)]
 pub(super) struct Writer {
     store: WatchStore,
-    /// The newest snapshot on disk, held while one is written.
-    written: Mutex<u64>,
+    /// The newest snapshot on disk, held while one is written; `None` once
+    /// closed.
+    written: Mutex<Option<u64>>,
 }
 
 impl Writer {
     pub(super) fn new(store: WatchStore) -> Arc<Self> {
         Arc::new(Self {
             store,
-            written: Mutex::new(0),
+            written: Mutex::new(Some(0)),
         })
     }
 
@@ -209,12 +214,20 @@ impl Writer {
     /// was taken after this one, so it holds this one's changes too.
     pub(super) fn write_now(&self, snapshot: &Snapshot) -> anyhow::Result<()> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        if *written >= snapshot.seq {
+        let Some(newest) = *written else {
+            anyhow::bail!("the server is stopping, and another may keep the watches now");
+        };
+        if newest >= snapshot.seq {
             return Ok(());
         }
         self.store.save(&snapshot.file)?;
-        *written = snapshot.seq;
+        *written = Some(snapshot.seq);
         Ok(())
+    }
+
+    /// Waits for the write under way, if one is, and writes no more.
+    pub(super) fn close(&self) {
+        *self.written.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 

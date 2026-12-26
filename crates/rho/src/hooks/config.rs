@@ -66,6 +66,9 @@ impl WorkflowHookEventKind {
 pub(crate) enum ConfiguredHookEvent {
     Sdk(HookEventKind),
     Workflow(WorkflowHookEventKind),
+    /// Something keeps a trigger from running. Only the user's own hooks hear
+    /// it: a trigger is no project's.
+    TriggerHeld,
 }
 
 impl ConfiguredHookEvent {
@@ -73,19 +76,30 @@ impl ConfiguredHookEvent {
         HookEventKind::from_wire_name(name)
             .map(Self::Sdk)
             .or_else(|| WorkflowHookEventKind::from_wire_name(name).map(Self::Workflow))
+            .or_else(|| (name == Self::TriggerHeld.wire_name()).then_some(Self::TriggerHeld))
     }
 
     pub(crate) const fn wire_name(self) -> &'static str {
         match self {
             Self::Sdk(event) => event.wire_name(),
             Self::Workflow(event) => event.wire_name(),
+            Self::TriggerHeld => "trigger_held",
         }
     }
 
     pub(crate) const fn is_blocking(self) -> bool {
         match self {
             Self::Sdk(event) => event.is_blocking(),
-            Self::Workflow(_) => false,
+            Self::Workflow(_) | Self::TriggerHeld => false,
+        }
+    }
+
+    /// Whether a session runs its hooks. The daemon runs those of
+    /// `trigger_held`, from the hooks file as it is then.
+    pub(super) const fn runs_in_a_session(self) -> bool {
+        match self {
+            Self::Sdk(_) | Self::Workflow(_) => true,
+            Self::TriggerHeld => false,
         }
     }
 
@@ -109,13 +123,15 @@ pub(crate) const HOOKS_SCHEMA_VERSION: u32 = 1;
 /// Longest a single hook program may run before it is killed.
 pub(crate) const MAX_HOOK_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Raw file shape. Serde rejects unknown fields so a misspelled key fails loudly.
+/// Raw file shape. Serde rejects unknown fields so a misspelled key fails
+/// loudly. Each entry is read on its own ([`entry`]), so a wrong one costs no
+/// other.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawHooksFile {
     version: u32,
     #[serde(default)]
-    hook: Vec<RawHook>,
+    hook: Vec<toml::Table>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -197,15 +213,33 @@ impl HookDefinition {
     }
 }
 
-/// A `hooks.toml` that could not be used.
+/// What one hooks file holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedHooks {
+    pub(crate) hooks: Vec<HookDefinition>,
+    /// The entries that are skipped, each with why, in file order.
+    pub(crate) wrong: Vec<HookConfigError>,
+}
+
+/// What a wrong hooks file, or one wrong entry of it, may cost a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingHook {
+    /// A hook that only hears of what happened.
+    Observing,
+    /// A blocking hook, or one nobody can tell from it: without it a tool
+    /// call may go ahead that the person meant to stop.
+    MayBlock,
+}
+
+/// A `hooks.toml`, or one entry of it, that could not be used.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{path}: {location}{message}")]
+#[error("{path}: {detail}", detail = self.detail())]
 pub struct HookConfigError {
     pub path: PathBuf,
+    pub(crate) missing: MissingHook,
     pub hook_id: Option<String>,
     pub field: Option<String>,
     pub message: String,
-    location: String,
 }
 
 impl HookConfigError {
@@ -215,25 +249,30 @@ impl HookConfigError {
         field: Option<&str>,
         message: impl Into<String>,
     ) -> Self {
-        let location = match (hook_id, field) {
-            (Some(id), Some(field)) => format!("hook '{id}': field '{field}': "),
-            (Some(id), None) => format!("hook '{id}': "),
-            (None, Some(field)) => format!("field '{field}': "),
-            (None, None) => String::new(),
-        };
         Self {
             path: path.to_path_buf(),
+            missing: MissingHook::MayBlock,
             hook_id: hook_id.map(str::to_owned),
             field: field.map(str::to_owned),
             message: message.into(),
-            location,
         }
+    }
+
+    /// Whether what it costs a session may be a blocking hook.
+    pub fn may_block(&self) -> bool {
+        self.missing == MissingHook::MayBlock
     }
 
     /// What is wrong, without the file's path, for a view that shows the
     /// path on its own.
     pub fn detail(&self) -> String {
-        format!("{}{}", self.location, self.message)
+        let message = &self.message;
+        match (&self.hook_id, &self.field) {
+            (Some(id), Some(field)) => format!("hook '{id}': field '{field}': {message}"),
+            (Some(id), None) => format!("hook '{id}': {message}"),
+            (None, Some(field)) => format!("field '{field}': {message}"),
+            (None, None) => message.clone(),
+        }
     }
 
     pub(crate) fn at_file(path: &Path, message: impl Into<String>) -> Self {
@@ -249,7 +288,8 @@ impl HookConfigError {
     }
 }
 
-/// Parses and validates one hooks file.
+/// Parses and validates one hooks file. A wrong entry is skipped and told in
+/// [`ParsedHooks::wrong`]; the error is for a file no entry can be read from.
 ///
 /// `project_root` is `Some` for a project file. Project commands must be given
 /// in path form so granting trust to a workspace cannot silently bind whatever
@@ -260,7 +300,7 @@ pub fn parse_hooks_file(
     source: HookSource,
     project_root: Option<&Path>,
     canonical_tools: &[&str],
-) -> Result<Vec<HookDefinition>, HookConfigError> {
+) -> Result<ParsedHooks, HookConfigError> {
     let raw: RawHooksFile = toml_text::from_str(contents)
         .map_err(|problem| HookConfigError::at_file(path, problem.to_string()))?;
     if raw.version != HOOKS_SCHEMA_VERSION {
@@ -273,36 +313,84 @@ pub fn parse_hooks_file(
         ));
     }
 
-    let mut definitions: Vec<HookDefinition> = Vec::with_capacity(raw.hook.len());
-    for hook in raw.hook {
-        let id = hook.id.get_ref().trim();
-        if !is_hook_id(id) {
-            // Without the ID, which is what is wrong and may be anything.
-            let at = Position::at(contents, hook.id.span().start);
-            return Err(HookConfigError::at_field(
-                path,
-                "id",
-                at.mark("a hook ID is one or more ASCII letters, digits, '-', '_', and '.'"),
-            ));
+    let document = toml_text::spanned(contents)
+        .ok_or_else(|| HookConfigError::at_file(path, "the file could not be read"))?;
+    let mut parsed = ParsedHooks::default();
+    for (index, table) in raw.hook.iter().enumerate() {
+        let read = entry(path, contents, &document, index).and_then(|hook| {
+            let taken = |id: &str| parsed.hooks.iter().any(|existing| existing.id == id);
+            if taken(hook.id.get_ref().trim()) {
+                return Err(HookConfigError::at_hook(
+                    path,
+                    hook.id.get_ref().trim(),
+                    "id",
+                    "duplicate hook ID in this file",
+                ));
+            }
+            validate(path, contents, hook, source, project_root, canonical_tools)
+        });
+        match read {
+            Ok(hook) => parsed.hooks.push(hook),
+            Err(error) => parsed.wrong.push(HookConfigError {
+                missing: missing_without(table),
+                ..error
+            }),
         }
-        if definitions.iter().any(|existing| existing.id == id) {
-            return Err(HookConfigError::at_hook(
-                path,
-                id,
-                "id",
-                "duplicate hook ID in this file",
-            ));
-        }
-        definitions.push(validate(
-            path,
-            contents,
-            hook,
-            source,
-            project_root,
-            canonical_tools,
-        )?);
     }
-    Ok(definitions)
+    Ok(parsed)
+}
+
+/// The entry at `index` of `contents`, whose ID [`is_hook_id`] accepts.
+fn entry(
+    path: &Path,
+    contents: &str,
+    document: &toml_text::Spanned<'_>,
+    index: usize,
+) -> Result<RawHook, HookConfigError> {
+    let unreadable = || HookConfigError::at_file(path, "a hook could not be read");
+    let table = match document.get("hook") {
+        Some(toml_edit::Item::ArrayOfTables(hooks)) => hooks.get(index).cloned(),
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(hooks))) => hooks
+            .get(index)
+            .and_then(toml_edit::Value::as_inline_table)
+            .map(|hook| hook.clone().into_table()),
+        Some(_) | None => None,
+    }
+    .ok_or_else(unreadable)?;
+    let named = table
+        .get("id")
+        .and_then(toml_edit::Item::as_str)
+        .map(str::trim)
+        .filter(|id| is_hook_id(id))
+        .map(str::to_owned);
+    let hook: RawHook = toml_text::from_table(table, Some(contents)).map_err(|problem| {
+        HookConfigError::new(path, named.as_deref(), None, problem.to_string())
+    })?;
+    if named.is_none() {
+        // Without the ID, which is what is wrong and may be anything.
+        let at = Position::at(contents, hook.id.span().start);
+        return Err(HookConfigError::at_field(
+            path,
+            "id",
+            at.mark("a hook ID is one or more ASCII letters, digits, '-', '_', and '.'"),
+        ));
+    }
+    Ok(hook)
+}
+
+/// What a session misses without the wrong entry `table`. One its file turns
+/// off would not have run.
+fn missing_without(table: &toml::Table) -> MissingHook {
+    let off = table.get("enabled").and_then(toml::Value::as_bool) == Some(false);
+    let event = table
+        .get("on")
+        .and_then(toml::Value::as_str)
+        .and_then(ConfiguredHookEvent::from_wire_name);
+    match event {
+        _ if off => MissingHook::Observing,
+        Some(event) if !event.is_blocking() => MissingHook::Observing,
+        Some(_) | None => MissingHook::MayBlock,
+    }
 }
 
 fn is_hook_id(id: &str) -> bool {
@@ -331,6 +419,15 @@ fn validate(
             format!("unknown event; known events are {}", known_events()),
         )
     })?;
+
+    if source == HookSource::Project && event == ConfiguredHookEvent::TriggerHeld {
+        return Err(HookConfigError::at_hook(
+            path,
+            &id,
+            "on",
+            format!("'{event}' runs only hooks of your own hooks file, not of a project's"),
+        ));
+    }
 
     let tools = build_matcher(path, contents, &id, event, raw.tools, canonical_tools)?;
     let (executable, command) = resolve_command(path, &id, raw.command, source, project_root)?;
@@ -401,6 +498,12 @@ fn build_matcher(
                 &pattern,
                 "a tool pattern is unsupported; use a name or a single trailing '*'".to_owned(),
             ),
+        ),
+        ToolMatcherError::ServerTool { pattern, kind } => HookConfigError::at_hook(
+            path,
+            id,
+            "tools",
+            place(&pattern, format!("hooks can't name {kind} tools yet")),
         ),
         ToolMatcherError::UnknownTool { pattern } => HookConfigError::at_hook(
             path,
@@ -553,6 +656,7 @@ fn known_events() -> String {
                 .iter()
                 .map(|event| event.wire_name()),
         )
+        .chain([ConfiguredHookEvent::TriggerHeld.wire_name()])
         .collect::<Vec<_>>()
         .join(", ")
 }

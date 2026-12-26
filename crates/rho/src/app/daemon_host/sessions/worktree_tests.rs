@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::SystemTime,
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionWorktree;
@@ -8,7 +11,7 @@ use super::*;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobStore, Presence},
             sessions::{test_sessions::files, worktree_delete::Step},
         },
         pull_requests::ScriptedForge,
@@ -101,8 +104,8 @@ fn only_the_daemons_own_pass_waits_for_a_quiet_day() {
     let now = 2_000_000_000;
     let day = QUIET_BEFORE_DAILY.as_secs();
     let cases = [
-        (Prune::Daily, day - 1, false),
-        (Prune::Daily, day, true),
+        (Prune::Unasked, day - 1, false),
+        (Prune::Unasked, day, true),
         (Prune::Now, 0, true),
         (Prune::DryRun, 0, true),
     ];
@@ -132,6 +135,8 @@ fn repository_and_sessions(home: &TempDir) -> (PathBuf, Arc<Sessions>) {
         &repository,
         &["commit", "--quiet", "--allow-empty", "-m", "base"],
     );
+    // Else the daemon can't tell what is saved, and keeps every worktree.
+    std::fs::create_dir_all(home.path().join("sessions/elsewhere")).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     (repository, sessions)
@@ -141,9 +146,14 @@ fn repository_and_sessions(home: &TempDir) -> (PathBuf, Arc<Sessions>) {
 /// loaded, whose job was created, and last changed, at `created_at`, which
 /// orders the reports.
 async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64) -> PathBuf {
-    let added = crate::worktree::add(&sessions.worktrees.root, workspace, Start::Head)
-        .await
-        .unwrap();
+    let added = crate::worktree::add(
+        &sessions.worktrees.root,
+        workspace,
+        crate::worktree::Start::Head,
+        crate::worktree::Allowed::Nothing,
+    )
+    .await
+    .unwrap();
     let path = added.worktree.path.clone();
     sessions
         .jobs
@@ -252,6 +262,32 @@ async fn a_prune_removes_a_worktree_and_the_merged_one_added_from_it() {
             (inner, merged(), false),
         ]
     );
+}
+
+// Covers: a deleted session's worktree still counts as the session's, so the
+// daemon's own pass removes it once merged and clean, on Windows too, where
+// it keeps every worktree no session owns; the delete itself runs no git.
+// Owner: daemon worktree cleanup, what the daemon keeps of a session.
+#[tokio::test]
+async fn a_deleted_sessions_worktree_is_pruned_as_its_own() {
+    let home = TempDir::new().unwrap();
+    let (repository, sessions) = repository_and_sessions(&home);
+    let path = session_worktree(&sessions, &repository, 1).await;
+    let job = sessions.jobs.list().remove(0);
+
+    sessions.forget_session(job.subject.session().unwrap());
+    let deleted = (path.exists(), sessions.jobs.get(&job.id).unwrap().presence);
+    let reports = sessions
+        .prune_worktrees(Pass {
+            prune: Prune::Unasked,
+            measure: false,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, (true, Presence::Deleted));
+    assert_eq!(outcomes(reports), vec![(path, merged(), false)]);
+    assert_eq!(sessions.jobs.get(&job.id), None);
 }
 
 /// The `kind` of each report's verdict.
@@ -376,7 +412,7 @@ async fn a_prune_keeps_work_git_status_hides() {
             false => expected,
         };
 
-        for prune in [Prune::DryRun, Prune::Daily] {
+        for prune in [Prune::DryRun, Prune::Unasked] {
             let pass = Pass {
                 prune,
                 measure: false,
@@ -390,7 +426,7 @@ async fn a_prune_keeps_work_git_status_hides() {
             found.push((case, prune, kinds(&reports), after));
             let expected = [expected, expected_unowned];
             let after = expected.map(|kind| match (kind, prune) {
-                ("merged", Prune::Daily) => "gone",
+                ("merged", Prune::Unasked) => "gone",
                 _ => "whole",
             });
             wanted.push((case, prune, expected.map(str::to_owned).to_vec(), after));

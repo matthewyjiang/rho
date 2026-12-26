@@ -1,9 +1,12 @@
 //! Two TUIs of one daemon: what each says when the other's session calls
-//! the person.
+//! the person, or is deleted.
 
 use std::path::PathBuf;
 
+use rho_protocol::{methods::SessionDelete, DeleteWork, SessionDeleteParams};
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+use super::seen_state::OtherClient;
 
 const WAIT: WaitTimeout = WaitTimeout::secs(30, "the other session's call");
 const FOCUS_LOST: &[u8] = b"\x1b[O";
@@ -104,4 +107,49 @@ fn a_stopped_daemon_stays_stopped_and_nothing_calls() {
         assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
     }
     assert_eq!(home.daemon_pid(), None);
+}
+
+// Covers: a session another client deletes ends in the TUI that has it open,
+// which says so and gives a message for it back, and calls no more in another
+// TUI, whose terminal gets no focus or key meanwhile.
+// Owner: interactive TUI event loop, as one of several daemon clients.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_another_client_deletes_ends_and_calls_no_more() {
+    let home = IsolatedHome::new().unwrap();
+    let size = PtySize { rows: 24, cols: 80 };
+    let plan = RhoLaunchPlan::matrix(PathBuf::from(env!("CARGO_BIN_EXE_rho")), &home, size);
+    let mut open = PtyHarness::spawn_named(&plan, "deleted_open").unwrap();
+    open.wait_for_text("gpt-5.5", WAIT).unwrap();
+    open.inject_bytes(FOCUS_LOST).unwrap();
+    open.submit_text("one").unwrap();
+    open.wait_for_text("fixture response: one", WAIT).unwrap();
+    let mut other = PtyHarness::spawn_named(&plan, "deleted_other").unwrap();
+    other.wait_for_text("─ 1 done · Ctrl+T ─", WAIT).unwrap();
+
+    let client = OtherClient::connect(&home).await;
+    let session = client.jobs.jobs.iter().find_map(|job| job.session.clone());
+    let params = SessionDeleteParams {
+        session: session.expect("the open session's job is listed"),
+        unless_attached: false,
+        work: DeleteWork::Refuse,
+    };
+    client
+        .client
+        .request::<SessionDelete>(&params)
+        .await
+        .unwrap();
+
+    open.wait_for_text("the session was deleted", WAIT).unwrap();
+    other.wait_for_text_gone("1 done", WAIT).unwrap();
+    open.submit_text("two").unwrap();
+    open.wait_for_screen("the message given back", WAIT, |screen| {
+        let shown = screen.contents();
+        shown.contains("could not send the prompt") && shown.contains("> two")
+    })
+    .unwrap();
+    open.inject_key(&Key::Ctrl('c')).unwrap();
+    open.wait_for_text_gone("> two", WAIT).unwrap();
+    for tui in [&mut open, &mut other] {
+        assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+    }
 }

@@ -1,12 +1,15 @@
 //! The state of each of the daemon's sessions, read off the jobs of its
 //! turns, and which of them call the person: the one place that decides it,
 //! for the count above the message box, notifications and the window title.
+//! It also says when the bot's private chat is listed, for the sessions list
+//! and that count alike: of the bot's sessions only one that needs the person
+//! is counted.
 //!
 //! Pure: `daemon_requests/calling_sessions.rs` reads the calls again on
 //! each change of the followed jobs and sends them on only when they differ,
 //! and `session_calls.rs` says what to do about them.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use rho_protocol::{Ask, InputRequest, JobKind, JobState, JobSummary, PromptedBy, SessionId};
 
@@ -54,6 +57,13 @@ pub(super) fn state_of(job: &JobSummary) -> SessionState {
     }
 }
 
+/// Whether the sessions list may show a session in `state`: any but the bot's
+/// private chat, which `rho bot chat` opens and which is there only while it
+/// waits on the person, who has to find it.
+pub(super) fn is_listed(is_bot_chat: bool, state: SessionState) -> bool {
+    !is_bot_chat || state == SessionState::NeedsYou
+}
+
 /// Whether another session, here or on a linked machine, or an agent there
 /// started the session of `job`. Its starter reads how its turns end, so
 /// only its asks call the person.
@@ -81,6 +91,9 @@ pub(super) struct Calling {
     pub(super) session: SessionId,
     /// Its title, or the folder it works in until it has one.
     pub(super) name: String,
+    /// Whether it is in the count above the message box: any but one of the
+    /// bot's that doesn't need the person.
+    pub(super) counted: bool,
     pub(super) call: Call,
 }
 
@@ -105,13 +118,13 @@ pub(super) enum Call {
 }
 
 /// The sessions among `jobs` that call the person, who has `open` open: how
-/// its turns end is theirs to hear, though it be a child. A session that is not
-/// loaded and whose turn ended calls only while `saved` says its files are
-/// there: the daemon keeps the job of a deleted session.
+/// its turns end is theirs to hear, though it be a child. How a turn ends
+/// that answers others, in a channel of the bot's, is not. `is_bot_chat` says
+/// which session is the bot's private chat.
 pub(super) fn calling(
     jobs: &[JobSummary],
     open: Option<&SessionId>,
-    mut saved: impl FnMut(&SessionId) -> bool,
+    is_bot_chat: impl Fn(&SessionId, &Path) -> bool,
 ) -> Vec<Calling> {
     newest_jobs(jobs)
         .filter_map(|(session, job)| {
@@ -120,13 +133,17 @@ pub(super) fn calling(
             if ended && is_child(job) && open != Some(session) {
                 return None;
             }
-            if ended && job.live.is_none() && !saved(session) {
+            let in_channel = job.bot_channel.is_some();
+            if ended && in_channel && job.prompted_by != Some(PromptedBy::Person) {
                 return None;
             }
+            // So whatever is counted is listed.
+            let is_bots = in_channel || is_bot_chat(session, &job.workspace);
             Some(Calling {
                 session: session.clone(),
                 name: daemon_job::titled(job)
                     .unwrap_or_else(|| crate::paths::dir_name(job.project())),
+                counted: is_listed(is_bots, state_of(job)),
                 call,
             })
         })

@@ -213,7 +213,7 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
     // The call goes on over the daemon's own connection, which knows the
     // hooks setting. A front end that may not says no, as it means to.
     let environment = match HooksSaid::of(&environment) {
-        HooksSaid::Trust(ProjectTrust::Untrusted) => environment
+        HooksSaid::Trust(ProjectTrust::Untrusted) | HooksSaid::Withheld => environment
             .into_iter()
             .chain([(TRUST_PROJECT_HOOKS_ENV.to_owned(), "0".to_owned())])
             .collect(),
@@ -243,7 +243,7 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
     if check_only {
         return Ok(SessionControlActResponse::checked());
     }
-    let result = core.run(&caller, checked).await.map_err(failed)?;
+    let result = core.run(&caller, checked).await.map_err(failed)?.result;
     Ok(SessionControlActResponse::ran(result))
 }
 

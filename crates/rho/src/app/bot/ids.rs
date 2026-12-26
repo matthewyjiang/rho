@@ -5,6 +5,8 @@ use std::{fmt, str::FromStr};
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::paths::BotPlace;
+
 /// An id's type: written as a string, as Discord does, since JSON readers
 /// lose digits of a number that long.
 macro_rules! ids {
@@ -52,4 +54,11 @@ ids! {
     /// Rises with the time it was written, across all channels.
     MessageId,
     RoleId,
+}
+
+impl ChannelId {
+    /// The bot's place there.
+    pub(crate) fn place(self) -> BotPlace {
+        BotPlace::Channel(self.0)
+    }
 }

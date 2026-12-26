@@ -37,7 +37,7 @@ use crate::{
             control::ActError,
             lasts::Lasts,
             remotes::{self, Asked, RemoteError, RemoteSet},
-            token_store,
+            token_store::Accounts,
             tokens::TokenSet,
         },
         session_control::{
@@ -225,13 +225,17 @@ impl<W: RemoteWaits> RemoteFollow<W> {
 
 /// The server's [`RemoteWaits`]: remote `server`'s `wait` on `session`.
 pub(super) struct ServerWaits {
+    /// Where the remotes are.
+    pub(super) accounts: Accounts,
     pub(super) server: String,
     pub(super) session: SessionId,
 }
 
 impl RemoteWaits for ServerWaits {
     async fn wait(&self, cursor: Option<&str>) -> Result<WaitResult, WaitFailed> {
-        let remotes = token_store::load_fresh::<RemoteSet>()
+        let remotes = self
+            .accounts
+            .load_fresh::<RemoteSet>()
             .await
             .map_err(|error| WaitFailed::Again(format!("{error:#}")))?;
         let remote = remotes.require(&self.server).map_err(WaitFailed::Ended)?;
@@ -270,7 +274,10 @@ pub(super) struct MeshWaits {
 impl RemoteWaits for MeshWaits {
     async fn wait(&self, cursor: Option<&str>) -> Result<WaitResult, WaitFailed> {
         let (token, session) = &self.key;
-        let tokens = token_store::load_fresh::<TokenSet>()
+        let tokens = self
+            .watches
+            .accounts
+            .load_fresh::<TokenSet>()
             .await
             .map_err(|error| WaitFailed::Again(format!("{error:#}")))?;
         let Some(record) = tokens.tokens.iter().find(|record| &record.name == token) else {

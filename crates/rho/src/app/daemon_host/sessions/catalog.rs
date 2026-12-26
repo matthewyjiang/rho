@@ -35,22 +35,19 @@ use super::{
     reopen::{not_found, parse_session},
     stopping,
     store::{store_blocking, store_failed},
-    t3_wake::WakeSignal,
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
     app::{
         background_delivery::CountedWork,
-        daemon_host::{
-            jobs::{JobListing, SessionJob},
-            wire::session_to_wire,
-        },
+        daemon_host::jobs::{JobListing, SessionJob},
         mesh::children::RemoteChildren,
         session_runtime::CancelCause,
     },
     session::{
         catalog::{self, CatalogError},
-        ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
+        DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin,
+        SessionSummary,
     },
     sqlite_support::extended_code,
 };
@@ -279,15 +276,21 @@ impl Sessions {
                 None,
             ));
         }
+        // Stopping its work ends the runs too, as its runtime is torn down. One
+        // still marked as running then, or that no loaded session has, was left
+        // by a crash: whoever runs one holds the session that started it.
+        let options = DeleteOptions {
+            force: params.work == wire::DeleteWork::Stop,
+        };
         // The store's refusals, checked while the sessions are still loaded,
         // whose leases on their files it skips: only those, since another
         // process may hold the session's file while the daemon has it
         // unloaded.
         {
-            let id = id.clone();
+            let (id, options) = (id.clone(), options.clone());
             let open: Vec<String> = holds.iter().map(|(hold, _)| hold.id.to_string()).collect();
             store_blocking("check the session's delete", move || {
-                StoredSession::check_delete_exact(id.as_str(), &open)
+                StoredSession::check_delete_exact(id.as_str(), &options, &open)
             })
             .await?;
         }
@@ -334,7 +337,7 @@ impl Sessions {
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
-                StoredSession::delete_exact(id.as_str())
+                StoredSession::delete_exact(id.as_str(), options)
             })
             .await
         };
@@ -343,7 +346,11 @@ impl Sessions {
         // that saved anything.
         let detached = match deleted {
             Ok(_) => DetachReason::Deleted,
-            Err(_) => DetachReason::Lagged,
+            Err(_) => {
+                // Its children go first, so some may be gone.
+                self.deleted_elsewhere.notify_one();
+                DetachReason::Lagged
+            }
         };
         for session in &unloaded {
             session.feed.close(detached);
@@ -353,11 +360,13 @@ impl Sessions {
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
             ExactDelete::NothingSaved if loaded.is_some() || retried => Vec::new(),
-            ExactDelete::NothingSaved => return Err(not_found(&id)),
+            ExactDelete::NothingSaved => {
+                // Another process may have deleted it, and others with it,
+                // as `rho sessions rm` does before it asks for this.
+                self.deleted_elsewhere.notify_one();
+                return Err(not_found(&id));
+            }
         };
-        // A T3 wake watcher's recorded wait, the pull requests a session
-        // linked, its ended background work and what waited in it go with it
-        // and the sessions it owns, loaded or not.
         self.republish_choices().await?;
         drop((_choices, _opening));
         let mut gone = self.complete_discards(&id);
@@ -371,12 +380,10 @@ impl Sessions {
         gone.sort();
         gone.dedup();
         for gone in &gone {
-            WakeSignal::forget(&self.wakes, gone.as_str());
-            self.pull_requests.forget(gone);
-            self.triggers.forget(&session_to_wire(gone.clone()));
-            self.background_history.forget(gone);
-            self.jobs.forget_waiting(gone);
+            self.forget_session(gone);
+            self.bot.forget_session(gone);
         }
+        self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
     }
@@ -484,9 +491,9 @@ impl Sessions {
         })
     }
 
-    /// Waits until `session`'s turn, which a delete cancelled, has ended:
+    /// Waits until `session`'s turn, which the caller cancelled, has ended:
     /// its job no longer runs one.
-    async fn turn_ended(&self, session: &LoadedSession) {
+    pub(super) async fn turn_ended(&self, session: &LoadedSession) {
         loop {
             // Enabled before the look, so an end after it wakes this.
             let changed = self.jobs.changed();
@@ -707,6 +714,10 @@ pub(super) fn summary_to_wire(
     listing: JobListing,
 ) -> wire::DetailedSessionSummary {
     let engine = summary.runtime();
+    let bot_channel = crate::paths::rho_dir()
+        .ok()
+        .and_then(|rho_home| summary.bot_channel(&rho_home))
+        .map(|channel| channel.to_string());
     let SessionSummary {
         id,
         path: _,
@@ -742,6 +753,7 @@ pub(super) fn summary_to_wire(
         .with_seen(listing.seen)
         .with_parent_address(listing.parent_address)
         .with_started_by_machine(listing.started_by_machine)
+        .with_bot_channel(bot_channel)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

@@ -8,6 +8,8 @@ use ratatui::{
     Frame,
 };
 
+use crate::app::bot::SavedTalk;
+
 use super::live_history::{LiveCard, LiveHistory};
 use super::tool_card_hover::ToolCardTarget;
 use super::tool_output_ui::{card_has_output, tool_output_toggleable};
@@ -194,8 +196,16 @@ impl App {
             history_count,
             &live_history.lines,
         );
-        let visible_images =
+        let mut visible_images =
             self.visible_history_image_placements(width, settings, history_start, history_count);
+        let live_start = self.history_static_len(width, settings);
+        let window = history_start..history_start + history_count;
+        visible_images.extend(
+            live_history
+                .pictures
+                .iter()
+                .filter_map(|picture| picture.visible(live_start, &window)),
+        );
         let selection = self.history.text_selection().map(|selection| {
             let gutters: Vec<_> = history_visible
                 .iter()
@@ -631,7 +641,9 @@ impl App {
     pub(super) fn session_header_lines(&mut self, width: usize) -> &[Line<'static>] {
         let update_notice = self.info.services.update_notice.as_deref();
         let setup = self.setup_state();
-        let header_hints = HeaderHints::from_enabled(self.info.runtime.show_header_hints);
+        let header_hints = HeaderHints::from_enabled(
+            self.info.runtime.show_header_hints && self.info.runtime.bot.is_none(),
+        );
         let theme_generation = Theme::generation();
         let stale = self.history.session_header_cache().is_none_or(|cache| {
             cache.width != width
@@ -649,6 +661,7 @@ impl App {
                     header_hints,
                     theme_generation,
                     lines: session_header_lines(
+                        self.info.runtime.bot.as_ref().map(SavedTalk::title),
                         self.info.services.update_notice.as_deref(),
                         setup,
                         header_hints,
@@ -810,7 +823,8 @@ impl App {
         let mut live = LiveHistory::default();
         let show_tools = self.info.runtime.shows_work_chrome();
         let max_tool_output_lines = self.info.runtime.max_tool_output_lines;
-        let shell_count = if show_tools {
+        let show_shells = show_tools || self.info.runtime.shows_only_messages();
+        let shell_count = if show_shells {
             self.pending_inline_shells.len()
         } else {
             0
@@ -822,12 +836,14 @@ impl App {
         if has_pending_tools && self.open_stream_tail_active(/*require_work_chrome*/ false) {
             live.lines.push(Line::raw(""));
         }
-        if show_tools {
+        if show_shells {
             // Each cached render owns the trailing spacer under its card.
             for task in &mut self.pending_inline_shells {
                 let rendered = task.rendered_lines(width, max_tool_output_lines, max_image_height);
                 live.lines.extend(rendered.iter().cloned());
             }
+        }
+        if show_tools {
             self.turn
                 .tool_calls_mut()
                 .for_each_live_mut(|key, pending| {
@@ -848,7 +864,8 @@ impl App {
                     });
                 });
         }
-        self.surfaces.append_live(&mut live, width);
+        self.surfaces
+            .append_live(&mut live, width, max_image_height);
         if let Some(kind) = self
             .streams
             .live_stream_preview
@@ -856,7 +873,7 @@ impl App {
             .map(|preview| preview.kind)
         {
             let show_preview = match kind {
-                StreamKind::Assistant => true,
+                StreamKind::Assistant => !self.info.runtime.shows_only_messages(),
                 StreamKind::Reasoning => self.info.runtime.displays_reasoning_output(),
             };
             if show_preview {
@@ -922,6 +939,8 @@ impl App {
 
     fn refresh_statusline_state(&mut self) {
         self.statusline
+            .update_talk_hint(self.info.runtime.bot_talk_hint());
+        self.statusline
             .update_signed_in(self.setup_state().signed_in);
         if let Some(options) = &self.daemon_options {
             self.statusline.update_model_controls(
@@ -942,24 +961,18 @@ impl App {
             self.model_names()
                 .name(&self.info.runtime.provider, &self.info.runtime.model),
         );
-        let display_usage = super::usage_cost::display_usage_with_live(
-            self.usage.cumulative_usage.as_ref(),
+        let main_cost = super::usage_cost::main_cost_with_live(
+            self.usage.main_cost_usd_micros,
             &self.usage.live_stream,
             self.model_metadata.as_ref(),
         );
         self.statusline.update_usage(
-            display_usage.as_ref(),
+            main_cost,
             self.usage.current_context.as_ref(),
             self.usage.extra_cost_usd_micros(),
         );
         self.statusline
             .update_cache_warm(self.usage.daemon_cache_warm);
-        let performance = self
-            .usage
-            .model_performance
-            .summary(&self.info.runtime.model_call_profile());
-        self.statusline
-            .update_average_generation_rate(performance.rounded_generation_rate());
         self.statusline
             .update_model_metadata(self.model_metadata.as_ref());
     }

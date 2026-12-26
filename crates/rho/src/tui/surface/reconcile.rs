@@ -3,8 +3,8 @@
 //! tree does not. An incomplete walk cannot prove an item gone.
 
 use rho_a2ui::{
-    Action, DataContext, Expr, Functions, MessageProcessor, Resolved, ResolvedComponent, Scope,
-    Surface,
+    parse_template, resolve_path, Action, DataContext, Expr, Functions, MessageProcessor, Pointer,
+    Resolved, ResolvedComponent, Scope, Surface,
 };
 use serde_json::Value;
 use std::{
@@ -35,6 +35,39 @@ pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Opti
     Some(serde_json::json!([args, message]))
 }
 
+/// Whether the event `action` sends from `scope` carries what is entered at
+/// `path`: a binding in its context or its message is that place, a parent
+/// of it, or a part of it, as `$/store/0` is of a choice.
+pub(super) fn carries(action: &Action, scope: &Scope, path: &Pointer) -> bool {
+    let Action::Event(event) = action else {
+        return false;
+    };
+    let reads = |bound: &str| {
+        Pointer::parse(&resolve_path(bound, Some(scope.path())))
+            .is_ok_and(|bound| bound.is_prefix_of(path) || path.is_prefix_of(&bound))
+    };
+    let mut pending = vec![event.context.clone()];
+    pending.extend(event.user_message.clone());
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Literal(_) => {}
+            Expr::Path(bound) if reads(&bound) => return true,
+            Expr::Path(_) => {}
+            Expr::List(items) => pending.extend(items),
+            Expr::Object(members) => pending.extend(members.into_values()),
+            Expr::Call(call) => {
+                if let ("formatString", Some(Expr::Literal(Value::String(template)))) =
+                    (call.name.as_str(), call.args.get("value"))
+                {
+                    pending.extend(parse_template(template).unwrap_or_default());
+                }
+                pending.extend(call.args.into_values());
+            }
+        }
+    }
+    false
+}
+
 /// The outermost list owns the positions of nested template rows too.
 pub(super) fn template_list<'a, 's>(
     surface: &'a Surface,
@@ -44,9 +77,7 @@ pub(super) fn template_list<'a, 's>(
     let path = scope.path();
     path.match_indices('/').find_map(|(end, _)| {
         let parent = &path[..end];
-        let value = surface
-            .data()
-            .get(&rho_a2ui::Pointer::parse(parent).ok()?)?;
+        let value = surface.data().get(&Pointer::parse(parent).ok()?)?;
         value.is_array().then_some((parent, value))
     })
 }
@@ -63,9 +94,23 @@ impl LocalState {
         };
         self.sections.retain(|target, _| kept(target));
         self.selections.retain(|target, _| kept(target));
+        self.searches.retain(|target, _| kept(target));
         self.touched.retain(|target, _| kept(target));
         self.answers
             .retain(|group, answer| kept(group) && kept(answer));
+        self.carried
+            .retain(|control, item| kept(control) && kept(item));
+    }
+}
+
+/// Whether `value` is an answer, not an empty field, an empty box or a picker
+/// without a choice.
+fn is_entered(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(chosen) => !chosen.is_empty(),
+        Value::Bool(true) | Value::Number(_) | Value::Object(_) => true,
     }
 }
 
@@ -124,10 +169,17 @@ impl Snapshot {
                     previous.nodes == self.nodes
                 }
             });
+            local
+                .carried
+                .retain(|_, item| self.unchanged(item, &previous));
         }
         local
             .selections
             .retain(|target, _| self.nodes.contains_key(target));
+        local.searches.retain(|target, search| {
+            search.settle();
+            self.nodes.contains_key(target)
+        });
         local
             .touched
             .retain(|target, _| self.nodes.contains_key(target));
@@ -147,6 +199,53 @@ impl Snapshot {
                 });
             }
         }
+    }
+
+    /// The controls beside a title whose value the event of `action`, pressed
+    /// in `scope`, brings to the session, each with its Collapsible. A control
+    /// the user left empty is no answer, and isn't among them.
+    pub(super) fn carried(
+        &self,
+        processor: &MessageProcessor,
+        surface: &str,
+        scope: &Scope,
+        action: &Action,
+    ) -> Vec<(Target, Target)> {
+        let mut carried = Vec::new();
+        let mut seen = HashSet::new();
+        for (item, component) in &self.nodes {
+            if component.kind != "Collapsible" {
+                continue;
+            }
+            let mut pending = Vec::new();
+            if let Some(actions) = component.properties.get("actions") {
+                surface_children(actions, &mut pending);
+            }
+            while let Some((component, scope_of)) = pending.pop() {
+                let target = Target {
+                    component,
+                    scope: scope_of,
+                };
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
+                let Some(node) = self.nodes.get(&target) else {
+                    continue;
+                };
+                let value = node.properties.get("value").and_then(Resolved::value);
+                if value.is_some_and(is_entered)
+                    && tree::binding(processor, surface, &target, "value")
+                        .is_some_and(|path| carries(action, scope, &path))
+                {
+                    carried.push((target, item.clone()));
+                } else {
+                    for value in node.properties.values() {
+                        surface_children(value, &mut pending);
+                    }
+                }
+            }
+        }
+        carried
     }
 
     fn unchanged(&self, group: &Target, before: &Self) -> bool {

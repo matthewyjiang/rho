@@ -2,12 +2,13 @@
 //! and run with `cargo test -p rho-browser --test live_browser -- --ignored`.
 
 use pretty_assertions::assert_eq;
+use rho_browser::capture::{Capture, OpenRequest, Resource};
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
 use rho_browser::screencast::{Fit, Screencast};
-use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, Effect, LoadError, Step, StillLoading, Tab, Unfinished, Viewport};
 use rho_browser::{guard, proxy, Browser, CdpError, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -268,6 +269,74 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
     within(browser.close()).await.expect("the exit status");
 }
 
+// Covers: a page whose scripts or pictures never come holding up a wait to its
+// limit although its text, or its frame's, is there; or the wait not saying
+// what is missing.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_page_that_never_finishes_is_returned_once_it_can_be_read() {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            "/article" => format!(
+                "<p>{}</p><script defer src={HANG}></script>",
+                "word ".repeat(400)
+            ),
+            // Its only text is in a frame.
+            "/framed" => format!(
+                "<iframe src=/inside></iframe><img src={HANG}1><img src={HANG}2><img src={HANG}3>"
+            ),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let hanging = |resource, which: &str| OpenRequest {
+        resource,
+        url: format!("http://{server}{HANG}{which}"),
+    };
+    let cases = [
+        ("/article", vec![hanging(Resource::Script, "")]),
+        (
+            "/framed",
+            ["1", "2", "3"]
+                .map(|which| hanging(Resource::Image, which))
+                .to_vec(),
+        ),
+        ("/finishes", Vec::new()),
+    ];
+    for (path, requests) in cases {
+        let loaded = tab.load(&format!("http://{server}{path}"), LIMIT).await;
+        let expected =
+            (!requests.is_empty()).then_some(Unfinished::Loading(StillLoading { requests }));
+        assert_eq!(
+            (loaded, tab.take_unfinished()),
+            (Ok(()), expected),
+            "{path}"
+        );
+    }
+    within(browser.close()).await.expect("the exit status");
+}
+
 // Covers: a dialog a page opens is answered for it, so the tab still loads
 // and reads, and the caller learns what the dialog said.
 // Owner: tab, end to end
@@ -412,14 +481,14 @@ async fn the_browser_checks_every_page_it_loads() {
     within(browser.close()).await.expect("the exit status");
 }
 
-/// A path [`serve`] never answers, keeping the request open.
+/// How a path begins that [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 
 /// Serves HTTP on this machine, answering each request for a path with
 /// `respond(path)`, a whole response.
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
     serve_later(move |path| async move {
-        if path == HANG {
+        if path.starts_with(HANG) {
             return std::future::pending().await;
         }
         respond(&path)
@@ -867,5 +936,192 @@ async fn the_proxy_does_the_only_lookup() {
             Ok(format!("rebind.test {}", server.port()))
         )
     );
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a page that sends the tab on by script or refresh holding a wait to
+// its limit, or the page before the last being returned as the last; a next
+// page that is refused, or never answers, passing for one that loaded; any
+// address on the way escaping the browser's check; and a wait that ends by
+// stopping a page that is ready, so that its refresh never comes.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
+    const LIMIT: Duration = Duration::from_secs(20);
+    const METADATA: &str = "http://169.254.169.254/latest/";
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    let (checked, mut addresses) = unbounded_channel();
+    let check: guard::NavigationCheck = std::sync::Arc::new(move |url: String| {
+        let _ = checked.send(url.clone());
+        Box::pin(async move {
+            match url.as_str() {
+                METADATA => Err("metadata".to_owned()),
+                _ => Ok(()),
+            }
+        })
+    });
+    within(guard::install(connection, check)).await.unwrap();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let body = match path {
+            // It never finishes loading, and is replaced after a request.
+            "/sign-in" => format!(
+                "Signing you in<img src={HANG}1><img src={HANG}2><img src={HANG}3>\
+                 <script>fetch('/ok').then(() => location.replace('/callback'))</script>"
+            ),
+            "/callback" => "<script>onload = () => location.href = '/there'</script>".to_owned(),
+            "/refresh" => "<meta http-equiv=refresh content='1;url=/there'>".to_owned(),
+            "/soon" => "<meta http-equiv=refresh content='5;url=/there'>".to_owned(),
+            "/status" => "<meta http-equiv=refresh content='1;url=?again'>All well".to_owned(),
+            "/to-metadata" => format!("<script>location.href = '{METADATA}'</script>"),
+            "/to-silence" => {
+                format!("Here<script>onload = () => location.href = '{HANG}'</script>")
+            }
+            "/waits" => format!("Moment<script>fetch('{HANG}')</script>"),
+            _ => "<p>text</p>".to_owned(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let at = |path: &str| format!("http://{server}{path}");
+    let refused = LoadError::NextFailed {
+        from: at("/to-metadata"),
+        to: METADATA.to_owned(),
+        reason: Some("net::ERR_BLOCKED_BY_CLIENT".to_owned()),
+    };
+    let data = StillLoading {
+        requests: vec![OpenRequest {
+            resource: Resource::Data,
+            url: at(HANG),
+        }],
+    };
+    let cases = [
+        ("/sign-in", LIMIT, Ok(()), None, vec!["/callback", "/there"]),
+        ("/refresh", LIMIT, Ok(()), None, vec!["/there"]),
+        ("/status", LIMIT, Ok(()), None, vec![]),
+        (
+            "/waits",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data)),
+            vec![],
+        ),
+        ("/to-metadata", LIMIT, Err(refused), None, vec![METADATA]),
+        (
+            "/to-silence",
+            Duration::from_secs(3),
+            Ok(()),
+            Some(Unfinished::WentOn { to: at(HANG) }),
+            vec![HANG],
+        ),
+    ];
+    for (path, limit, loaded, unfinished, then) in cases {
+        while addresses.try_recv().is_ok() {}
+        let ended = tab.load_and_follow(&at(path), limit).await;
+        let left = tab.take_unfinished();
+        let shown = within(tab.info()).await.unwrap().url;
+        let mut asked = Vec::new();
+        while let Ok(url) = addresses.try_recv() {
+            asked.push(url);
+        }
+        let mut way = vec![at(path)];
+        way.extend(then.iter().map(|to| match *to {
+            METADATA => METADATA.to_owned(),
+            path => at(path),
+        }));
+        // The tab stays on the page before one that never came.
+        let last = way.iter().rfind(|url| **url != at(HANG)).unwrap().clone();
+        assert_eq!(
+            (ended, left, shown, asked),
+            (loaded, unfinished, last, way),
+            "{path}"
+        );
+    }
+    // Stopped, so that the page it was on answers.
+    let page = within(tab.page_frame()).await.unwrap();
+    assert_eq!(
+        within(page.evaluate("document.body.innerText.trim()"))
+            .await
+            .unwrap(),
+        "Here"
+    );
+    // Not followed, and not stopped at the limit either.
+    let soon = Unfinished::GoesOn { to: at("/there") };
+    let limit = Duration::from_secs(2);
+    let first = tab.load(&at("/soon"), LIMIT).await;
+    assert_eq!((first, tab.take_unfinished()), (Ok(()), None));
+    let last = tab.load_and_follow(&at("/soon"), limit).await;
+    assert_eq!((last, tab.take_unfinished()), (Ok(()), Some(soon)));
+    while within(addresses.recv()).await.unwrap() != at("/there") {}
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: a click on a link that opens a mail program, or answers with
+// nothing, held to the limit by a frame of the page that never loads.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_navigation_that_brings_nothing_ends_though_a_frame_still_loads() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    Capture::of(connection, str::to_owned).await.unwrap();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        if path == "/nothing" {
+            return "HTTP/1.1 204 No Content\r\n\r\n".to_owned();
+        }
+        let body = format!("text<iframe src={HANG}></iframe>");
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    tab.load(&format!("http://{server}/"), Duration::from_secs(20))
+        .await
+        .unwrap();
+    for to in ["mailto:a@a.test", "/nothing"] {
+        let watch = tab.watch();
+        let go = Evaluate {
+            expression: format!("location.href = '{to}'"),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        };
+        within(tab.page().call(&go)).await.unwrap();
+        let settled = watch
+            .settle(std::future::pending(), Duration::from_secs(20))
+            .await;
+        assert_eq!(settled, Ok(Effect::Stopped), "{to}");
+    }
     within(browser.close()).await.expect("the exit status");
 }

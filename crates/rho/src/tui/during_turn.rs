@@ -16,8 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
-    StreamControl,
+    App, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt, StreamControl,
 };
 
 /// What Esc does in the live TUI.
@@ -89,12 +88,8 @@ impl App {
             return Ok(());
         }
 
-        let size = terminal.size()?;
-        let width = usize::from(size.width);
-        let height = self.request_viewport_height(width, usize::from(size.height));
-        match self.handle_approval_key(key, width, height)? {
-            ApprovalKeyOutcome::Ignored => {}
-            ApprovalKeyOutcome::Handled => return Ok(()),
+        if self.handle_approval_key_on(key, terminal)? {
+            return Ok(());
         }
         if self.handle_secret_ask_key(key) {
             return Ok(());
@@ -561,7 +556,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> Result<StreamControl, RunningTerminalError> {
         self.observe_questionnaire_input(&first_event);
-        self.observe_focus(&first_event);
+        self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts.

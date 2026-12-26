@@ -42,6 +42,16 @@ pub trait ForgeService: Send + Sync {
         unsupported(FORGE_ACT)
     }
 
+    /// Answers `rho/forge/diff`.
+    fn diff(
+        &self,
+        caller: Caller,
+        params: ForgeDiffParams,
+    ) -> impl Future<Output = Result<ForgeDiff, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_DIFF)
+    }
+
     /// Answers `rho/forge/status`.
     fn status(
         &self,
@@ -77,6 +87,7 @@ pub trait ForgeService: Send + Sync {
 pub(crate) enum ForgeCall {
     List(ForgeListParams),
     ActByHost(ForgeActParams),
+    Diff(ForgeDiffParams),
     Status(ForgeStatusParams),
     Act(ForgePullRequestActParams),
     Fetch(ForgeFetchParams),
@@ -92,6 +103,7 @@ impl ForgeCall {
         match method {
             FORGE_LIST => decode_params::<ForgeList>(params).map(Self::List),
             FORGE_ACT => decode_params::<ForgeAct>(params).map(Self::ActByHost),
+            FORGE_DIFF => decode_params::<ForgeDiffMethod>(params).map(Self::Diff),
             FORGE_STATUS => decode_params::<ForgeStatus>(params).map(Self::Status),
             FORGE_PULL_REQUEST_ACT => decode_params::<ForgePullRequestAct>(params).map(Self::Act),
             FORGE_FETCH => decode_params::<ForgeFetch>(params).map(Self::Fetch),
@@ -114,6 +126,7 @@ impl ForgeCall {
             Self::ActByHost(params) => {
                 call.answer::<ForgeAct>(forge.act_by_host(caller, params).await)
             }
+            Self::Diff(params) => call.answer::<ForgeDiffMethod>(forge.diff(caller, params).await),
             Self::Status(params) => call.answer::<ForgeStatus>(forge.status(caller, params).await),
             Self::Act(params) => {
                 call.answer::<ForgePullRequestAct>(forge.act(caller, params).await)

@@ -61,7 +61,13 @@ impl RhoInternalAgentModel {
     /// The auth a run signed in with `store` uses: the entry's own, else
     /// the one a conversation on this provider would start on.
     pub(crate) fn auth_for(&self, store: &dyn CredentialStore) -> String {
-        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_source.origin(), store)
+        crate::config::auth_to_run(
+            &self.provider,
+            &self.model,
+            &self.auth,
+            self.auth_source.origin(),
+            store,
+        )
     }
 
     /// The auth the entry names; `None` when it was filled in, so a write
@@ -185,5 +191,26 @@ impl InternalAgentModelConfig {
         (target.model == selection.model
             && target.provider.as_deref().unwrap_or(&selection.provider) == selection.provider)
             .then_some(name)
+    }
+}
+
+/// Whether every request to `provider`, as a config or a client names it,
+/// comes with xAI's own search of X, whatever tools the session has.
+pub(crate) fn searches_x(provider: &str) -> bool {
+    let provider = provider.trim();
+    let renamed = rho_providers::provider::legacy_provider_alias(provider);
+    renamed.map_or(provider, |(provider, _)| provider) == "xai"
+}
+
+impl super::Config {
+    /// Has the session's own model write its summaries rather than one of
+    /// xAI, which searches X as it does: for a session that answers in a
+    /// Discord channel.
+    pub(crate) fn drop_xai_summarizer(&mut self) {
+        let id = crate::agent::COMPACTION_AGENT_ID;
+        let rho = self.internal_agent_model(id).and_then(|model| model.rho());
+        if rho.is_some_and(|model| searches_x(&model.provider)) {
+            self.clear_internal_agent_model(id);
+        }
     }
 }

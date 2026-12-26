@@ -86,6 +86,8 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// What each model request waits on before it is sent; `None` sends
     /// them at once.
     pub model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
+    /// The bot channel the session answers in, which decides what it may do.
+    pub channel: Option<crate::app::bot::ChannelSession>,
     /// Adds caller-owned tools after shared assembly.
     pub extend_tools: ExtendTools,
     /// Host instructions retained across model-specific behavioral replacement.
@@ -256,6 +258,7 @@ where
         subagent_pool,
         process_keep_warm,
         model_requests,
+        channel,
         extend_tools,
         system_prompt_suffix,
         host_prompt,
@@ -321,7 +324,9 @@ where
     };
     let live_provider = Arc::clone(&provider);
     let workspace_root = sdk_options.workspace.root.clone();
-    let workspace = sdk_options.workspace.build_workspace(added_dirs)?;
+    let workspace = config
+        .permission_mode
+        .tool_workspace(sdk_options.workspace.build_workspace(added_dirs)?);
     let ToolsAndPrompt {
         tools: tool_set,
         prompt,
@@ -396,7 +401,14 @@ where
     let hooks = match hook_start {
         HookStart::Start => crate::hooks::start_for_cwd(&workspace_root, environment),
         HookStart::Gate => crate::hooks::start_gate_for_cwd(&workspace_root, environment),
-        HookStart::Skip => None,
+        HookStart::Skip => Ok(None),
+    };
+    let hooks = match hooks {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            teardown_startup(None, tool_set).await;
+            return Err(error.into());
+        }
     };
     if let Some(hooks) = hooks.as_ref() {
         diagnostics.attach_hooks(hooks);
@@ -419,6 +431,7 @@ where
                     config.permission_mode,
                     session_writes.clone(),
                     search_path,
+                    channel.as_ref(),
                 ),
                 approval_session,
                 system_prompt: prompt.system.clone(),

@@ -86,6 +86,7 @@ impl<O: Write, E: Write> TextView<O, E> {
             SessionEvent::ThoughtChunk { .. }
             | SessionEvent::Plan { .. }
             | SessionEvent::Usage { .. }
+            | SessionEvent::TokenUsage(_)
             | SessionEvent::TitleChanged { .. }
             | SessionEvent::State { .. }
             | SessionEvent::InputRequested { .. }

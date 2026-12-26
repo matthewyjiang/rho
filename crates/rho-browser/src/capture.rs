@@ -40,11 +40,14 @@ pub use requests::{
 pub use restart::{RESTART_AFTER, RESTART_AT_LATEST};
 use store::Store;
 pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
+pub(crate) use under_way::UnderWay;
+pub use under_way::{OpenRequest, Resource};
 
 mod console;
 mod requests;
 mod restart;
 mod store;
+mod under_way;
 
 /// How many bytes of response bodies the browser keeps for a tab's
 /// documents, in all and for one response, for [`TabCapture::response_body`].
@@ -101,6 +104,10 @@ impl Capture {
             sessions: Arc::default(),
             answered: Arc::default(),
         };
+        // Only so that a page whose process died can be told of with a reason.
+        if let Err(error) = connection.tell_crashes().await {
+            tracing::warn!(%error, "the browser will not say how a page's process died");
+        }
         let attached = connection.attached_targets();
         tokio::spawn(capture.clone().run(connection.clone(), attached, redact));
         connection
@@ -330,7 +337,7 @@ impl Listener {
         self.tab.lock().store.event(
             event,
             &self.session,
-            &self.origin,
+            &mut self.origin,
             &self.marker,
             &mut self.last_report,
         );
@@ -447,6 +454,17 @@ impl TabCapture {
         self.lock().store.network(after)
     }
 
+    /// What its page waits for now.
+    pub(crate) fn under_way(&self) -> UnderWay {
+        self.lock().store.under_way()
+    }
+
+    /// Why the document `loader` was to load did not come, such as
+    /// `net::ERR_CONNECTION_REFUSED`, if it was seen to fail.
+    pub(crate) fn document_failure(&self, loader: &str) -> Option<String> {
+        self.lock().store.document_failure(loader)
+    }
+
     /// One request, if it is still kept.
     pub fn request(&self, id: RequestId) -> Option<Request> {
         self.lock().store.request(id)
@@ -488,8 +506,9 @@ impl TabCapture {
         let mut stacks = Stacks::default();
         for session in sessions {
             match stacks.read(&session, redact).await {
-                // A frame or worker that went away meanwhile.
-                Ok(()) | Err(CdpError::Detached { .. }) => {}
+                // A frame or worker that went away meanwhile, or whose process
+                // died.
+                Ok(()) | Err(CdpError::Detached { .. } | CdpError::Crashed { .. }) => {}
                 Err(error) => return Err(error),
             }
         }

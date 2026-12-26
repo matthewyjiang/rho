@@ -23,6 +23,7 @@ async fn archive_access_is_authorized_before_search_execution() {
     for allow_archive in [false, true] {
         let binding = SessionBinding::default();
         let tool = Sessions {
+            reach: Reach::All,
             binding: binding.clone(),
             recall: Default::default(),
             max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
@@ -149,4 +150,102 @@ fn null_arguments_count_as_absent_for_every_action() {
     .collect();
 
     assert_eq!(routes, ["history", "recall", "history", "control"]);
+}
+
+// Covers: a session that answers in a channel of the bot reads its own
+// conversation alone, whatever its model passes: every action and scope the
+// full tool has, with the id, handle and anchor of another session that holds
+// the searched word, gives nothing of that session, and drives none.
+// Owner: sessions tool, for a session that answers other people.
+#[tokio::test]
+async fn an_own_reach_gives_nothing_of_another_session() {
+    let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let saved = |text: &str| {
+        let session = crate::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
+        session.append_message(&Message::user_text(text)).unwrap();
+        session.id().to_owned()
+    };
+    let (own, other) = (saved("needle mine"), saved("needle theirs"));
+    let host = |reach| {
+        let binding = SessionBinding::default();
+        binding.bind(&own);
+        let tool = Sessions {
+            reach,
+            binding,
+            recall: Some(RecallStore::default()),
+            max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
+            environment: Default::default(),
+            agent_concurrency: None,
+            max_session_depth: 0,
+            root: Ok(root.path().to_path_buf()),
+        };
+        let policy = ScopedWorkspacePolicy::new()
+            .allow_read_paths()
+            .allow_outside_workspace_paths();
+        rho_sdk::ToolHost::builder()
+            .tool(tool)
+            .workspace(Workspace::new(cwd.path()).unwrap())
+            .workspace_policy(policy)
+            .build()
+            .unwrap()
+    };
+    let call = async |host: &rho_sdk::ToolHost, arguments: Value| {
+        let output = host.invoke(rho_sdk::ToolHostCall::new("sessions", arguments));
+        match output.await {
+            Ok(output) => Ok(output.content().to_owned()),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+
+    let search = json!({"action": "search", "query": "theirs", "scope": "all"});
+    let found = call(&host(Reach::All), search).await.unwrap();
+    let found: Value = serde_json::from_str(&found).unwrap();
+    let theirs = &found["sessions"][0];
+    assert_eq!(theirs["id"], other);
+    let (handle, anchor) = (&theirs["session"], &theirs["excerpts"][0]["anchor"]);
+    assert!(handle.is_string() && anchor.is_string(), "{found}");
+
+    let limited = host(Reach::Own);
+    let schema = input_schema(Some(&RecallStore::default()));
+    let names = |argument: &str| {
+        let names = schema["properties"][argument]["enum"].as_array().unwrap();
+        names.clone()
+    };
+    let mut worked = std::collections::BTreeSet::new();
+    for action in names("action").iter().chain([&json!("quiet_handoff")]) {
+        for scope in names("scope").iter().chain([&Value::Null]) {
+            for session in [&json!(other), handle] {
+                // Its action's arguments alone, as another is refused.
+                let taken = match action.as_str().unwrap() {
+                    "search" => json!({"scope": scope, "query": "needle", "refresh": true}),
+                    "read" => json!({"scope": scope, "session": session, "anchor": anchor}),
+                    "recall" => json!({"recall_id": session}),
+                    "list" => json!({}),
+                    "new" => json!({"prompt": "hi", "workspace": cwd.path()}),
+                    _ => json!({"session": session, "prompt": "hi"}),
+                };
+                let live = json!({"session": session});
+                for mut arguments in [taken, live] {
+                    arguments["action"] = action.clone();
+                    let result = call(&limited, arguments.clone()).await;
+                    let said = result.as_ref().unwrap_or_else(|error| error);
+                    assert!(!said.contains("theirs"), "{arguments}: {said}");
+                    if result.is_ok() {
+                        assert!(!said.contains(&other), "{arguments}: {said}");
+                        worked.insert(action.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for elsewhere in [
+        json!({"action": "search", "query": "needle", "machine": "*"}),
+        json!({"action": "search", "query": "needle", "machine": "mac"}),
+        json!({"action": "read", "session": "mac:handle", "anchor": anchor}),
+    ] {
+        let refused = format!("tool failed: {OWN_ONLY}");
+        assert_eq!(call(&limited, elsewhere).await, Err(refused));
+    }
+    // It does find its own word, and nothing else worked at all.
+    assert_eq!(worked.into_iter().collect::<Vec<_>>(), ["\"search\""]);
 }

@@ -19,6 +19,8 @@ mod host_files;
 mod host_terminals;
 pub mod image_format;
 mod image_preview;
+mod long_command;
+pub use long_command::{is_still_running, LongCommand, LongCommandOutput, LongCommands};
 mod long_text;
 #[doc(hidden)]
 pub use long_text::end_within;
@@ -30,6 +32,7 @@ pub use process_env::SharedProcessEnvironment;
 #[doc(hidden)]
 pub mod process_session;
 mod process_stream;
+pub use process_stream::StreamKind;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod process_supervision;
@@ -52,6 +55,7 @@ pub mod apply_patch;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod bash;
 pub mod diff;
+mod file_limit;
 mod glob;
 mod grep;
 mod grep_format;
@@ -59,6 +63,7 @@ pub mod list_dir;
 #[cfg(windows)]
 pub mod powershell;
 pub mod read_file;
+pub use file_limit::FileLimit;
 mod rendered;
 mod rtk;
 pub use rendered::{json_len, output_schema, Rendered};

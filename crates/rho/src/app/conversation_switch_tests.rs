@@ -14,10 +14,15 @@ use crate::{
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
     },
     compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
+    config::{AuthOrigin, ConversationModel},
     permission::PermissionMode,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
 };
+
+fn running_on() -> ConversationModel {
+    ConversationModel::new("replacement", "next", "test-auth", AuthOrigin::Inferred)
+}
 
 fn identity(provider: &str, model: &str) -> ModelIdentity {
     ModelIdentity::new(provider, "test", model)
@@ -118,6 +123,7 @@ async fn switchable_session(
                 PermissionMode::Auto,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: SystemPrompt::None,
@@ -181,7 +187,7 @@ async fn mid_session_switch_updates_provider_reasoning_and_compaction() {
         previous_provider,
         new_provider: Arc::clone(&new_provider),
         new_reasoning: rho_sdk::ReasoningLevel::Low,
-        auth: "test-auth",
+        running_on: &running_on(),
         compaction: CompactionConfig {
             auto_compact: true,
             levels: CompactionLevels::Own(CompactionPercents {
@@ -233,7 +239,7 @@ async fn fresh_session_switch_stays_silent() {
             previous_provider,
             new_provider: replacement("replacement", "next"),
             new_reasoning: rho_sdk::ReasoningLevel::Low,
-            auth: "test-auth",
+            running_on: &running_on(),
             compaction: CompactionConfig::default(),
             context_window: None,
             previous_context_window: None,

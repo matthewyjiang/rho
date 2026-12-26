@@ -35,8 +35,10 @@ pub(crate) enum WriteDurability {
 /// Atomically replace `path` with `contents` via a unique temp file, flushing
 /// the temp file to disk first.
 ///
-/// On Windows, an existing destination is replaced with `ReplaceFileW` so
-/// repeated updates do not fail the way a plain rename-over-existing can.
+/// A reader meanwhile finds the old contents or the new, on Windows too. The
+/// file there gets its folder's access control list, not the replaced file's,
+/// and the write fails, keeping the old file, while a program has that open
+/// without sharing its deletion.
 pub(crate) fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_bytes_atomically_with_durability(path, contents, WriteDurability::Durable)
 }
@@ -50,7 +52,13 @@ pub(crate) fn write_bytes_atomically_with_durability(
     contents: &[u8],
     durability: WriteDurability,
 ) -> std::io::Result<()> {
-    write_bytes_atomically_with_access(path, contents, StagedAccess::Private, durability)
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let staged = StagedFile::beside(path, contents, StagedAccess::Private, durability)?;
+    // Not `StagedFile::replace`: `ReplaceFileW` refuses readers for a moment,
+    // and for another leaves nothing at `path`.
+    fs::rename(&staged.0, path)
 }
 
 /// The file a write to `path` reaches: its own path, or where the link there
@@ -82,18 +90,6 @@ pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
     }
     // Also what an ACL or another owner refuses.
     OpenOptions::new().write(true).open(path).map(drop)
-}
-
-fn write_bytes_atomically_with_access(
-    path: &Path,
-    contents: &[u8],
-    access: StagedAccess<'_>,
-    durability: WriteDurability,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    StagedFile::beside(path, contents, access, durability)?.replace(path)
 }
 
 /// Who may use a [`StagedFile`], and so the file it becomes.
@@ -155,7 +151,9 @@ impl StagedFile {
         self.0.keep().map_err(|error| error.error)
     }
 
-    /// Makes it the file at `path`, in place of any there.
+    /// Makes it the file at `path`, in place of any there, whose access
+    /// control list it keeps on Windows. Reading `path` can fail there
+    /// meanwhile.
     pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
         replace_file(&self.0, path)
     }

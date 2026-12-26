@@ -2,8 +2,8 @@
 //! its right edge, whose width the actions of each item share equally.
 
 use super::{
-    block_width, buttons::EDGE, frame_inner, icon_glyph, Block, Node, Painter, TextRole, Theme,
-    MAX_WIDTH,
+    block_width, buttons::EDGE, controls::Choosable, frame_inner, icon_glyph, Block, Node, Painter,
+    TextRole, Theme, MAX_WIDTH,
 };
 use crate::tui::surface::tree::Align;
 use ratatui::{
@@ -11,7 +11,8 @@ use ratatui::{
     text::{Line, Span},
 };
 
-/// Cells between two actions, and between a title and the block.
+/// Cells between two actions, and between a title and the block. The
+/// keyboard's marker stands in them, so they are no fewer than its gutter.
 const ROW_GAP: usize = 2;
 
 /// Cells of the marker and the icon before a title.
@@ -26,10 +27,10 @@ const WIDEST_BLOCK: usize = (frame_inner(MAX_WIDTH) - MARKS) / 2 - ROW_GAP - 1;
 /// What the items of one list share.
 pub(super) struct List {
     /// Cells before every item.
-    inset: usize,
-    width: usize,
+    pub(super) inset: usize,
+    pub(super) width: usize,
     /// Cells before every title, and before what is below it.
-    indent: usize,
+    pub(super) indent: usize,
     /// The width of the block. `None` where it would leave titles half of the
     /// room or less: every item then has its actions below its title.
     actions_width: Option<usize>,
@@ -40,7 +41,11 @@ impl Painter<'_> {
     /// between them, and the width the actions of each child need. It is as
     /// wide as the frame at the surface's own edges, and in line with the text
     /// around it elsewhere.
-    pub(super) fn list(&self, children: &[Node], outer: usize) -> (List, Vec<usize>) {
+    pub(super) fn list<'n>(
+        &self,
+        children: impl ExactSizeIterator<Item = &'n Node>,
+        outer: usize,
+    ) -> (List, Vec<usize>) {
         let inset = if self.margin > 0 { 0 } else { self.gutter() };
         let width = (outer + self.margin).saturating_sub(inset).max(1);
         let mut indent = 0;
@@ -51,7 +56,7 @@ impl Painter<'_> {
                 continue;
             };
             indent = indent.max(marks(icon.as_deref(), /*open*/ false).width());
-            needs.push(self.shared_width(actions, width));
+            needs.push(self.shared_width(&shares(actions), width));
         }
         let fitting = needs.iter().copied().filter(|need| *need <= WIDEST_BLOCK);
         let widest = fitting.max().unwrap_or(0);
@@ -67,11 +72,41 @@ impl Painter<'_> {
 
     /// Draws one item, whose actions need `needed` cells for equal shares.
     pub(super) fn collapsible(&self, item: &Node, needed: usize, list: &List) -> Block {
-        let painter = Painter { margin: 0, ..*self };
-        painter.item(item, needed, list).indented(list.inset)
+        let (title, content) = self.collapsible_parts(item, needed, list);
+        self.with_content(item, title, content)
     }
 
-    fn item(&self, item: &Node, needed: usize, list: &List) -> Block {
+    /// `closed`, the title of `item`, above `content`, which it opened to and
+    /// which comes into view with it.
+    pub(super) fn with_content(
+        &self,
+        item: &Node,
+        mut closed: Block,
+        content: Option<Block>,
+    ) -> Block {
+        if let Some(content) = content {
+            closed.append(content);
+        }
+        if matches!(item, Node::Collapsible { focus, .. } if self.is_focused(Some(*focus))) {
+            closed.focus = Some(0..closed.lines.len());
+        }
+        closed
+    }
+
+    /// One item's title with its actions, and what is open below it.
+    pub(super) fn collapsible_parts(
+        &self,
+        item: &Node,
+        needed: usize,
+        list: &List,
+    ) -> (Block, Option<Block>) {
+        let painter = Painter { margin: 0, ..*self };
+        let (title, content) = painter.item(item, needed, list);
+        let content = content.map(|content| content.indented(list.inset));
+        (title.indented(list.inset), content)
+    }
+
+    fn item(&self, item: &Node, needed: usize, list: &List) -> (Block, Option<Block>) {
         let Node::Collapsible {
             focus,
             title,
@@ -80,16 +115,18 @@ impl Painter<'_> {
             content,
         } = item
         else {
-            return self.block(item, list.width);
+            return (self.block(item, list.width), None);
         };
         let List { width, indent, .. } = *list;
         let inner = width.saturating_sub(indent).max(1);
+        let shares = shares(actions);
         let beside = list
             .actions_width
-            .filter(|shared| !actions.is_empty() && needed <= *shared);
+            .filter(|shared| !shares.is_empty() && needed <= *shared);
         let room = beside.unwrap_or(inner);
-        let in_row = if needed <= room { actions.len() } else { 1 };
-        let drawn = self.shared(actions, in_row, room);
+        let in_row = if needed <= room { shares.len() } else { 1 };
+        let drawn = self.shared(&shares, in_row, room);
+        let gutter = self.gutter();
         let head = beside.map_or(width, |shared| width - shared - ROW_GAP);
         let title = self.title(*focus, title, head.saturating_sub(indent).max(1));
         let mut marks = marks(icon.as_deref(), content.is_some());
@@ -101,10 +138,10 @@ impl Painter<'_> {
         block.lines[0].spans.splice(..1, marks.spans);
         match beside {
             Some(shared) => {
-                let cells = vec![(0, block), (width - shared, drawn)];
+                let cells = vec![(0, block), (width - shared - gutter, drawn)];
                 block = Block::beside(cells, Align::Start);
             }
-            None => block.append(drawn.indented(indent)),
+            None => block.append(drawn.indented(indent - gutter)),
         }
         // A share is too narrow for what an action's checks say.
         let mut checks = Block::default();
@@ -115,18 +152,15 @@ impl Painter<'_> {
         if let Some(focus) = &mut block.focus {
             focus.end = block.lines.len();
         }
-        if let Some(content) = content {
-            // Its gutter is the last cells of the marks.
-            let gutter = self.gutter();
-            block.append(
-                self.block(content, inner + gutter)
-                    .indented(indent - gutter),
-            );
-        }
         if self.is_focused(Some(*focus)) {
             block.focus = Some(0..block.lines.len());
         }
-        block
+        let content = content.as_ref().map(|content| {
+            // Its gutter is the last cells of the marks.
+            self.block(content, inner + gutter)
+                .indented(indent - gutter)
+        });
+        (block, content)
     }
 
     /// `style`, bold and underlined under the keyboard: a title is not bold
@@ -151,18 +185,18 @@ impl Painter<'_> {
         lines
     }
 
-    /// Draws `actions` in rows of `in_row` that each fill `width`, with an
-    /// equal share for each action.
-    fn shared(&self, actions: &[Node], in_row: usize, width: usize) -> Block {
+    /// Draws `shares` in rows of `in_row` that each fill `width`, equally
+    /// wide. The keyboard's gutter comes before `width`.
+    fn shared(&self, shares: &[Share<'_>], in_row: usize, width: usize) -> Block {
         let mut block = Block::default();
-        for row in actions.chunks(in_row.max(1)) {
+        for row in shares.chunks(in_row.max(1)) {
             let room = width.saturating_sub(ROW_GAP * (row.len() - 1));
-            let (share, left_over) = (room / row.len(), room % row.len());
+            let (each, left_over) = (room / row.len(), room % row.len());
             let mut x = 0;
             let mut cells = Vec::with_capacity(row.len());
-            for (index, action) in row.iter().enumerate() {
-                let size = share + usize::from(index < left_over);
-                cells.push((x, self.action(action, /*least*/ size, size)));
+            for (index, share) in row.iter().enumerate() {
+                let size = each + usize::from(index < left_over);
+                cells.push((x, self.share(share, /*least*/ size, size)));
                 x += size + ROW_GAP;
             }
             block.append(Block::beside(cells, Align::Start));
@@ -170,55 +204,105 @@ impl Painter<'_> {
         block
     }
 
-    /// The width that gives each of `actions` an equal share with room for
-    /// the widest. Only buttons, texts, icons, checkboxes and placeholders are
-    /// drawn to measure; anything else counts as too wide, and all of them get
-    /// a row each.
-    fn shared_width(&self, actions: &[Node], width: usize) -> usize {
-        let widest = actions.iter().map(|action| match action {
-            Node::Button { .. }
-            | Node::Text { .. }
-            | Node::Icon(_)
-            | Node::CheckBox { .. }
-            | Node::Placeholder(_) => block_width(&self.action(action, /*least*/ 0, width).lines),
-            Node::Media { .. }
-            | Node::Divider
-            | Node::VerticalRule
-            | Node::Row { .. }
-            | Node::Column { .. }
-            | Node::Card(_)
-            | Node::Tabs { .. }
-            | Node::Modal { .. }
-            | Node::Collapsible { .. }
-            | Node::Field { .. }
-            | Node::Choices { .. }
-            | Node::Slider { .. } => usize::MAX,
+    /// The width that makes `shares` equally wide with room for the widest.
+    /// Only options, buttons, texts, icons and placeholders are drawn to
+    /// measure; anything else counts as too wide, and all of them get a row
+    /// each.
+    fn shared_width(&self, shares: &[Share<'_>], width: usize) -> usize {
+        let widest = shares.iter().map(|share| match share {
+            Share::Option(_)
+            | Share::Action(
+                Node::Button { .. } | Node::Text { .. } | Node::Icon(_) | Node::Placeholder(_),
+            ) => {
+                let drawn = self.share(share, /*least*/ 0, width);
+                // An empty text draws nothing, not even the gutter.
+                block_width(&drawn.lines).saturating_sub(self.gutter())
+            }
+            Share::Action(
+                Node::Media { .. }
+                | Node::Divider
+                | Node::VerticalRule
+                | Node::Row { .. }
+                | Node::Column { .. }
+                | Node::LongList(_)
+                | Node::Card(_)
+                | Node::Tabs { .. }
+                | Node::Modal { .. }
+                | Node::Collapsible { .. }
+                | Node::Field { .. }
+                | Node::CheckBox { .. }
+                | Node::Choices { .. }
+                | Node::Slider { .. },
+            ) => usize::MAX,
         });
         let widest = widest.max().unwrap_or(0);
-        let gaps = ROW_GAP * actions.len().saturating_sub(1);
-        widest.saturating_mul(actions.len()).saturating_add(gaps)
+        let gaps = ROW_GAP * shares.len().saturating_sub(1);
+        widest.saturating_mul(shares.len()).saturating_add(gaps)
     }
 
-    /// One action, without what its checks say. Whatever is no button
-    /// starts where a button's label does.
-    fn action(&self, node: &Node, least: usize, width: usize) -> Block {
-        match node {
-            Node::Button {
+    /// One share after the keyboard's gutter, without what its checks say.
+    /// Whatever is no button and no option starts where a button's label does.
+    fn share(&self, share: &Share<'_>, least: usize, width: usize) -> Block {
+        match share {
+            Share::Option(option) => self.chip(*option, least, width),
+            Share::Action(Node::Button {
                 focus,
                 label,
                 variant,
                 ..
-            } => self.control(
-                self.button(*focus, label, *variant, least, width),
-                Some(*focus),
-            ),
-            node => {
-                let indent = EDGE - self.gutter();
-                self.unchecked(node, width.saturating_sub(indent).max(1))
-                    .indented(indent)
+            }) => {
+                let lines = self.button(*focus, label, *variant, least, width);
+                self.control(self.lead(lines, /*focus*/ None, /*at*/ 0), Some(*focus))
+            }
+            Share::Action(node) => {
+                let outer = (width + self.gutter()).saturating_sub(EDGE);
+                self.unchecked(node, outer.max(1)).indented(EDGE)
             }
         }
     }
+}
+
+/// What takes one equal share of the block.
+enum Share<'a> {
+    Option(Choosable<'a>),
+    Action(&'a Node),
+}
+
+/// The shares of one item's `actions`. A picker with a label of its own, or
+/// with its options in a list, keeps its look on a line of its own.
+fn shares(actions: &[Node]) -> Vec<Share<'_>> {
+    let mut shares = Vec::with_capacity(actions.len());
+    for action in actions {
+        match action {
+            Node::Choices {
+                label,
+                options,
+                multiple,
+                chips: true,
+                ..
+            } if label.is_empty() => shares.extend(options.iter().map(|option| {
+                Share::Option(Choosable {
+                    focus: option.focus,
+                    label: &option.label,
+                    selected: option.selected,
+                    multiple: *multiple,
+                })
+            })),
+            Node::CheckBox {
+                focus,
+                label,
+                checked,
+                ..
+            } => shares.push(Share::Option(Choosable {
+                focus: *focus,
+                label,
+                selected: *checked,
+                multiple: true,
+            })),
+            action => shares.push(Share::Action(action)),
+        }
+    }
+    shares
 }
 
 /// What stands before a title: its marker, and its icon if it has one.

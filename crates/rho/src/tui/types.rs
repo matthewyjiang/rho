@@ -18,7 +18,6 @@ use super::{
     stream::AppendOnlyStream,
     stream_pace::StreamPacer,
     theme::Theme,
-    usage_cost::{AttemptAwareRunUsage, UsageCostTracker},
 };
 use ratatui::{
     style::{Modifier, Style},
@@ -28,7 +27,7 @@ use rho_providers::{
     auth::{login_dispatch::UnconfirmedAuthentication, login_prompt::LoginPrompt},
     model::{
         catalog::{LoginTarget, ModelSelection},
-        ContextUsage, ModelUsage,
+        ContextUsage,
     },
 };
 
@@ -171,19 +170,12 @@ impl StreamUi {
 /// Cumulative and in-flight usage snapshots shown by the TUI.
 #[derive(Default)]
 pub(super) struct UsageUi {
-    pub(in crate::tui) cumulative_usage: Option<ModelUsage>,
-    pub(in crate::tui) usage_cost_tracker: UsageCostTracker,
-    // SDK usage updates are cumulative within a run. These snapshots let the TUI
-    // replace active usage while preserving totals from prior runs and steps.
-    pub(in crate::tui) usage_before_current_run: Option<ModelUsage>,
-    pub(in crate::tui) run_usage: AttemptAwareRunUsage,
-    pub(in crate::tui) latest_usage: Option<ModelUsage>,
-    pub(in crate::tui) model_performance: super::model_performance::ModelPerformanceTracker,
+    /// What the session has cost, its keep-warm pings aside; the numbers in
+    /// `extra` come on top.
+    pub(in crate::tui) main_cost_usd_micros: Option<u64>,
     pub(in crate::tui) current_context: Option<ContextUsage>,
     /// In-flight stream estimate while the provider has not reported usage yet.
     pub(in crate::tui) live_stream: super::usage_cost::LiveStreamUsageEstimate,
-    /// Main-agent prompt-cache miss detector and session re-bill totals.
-    pub(in crate::tui) cache_stats: super::cache_stats::CacheStatsTracker,
     /// Non-main spend, claimed once per completed subagent/advisor/ping.
     pub(in crate::tui) extra: ExtraCosts,
     /// The keep-warm counter the followed daemon session's host last
@@ -193,6 +185,10 @@ pub(super) struct UsageUi {
     /// it, pings included: `None` before any report, `Some(None)` while
     /// nothing had a price. The main cost is this less `extra.cache_warm`.
     pub(in crate::tui) daemon_spend: Option<Option<u64>>,
+    /// The tokens the followed daemon session has used, as its host last
+    /// reported them, over the same requests as `daemon_spend`. `None`
+    /// before any report, which a daemon before 3.35 never sends.
+    pub(in crate::tui) tokens: Option<rho_protocol::TokenUsage>,
 }
 
 impl UsageUi {
@@ -226,6 +222,8 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
+    /// The session follows its restarted daemon again.
+    Reconnected,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -501,6 +499,8 @@ pub(super) struct ToolEntry {
     /// call runs. Set when a tool starts running; preserved across card
     /// updates; absent on historical, finished, interrupted, and preview rows.
     pub(in crate::tui) started_at: Option<Instant>,
+    /// The person ran it, with `!`.
+    pub(in crate::tui) of_person: bool,
     /// Live-layout paint cache. Boxed so [`Entry::Tool`] stays small; not cloned.
     pub(in crate::tui) render_cache: Option<Box<LiveCardRenderCache>>,
     /// What find sees of the card while it is folded. Not cloned.
@@ -515,6 +515,7 @@ impl Clone for ToolEntry {
             fold: self.fold,
             image: self.image.clone(),
             started_at: self.started_at,
+            of_person: self.of_person,
             render_cache: None,
             folded_rows: None,
         }
@@ -530,6 +531,22 @@ impl ToolEntry {
         )
     }
 
+    /// Whether it stands among the messages of a bot's talk: a message, what
+    /// the person ran, or questions with their answers.
+    pub(in crate::tui) fn is_said(&self) -> bool {
+        self.visible_in_zen()
+            || self.of_person
+            || super::daemon_answers::is_questions(&self.presentation)
+    }
+
+    /// The card of a command the person ran with `!`.
+    pub(in crate::tui) fn of_person(card: rho_protocol::display::ToolCard) -> Self {
+        Self {
+            of_person: true,
+            ..Self::new(card, /*expanded*/ true, None, None)
+        }
+    }
+
     pub(in crate::tui) fn new(
         presentation: impl Into<rho_protocol::display::Presentation>,
         expanded: bool,
@@ -542,6 +559,7 @@ impl ToolEntry {
             fold: CardFold::Preview,
             image,
             started_at,
+            of_person: false,
             render_cache: None,
             folded_rows: None,
         }
@@ -569,6 +587,8 @@ pub(in crate::tui) enum CardFold {
 pub(super) enum Entry {
     User(String),
     Assistant(AssistantEntry),
+    /// By another than the person, in a talk with the bot.
+    Said(super::bot_talk::Said),
     Reasoning(ReasoningEntry),
     Tool(ToolEntry),
     /// An A2UI surface, under the card of the `ui` call that showed it.
