@@ -41,6 +41,10 @@ After you @ the bot from the Discord account that owns it and it replies, you ca
 
 Rho keeps the two latest eligible questions across channels for up to ten minutes from when you asked, in the running daemon only. Each excerpt is at most 256 bytes as JSON, with 4 KiB for the whole note. Restarting, disconnecting or removing a channel can lose this context. Rho doesn't add the note to the private transcript or the shared memory file.
 
+While connected, the bot can also tell that you were active elsewhere. When an ordinary private prompt or an @ from your Discord owner account reaches the model, your next such turn in each other linked conversation gets one private note. Several turns count together. Other bots get no note, even if they share the channel. In your private chat the excerpts above take the place of the note when available.
+
+The note says only that you were active elsewhere, not where, when or what you said. Rho adds it to the first model request only, even if that request fails. It doesn't post anything, start a turn, grant permission or save the note in history. The model is told not to mention or act on it, but could still reveal the fact in its answer. Disconnecting or restarting clears pending notes. Server and access changes can clear a channel’s activity, so its next request may get a note it has seen before. Queued requests and clock skew can make a note arrive early, late or not at all.
+
 You see what the bot sent you. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent nothing shows its last text, marked "not sent as a message".
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
@@ -63,6 +67,8 @@ rho bot add discord
 2. Paste the token. Rho keeps it with its other credentials, and turns on that the bot may read what messages say.
 3. Open the link Rho prints to add the bot to a server. That takes the right to manage the server.
 4. Choose a channel, who has access there, and the folders the bot can read for it.
+
+When you set up Discord, Rho checks the bot’s global profile picture. If Discord says it has none, Rho tries to use the face you chose in Rho (Chat by default). If the upload fails, setup still works. Changing the face later or reconnecting doesn’t update Discord.
 
 Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run the command again.
 

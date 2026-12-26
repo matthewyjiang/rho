@@ -31,7 +31,7 @@ use crate::permission::PermissionMode;
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
 pub(super) const OTHER: ChannelId = ChannelId(101);
-pub(super) const OWNER: AccountId = AccountId(1);
+pub(in crate::app) const OWNER: AccountId = AccountId(1);
 pub(super) const BOT: AccountId = AccountId(2);
 pub(in crate::app) const JOHN: AccountId = AccountId(3);
 /// Another bot.
@@ -46,6 +46,9 @@ pub(super) struct World {
     pub(super) lose_receipt: bool,
     pub(super) member: Value,
     pub(super) app: Value,
+    pub(super) profile: Value,
+    pub(super) stall_profile: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(super) profile_changes: Vec<Value>,
     pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
     /// The last archived first.
@@ -107,6 +110,9 @@ impl Fake {
         let address = listener.local_addr().unwrap();
         let world = Arc::new(Mutex::new(World {
             app: app("9"),
+            profile: json!({ "id": BOT, "bot": true, "avatar": null }),
+            profile_changes: Vec::new(),
+            stall_profile: None,
             rate_limit_posts: false,
             lose_receipt: false,
             member: json!({ "id": JOHN, "username": name_of(JOHN) }),
@@ -256,8 +262,16 @@ impl Fake {
         self.wrote(id, who, place, &format!("<@{BOT}> look"))
     }
 
-    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots) {
-        let id = rho_sdk::SessionId::from_string("channel").unwrap();
+    pub(in crate::app) fn asks_by(&self, bots: &Bots, who: AccountId, id: u64) {
+        bots.hear(self.at(id, who, CHANNEL));
+    }
+
+    pub(in crate::app) fn later_message(&self) -> u64 {
+        let now = chrono::Utc::now().timestamp_millis();
+        u64::try_from(now + 1000 - MessageId(0).at_ms()).unwrap() << 22
+    }
+
+    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots, id: &rho_sdk::SessionId) {
         bots.set_session(CHANNEL, id.as_str()).unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let message = u64::try_from(now - MessageId(0).at_ms()).unwrap() << 22;
@@ -270,7 +284,7 @@ impl Fake {
         let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
         bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
         assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
-        let session = bots.channel_session(CHANNEL, &id);
+        let session = bots.channel_session(CHANNEL, id);
         session.turn_began(super::Asker::At(ask));
         session
             .post(
@@ -469,6 +483,14 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         Some(bot) => world.lock().unwrap().answer(&head[0], &body, bot),
         None => (401, json!({})),
     };
+    if head[0].starts_with("get /api/v10/users/@me ") {
+        let stall = world.lock().unwrap().stall_profile.take();
+        if let Some(started) = stall {
+            started.send(()).unwrap();
+            let _ = stream.read_u8().await;
+            return;
+        }
+    }
     let answer = answer.to_string();
     let head = format!(
         "HTTP/1.1 {status} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
@@ -515,6 +537,17 @@ impl World {
                     self.app["flags"] = change["flags"].clone();
                 }
                 self.app.clone()
+            }
+            ["users", "@me"] => {
+                if method == "patch" {
+                    self.profile_changes
+                        .push(serde_json::from_slice(body).unwrap());
+                    if let Some(code) = self.refuses {
+                        return (403, json!({ "code": code }));
+                    }
+                    self.profile["avatar"] = json!("uploaded");
+                }
+                self.profile.clone()
             }
             ["users", "@me", "guilds"] => json!([{ "id": SERVER, "name": "Lunar" }]),
             ["users", id] => json!({ "id": id, "username": "john" }),
