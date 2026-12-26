@@ -116,7 +116,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 14] = [
+    let calls: [(&str, Value, Went); 15] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
