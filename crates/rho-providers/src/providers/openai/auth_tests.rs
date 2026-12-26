@@ -1,5 +1,6 @@
 use super::*;
 use crate::credentials::{save_codex_tokens, FileCredentialStore, MemoryCredentialStore};
+use pretty_assertions::assert_eq;
 use tokio::{io::AsyncWriteExt, net::TcpListener};
 
 /// Answers every request to `/<status>/<code>` with that status and OAuth
@@ -77,7 +78,7 @@ fn old() -> CodexTokens {
         access_token: "old".into(),
         refresh_token: Some("once".into()),
         account_id: None,
-        id_token: None,
+        id_token: Some("identity".into()),
     }
 }
 
@@ -166,12 +167,13 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
         }
         assert_eq!(other.await, "fresh");
         assert_eq!(
-            load_codex_tokens(session(&home).as_ref())
-                .unwrap()
-                .unwrap()
-                .refresh_token
-                .as_deref(),
-            Some("next")
+            load_codex_tokens(session(&home).as_ref()).unwrap(),
+            Some(CodexTokens {
+                access_token: "fresh".into(),
+                refresh_token: Some("next".into()),
+                account_id: Some("resolved".into()),
+                ..old()
+            })
         );
     }
 }
@@ -181,26 +183,30 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
 #[tokio::test]
 async fn a_replacement_login_cannot_take_over_a_codex_retry() {
     let store = MemoryCredentialStore::default();
-    let previous = CodexTokens {
-        account_id: Some("first".into()),
-        ..old()
-    };
-    save_codex_tokens(
-        &store,
-        &CodexTokens {
-            account_id: Some("second".into()),
+    for account_id in [None, Some("first".into())] {
+        let previous = CodexTokens {
+            account_id,
             ..old()
-        },
-    )
-    .unwrap();
-    let result = refresh_codex_token_at(
-        &crate::reqwest_client(),
-        &store,
-        "once",
-        CodexAuthSource::Store,
-        &previous,
-        "http://127.0.0.1:0",
-    )
-    .await;
-    assert!(matches!(result, Err(ModelError::SignIn(_))));
+        };
+        save_codex_tokens(
+            &store,
+            &CodexTokens {
+                account_id: Some("second".into()),
+                id_token: Some("another identity".into()),
+                refresh_token: Some("another grant".into()),
+                ..old()
+            },
+        )
+        .unwrap();
+        let result = refresh_codex_token_at(
+            &crate::reqwest_client(),
+            &store,
+            "once",
+            CodexAuthSource::Store,
+            &previous,
+            "http://127.0.0.1:0",
+        )
+        .await;
+        assert!(matches!(result, Err(ModelError::SignIn(_))));
+    }
 }

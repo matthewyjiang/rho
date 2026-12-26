@@ -133,9 +133,22 @@ pub(crate) async fn refresh_codex_token_at(
     let renewal = if source == CodexAuthSource::Store {
         let renewal = crate::auth::renewal::Renewal::begin(store, CODEX_TOKENS_ACCOUNT).await?;
         if let Some(current) = renewal.newer(previous, "codex")? {
-            if previous.account_id.is_some() && current.account_id != previous.account_id {
+            // Older sign-ins can lack an account ID. A retained identity token
+            // or grant still ties a newly supplied ID to the original request.
+            let same_account = match &previous.account_id {
+                Some(id) => current.account_id.as_ref() == Some(id),
+                None => {
+                    previous
+                        .id_token
+                        .as_ref()
+                        .is_some_and(|id| current.id_token.as_ref() == Some(id))
+                        || current.refresh_token.as_deref() == Some(refresh_token)
+                }
+            };
+            if !same_account {
                 return Err(ModelError::SignIn(
-                    "the Codex account changed; retry the request with the current account".into(),
+                    "could not confirm the same Codex account; check the sign-in before retrying"
+                        .into(),
                 ));
             }
             return Ok(current);

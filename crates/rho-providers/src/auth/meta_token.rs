@@ -104,10 +104,9 @@ pub(crate) async fn ensure_fresh(
     }
     // The 24 hour lifetime is assumed. A key Meta has not expired yet still
     // works if the proactive mint is rate limited or blips.
-    let still_accepted = tokens.api_key_expires_at_unix > now;
     match refresh_locked(client, store, tokens, mint_url).await {
         Ok(()) => Ok(()),
-        Err(_) if still_accepted => Ok(()),
+        Err(_) if tokens.api_key_expires_at_unix > now_unix() => Ok(()),
         Err(error) => Err(error),
     }
 }
@@ -121,7 +120,7 @@ pub(crate) async fn refresh_locked(
     let renewal = super::renewal::Renewal::begin(store, META_MUSE_TOKENS_ACCOUNT).await?;
     if let Some(current) = renewal.newer(tokens, "meta-muse")? {
         *tokens = current;
-        if !meta_api_key_is_expiring(tokens, now_unix()) {
+        if tokens.api_key_expires_at_unix > now_unix() {
             return Ok(());
         }
     }
