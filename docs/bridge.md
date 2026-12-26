@@ -250,7 +250,7 @@ At most 256 connections without a valid token stay open at once, or fewer where 
 rho daemon bridge remove
 ```
 
-The daemon then no longer serves the bridge, and the `rho-ui` token is revoked (`--token` names another). MCP clients keep their addresses, and Rho keeps starting after a reboot: `rho daemon service off` ends both, and no device, machine or MCP client can connect any more. A bridge an earlier Rho set up as a service is stopped and its service deleted; on Windows that ends the bridge the task ran, which stopping or deleting the task in Task Scheduler would leave running. Tokens you paired other devices with stay valid: remove lists them, and `rho daemon token revoke <name>` unpairs each. Linger stays on. Running remove again just says there's nothing left to remove.
+The daemon then no longer serves the bridge, and the `rho-ui` token is revoked (`--token` names another). MCP clients keep their addresses, and Rho keeps starting after a reboot: `rho daemon service off` ends both, and the daemon stops listening on the network. A bridge an earlier Rho set up as a service is stopped and its service deleted; on Windows that ends the bridge the task ran, which stopping or deleting the task in Task Scheduler would leave running. Tokens you paired other devices with stay valid: remove lists them, and `rho daemon token revoke <name>` unpairs each. Linger stays on. Running remove again just says there's nothing left to remove.
 
 ## On Windows {#on-windows}
 
