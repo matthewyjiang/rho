@@ -651,7 +651,9 @@ pub struct ForgeFetchParams {
     /// GitHub keeps attachments; anything else is refused.
     pub url: String,
     /// The forge the picture is for, such as `github.com`: which hosts may
-    /// be fetched from, and the one `gh`'s token goes to.
+    /// be fetched from, and the one `gh`'s token goes to. For Discord
+    /// pictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,
+    /// without credentials or redirects. Older daemons refuse that pairing.
     pub host: String,
     /// The `gh` signed in to `host`, as [`FORGE_LIST`]
     /// ([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose
