@@ -125,11 +125,11 @@ Rho reaches Discord through the HTTP proxy in `HTTPS_PROXY` or `ALL_PROXY`, exce
 ## Folders it can read
 
 ```bash
-rho bot can-read agents ~/.rho/projects/shop
-rho bot can-read agents ~/.rho/projects/site
-rho bot can-read agents workstation:~/code/shop
-rho bot
-rho bot can-read agents ~/.rho/projects/site --rm
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/shop
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site
+rho bot --id "$BOT_ID" can-read agents workstation:~/code/shop
+rho bot list
+rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site --rm
 ```
 
 Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.

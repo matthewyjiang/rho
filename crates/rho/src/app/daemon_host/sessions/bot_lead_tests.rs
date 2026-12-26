@@ -152,6 +152,8 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
             fake.during_message_read(move || owner.set_lead(CHANNEL, /*lead*/ None).unwrap());
             assert!(Box::pin(sessions.answer(answer(decision))).await.is_err());
             assert_eq!(status(first.clone()).await.unwrap().session, None);
+            assert_eq!(prompts_shown(&recipient), 0);
+            assert_eq!(prompts_shown(&other_lead), 0);
             set(first.clone(), lead.clone()).await.unwrap();
             continue;
         }
