@@ -364,8 +364,7 @@ impl App {
         if !is_focus_chord(key) {
             return false;
         }
-        if let Some(destination) = self.surfaces.next_waiting(self.history.entries()).cloned() {
-            self.focus_waiting(destination);
+        if self.focus_next_waiting() {
             return true;
         }
         let store = &self.surfaces.store;
@@ -561,7 +560,13 @@ impl App {
     /// such as undo or paste image, cannot reach it by being left off.
     fn passes_surface(&self, key: KeyEvent) -> bool {
         let bindings = &self.info.runtime.keybindings;
-        is_focus_chord(key)
+        // A key the user gave to an action on the draft stays off it here.
+        let edits_draft = bindings.queue_prompt_matches(key)
+            || bindings.paste_image.matches(key)
+            || bindings.insert_newline.matches(key)
+            || bindings.search_prompt_history.matches(key)
+            || bindings.reset_conversation_matches(key);
+        (is_focus_chord(key) && !edits_draft)
             || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
             || bindings.search_transcript.matches(key)
             || bindings.jump_to_bottom.matches(key)

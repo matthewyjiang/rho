@@ -66,10 +66,15 @@ impl Surfaces {
         });
     }
 
-    pub(super) fn next_waiting(&self, entries: &[Entry]) -> Option<&Destination> {
-        if self.waiting == Some(0) || self.destinations.is_empty() {
-            return None;
-        }
+    /// Every waiting part, in the order `Alt+U` goes to them from here.
+    pub(super) fn waiting_from_here(
+        &self,
+        entries: &[Entry],
+    ) -> impl Iterator<Item = &Destination> {
+        let count = match self.waiting {
+            Some(0) => 0,
+            _ => self.destinations.len(),
+        };
         let current = self.focus.place().and_then(|(surface, index)| {
             let tree = &self.view(entries, surface)?.tree;
             tree.focusables
@@ -83,8 +88,17 @@ impl Surfaces {
                     })
                 })
         });
-        self.destinations
-            .get(current.map_or(0, |i| (i + 1) % self.destinations.len()))
+        let start = match (current, self.focus.place()) {
+            (Some(current), _) => current + 1,
+            // No part of this surface comes before the keyboard.
+            (None, Some((surface, _))) => self
+                .destinations
+                .iter()
+                .position(|item| item.surface == surface)
+                .unwrap_or(0),
+            (None, None) => 0,
+        };
+        (0..count).map(move |step| &self.destinations[(start + step) % count])
     }
 
     fn reveal(&mut self, destination: &Destination) -> Option<usize> {
@@ -144,7 +158,10 @@ impl Surfaces {
 
 impl App {
     pub(in crate::tui) fn surface_hint(&self, ctx: &FrameContext) -> Option<(Rect, Line<'static>)> {
-        let next = self.surfaces.next_waiting(self.history.entries())?;
+        let next = self
+            .surfaces
+            .waiting_from_here(self.history.entries())
+            .next()?;
         let area = ctx.layout.history_content;
         let start = self.visible_history_start(ctx.history_len, usize::from(area.height));
         let visible = start..start + usize::from(area.height);
@@ -194,10 +211,11 @@ impl App {
                 padded_content_width(ctx.width),
                 ctx.settings.max_image_height,
             );
-            for (stop, offset) in block.sections {
+            for (stop, section) in block.sections {
                 let target = &view.tree.focusables[stop].target;
-                let row = rows.start + offset;
-                if visible.contains(&row)
+                let row = rows.start + section.start;
+                if row < visible.end
+                    && rows.start + section.end > visible.start
                     && parts.clone().any(|item| item.path.last() == Some(target))
                 {
                     return None;
@@ -225,19 +243,34 @@ impl App {
             Span::styled("Alt+U", Theme::jump_to_bottom_shortcut()),
         ]);
         let width = line.width() as u16;
+        let mut y = area.bottom().checked_sub(1)?;
+        // Scrolled up during a turn, the last row is the activity line's.
+        if ctx.layout.activity_rail.is_some_and(|rail| rail.y == y) {
+            y = y.checked_sub(1)?;
+        }
         let right = ctx
             .layout
             .jump_to_bottom
+            .filter(|jump| jump.y == y)
             .map_or(area.right(), |jump| jump.x.saturating_sub(1));
-        let y = area.bottom().checked_sub(1)?;
         (right >= area.x + width && y >= area.y)
             .then(|| (Rect::new(right - width, y, width, 1), line))
     }
 
-    pub(super) fn focus_waiting(&mut self, destination: Destination) {
+    /// Moves the keyboard to the next waiting part, if there is one. One in a
+    /// list the user has since shortened is passed over.
+    pub(super) fn focus_next_waiting(&mut self) -> bool {
+        let waiting = self.surfaces.waiting_from_here(self.history.entries());
+        let waiting: Vec<Destination> = waiting.cloned().collect();
+        if waiting.is_empty() {
+            return false;
+        }
         self.leave_surface();
-        let Some(index) = self.surfaces.reveal(&destination) else {
-            return;
+        let Some((destination, index)) = waiting.into_iter().find_map(|destination| {
+            let index = self.surfaces.reveal(&destination)?;
+            Some((destination, index))
+        }) else {
+            return false;
         };
         // Reconcile the newly opened tree before assigning an index into it.
         self.sync_surfaces();
@@ -246,5 +279,6 @@ impl App {
             index,
         };
         self.sync_surfaces();
+        true
     }
 }

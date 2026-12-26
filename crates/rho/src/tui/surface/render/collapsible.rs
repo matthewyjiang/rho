@@ -87,8 +87,16 @@ impl Painter<'_> {
         if let Some(content) = content {
             closed.append(content);
         }
-        if matches!(item, Node::Collapsible { focus, .. } if self.is_focused(Some(*focus))) {
-            closed.focus = Some(0..closed.lines.len());
+        if let Node::Collapsible { focus, .. } = item {
+            let rows = 0..closed.lines.len();
+            for (stop, section) in &mut closed.sections {
+                if stop == focus {
+                    *section = rows.clone();
+                }
+            }
+            if self.is_focused(Some(*focus)) {
+                closed.focus = Some(rows);
+            }
         }
         closed
     }
@@ -149,7 +157,7 @@ impl Painter<'_> {
             checks.append_checks(self.checks(action, inner));
         }
         block.append(checks.indented(indent));
-        block.sections.push((*focus, 0));
+        block.sections.push((*focus, 0..block.lines.len()));
         if let Some(focus) = &mut block.focus {
             focus.end = block.lines.len();
         }
