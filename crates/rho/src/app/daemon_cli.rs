@@ -618,6 +618,10 @@ async fn run_foreground(
     {
         tracing::warn!(limit = ?rho_providers::auth::RENEWAL_TIMEOUT, "sign-in renewal did not finish before exit; you may need to sign in again");
     }
+    // An abort doesn't interrupt a save already under way. Wait for it while
+    // the lock is held, or it could overwrite what the next daemon saves, and
+    // while a second signal can still force the exit.
+    let _ = triggers.await;
     signal_task.abort();
     // A cancelled task resolves only once its future is dropped, and with
     // it what the daemon listens for stops on. A successor that started
