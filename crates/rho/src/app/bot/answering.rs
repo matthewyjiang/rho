@@ -260,6 +260,7 @@ impl Bots {
                 started_from => backlog.add_unless_there(&api, &started_from?, me).await,
             }
         }
+        self.read_question(channel, ask, &message);
         Ok(Some(AskedTurn {
             prompt: backlog.prompt(&asked),
             origin: backlog.origin(asked, channel_name, role, &my_name),
