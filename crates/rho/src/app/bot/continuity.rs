@@ -124,7 +124,11 @@ impl Recent {
             {
                 link.verified = None;
             }
-            *id != place && link.source_thread != Some(place)
+            if link.source_thread == Some(place) {
+                link.source_thread = None;
+                link.cursor.forget_source();
+            }
+            *id != place
         });
         self.exchanges
             .retain(|_, e| e.channel != place && e.ask.thread != Some(place));
@@ -232,6 +236,7 @@ impl Bots {
 
     pub(super) fn read_question(&self, channel: ChannelId, ask: &Ask, message: &wire::Message) {
         let mut state = self.state();
+        let addressed = state.at(channel, ask.thread, message).is_some();
         let State { record, live } = &mut *state;
         let Ok(discord) = record.discord() else {
             return;
@@ -256,14 +261,16 @@ impl Bots {
         {
             return;
         }
-        live.sync_links(record);
-        if let Some(link) = live.recent.channels.get_mut(&channel) {
-            link.verified = Some(ask.clone());
-        }
         if now.abs_diff(message.id.at_ms()) >= MAX_AGE_MS.unsigned_abs()
             || message.content.trim().is_empty()
         {
             return;
+        }
+        if addressed {
+            live.sync_links(record);
+            if let Some(link) = live.recent.channels.get_mut(&channel) {
+                link.verified = Some(ask.clone());
+            }
         }
         let expires_ms = message.id.at_ms().min(now) + MAX_AGE_MS;
         let recent = &mut live.recent.exchanges;
@@ -327,7 +334,8 @@ impl Bots {
         let added = discord.channels.get(&channel)?;
         let answering = added.answering.as_ref()?;
         let link = live.recent.channels.get_mut(&channel)?;
-        if link.verified.as_ref() != Some(ask)
+        if now_ms().abs_diff(ask.message.at_ms()) >= MAX_AGE_MS.unsigned_abs()
+            || link.verified.as_ref() != Some(ask)
             || ask.asker != discord.owner.id
             || answering.ask != *ask
             || answering.tells.is_some()

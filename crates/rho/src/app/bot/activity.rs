@@ -11,6 +11,13 @@ pub(super) struct Cursor {
     at_ms: i64,
 }
 
+impl Cursor {
+    pub(super) fn forget_source(&mut self) {
+        self.latest = 0;
+        self.at_ms = 0;
+    }
+}
+
 impl Activity {
     pub(super) fn join(&self) -> Cursor {
         Cursor {
@@ -30,19 +37,17 @@ impl Activity {
     ) -> bool {
         let mut destination = None;
         let mut latest = 0;
-        let mut after = 0;
         for (place, cursor) in linked {
             if place == here {
                 destination = Some(cursor);
-            } else {
+            } else if asked_ms.is_none_or(|asked| asked > cursor.at_ms) {
                 latest = latest.max(cursor.latest);
-                after = after.max(cursor.at_ms);
             }
         }
         let Some(cursor) = destination else {
             return false;
         };
-        let notify = latest > cursor.seen && asked_ms.is_none_or(|asked| asked > after);
+        let notify = latest > cursor.seen;
         if notify {
             cursor.seen = latest;
         }

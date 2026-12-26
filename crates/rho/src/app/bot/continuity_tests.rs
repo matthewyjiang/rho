@@ -41,9 +41,7 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
         bots.hear(fake.at(id, OWNER, CHANNEL));
         bots.read_question(CHANNEL, &ask, &message);
         assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
-        if (1..=3).contains(&offset) {
-            assert!(bots.channel_request(CHANNEL, &talk, &ask).is_none());
-        }
+        assert!(bots.channel_request(CHANNEL, &talk, &ask).is_none());
         assert!(bots.private_request(&chat).is_none());
         bots.delivered(CHANNEL, &talk, &ask, "posted");
         if offset == 4 {
@@ -167,7 +165,15 @@ async fn linked_activity_is_independent_and_only_for_current_conversations() {
         ask
     };
     let step = 1000 << 22;
-    let source = begin(CHANNEL, first, &a).await;
+    let thread = ChannelId(300);
+    let details = super::super::test_support::thread(300, 300, "");
+    bots.hear(Event::Threads(vec![
+        serde_json::from_value(details).unwrap()
+    ]));
+    bots.hear(fake.at(first, OWNER, thread));
+    let source = bots.next_ask(CHANNEL).unwrap().unwrap();
+    bots.read_ask(CHANNEL, &source).await.unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &source, a.as_str()).unwrap());
     assert!(bots.channel_request(CHANNEL, &a, &source).is_none());
     bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
     // No chat request or delivered reply: this can only be channel to channel.
@@ -183,7 +189,12 @@ async fn linked_activity_is_independent_and_only_for_current_conversations() {
         bots.private_request(&chat),
         Some(Message::model_context(CUE))
     );
-    assert!(bots.channel_request(CHANNEL, &a, &queued).is_none());
+    bots.hear(Event::ThreadGone(thread));
+    // The earlier activity in B still counts. The later chat request must wait.
+    assert_eq!(
+        bots.channel_request(CHANNEL, &a, &queued),
+        Some(Message::model_context(CUE))
+    );
     bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
 
     let later = first + 3 * step;
