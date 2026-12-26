@@ -2051,7 +2051,7 @@ A forge is what serves the pull requests of one host, such as `gh` for github.co
 
 These calls run the forge's program with the login environment of `rho/host/info`, never letting it prompt. Each has 60 seconds in all (`FORGE_DEADLINE_SECS`), past which it gets `HostCallFailed` saying so. The daemon logs each with the pull request it names, or the scheme, host and path of the URL, never a URL's query, a comment, a patch or a token.
 
-- `rho/forge/list` answers `forges`, github.com first and then the others by `host`: both built-in hosts, each host with an entry, and each host `gh` holds a sign-in for. Each has:
+- `rho/forge/list` answers `forges`, github.com first and then the others by `host`: all built-in hosts, each host with an entry, and each host `gh` holds a sign-in for. Each has:
   - `label`, for people, such as `GitHub`.
   - `kind`: `{kind: "gh", program?, found_by?}`, whose `program` `rho/forge/fetch` takes as its `gh`, or `{kind: "adapter", program}` for another program. GitLab reports `program: "glab"`, GitCafe `program: "cafe"`, and Gitea and Codeberg `program: "tea"`; a configured [forge adapter](/integrations/forge-adapters) reports its executable.
   - `source`: `built_in` (github.com, gitlab.com, git.cafe, gitea.com or codeberg.org), `config` (its entry), or `signed_in` (no entry, only a sign-in).

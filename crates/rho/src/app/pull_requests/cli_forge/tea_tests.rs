@@ -17,14 +17,14 @@ fn candidate(number: u32, repo_id: u64) -> TeaPull {
 async fn a_fork_and_an_unrelated_head_cannot_hide_the_newest_local_pull() {
     let repo = RepoId::from_url("https://codeberg.org/team/project").unwrap();
     let found = discover(&repo, "a/b&c", async |suffix| {
-        let mut other = candidate(4, 1);
+        let mut other = candidate(/*number*/ 4, /*repo_id*/ 1);
         other.head.name = "another".into();
         match suffix.as_str() {
             "/pulls?state=open&head=a%2Fb%26c&limit=50&page=1" => Ok(vec![
                 other,
-                candidate(3, 2),
-                candidate(2, 1),
-                candidate(1, 1),
+                candidate(/*number*/ 3, /*repo_id*/ 2),
+                candidate(/*number*/ 2, /*repo_id*/ 1),
+                candidate(/*number*/ 1, /*repo_id*/ 1),
             ]),
             _ => panic!("unexpected query {suffix}"),
         }
@@ -44,7 +44,9 @@ async fn an_incomplete_open_search_cannot_fall_back_to_closed_or_missing() {
         if suffix.contains("state=closed") {
             return Ok(Vec::new());
         }
-        Ok((1..=50).map(|n| candidate(n, 2)).collect())
+        Ok((1..=50)
+            .map(|n| candidate(/*number*/ n, /*repo_id*/ 2))
+            .collect())
     })
     .await;
     assert!(matches!(result, Err(ReadError::Failed(_))));

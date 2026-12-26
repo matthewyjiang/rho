@@ -13,6 +13,8 @@ async fn tea_uses_only_the_saved_login_and_keeps_process_failures_retryable() {
         ("PATH".into(), home.to_owned()),
         ("GITEA_INSTANCE_URL".into(), "https://other.invalid".into()),
         ("GITEA_TOKEN".into(), "override".into()),
+        ("HTTPS_PROXY".into(), "http://proxy.invalid".into()),
+        ("no_proxy".into(), "localhost".into()),
     ]
     .into_iter()
     .collect();
@@ -20,6 +22,7 @@ async fn tea_uses_only_the_saved_login_and_keeps_process_failures_retryable() {
         &dir.path().join("tea"),
         r#"#!/bin/sh
 [ -z "$GITEA_INSTANCE_URL$GITEA_TOKEN" ] || exit 1
+[ "$HTTPS_PROXY" = http://proxy.invalid ] && [ "$no_proxy" = localhost ] || exit 1
 case "$*" in
   'login list --output json')
     if [ -f broken ]; then echo private-diagnostic >&2; exit 1; fi

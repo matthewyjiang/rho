@@ -35,7 +35,7 @@ impl Cli {
                     ReadError::Failed("No home directory in the daemon login environment.".into())
                 })?;
         let mut command = Command::new(&self.path);
-        crate::child_env::apply_base(&mut command, None, |name| {
+        crate::child_env::apply_base(&mut command, /*rho_home*/ None, |name| {
             variable(&self.env, name).map(OsStr::to_owned)
         });
         command
@@ -45,13 +45,23 @@ impl Cli {
             .env("NO_COLOR", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(args);
-        // Locate the CLI's own config and keyring without forwarding token or host overrides.
+        // Keep CLI settings and network access, but not token or host overrides.
         for key in [
             "APPDATA",
             "LOCALAPPDATA",
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",
             "DBUS_SESSION_BUS_ADDRESS",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
         ] {
             if let Some(value) = variable(&self.env, key) {
                 command.env(key, value);
