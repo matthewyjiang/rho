@@ -182,25 +182,34 @@ impl Live {
             }
         }
     }
-}
 
-impl Recent {
     fn owner_request(&mut self, record: &Record, here: BotPlace, ask: Option<&Ask>) -> bool {
         // Even with the local clock behind Discord, a message already noticed
         // (including one queued in another channel) predates this request.
         let Ok(discord) = record.discord() else {
             return false;
         };
+        // Gateway mentions buffered during history catch-up are not yet
+        // included in the saved channel watermark.
+        let buffered = self
+            .reading
+            .values()
+            .filter_map(|reading| reading.heard.as_ref())
+            .flatten()
+            .map(|at| at.message);
         let cutoff = discord
             .channels
             .values()
-            .fold(now_ms(), |at, added| at.max(added.noticed.at_ms()));
-        let linked = self
+            .map(|added| added.noticed)
+            .chain(buffered)
+            .fold(now_ms(), |at, id| at.max(id.at_ms()));
+        let recent = &mut self.recent;
+        let linked = recent
             .channels
             .iter_mut()
             .map(|(id, link)| (id.place(), &mut link.cursor));
-        self.activity.owner_request(
-            linked.chain(std::iter::once((BotPlace::Chat, &mut self.chat))),
+        recent.activity.owner_request(
+            linked.chain(std::iter::once((BotPlace::Chat, &mut recent.chat))),
             here,
             Request {
                 scope: ask.and_then(|ask| ask.thread),
@@ -347,8 +356,7 @@ impl Bots {
             return None;
         }
         link.verified = None;
-        live.recent
-            .owner_request(record, channel.place(), Some(ask))
+        live.owner_request(record, channel.place(), Some(ask))
             .then(|| Message::model_context(CUE))
     }
 
@@ -359,9 +367,7 @@ impl Bots {
             return None;
         }
         live.sync_links(record);
-        let activity = live
-            .recent
-            .owner_request(record, BotPlace::Chat, /*ask*/ None);
+        let activity = live.owner_request(record, BotPlace::Chat, /*ask*/ None);
         let mut excerpts = Vec::new();
         for exchange in live.recent.exchanges.values_mut() {
             if exchange.replies.is_empty()
