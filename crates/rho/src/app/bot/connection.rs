@@ -380,6 +380,13 @@ impl State {
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
         };
+        if super::handoff::command(&message, discord.account).is_some() {
+            return thread.is_none()
+                && reading.heard.is_none()
+                && !reading.read.contains(&message.id)
+                && discord.request_handoff(channel, &message)
+                || changed;
+        }
         match (&mut reading.heard, at) {
             (Some(heard), Some(at)) => {
                 match heard.iter_mut().find(|earlier| at.replaces(earlier)) {
@@ -411,7 +418,8 @@ impl State {
             .get(&discord.channels.get(&channel)?.server.id);
         let role = server.and_then(|server| server.role);
         let asker = message.author.id;
-        let counts = addresses(message, discord.account, role)
+        let counts = super::handoff::command(message, discord.account).is_none()
+            && addresses(message, discord.account, role)
             && discord.level(channel, asker) > Level::None;
         counts.then_some(At {
             message: message.id,

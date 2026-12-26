@@ -43,6 +43,7 @@ mod connection;
 mod continuity;
 mod discord;
 mod folders;
+mod handoff;
 mod history;
 mod ids;
 mod lent;

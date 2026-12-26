@@ -82,6 +82,7 @@ impl Work {
 impl Channel {
     /// `account` may ask for no work any more.
     pub(super) fn withdraw_work(&mut self, account: AccountId) {
+        self.handoffs.retain(|pending| pending.ask.asker != account);
         let of = |approval: &Approval| approval.ask.asker == account;
         let approvals = std::mem::take(&mut self.approvals).into_iter();
         let (withdrawn, open): (Vec<_>, _) = approvals.partition(of);
@@ -102,6 +103,11 @@ impl Channel {
     pub(super) fn open_approvals_of(&self, account: AccountId) -> usize {
         let of = |approval: &&Approval| approval.ask.asker == account;
         self.approvals.iter().filter(of).count()
+            + self
+                .handoffs
+                .iter()
+                .filter(|it| it.ask.asker == account)
+                .count()
     }
 
     /// Asks the person whether whoever wrote `ask` gets `work`.
@@ -172,6 +178,18 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
         for line in work.task.lines() {
             reason += &format!("\n    {line}");
         }
+    }
+    if let (
+        Some(asker),
+        BotAction::Handoff {
+            lead,
+            message,
+            request,
+            ..
+        },
+    ) = (&approval.asker, &approval.action)
+    {
+        reason = format!("Send this Discord message to existing local lead {lead}?\nAccount {} in channel {}, message {}.\nThe lead keeps its permissions. No result goes back.\nExact request (escaped): {request}", asker.id, asker.channel.id, message);
     }
     ApprovalAsk {
         source: ApprovalSource::Rho,
@@ -261,6 +279,7 @@ fn line(approval: &BotApproval, how: &str, here: &str) -> String {
     let who = approval.asker.as_ref().map_or("The bot", |it| &it.name);
     let what = match &approval.action {
         BotAction::StartWork(work) => format!("asked for work in {}", place(work, here)),
+        BotAction::Handoff { .. } => "asked to message the lead".to_owned(),
         // Rho makes only the kinds above.
         _ => "asked for something".to_owned(),
     };
@@ -275,12 +294,19 @@ impl Bots {
         let shown = discord.flat_map(|discord| {
             discord.channels.iter().flat_map(|(id, channel)| {
                 let approvals = channel.approvals.iter();
-                approvals.map(|it| {
-                    (
-                        it.id.clone(),
-                        discord.shown(*id, channel, &it.ask, &it.work),
+                approvals
+                    .map(|it| {
+                        (
+                            it.id.clone(),
+                            discord.shown(*id, channel, &it.ask, &it.work),
+                        )
+                    })
+                    .chain(
+                        channel
+                            .handoffs
+                            .iter()
+                            .map(|it| (it.id.clone(), it.approval.clone())),
                     )
-                })
             })
         });
         shown.collect()

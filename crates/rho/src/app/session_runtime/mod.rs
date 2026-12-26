@@ -360,6 +360,11 @@ impl SessionRuntime {
         }
     }
 
+    /// Whether this session runs the built-in lead, not a namesake.
+    pub(in crate::app) fn builtin_lead(&self) -> bool {
+        self.agent.builtin_lead()
+    }
+
     /// The id of the agent the session runs as now, which an `/agent:`
     /// rebind changes.
     pub(crate) fn agent_id(&self) -> &crate::agent::AgentId {

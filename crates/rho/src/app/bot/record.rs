@@ -36,6 +36,8 @@ impl Channel {
             answering: None,
             to_say: Vec::new(),
             limits: Limits::default(),
+            lead: None,
+            handoffs: Vec::new(),
             approvals: Vec::new(),
             works: Vec::new(),
         }
@@ -184,6 +186,11 @@ pub(super) struct Channel {
     /// What Rho itself has yet to say here.
     pub(super) to_say: Vec<Say>,
     pub(super) limits: Limits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lead: Option<rho_protocol::SessionId>,
+    /// Never restore authority or store the Discord text across restarts.
+    #[serde(skip)]
+    pub(super) handoffs: Vec<super::handoff::Handoff>,
     /// The work asked for here that waits for a yes.
     #[serde(default)]
     pub(super) approvals: Vec<Approval>,
@@ -234,6 +241,7 @@ impl Discord {
         for channel in self.channels.values_mut() {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
+                channel.handoffs.clear();
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

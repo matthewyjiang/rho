@@ -29,6 +29,9 @@ async fn an_agents_shell_gives_nobody_access() {
         &["access", "agents", "sam", "ask"],
         &["access", "agents", "sam", "work"],
         &["can-read", "agents", "."],
+        &["lead", "agents"],
+        &["lead", "agents", "3f2a91c0"],
+        &["lead", "agents", "--rm"],
     ];
     for args in refused {
         // Whatever the variable holds.

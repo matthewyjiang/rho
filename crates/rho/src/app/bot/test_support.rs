@@ -262,6 +262,10 @@ impl Fake {
             .unwrap();
     }
 
+    pub(in crate::app) fn handoff(&self, bots: &Bots, id: u64, text: &str) {
+        bots.hear(self.wrote(id, JOHN, CHANNEL, &format!("<@{BOT}> handoff: {text}")));
+    }
+
     /// John @s the bot in [`CHANNEL`].
     pub(in crate::app) fn asks(&self, bots: &Bots, id: u64) {
         bots.hear(self.at(id, JOHN, CHANNEL));
