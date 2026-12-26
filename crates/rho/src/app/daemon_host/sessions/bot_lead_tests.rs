@@ -264,12 +264,23 @@ async fn overlap(cancelling: bool) {
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
     fake.require_work_approval(&bots, /*required*/ false);
     sessions.open_bot_chat(&bots).await.unwrap();
-    sessions
-        .deliver_to_lead(&recipient, || Ok("earlier task".to_owned()))
-        .unwrap();
-    // The current-thread executor hasn't polled the turn yet. Hold its engine
-    // so neither completion nor cancellation can release the slot early.
+    // Reserve a real turn behind the engine so cancellation cannot settle it early.
     let engine = recipient.engine.try_lock().unwrap();
+    sessions
+        .start_bot_turn(&recipient, super::Asker::Other, /*key*/ None, || {
+            Ok(Some(super::AskedTurn {
+                prompt: "earlier task".to_owned(),
+                origin: rho_protocol::MessageOrigin::discord(
+                    "",
+                    "Discord",
+                    "",
+                    Vec::new(),
+                    /*older_left_out*/ false,
+                ),
+            }))
+        })
+        .unwrap()
+        .expect("earlier turn was not admitted");
     if cancelling {
         recipient.cancel_turn();
     }

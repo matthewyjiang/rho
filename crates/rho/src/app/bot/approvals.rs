@@ -138,7 +138,7 @@ impl Channel {
     fn available(&self, item: &Pending, waiting: bool) -> bool {
         self.answering
             .as_ref()
-            .is_none_or(|turn| turn.ask.message != item.ask.message)
+            .is_none_or(|turn| turn.tells.is_some() || turn.ask.message != item.ask.message)
             && match item.state {
                 State::Waiting => waiting,
                 State::Ready { .. } => !waiting,
