@@ -89,7 +89,10 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
             }
             But::OnLinkedMachine => bots.change_channel(CHANNEL, |channel| {
                 channel.works[0].work.there = Some(There {
-                    machine: DaemonIdentity::new(DaemonId::new("linked"), "mac"),
+                    machine: DaemonIdentity::new(
+                        DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+                        "mac",
+                    ),
                     shown: "~/shop".to_owned(),
                 });
             }),
