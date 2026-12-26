@@ -299,9 +299,9 @@ async fn discord_avatars_are_unsigned_and_never_redirect() {
     assert_eq!(
         server.asked(),
         [
-            Asked::new(DISCORD_CDN, "/picture", None),
-            Asked::new(DISCORD_CDN, "/moved", None),
-            Asked::new(DISCORD_CDN, "/moved", None),
+            Asked::new(DISCORD_CDN, "/picture", /*authorization*/ None),
+            Asked::new(DISCORD_CDN, "/moved", /*authorization*/ None),
+            Asked::new(DISCORD_CDN, "/moved", /*authorization*/ None),
         ]
     );
 }
