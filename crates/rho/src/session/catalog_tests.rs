@@ -1,10 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
 use super::{
-    list_in_root, owned_in_root, page, retain_listable, CatalogError, Cursor, DEFAULT_PAGE_SIZE,
+    list_in_root, owned_in_root, page, retain_listable, CatalogError, CatalogPage, Cursor,
+    DEFAULT_PAGE_SIZE,
 };
 use crate::session::{
     layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
@@ -31,6 +35,12 @@ fn summary(id: &str, cwd: &Path, updated_at: u64, message_count: u64) -> Session
     }
 }
 
+/// The first page of the sessions saved in `cwd` under `root`, none of whose
+/// worktrees the daemon removed.
+fn list(root: &Path, cwd: Option<&Path>) -> Result<CatalogPage, CatalogError> {
+    list_in_root(root, cwd, None, DEFAULT_PAGE_SIZE, &HashMap::new())
+}
+
 /// A session saved in `cwd` under `root` with one user message, so it is
 /// listed; its id.
 fn saved_session(root: &Path, cwd: &Path) -> String {
@@ -46,7 +56,8 @@ fn saved_session(root: &Path, cwd: &Path) -> String {
 // rho/session/list, must see every resumable session exactly once, newest
 // first, even when a page boundary splits sessions saved in the same
 // second, or one id saved in two workspaces; empty sessions and sessions in
-// deleted workspaces must not be offered.
+// deleted workspaces must not be offered, but one whose own worktree the
+// daemon removed must, as attach adds it back.
 // Owner: session catalog paging
 #[test]
 fn following_cursors_lists_each_resumable_session_once() {
@@ -63,9 +74,17 @@ fn following_cursors_lists_each_resumable_session_once() {
     // the first page ends between the two.
     let twin = summary(&saved[size - 1].id, &second, saved[size - 1].updated_at, 2);
     saved.insert(size, twin);
+    saved.push(summary("pruned", &gone, 1, 2));
+    // The daemon removed what the orphan's id worked in, but elsewhere.
+    let pruned = HashMap::from([
+        ("pruned".to_owned(), gone.clone()),
+        ("orphan".to_owned(), root.path().join("elsewhere")),
+        ("empty-pruned".to_owned(), gone.clone()),
+    ]);
     let mut store = saved.clone();
     store.push(summary("empty", &first, 20_000, 0));
     store.push(summary("orphan", &gone, 20_000, 2));
+    store.push(summary("empty-pruned", &gone, 20_000, 0));
     store.reverse();
 
     let mut listed = Vec::new();
@@ -76,7 +95,7 @@ fn following_cursors_lists_each_resumable_session_once() {
             .as_deref()
             .map(|cursor| Cursor::parse(cursor).unwrap());
         let mut listed_now = store.clone();
-        retain_listable(&mut listed_now);
+        retain_listable(&mut listed_now, &pruned);
         let next = page(listed_now, after.as_ref(), DEFAULT_PAGE_SIZE);
         pages += 1;
         listed.extend(
@@ -119,9 +138,7 @@ fn listed_store_sessions_open_by_their_listed_id() {
     let saved_id = saved_session(root.path(), &cwd);
     drop(StoredSession::create_in_root(root.path(), &cwd).unwrap());
 
-    let listed = list_in_root(root.path(), Some(&cwd), None, DEFAULT_PAGE_SIZE)
-        .unwrap()
-        .sessions;
+    let listed = list(root.path(), Some(&cwd)).unwrap().sessions;
 
     assert_eq!(
         listed
@@ -161,13 +178,13 @@ fn a_workspace_lists_by_its_canonical_path() {
     std::os::unix::fs::symlink(&cwd, &link).unwrap();
     let missing = links.path().join("missing");
 
-    let through_link = list_in_root(root.path(), Some(&link), None, DEFAULT_PAGE_SIZE)
+    let through_link = list(root.path(), Some(&link))
         .unwrap()
         .sessions
         .into_iter()
         .map(|summary| (summary.id, summary.cwd))
         .collect::<Vec<_>>();
-    let nowhere = list_in_root(root.path(), Some(&missing), None, DEFAULT_PAGE_SIZE).unwrap();
+    let nowhere = list(root.path(), Some(&missing)).unwrap();
 
     assert_eq!(
         (
@@ -200,16 +217,16 @@ fn a_session_whose_folder_cannot_be_looked_at_stays_listed() {
     with_added.added_dirs = vec![failing.join("added"), disks.path().join("gone")];
 
     let ids = |cwd| {
-        let listed = list_in_root(root.path(), cwd, None, DEFAULT_PAGE_SIZE).unwrap();
+        let listed = list(root.path(), cwd).unwrap();
         listed.sessions.into_iter().map(|row| row.id).collect()
     };
     let (all, alone): (Vec<_>, Vec<_>) = (ids(None), ids(Some(cwd.as_path())));
     let link = disks.path().join("link");
     std::os::unix::fs::symlink(&cwd, &link).unwrap();
-    let through_link = list_in_root(root.path(), Some(&link), None, DEFAULT_PAGE_SIZE);
+    let through_link = list(root.path(), Some(&link));
     assert!(matches!(through_link, Err(CatalogError::Store(_))));
     let mut with_added = vec![with_added];
-    retain_listable(&mut with_added);
+    retain_listable(&mut with_added, &HashMap::new());
 
     assert_eq!(
         (all, alone, &with_added[0].added_dirs),

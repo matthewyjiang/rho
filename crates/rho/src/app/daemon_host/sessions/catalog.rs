@@ -91,8 +91,14 @@ impl Sessions {
             (None, Some(children)) => children.listed(cwd.as_deref()),
             _ => (Vec::new(), Vec::new()),
         };
+        let jobs = self.jobs.clone();
         let page = store_blocking("list the sessions", move || {
-            Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
+            Ok(catalog::list(
+                cwd.as_deref(),
+                cursor.as_deref(),
+                limit,
+                &jobs.pruned_worktrees(),
+            ))
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
