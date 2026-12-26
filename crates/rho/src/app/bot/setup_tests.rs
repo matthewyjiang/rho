@@ -10,7 +10,8 @@ use super::super::{
     removal::Part,
     service::{Live, Refused},
     shown::NAME_CHARS,
-    test_support::{app, ask, take_all, Fake, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
+    test_support::{app, ask, take_all, Fake, BOT, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
+    BotRegistry,
 };
 
 // Covers: a token kept, or the bot this machine has lost, when another
@@ -25,6 +26,7 @@ async fn a_bot_that_is_refused_changes_nothing() {
     assert_eq!(add("two words").await, Err(Refused::NotAToken));
     fake.world().app["team"] = json!({ "id": "4" });
     assert_eq!(add(TOKEN).await, Err(Refused::Team));
+    assert!(fake.world().profile_changes.is_empty());
     assert!(!fake.has_token());
     assert!(!fake.file().exists());
 
@@ -191,4 +193,94 @@ async fn a_bot_is_what_its_person_makes_it() {
     let bot = fake.bots().shown().bot.unwrap();
     assert_eq!((bot.name.as_str(), bot.face), ("Pip", BotFace::Cloud));
     assert!(bot.discord.is_some());
+}
+
+// Covers: a successful Discord setup leaving a bot without a picture
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_fills_an_empty_discord_picture() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    for (face, name) in [
+        (None, "chat"),
+        (Some(BotFace::Cat), "cat"),
+        (Some(BotFace::Bunny), "bunny"),
+        (Some(BotFace::Cloud), "cloud"),
+        (Some(BotFace::Shield), "shield"),
+        (Some(BotFace::Sprout), "sprout"),
+    ] {
+        let fake = Fake::start().await;
+        let registry = BotRegistry::new(fake.bots());
+        let token = SecretValue::new(TOKEN);
+        let bots = if let Some(face) = face {
+            let bot = registry.create("rho", face, /*additional*/ false).unwrap();
+            bot.add_discord(&token).await.unwrap();
+            bot
+        } else {
+            registry.create_discord(&token).await.unwrap()
+        };
+        assert_eq!(fake.world().profile_changes.len(), 1);
+        bots.add_discord(&token).await.unwrap();
+        let world = fake.world();
+        let [change] = world.profile_changes.as_slice() else {
+            panic!("expected one picture for {name}, got {:?}", world.asked);
+        };
+        assert_eq!(change.as_object().unwrap().len(), 1);
+        let url = change["avatar"].as_str().unwrap();
+        let png = STANDARD
+            .decode(url.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let path = format!("src/app/bot/discord/faces/{name}.png");
+        assert_eq!(png, std::fs::read(path).unwrap());
+    }
+}
+
+// Covers: replacing an existing picture or changing an unconfirmed account
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_needs_a_confirmed_empty_profile() {
+    for profile in [
+        json!({ "id": BOT, "bot": true, "avatar": "custom" }),
+        json!({ "id": BOT, "bot": true }),
+        json!({ "id": BOT, "bot": true, "avatar": false }),
+        json!({ "id": BOT, "bot": false, "avatar": null }),
+        json!({ "id": BOT, "avatar": null }),
+        json!({ "id": JOHN, "bot": true, "avatar": null }),
+    ] {
+        let fake = Fake::start().await;
+        fake.world().profile = profile;
+        fake.bots()
+            .add_discord(&SecretValue::new(TOKEN))
+            .await
+            .unwrap();
+        assert!(fake.world().profile_changes.is_empty());
+    }
+}
+
+// Covers: Discord refusing a picture costing the bot its connection
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_keeps_the_bot_if_discord_refuses_the_picture() {
+    let fake = Fake::start().await;
+    fake.world().refuses = Some(50013);
+    let bots = fake.bots();
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+    assert_eq!(fake.world().profile_changes.len(), 1);
+    assert!(fake.has_token());
+    assert!(bots.api().await.is_ok());
+}
+
+// Covers: updating Discord before the new bot has a registered address
+// Owner: runtime contract
+#[tokio::test]
+async fn an_unregistered_bot_cannot_change_the_profile() {
+    let fake = Fake::start().await;
+    let result = fake
+        .bots()
+        .sign_in(&SecretValue::new(TOKEN), /*creating*/ true, || {
+            Err(Refused::ApplicationInUse)
+        })
+        .await;
+    assert_eq!(result, Err(Refused::ApplicationInUse));
+    assert!(fake.world().profile_changes.is_empty());
 }

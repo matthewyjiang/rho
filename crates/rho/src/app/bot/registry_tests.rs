@@ -72,7 +72,9 @@ async fn discord_creation_requires_an_empty_machine() {
     assert!(registry.create_discord(&token).await.is_err());
     assert_eq!(registry.single().err(), Some(Refused::ChooseBot));
     fake.remove(&bot, Part::Whole).await;
+    fake.world().profile["avatar"] = serde_json::Value::Null;
     let next = registry.create_discord(&token).await.unwrap();
+    assert_eq!(fake.world().profile_changes.len(), 2);
     assert_ne!(bot.id(), next.id());
     assert_ne!(other.id(), next.id());
 }
@@ -98,6 +100,7 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
         (&second, &first, one)
     };
     assert_eq!(refused.err(), Some(Refused::ApplicationInUse));
+    assert_eq!(fake.world().profile_changes.len(), 1);
     let has = |key: &str| fake.credentials.get_secret(key).unwrap().is_some();
     assert!(has(&winner.token_key()) && !has(&other.token_key()));
     fake.world().app = app("10");

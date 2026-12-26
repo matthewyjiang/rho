@@ -48,6 +48,8 @@ rho bot add discord
 3. Open the link Rho prints to add the bot to a server. That takes the right to manage the server.
 4. Choose a channel, who has access there, and the folders the bot can read for it.
 
+When you set up Discord, Rho checks the bot’s global profile picture. If Discord says it has none, Rho tries to use the face you chose in Rho (Chat by default). If the upload fails, setup still works. Changing the face later or reconnecting doesn’t update Discord.
+
 The app must belong to you, not to a team. To replace its token, run the command again.
 
 ### Who may do what

@@ -104,13 +104,14 @@ impl Bots {
     /// replaces its token, and keeps its channels. A machine without a bot
     /// gets one, called what it is on Discord.
     pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
-        self.sign_in(token, /*creating*/ false).await
+        self.sign_in(token, /*creating*/ false, || Ok(())).await
     }
 
     pub(super) async fn sign_in(
         &self,
         token: &SecretValue,
         creating: bool,
+        register: impl FnOnce() -> Result<(), Refused>,
     ) -> Result<BotState, Refused> {
         let _signing = self.signing().await?;
         self.change(|record, live| {
@@ -158,7 +159,7 @@ impl Bots {
                 channels: BTreeMap::new(),
             });
             discord.is_of(owner);
-            Ok(())
+            Ok((account.bot && discord.account == account.id).then_some(bot.face))
         });
         if saved.is_err() && self.state().record.discord().is_err() {
             // Or it would be of a bot nobody can remove.
@@ -166,14 +167,29 @@ impl Bots {
             let key = self.token_key();
             let _ = read_off_workers(move || credentials.delete_secret(&key)).await;
         }
-        saved?;
+        let face = saved?;
         claim.keep();
+        register()?;
+        let api = Arc::new(api);
         self.state().live = Live {
-            api: Some(Arc::new(api)),
+            api: Some(Arc::clone(&api)),
             ..Live::default()
         };
         self.publish();
         self.0.signed_in.notify_one();
+        // Keep the sign-in lock through the optional write. Neither a new
+        // token nor a removal can supersede this association in between.
+        if let Some(face) = face {
+            let current = || {
+                self.state()
+                    .record
+                    .bot
+                    .as_ref()
+                    .is_some_and(|bot| bot.face == face)
+            };
+            let picture = api.fill_picture(account.id, face, &current);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), picture).await;
+        }
         Ok(self.shown())
     }
 

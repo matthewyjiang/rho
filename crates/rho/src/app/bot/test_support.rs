@@ -46,6 +46,8 @@ pub(super) struct World {
     pub(super) lose_receipt: bool,
     pub(super) member: Value,
     pub(super) app: Value,
+    pub(super) profile: Value,
+    pub(super) profile_changes: Vec<Value>,
     pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
     /// The last archived first.
@@ -107,6 +109,8 @@ impl Fake {
         let address = listener.local_addr().unwrap();
         let world = Arc::new(Mutex::new(World {
             app: app("9"),
+            profile: json!({ "id": BOT, "bot": true, "avatar": null }),
+            profile_changes: Vec::new(),
             rate_limit_posts: false,
             lose_receipt: false,
             member: json!({ "id": JOHN, "username": name_of(JOHN) }),
@@ -436,6 +440,17 @@ impl World {
                     self.app["flags"] = change["flags"].clone();
                 }
                 self.app.clone()
+            }
+            ["users", "@me"] => {
+                if method == "patch" {
+                    self.profile_changes
+                        .push(serde_json::from_slice(body).unwrap());
+                    if let Some(code) = self.refuses {
+                        return (403, json!({ "code": code }));
+                    }
+                    self.profile["avatar"] = json!("uploaded");
+                }
+                self.profile.clone()
             }
             ["users", "@me", "guilds"] => json!([{ "id": SERVER, "name": "Lunar" }]),
             ["users", id] => json!({ "id": id, "username": "john" }),
