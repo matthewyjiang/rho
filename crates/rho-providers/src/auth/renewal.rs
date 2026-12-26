@@ -56,11 +56,12 @@ pub(crate) async fn exchange<T>(
 }
 
 pub(super) fn timed_out() -> ModelError {
+    let host = PROCESS_KIND.get().copied().unwrap_or("the provider");
     ModelError::ProviderReported {
         kind: ProviderReportedErrorKind::Timeout,
         error_type: "renewal_timeout".into(),
         message: format!(
-            "renewing the sign-in took longer than {} seconds; try again",
+            "{host} took longer than {} seconds to renew the sign-in; try again",
             RENEWAL_TIMEOUT.as_secs()
         ),
     }
@@ -89,9 +90,11 @@ pub(crate) async fn run<T: Send + 'static>(
     if *pending.borrow() {
         return Err(ModelError::Interrupted);
     }
-    tokio::spawn(async move {
+    // A synchronous keychain prompt must not occupy the executor worker
+    // driving the network and shutdown timers.
+    tokio::task::spawn_blocking(move || {
         let _pending = pending;
-        work.await
+        tokio::runtime::Handle::current().block_on(work)
     })
     .await
     .map_err(|_| ModelError::Interrupted)?

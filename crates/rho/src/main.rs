@@ -14,12 +14,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let runtime = runtime(&cli).expect("the async runtime starts");
     let result = runtime.block_on(run(cli));
-    if result
-        .as_ref()
-        .is_err_and(|error| error.is::<tokio::time::error::Elapsed>())
-    {
-        runtime.shutdown_background();
-    }
+    rho_coding_agent::shutdown_runtime(runtime);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

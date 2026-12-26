@@ -613,11 +613,11 @@ async fn run_foreground(
     // Keep the lock until the rotated sign-in is saved. An in-place restart
     // has a separate client deadline and hands the lock to its successor.
     #[cfg(not(windows))]
-    let renewal_timeout = if shutdown.ending() != Ending::Restart {
-        crate::credential_store::renewals::finish().await.err()
-    } else {
-        None
-    };
+    if shutdown.ending() != Ending::Restart
+        && crate::credential_store::renewals::finish().await.is_err()
+    {
+        tracing::warn!(limit = ?rho_providers::auth::RENEWAL_TIMEOUT, "sign-in renewal did not finish before exit; you may need to sign in again");
+    }
     signal_task.abort();
     // A cancelled task resolves only once its future is dropped, and with
     // it what the daemon listens for stops on. A successor that started
@@ -637,11 +637,7 @@ async fn run_foreground(
     };
     exit_past_unfinished_work(paths, i32::from(ended.is_err()));
     #[cfg(windows)]
-    let renewal_timeout = crate::credential_store::renewals::finish().await.err();
-    if let Some(elapsed) = renewal_timeout {
-        tracing::warn!(limit = ?crate::credential_store::renewals::GRACE, "sign-in renewal did not finish before exit; you may need to sign in again");
-        return Err(elapsed.into());
-    }
+    crate::credential_store::renewals::finish_under_watchdog().await;
     ended
 }
 
@@ -651,7 +647,7 @@ async fn run_foreground(
 // Tripwire: ending the runtime drops every task at once and then waits for
 // its blocking threads, which finish in milliseconds unless one hangs, as on
 // a slow disk or a keychain that asks the user.
-const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
+const UNFINISHED_WORK_GRACE: Duration = crate::credential_store::renewals::EXIT_GRACE;
 
 /// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
 /// ended by then, and says in the log what it gave up. Whoever watches this
@@ -672,6 +668,11 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
         // starts one within milliseconds, but a person signs in through it
         // only seconds later.
         std::thread::sleep(UNFINISHED_WORK_GRACE);
+        #[cfg(windows)]
+        if crate::credential_store::renewals::pending() {
+            tracing::warn!(limit = ?UNFINISHED_WORK_GRACE, "sign-in renewal did not finish before exit; you may need to sign in again");
+            std::process::exit(code);
+        }
         match (under_way::reads(), under_way::writing()) {
             (0, true) => {}
             (0, false) => tracing::warn!(

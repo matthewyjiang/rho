@@ -95,27 +95,27 @@ pub(super) async fn search(
                 let client_for_refresh = client.clone();
                 let store = config.credentials.clone();
                 let previous = tokens.clone();
-                let pending = crate::credential_store::renewals::begin().ok_or_else(|| {
-                    search_error("OpenAI web search token refresh stopped".into(), &[])
-                })?;
-                let refreshed = tokio::task::spawn_blocking(move || {
-                    let _pending = pending;
-                    tokio::runtime::Handle::current().block_on(refresh_codex_token(
-                        &client_for_refresh,
-                        store.as_ref(),
-                        &refresh_token,
-                        CodexAuthSource::Store,
-                        &previous,
-                    ))
-                })
-                .await
-                .map_err(|_| search_error("OpenAI web search token refresh stopped".into(), &[]))?
-                .map_err(|err| {
-                    search_error(
-                        format!("OpenAI web search token refresh failed: {err}"),
-                        secret_refs(&secrets).as_slice(),
-                    )
-                })?;
+                let refreshed =
+                    crate::credential_store::renewals::run_blocking(move || async move {
+                        refresh_codex_token(
+                            &client_for_refresh,
+                            store.as_ref(),
+                            &refresh_token,
+                            CodexAuthSource::Store,
+                            &previous,
+                        )
+                        .await
+                    })
+                    .await
+                    .ok_or_else(|| {
+                        search_error("OpenAI web search token refresh stopped".into(), &[])
+                    })?
+                    .map_err(|err| {
+                        search_error(
+                            format!("OpenAI web search token refresh failed: {err}"),
+                            secret_refs(&secrets).as_slice(),
+                        )
+                    })?;
                 secrets.push(refreshed.access_token.clone());
                 auth = OpenAiSearchAuth::Codex {
                     tokens: refreshed,

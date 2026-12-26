@@ -80,19 +80,6 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let result = run_inner(cli)
         .instrument(tracing::info_span!("startup"))
         .await;
-    if !daemon {
-        use crate::credential_store::renewals;
-        if let Err(elapsed) = renewals::finish().await {
-            eprintln!(
-                "Sign-in renewal did not finish within {:?}; you may need to sign in again",
-                renewals::GRACE
-            );
-            return match result {
-                Ok(()) => Err(elapsed.into()),
-                Err(error) => Err(error.context(elapsed)),
-            };
-        }
-    }
     let Err(error) = result else {
         return Ok(());
     };
