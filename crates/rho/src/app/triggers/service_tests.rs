@@ -1,14 +1,19 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    PermissionMode, SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget,
+};
 use tempfile::TempDir;
 
 use super::{
-    super::test_support::{triggers_in, UNKNOWN},
+    super::test_support::{triggers_in, triggers_under, UNKNOWN},
     By, Refused, Triggers,
 };
-use crate::caller_context::ModeCap;
+use crate::{
+    caller_context::{CallerContext, ModeCap, Scope},
+    permission::PermissionMode as Mode,
+};
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);
@@ -129,6 +134,97 @@ async fn a_mode_this_rho_does_not_know_is_the_strictest() {
     assert_eq!(mode, Some(ModeCap::STRICTEST));
 }
 
+// Covers: an agent's trigger opening sessions more permissive than its own or
+// than its grant allows, which then never open; a person's held to that, or
+// one with an agent that isn't there saved
+// Owner: service
+#[tokio::test]
+async fn an_agent_names_no_looser_mode_and_no_one_an_unknown_agent() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    let in_plan = CallerContext {
+        scope: Scope {
+            max_mode: Some(ModeCap(Mode::Plan)),
+            ..Scope::FULL
+        },
+        ..CallerContext::ROOT
+    };
+    let capped = triggers_under(daemon.0.path(), in_plan);
+    // In Supervised, as every session here.
+    let home = home();
+    let looser = |session, asked| Err(Refused::LooserMode { session, asked });
+    let unknown = || Err(Refused::Agent("no such agent".into()));
+    for (triggers, by, mode, agent, expected) in [
+        (
+            &triggers,
+            By::Agent(&home),
+            Mode::Bypass,
+            None,
+            looser(Mode::Supervised, Mode::Bypass),
+        ),
+        (
+            &capped,
+            By::Agent(&home),
+            Mode::Supervised,
+            None,
+            looser(Mode::Plan, Mode::Supervised),
+        ),
+        (
+            &triggers,
+            By::Agent(&home),
+            Mode::Supervised,
+            Some("reviewer"),
+            Ok(None),
+        ),
+        (&triggers, By::Agent(&home), Mode::Plan, None, Ok(None)),
+        (
+            &triggers,
+            By::Person,
+            Mode::Bypass,
+            Some("reviewer"),
+            Ok(None),
+        ),
+        (&triggers, By::Person, Mode::Plan, Some("gone"), unknown()),
+    ] {
+        let target = TriggerTarget::Workspace {
+            path: crate::paths::canonicalize(daemon.0.path()).unwrap(),
+        };
+        let mut trigger = Trigger::new("ci", "Look at it.", target);
+        trigger.permission_mode = Some(mode.into());
+        trigger.agent = agent.map(str::to_owned);
+        let saved = triggers.save(trigger, by).await;
+        assert_eq!(saved, expected, "{by:?} {mode:?} {agent:?}");
+    }
+}
+
+// Covers: a trigger's own mode that a newer Rho saved costing every trigger
+// Owner: service
+#[tokio::test]
+async fn a_trigger_in_a_mode_this_rho_does_not_know_stays_listed() {
+    let daemon = Daemon::new();
+    let target = TriggerTarget::Workspace {
+        path: daemon.0.path().to_path_buf(),
+    };
+    let mut in_plan = Trigger::new("in-plan", "Look at it.", target);
+    in_plan.permission_mode = Some(PermissionMode::Plan);
+    let triggers = daemon.start();
+    triggers.save(in_plan, By::Person).await.unwrap();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let newer = state.replace(
+        r#""permission_mode":"plan""#,
+        r#""permission_mode":"newer""#,
+    );
+    assert_ne!(newer, state);
+    std::fs::write(daemon.state_file(), newer).unwrap();
+    let listed = daemon.start().list().triggers.into_iter();
+    let modes: Vec<_> = listed
+        .map(|listed| (listed.trigger.name, listed.trigger.permission_mode))
+        .collect();
+    let unknown = Some(PermissionMode::Unknown);
+    assert_eq!(modes, [("ci".into(), None), ("in-plan".into(), unknown)]);
+}
+
 // Covers: a trigger's run waking every session, which starts again a turn that
 // failed to take its own result
 // Owner: service
@@ -188,13 +284,111 @@ async fn what_was_told_is_saved_before_a_hook_hears_it() {
 #[tokio::test]
 async fn an_unreadable_state_file_is_left_alone() {
     let daemon = Daemon::new();
-    std::fs::write(daemon.state_file(), r#"{"version":99}"#).unwrap();
+    let base = serde_json::json!({"version":2,"requires":["trigger_limits"],"saved_at":std::time::SystemTime::now(),"triggers":[]});
+    let mut missing = base.clone();
+    missing.as_object_mut().unwrap().remove("requires");
+    let mut empty = base.clone();
+    empty["requires"] = serde_json::json!([]);
+    let mut newer = base.clone();
+    newer["requires"] = serde_json::json!(["trigger_limits", "trigger_once"]);
+    let mut unknown = base;
+    unknown["triggers"] = serde_json::json!([{"trigger":trigger(None),"folder":"/work","since":1,"seen":[],"runs":[]}]);
+    unknown["triggers"][0]["trigger"]["when"] = serde_json::json!({"kind":"future","at":123});
+    for file in [
+        serde_json::json!({"version":99,"triggers":[]}),
+        missing,
+        empty,
+        newer,
+        unknown,
+    ] {
+        let bytes = serde_json::to_vec(&file).unwrap();
+        std::fs::write(daemon.state_file(), &bytes).unwrap();
+        let triggers = daemon.start();
+        let saved = triggers.save(trigger(None), By::Person).await;
+        assert!(matches!(saved, Err(Refused::Unreadable(_))), "{saved:?}");
+        let ran = triggers.run("ci", None).await;
+        assert!(matches!(ran, Err(Refused::Unreadable(_))), "{ran:?}");
+        assert!(triggers.follow().is_err(), "it looks like no triggers");
+        assert_eq!(std::fs::read(daemon.state_file()).unwrap(), bytes);
+    }
+}
+
+// Covers: an older daemon running a paused workspace trigger without its
+// ceiling after restart, or staying locked out after the last limit goes.
+// Owner: service
+#[test]
+fn existing_workspace_limits_are_protected_before_any_edit() {
+    use serde_json::{json, Value};
+    let daemon = Daemon::new();
+    let read =
+        || serde_json::from_slice::<Value>(&std::fs::read(daemon.state_file()).unwrap()).unwrap();
+    for (agent, mode, added_by, limit) in [
+        (None, None, Some(home()), None),
+        (None, None, Some(home()), Some(PermissionMode::Supervised)),
+        (Some("critic"), None, None, None),
+        (None, Some(PermissionMode::Plan), None, None),
+    ] {
+        let mut spec = trigger(None);
+        spec.target = TriggerTarget::Workspace {
+            path: "/work".into(),
+        };
+        spec.paused = true;
+        spec.agent = agent.map(str::to_owned);
+        spec.permission_mode = mode;
+        let file = json!({"version":1,"triggers":[{
+            "trigger":spec,"folder":"/work","since":1,"seen":[],"runs":[],
+            "added_by":added_by,"max_mode":limit
+        }]});
+        std::fs::write(daemon.state_file(), file.to_string()).unwrap();
+        let triggers = daemon.start();
+        let protected = read();
+        assert_eq!(protected["version"], 2);
+        assert_eq!(protected["requires"], json!(["trigger_limits"]));
+        triggers.remove("ci").unwrap();
+        assert_eq!(read(), json!({"version":1,"triggers":[]}));
+    }
+}
+
+// Covers: replay of forwarded work out of storage order, and a later person
+// clearing only the session they wrote to
+// Owner: service
+#[tokio::test]
+async fn forwarded_work_follows_durable_senders_across_sessions() {
+    let daemon = Daemon::new();
     let triggers = daemon.start();
-    let saved = triggers.save(trigger(None), By::Person).await;
-    assert!(matches!(saved, Err(Refused::Unreadable(_))), "{saved:?}");
-    let ran = triggers.run("ci", None).await;
-    assert!(matches!(ran, Err(Refused::Unreadable(_))), "{ran:?}");
-    assert!(triggers.follow().is_err(), "it looks like no triggers");
-    let kept = std::fs::read_to_string(daemon.state_file()).unwrap();
-    assert_eq!(kept, r#"{"version":99}"#);
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    triggers.run("ci", None).await.unwrap();
+    let inbox = triggers.inbox(home());
+    inbox.commit(&mut inbox.take());
+    let middle = SessionId::new("middle");
+    let child = SessionId::new("child");
+    let ambiguous = SessionId::new("uncertain");
+    let unrelated = SessionId::new("unrelated");
+    triggers.recover_messages(super::super::Activity {
+        active: [home(), ambiguous.clone(), unrelated.clone()].into(),
+        uncertain: [ambiguous.clone()].into(),
+        messages: vec![
+            (3, middle.clone(), None),
+            (1, child.clone(), Some(middle.clone())),
+            (1, middle.clone(), Some(home())),
+            (2, unrelated.clone(), Some(SessionId::new("other"))),
+        ],
+    });
+    assert_eq!(
+        triggers.book().admit(&trigger(None), By::Agent(&ambiguous)),
+        Err(Refused::Triggered)
+    );
+    assert_eq!(
+        triggers.book().admit(&trigger(None), By::Agent(&unrelated)),
+        Ok(false)
+    );
+    let restarted = daemon.start();
+    assert_eq!(
+        restarted.book().admit(&trigger(None), By::Agent(&child)),
+        Err(Refused::Triggered)
+    );
+    assert_eq!(
+        restarted.book().admit(&trigger(None), By::Agent(&middle)),
+        Ok(false)
+    );
 }

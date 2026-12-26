@@ -6154,6 +6154,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_agent_and_mode",
+          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -30744,6 +30749,13 @@
     "Trigger": {
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
+        "agent": {
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
           "type": [
@@ -30766,6 +30778,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode its new sessions open in; absent for the one any new session\nthere gets. A save that names a [`TriggersSaveParams::session`] and a\nmode more permissive than that session's is refused. A saved one that\nthe daemon does not know counts as the strictest."
         },
         "prompt": {
           "type": "string"

@@ -1,6 +1,9 @@
 //! CLI arguments for `rho triggers`.
 
 use clap::Subcommand;
+use rho_protocol::PermissionMode;
+
+use super::machines::parse_permission_mode;
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum TriggersCommand {
@@ -41,6 +44,13 @@ pub enum TriggersCommand {
         /// Without this, it is 50. Only a person can set it.
         #[arg(long, value_name = "COUNT")]
         daily_limit: Option<u32>,
+        /// Run each new session as this agent, by its id.
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        /// Open each new session in this mode: bypass, auto, allow_edits,
+        /// plan, or supervised.
+        #[arg(long, value_name = "MODE", value_parser = parse_permission_mode)]
+        permission_mode: Option<PermissionMode>,
     },
     /// Run a trigger now, paused or not.
     Run {

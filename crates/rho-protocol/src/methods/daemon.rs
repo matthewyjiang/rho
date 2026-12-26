@@ -810,6 +810,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor takes the steer unchecked, so a client
     /// tells one that checks it by this name until then.
     SteerModeCaps,
+    /// It takes the agent and the permission mode of a trigger's new sessions
+    /// ([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An
+    /// earlier daemon ignores both, so a client sends either only once the
+    /// daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.
+    ///
+    /// A daemon of an earlier minor ignores the fields, so a client tells one
+    /// that takes them by this name until then.
+    TriggerAgentAndMode,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

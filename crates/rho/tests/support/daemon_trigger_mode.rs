@@ -21,7 +21,11 @@ const FIXTURE: &str = "tool-call";
 /// Adds or changes the trigger `name`, whose runs go to `target`, for
 /// `session`'s agent or for a person.
 async fn save_to(client: &Client, name: &str, target: TriggerTarget, session: Option<&SessionId>) {
-    let trigger = Trigger::new(name, "Look.", target);
+    save_as(client, Trigger::new(name, "Look.", target), session).await;
+}
+
+/// Adds or changes `trigger`, for `session`'s agent or for a person.
+async fn save_as(client: &Client, trigger: Trigger, session: Option<&SessionId>) {
     let params = TriggersSaveParams::new(trigger).asked_by(session.cloned());
     client.request::<TriggersSave>(&params).await.unwrap();
 }
@@ -194,6 +198,60 @@ async fn an_agents_trigger_opens_no_more_permissive_session_than_its_own() {
             PermissionMode::Plan,
         ]
     );
+}
+
+// Covers: a trigger's sessions not opening as the agent or in the mode it
+// names; an agent's one that way going past the mode a person chose for the
+// sessions its session starts, or a person's own held to that; and a run
+// opened as another agent once its own is gone
+// Owner: daemon triggers (the mode of new sessions)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_trigger_opens_its_sessions_as_it_says_within_what_a_person_chose() {
+    let sandbox = Sandbox::new();
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    // Not the id of a built-in one, which would take its place once gone.
+    let critic = agents.join("critic.md");
+    std::fs::write(&critic, "---\ndescription: Reviews.\n---\nReview.\n").unwrap();
+    let client = sandbox.start_daemon(FIXTURE).await;
+    let session = open(&sandbox, &client, /*parent*/ None, /*grant*/ None).await;
+    put_in(&client, &session, PermissionMode::Supervised).await;
+    let choice = SessionChange::StartedSessionPermissionMode {
+        mode: Some(PermissionMode::Plan),
+    };
+    configure(&client, &session, choice).await.unwrap();
+
+    let trigger = |name, mode, agent: Option<&str>| {
+        let target = TriggerTarget::Workspace {
+            path: sandbox.workspace.clone(),
+        };
+        let mut trigger = Trigger::new(name, "Look.", target);
+        trigger.permission_mode = Some(mode);
+        trigger.agent = agent.map(str::to_owned);
+        trigger
+    };
+    let supervised = PermissionMode::Supervised;
+    save_as(&client, trigger("agents", supervised, None), Some(&session)).await;
+    save_as(&client, trigger("persons", supervised, None), None).await;
+    let reviews = trigger("reviews", PermissionMode::Plan, Some("critic"));
+    save_as(&client, reviews, None).await;
+    let mut modes = Vec::new();
+    for name in ["agents", "persons"] {
+        modes.push(run(&sandbox, &client, name).await);
+    }
+    let reviewed = ran(&sandbox, &client, "reviews").await;
+    let job = settled_job(&sandbox, &client, &reviewed).await;
+    assert_eq!(job.agent.as_deref(), Some("critic"));
+    modes.push(mode_of(&sandbox, &client, reviewed).await);
+    assert_eq!(
+        modes,
+        [PermissionMode::Plan, supervised, PermissionMode::Plan]
+    );
+
+    std::fs::remove_file(&critic).unwrap();
+    let params = TriggersRunParams::new("reviews", /*text*/ None);
+    let refused = client.request::<TriggersRun>(&params).await;
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 // Covers: the list giving the trigger's limit as why a run waits for a person

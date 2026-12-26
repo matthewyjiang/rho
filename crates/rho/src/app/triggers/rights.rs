@@ -9,6 +9,7 @@ use super::record::{By, Refused};
 use crate::{
     app::session_control::{Action, Caller, Limits},
     caller_context::{CallerContext, ModeCap, Scope},
+    permission::PermissionMode,
 };
 
 /// What a session's agent may do, as the daemon holds it.
@@ -43,6 +44,22 @@ pub(super) fn permit_limit(by: By<'_>, trigger: &Trigger) -> Result<(), Refused>
 }
 
 impl Rights {
+    /// Whether the session's agent may have a trigger open sessions in `mode`:
+    /// not in one more permissive than its own, nor than its grant lets it
+    /// start, which it may be above once a person raised its mode.
+    pub(super) fn permit_mode(&self, mode: rho_protocol::PermissionMode) -> Result<(), Refused> {
+        let asked = PermissionMode::try_from(mode).map_err(|_| Refused::UnknownMode)?;
+        let limits = self.grant.scope.max_mode.into_iter();
+        let most = limits.fold(self.mode, ModeCap::lower);
+        match most.allows(asked) {
+            true => Ok(()),
+            false => Err(Refused::LooserMode {
+                session: most.0,
+                asked,
+            }),
+        }
+    }
+
     /// Whether the session may `act` on a trigger that sends to `target`:
     /// what starting or prompting a session needs. A prompt runs under its
     /// sender's grant, which a trigger's run can't carry, so a session with

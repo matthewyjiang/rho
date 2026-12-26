@@ -45,6 +45,9 @@ const ARRIVALS: usize = 64;
 /// What the triggers ask of the daemon that runs them. An implementor
 /// answers from what it holds, without waiting on a session's turn.
 pub(crate) trait TriggerHost: Send + Sync {
+    /// Restore forwarded work before the scheduler starts.
+    fn recover(&self, _triggers: &Triggers, _since: std::time::SystemTime) {}
+
     /// How `session`'s last turn stands; `None` for one it does not know.
     fn state(&self, session: &SessionId) -> Option<JobState>;
 
@@ -67,6 +70,17 @@ pub(crate) trait TriggerHost: Send + Sync {
 
     /// `session`'s last turn, if Rho stopped during it.
     fn cut_off_turn(&self, session: &SessionId) -> Option<TurnId>;
+
+    /// Finds `agent` as a new session of a trigger in `folder` would.
+    ///
+    /// # Errors
+    ///
+    /// Why it can't: `folder` has no such agent, or its agents can't be read.
+    fn find_agent<'a>(
+        &'a self,
+        folder: &'a Path,
+        agent: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
     /// What `session`'s agent may do; `None` for one it does not know.
     fn rights(&self, session: &SessionId) -> Option<Rights>;
@@ -101,22 +115,30 @@ impl Triggers {
     /// The triggers saved in the daemon's `state_dir`.
     pub(crate) fn open(state_dir: &Path, host: Arc<dyn TriggerHost>) -> Self {
         let store = Store::new(state_dir);
-        let (book, store) = match store.load() {
-            Ok(book) => (book, Ok(store)),
+        let (book, store, since) = match store.load() {
+            Ok((book, since)) => (book, Ok(store), since),
             Err(error) => {
                 let why = format!("could not read {}: {error}", store.path().display());
                 tracing::error!("{why}; no trigger runs until it is repaired or deleted");
-                (Book::default(), Err(why))
+                (Book::default(), Err(why), None)
             }
         };
-        Self(Arc::new(Shared {
+        let triggers = Self(Arc::new(Shared {
             book: Mutex::new(book),
             store,
             host,
             changed: Arc::default(),
             arrivals: broadcast::Sender::new(ARRIVALS),
             list: watch::Sender::default(),
-        }))
+        }));
+        if let Some(since) = since.filter(|_| triggers.book().has_restricted_sessions()) {
+            triggers.0.host.recover(&triggers, since);
+        }
+        triggers
+    }
+
+    pub(crate) fn recover_messages(&self, activity: super::Activity) {
+        self.record(|book| book.recover(activity));
     }
 
     /// `session`'s side of the triggers.
@@ -228,12 +250,8 @@ impl Triggers {
             }
         }
         // Once, before the check, so that all of it goes by the same.
-        let adder = self.rights(by.agent())?;
-        if let Some(adder) = &adder {
-            adder.permit(Act::Run, &trigger.target)?;
-        }
+        let (adder, check_is_new) = self.admit(&trigger, by).await?;
         let adder = adder.as_ref();
-        let check_is_new = self.book().admit(&trigger, by)?;
         let folder = self.folder(&trigger.target)?;
         let printed = match &trigger.check {
             Some(command) if check_is_new => Some(
@@ -245,6 +263,45 @@ impl Triggers {
         };
         self.change(|book| book.save(trigger, folder, adder, printed.as_deref(), unix_now_secs()))?;
         Ok(printed)
+    }
+
+    /// Refuses a `trigger` that `by` can't save, before its check runs or a
+    /// person is asked to allow it. Else the rights of the agent that adds
+    /// it, and whether its check, if it has one, is new and runs first.
+    pub(crate) async fn admit(
+        &self,
+        trigger: &Trigger,
+        by: By<'_>,
+    ) -> Result<(Option<Rights>, bool), Refused> {
+        let adder = self.rights(by.agent())?;
+        if let Some(adder) = &adder {
+            adder.permit(Act::Run, &trigger.target)?;
+        }
+        let check_is_new = self.book().admit(trigger, by)?;
+        self.permit_opening(trigger, adder.as_ref()).await?;
+        Ok((adder, check_is_new))
+    }
+
+    /// Whether the agent with the rights `adder`, or a person, may have
+    /// `trigger` open sessions in the mode and as the agent it names.
+    async fn permit_opening(
+        &self,
+        trigger: &Trigger,
+        adder: Option<&Rights>,
+    ) -> Result<(), Refused> {
+        if let (Some(adder), Some(mode)) = (adder, trigger.permission_mode) {
+            adder.permit_mode(mode)?;
+        }
+        let Some(agent) = &trigger.agent else {
+            return Ok(());
+        };
+        self.find_agent(&self.folder(&trigger.target)?, agent).await
+    }
+
+    /// Refuses an `agent` that a new session in `folder` would not find.
+    pub(crate) async fn find_agent(&self, folder: &Path, agent: &str) -> Result<(), Refused> {
+        let found = self.0.host.find_agent(folder, agent).await;
+        found.map_err(Refused::Agent)
     }
 
     /// Whether `by` may `act` on a trigger that sends to `target`.
@@ -637,6 +694,8 @@ impl Triggers {
             let max_mode = book.max_mode(&listed.trigger.name);
             let limit = self.mode_limit(listed.added_by.as_ref(), max_mode);
             run.mode_limit = limit
+                // A mode the trigger names is within its limit, and is why.
+                .filter(|_| listed.trigger.permission_mode.is_none())
                 .filter(|limit| self.0.host.asks_in(&run.session) == Some(*limit))
                 .map(|limit| limit.0.into());
         }

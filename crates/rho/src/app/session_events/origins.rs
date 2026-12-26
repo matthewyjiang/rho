@@ -47,7 +47,7 @@ pub(super) fn replayed_origin(
 /// as a shell command's output, is no message of theirs, nor is what rho
 /// starts an approved plan's implementation with, which it saves with no
 /// origin.
-pub(super) fn persons_blocks(row: &ProjectedMessage) -> Option<&[ContentBlock]> {
+pub(in crate::app) fn persons_blocks(row: &ProjectedMessage) -> Option<&[ContentBlock]> {
     let message = row.message.semantic();
     let theirs = row.in_turn && replayed_origin(&message, row.message_origin.as_ref()).is_none();
     match message {

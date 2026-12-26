@@ -76,9 +76,22 @@ rho triggers add ci-main "CI failed on main. Find out why and tell me how to fix
   --check 'gh run list --branch main --status failure --limit 20 --json url --jq ".[].url"'
 ```
 
-For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it, so its new sessions are no longer held to [that agent's permission mode](#what-an-agent-may-do). The runs of the last 24 hours still count. The list then shows `up to 200 a day`.
+For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it, so its new sessions are no longer held to [that agent's permission mode](#what-an-agent-may-do). The runs of the last 24 hours still count, each from when it was due, so a late one doesn't hold up the next. The list then shows `up to 200 a day`.
 
 Only a person can set it. Pausing and resuming keep it. A trigger that is added again without it, by you or an agent, is back at 50.
+
+## Choose the agent and the mode
+
+`--agent` names the [agent](/subagents) that each new session runs as, and `--permission-mode` the [mode](/configuration/permissions) it opens in:
+
+```bash
+rho triggers add morning "Summarize what changed in this repository since yesterday morning, in five lines." \
+  --at 09:00 --permission-mode plan
+```
+
+Both are only for a trigger whose runs get a new session, and the list shows them, such as `in Plan`. An agent that a project defines itself can't be named. A mode holds Rho's own tools, not [those of MCP servers](/integrations/mcp#what-holds-these-tools): Plan doesn't keep a server's tool from changing something.
+
+Older versions of Rho can't run or edit **any** triggers while one names an agent or mode, or was added by an agent for new sessions. Pausing it keeps this protection. Use the newer Rho to remove or replace those triggers before downgrading.
 
 ## Watch them
 
@@ -91,7 +104,7 @@ Only a person can set it. Pausing and resuming keep it. A trigger that is added 
 | `Needs you` | Its session waits for you to allow or answer something. |
 | `Waiting` | A run waits until its session is free. More runs join that one. |
 | `Check failed` | The check failed, so nothing was sent. It runs again when next due. |
-| `Not opened` | Its session couldn't be opened, or Rho stopped 3 times as the run started. |
+| `Not opened` | Its session couldn't be opened, as when its agent is gone, or Rho stopped 3 times as the run started. |
 | `Turn failed` | The last turn in its session failed, or Rho stopped during its last run; the session says more. |
 | `Limit reached` | It reached its limit of runs in 24 hours: 50, or [its own limit](#let-one-run-more-often). |
 | `Paused` | It runs only when you run it. |
@@ -116,6 +129,6 @@ A program an agent starts keeps its `RHO_SESSION_ID`, and so does what you later
 
 This is a rule for agents, not a sandbox: a command runs as your user. What a session may run at all is up to its [permission mode](/configuration/permissions).
 
-A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one. For a trigger an agent added, the new sessions are never more permissive than that agent's session was when it added or last changed the trigger. So one added in Supervised opens them in Supervised at most, and when a run waits for your approval there, the list says `Supervised, as its session was`. They start and prompt no session in a more permissive mode either. A trigger you add or change yourself has no such limit. For one an agent added before Rho kept this, the mode its session was last in counts, or Plan if that is unknown.
+A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one. For a trigger an agent added, the new sessions are never more permissive than that agent's session was when it added or last changed the trigger. So one added in Supervised opens them in Supervised at most, and when a run waits for your approval there, the list says `Supervised, as its session was`. They start and prompt no session in a more permissive mode either. An agent can't name a more permissive mode for its trigger than its session is in, and if you chose a mode for the sessions that session starts, the stricter of the two counts. A trigger you add or change yourself has no such limit. For one an agent added before Rho kept this, the mode its session was last in counts, or Plan if that is unknown.
 
 A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours unless [a person sets another limit](#let-one-run-more-often); a check that finds nothing new doesn't count, and neither does a run whose session couldn't be opened. Triggers that are due together start 2 seconds apart.
