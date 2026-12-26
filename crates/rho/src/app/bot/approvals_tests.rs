@@ -182,3 +182,15 @@ async fn upgrade_expires_published_requests_once() {
         assert_eq!(fake.said(), ["Request expired.", "Request expired."]);
     }
 }
+
+impl super::Bots {
+    pub(crate) fn decide(&self, id: &QuestionId) -> Result<super::Deciding<'_>, Refused> {
+        self.claim_request(id, true, self.chat()?)
+    }
+}
+
+impl super::Deciding<'_> {
+    pub(crate) fn refused(&self) -> Result<bool, Refused> {
+        self.finish(Ended::Refused)
+    }
+}

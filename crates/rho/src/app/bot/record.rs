@@ -1,5 +1,5 @@
 //! What the daemon keeps of the bot: its channels, what each account may do
-//! in them, and the @s no turn took yet. No one's messages are in it.
+//! in them, and the @s no turn took yet. Only pending work retains a requester’s captured text.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     approvals::Pending,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
-    owed::{Answering, Limits, Say, Talk},
+    owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,
     service::{At, Refused},
     there::FolderThere,
@@ -111,13 +111,24 @@ fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
         }
         Err(error) => return Err(error.into()),
     }
-    let Stored { id, record }: Stored<Record> = serde_json::from_slice(&fs::read(path)?)?;
+    let Stored { id, mut record }: Stored<Record> = serde_json::from_slice(&fs::read(path)?)?;
     let id = id.as_deref().map(canonical_id).transpose()?;
     if let BotRoot::Named(expected) = root {
         anyhow::ensure!(id == Some(expected), "bot record has the wrong ID");
     }
     if let Some(removal) = &record.removal {
         anyhow::ensure!(removal.whole == record.bot.is_none(), "invalid bot removal");
+    }
+    // v3.35.0 stored no live source. Only the requester survives the upgrade.
+    if let Ok(discord) = record.discord_mut() {
+        for channel in discord.channels.values_mut() {
+            for expired in std::mem::take(&mut channel.expired) {
+                channel.say(expired.ask, Sentence::Expired);
+            }
+            if let Some(turn) = channel.answering.take_if(|turn| !turn.legacy.is_empty()) {
+                channel.say(turn.ask, Sentence::Expired);
+            }
+        }
     }
     Ok((id, record))
 }
@@ -225,6 +236,7 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             lead: None,
+            expired: Vec::new(),
             pending: Vec::new(),
             works: Vec::new(),
         }
@@ -404,9 +416,16 @@ pub(super) struct Channel {
     pub(super) lead: Option<rho_protocol::SessionId>,
     #[serde(default)]
     pub(super) pending: Vec<Pending>,
+    #[serde(default, skip_serializing, rename = "approvals")]
+    expired: Vec<Expired>,
     /// The work that was approved.
     #[serde(default)]
     pub(super) works: Vec<Started>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Expired {
+    ask: Ask,
 }
 
 /// An account someone gave a level.

@@ -44,19 +44,21 @@ impl Sessions {
             let waiting = self.show_bot_approvals_now(bot).await;
             let settled = waiting
                 .iter()
-                .map(|lead| Box::pin(lead.feed.until_settled()));
+                .map(|lead| Box::pin(lead.available_for_lead()));
+            let retry_chat = !bot.open_approvals().is_empty()
+                || waiting.is_empty() && !bot.requests(/*waiting*/ false).is_empty();
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}
-                _ = async { futures_util::future::select_all(settled).await }, if !waiting.is_empty()=>{}
-                () = tokio::time::sleep(PAUSE), if !bot.open_approvals().is_empty() => {}
+                _ = async { futures_util::future::select_all(settled).await }, if !waiting.is_empty() => {}
+                () = tokio::time::sleep(PAUSE), if retry_chat => {}
             }
         }
     }
 
     pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) -> Vec<Arc<LoadedSession>> {
         let mut waiting = Vec::new();
-        let direct = bot.requests(/*required*/ false);
+        let direct = bot.requests(/*waiting*/ false);
         let belongs = |session: &Arc<LoadedSession>| {
             session
                 .bot
@@ -174,9 +176,10 @@ impl Sessions {
                     Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
                         let recipient = super::reopen::parse_session(lead)?;
                         waiting = self.loaded().get(&recipient).cloned();
-                        if waiting.is_some() {
+                        if waiting.as_ref().is_some_and(|lead| !lead.feed.is_closed()) {
                             Ended::Allowed
                         } else {
+                            waiting = None;
                             Ended::Closed(error.message)
                         }
                     }

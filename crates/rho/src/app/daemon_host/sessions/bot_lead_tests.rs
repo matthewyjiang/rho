@@ -355,7 +355,7 @@ async fn a_settled_lead_waits_for_its_engine_and_a_closed_one_never_dispatches()
     assert_eq!(lead.feed.until_settled().now_or_never(), Some(true));
     let waiting = Box::pin(sessions.show_bot_approvals_now(&bots)).await;
     assert_eq!(waiting.len(), 1);
-    assert!(waiting[0].feed.until_settled().now_or_never().is_none());
+    assert!(waiting[0].available_for_lead().now_or_never().is_none());
     lead.feed.close(rho_protocol::DetachReason::DaemonStopping);
     drop(lock);
     assert!(Box::pin(sessions.show_bot_approvals_now(&bots))

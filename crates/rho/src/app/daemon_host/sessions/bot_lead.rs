@@ -1,4 +1,4 @@
-//! A privately approved channel request goes to an existing local lead only.
+//! A channel handoff goes to an existing local lead only.
 
 use rho_protocol::{AgentRuntime, DiscordMessage, ErrorCode, MessageOrigin, RpcError, SessionId};
 
@@ -23,9 +23,18 @@ fn busy() -> RpcError {
 }
 
 impl LoadedSession {
+    pub(super) async fn available_for_lead(&self) {
+        if self.feed.until_settled().await {
+            drop(self.engine.lock().await);
+        }
+    }
+
     // A project can define its own agent named `lead`. Only the binding
     // knows its origin; the job saves just the agent id and runtime.
     fn check_builtin_lead(&self) -> Result<(), RpcError> {
+        if self.feed.is_closed() {
+            return Err(not_lead());
+        }
         let engine = self.engine.try_lock().map_err(|_| busy())?;
         let runtime = engine.as_ref().and_then(|engine| engine.as_rho());
         if self.bot.is_some() || !runtime.is_some_and(|runtime| runtime.builtin_lead()) {

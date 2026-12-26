@@ -761,6 +761,7 @@ impl Bots {
             };
             added.works.remove(at);
             added.answering = Some(Answering {
+                legacy: Vec::new(),
                 ask: over.ask.clone(),
                 session: session.to_owned(),
                 owed: true,

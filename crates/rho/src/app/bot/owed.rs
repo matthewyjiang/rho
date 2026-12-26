@@ -29,6 +29,8 @@ pub(super) struct Talk {
 /// The @ a turn answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Answering {
+    #[serde(default, skip_serializing, rename = "wanted")]
+    pub(super) legacy: Vec<serde_json::Value>,
     pub(super) ask: Ask,
     pub(super) session: String,
     /// Whether its asker, a person with a level still, has no answer yet.
@@ -78,10 +80,11 @@ pub(super) enum Sentence {
     TakenOver,
     WorkOver,
     WorkStopped,
+    Expired,
 }
 
 impl Sentence {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::NoAnswer,
         Self::NotAnswered,
         Self::BotTurns,
@@ -96,6 +99,7 @@ impl Sentence {
         Self::TakenOver,
         Self::WorkOver,
         Self::WorkStopped,
+        Self::Expired,
     ];
 
     /// Whether `text`, which the bot's account posted, is one of these, word
@@ -108,20 +112,7 @@ impl Sentence {
 
     /// Whether it stands in for an answer, so that one below the @ will do.
     pub(super) fn is_for_an_answer(self) -> bool {
-        match self {
-            Self::NoAnswer | Self::NotAnswered | Self::BotTurns => true,
-            Self::Queued
-            | Self::Withdrawn
-            | Self::Unknown
-            | Self::Delivered
-            | Self::Started
-            | Self::Approved
-            | Self::NotApproved
-            | Self::NotStarted
-            | Self::TakenOver
-            | Self::WorkOver
-            | Self::WorkStopped => false,
-        }
+        matches!(self, Self::NoAnswer | Self::NotAnswered | Self::BotTurns)
     }
 }
 
@@ -134,6 +125,7 @@ impl std::fmt::Display for Sentence {
                 formatter,
                 "{BOT_TURNS} turns without a person. @ me to go on."
             ),
+            Self::Expired => write!(formatter, "Request expired."),
             Self::Queued => write!(formatter, "Message queued."),
             Self::Withdrawn => write!(formatter, "Request withdrawn."),
             Self::Unknown => write!(formatter, "Delivery could not be confirmed."),
@@ -196,6 +188,7 @@ impl Channel {
     /// to run in what `modes` decide.
     pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
         let Some(Answering {
+            legacy: _,
             ask,
             session,
             owed,
@@ -304,6 +297,7 @@ impl Discord {
             added.limits.bot_turns += 1;
         }
         added.answering = Some(Answering {
+            legacy: Vec::new(),
             ask: Ask {
                 live,
                 ..ask.clone()
