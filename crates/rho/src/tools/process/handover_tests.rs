@@ -543,3 +543,65 @@ async fn a_script_sees_that_its_command_still_runs() {
         .unwrap();
     shell.manager.shutdown().await;
 }
+
+/// Kills the group of a process that still runs when a test fails.
+#[cfg(target_os = "linux")]
+struct Leftover(i32);
+
+#[cfg(target_os = "linux")]
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        // SAFETY: plain integer calls; `getpgid` fails for a pid that ended.
+        unsafe {
+            let group = libc::getpgid(self.0);
+            if group > 1 {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+// Covers: ending a handed-over command leaves running what `timeout` or job
+// control had moved to another process group before the hand-over, or ends a
+// job that took a session of its own.
+// Owner: process hand-over
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ending_a_handed_over_command_ends_what_moved_to_another_group() {
+    use crate::process_tree::process_is_running;
+
+    let command = "setsid sh -c 'echo $$ > session; exec sleep 1000' > /dev/null 2>&1 &
+        set -m; sh -c 'echo $$ > job; exec sleep 1000' & set +m
+        until [ -s session ] && [ -s job ]; do sleep 0.01; done
+        timeout 1000 sh -c 'echo $$ > timed; echo one; touch ready; exec sleep 1000'
+        true";
+    for action in ["stop", "shutdown"] {
+        let clock = Clock::hold();
+        let shell = Shell::new(/*max_live*/ 16);
+        let output = shell.hand_over(&clock, json!({"command": command})).await;
+        clock.release();
+        let [session, job, timed] = ["session", "job", "timed"].map(|file| {
+            let pid = std::fs::read_to_string(shell.dir.path().join(file)).unwrap();
+            Leftover(pid.trim().parse().unwrap())
+        });
+
+        match action {
+            "stop" => {
+                let id = process_id(&output);
+                shell.manager.stop(&id, Duration::ZERO).await.unwrap();
+            }
+            _ => shell.manager.shutdown().await,
+        }
+
+        let ended = tokio::time::timeout(TRIPWIRE, async {
+            while process_is_running(job.0) || process_is_running(timed.0) {
+                tokio::task::yield_now().await;
+            }
+        });
+        assert_eq!(
+            (ended.await.is_ok(), process_is_running(session.0)),
+            (true, true),
+            "{action}"
+        );
+    }
+}

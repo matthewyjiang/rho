@@ -25,11 +25,16 @@ use super::{
 
 /// A command whose shell starts a child that sleeps, records the child's
 /// pid in `file` in the workspace, and waits for it. The child is the
-/// tool's grandchild, so only ending the tool's whole process group ends
-/// it. It sleeps far past the test's deadline, so it never ends on its own
-/// while the test waits.
+/// tool's grandchild, so only ending all the tool started ends it. On Linux
+/// `timeout` first moves it to another process group than the tool's. It
+/// sleeps far past the test's deadline, so it never ends on its own while
+/// the test waits.
 fn sleeper(file: &str) -> String {
-    format!("sleep 600 & echo $! > {file} && wait")
+    if cfg!(target_os = "linux") {
+        format!("timeout 600 sh -c 'echo $$ > {file}; exec sleep 600'; true")
+    } else {
+        format!("sleep 600 & echo $! > {file} && wait")
+    }
 }
 
 /// The pid a [`sleeper`] recorded in `file` under `workspace`, once it has.
@@ -59,7 +64,7 @@ pub(super) fn running(pid: libc::pid_t) -> bool {
 
 /// Kills the process groups of the sleepers still running when dropped, so
 /// a failed test, whose daemon the harness kills without a stop, leaves
-/// none behind. Each sleeper's group is its tool's.
+/// none behind. Each sleeper's group is its tool's, or its `timeout`'s.
 pub(super) struct Sleepers(pub(super) Vec<libc::pid_t>);
 
 impl Drop for Sleepers {

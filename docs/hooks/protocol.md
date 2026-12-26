@@ -350,9 +350,8 @@ their hooks.
 The working directory is the project root for project hooks and the hooks file's
 directory for user hooks.
 
-On timeout or cancellation Rho kills the whole process tree: a process group on
-Unix, a job object on Windows. A background process your hook started does not
-outlive the hook.
+On timeout or cancellation Rho kills the hook and
+[what it started](/tools-workspace/background-processes#what-ends-with-a-command).
 
 ## Bounds
 

@@ -753,6 +753,9 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
     let free = || fs2::FileExt::try_lock_shared(&lock).is_ok();
     assert!(!free(), "the daemon holds its lock");
     let pid = sandbox.isolated.daemon_pid().expect("the daemon's record");
+    // SAFETY: `getsid` takes a plain integer.
+    #[cfg(unix)]
+    let session = unsafe { libc::getsid(libc::pid_t::try_from(pid).unwrap()) };
 
     // Caught so the daemon is killed below if the teardown panics because it
     // failed to stop it.
@@ -766,6 +769,10 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
         std::panic::resume_unwind(panic);
     }
     assert!(released, "the daemon (pid {pid}) still holds its lock");
+    // A tool that ran the client would otherwise take the daemon along when
+    // it is ended.
+    #[cfg(unix)]
+    assert_eq!(u32::try_from(session), Ok(pid), "not its session's leader");
 }
 
 /// Set on the test process [`a_killed_test_leaves_no_daemon_running`]
