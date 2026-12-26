@@ -535,7 +535,7 @@ impl ChannelSession {
     }
 
     /// Whether the turn under way may use the web: only here is that decided,
-    /// for what its model is offered and for each call.
+    /// for what its model is offered and each time a tool goes to the web.
     pub(crate) fn may_browse(&self) -> bool {
         let asker = self.turn().asker.clone();
         let is_allowed = {

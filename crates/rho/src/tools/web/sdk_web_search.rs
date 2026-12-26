@@ -41,24 +41,10 @@ impl SdkWebSearch {
             result = execution => result,
             () = context.cancellation().cancelled() => return Err(ToolError::cancelled()),
         }
-        .map_err(|error| self.error(error))?;
+        .map_err(|error| self.audience.failed(map_legacy_error(error)))?;
         output
             .map_text(|text| self.audience.shown(text))
             .into_tool_output(metadata())
-    }
-
-    /// `error` as the model reads it. What the backend or the way to it says
-    /// can name the owner's server, which a channel must not learn.
-    fn error(&self, error: rho_tools::tool::ToolError) -> ToolError {
-        let error = map_legacy_error(error);
-        if self.audience == Audience::Owner || error.kind() != ToolErrorKind::Execution {
-            return error;
-        }
-        tracing::warn!(%error, "a web search in a bot channel failed");
-        ToolError::new(
-            ToolErrorKind::Execution,
-            "The search failed. Rho's log on the owner's machine says why.",
-        )
     }
 }
 

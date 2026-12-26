@@ -17,7 +17,9 @@ tokio::task_local! {
 ///
 /// The hostname is kept alongside the addresses because the request must still
 /// carry it in TLS SNI, certificate verification, and the HTTP `Host` header;
-/// only the address the connection dials is pinned.
+/// only the address the connection dials is pinned. It is spelled as in the
+/// URL, down to a trailing dot: the client looks up its pin by that text, and
+/// asks DNS again when it finds none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct VettedTarget {
     hostname: String,
@@ -84,7 +86,7 @@ pub(super) async fn resolve_public_target(
         assert_public_address(*ip, &hostname, allow_ranges)?;
     }
     Ok(VettedTarget {
-        hostname,
+        hostname: host.to_owned(),
         socket_addrs: addrs
             .into_iter()
             .map(|ip| SocketAddr::new(ip, port))

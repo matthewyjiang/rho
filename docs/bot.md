@@ -173,7 +173,7 @@ rho bot web agents on    # let the bot use the web in this channel
 rho bot web agents off
 ```
 
-It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a search or page already under way isn't called back. What it read stays in the conversation.
+It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a page or a call to search already under way isn't called back. One such call can hold several searches. What it read stays in the conversation.
 
 **What it risks**
 
@@ -187,12 +187,13 @@ It is off for each bot and channel until you turn it on, also after you remove a
 - The bot opens only `http` and `https` pages. It reads no files, folders or videos this way, and clones no repositories.
 - It isn't signed in anywhere as you. From GitHub it reads only what is public.
 - It can't open [private or local addresses](/tools-workspace/web-access#network-safety), also not by a name that leads to one or a redirect. If you set `RHO_SSRF_ALLOW_RANGES`, those addresses are open to it too. An address of this machine that is public isn't recognized as local.
+- When a search or page fails, the bot learns only that it did, so it can't repeat an address in your network. Rho's log says why.
 
 **What the bot is only told**
 
 It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders hold anything that must not get out, and keep [approval for work](#work) on.
 
-Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works, and the bot isn't told its address. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
+Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 
 Pages and search results are kept in `~/.rho/web-access` on your machine. Deleting the channel or the bot doesn't delete them.
 
