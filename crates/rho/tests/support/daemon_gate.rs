@@ -100,9 +100,9 @@ impl Gate {
     }
 
     /// Waits until a dial waits at it.
-    async fn holds_one(&self) {
+    pub(super) async fn holds_one(&self) {
         let mut held = self.held.subscribe();
-        tokio::time::timeout(crate::mcp::DEADLINE, held.wait_for(|held| *held > 0))
+        tokio::time::timeout(DEADLINE, held.wait_for(|held| *held > 0))
             .await
             .expect("a dial reaches the gate")
             .unwrap();

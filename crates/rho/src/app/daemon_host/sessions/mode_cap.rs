@@ -6,8 +6,8 @@
 //! ([`Sessions::discard_opened`]), when it offers none, so nothing runs
 //! above the cap for a person here. A prompt of a session running above it
 //! is refused before its turn starts ([`refuse_above`]), as a person here
-//! may have raised it since. So is a steer of
-//! its turn ([`refuse_running_above`]). A mode a linked machine asks a session to open
+//! may have raised it since. So is a steer of its turn
+//! ([`refuse_running_above`]). A mode a linked machine asks a session to open
 //! in, within the cap, is held to the mode the session opens in
 //! ([`Sessions::hold_to_asked`]), as a linked machine changes no session's
 //! mode.
