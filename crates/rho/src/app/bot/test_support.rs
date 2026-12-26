@@ -42,6 +42,9 @@ pub(in crate::app) const TRIPWIRE: Duration = Duration::from_secs(30);
 
 /// What the fake answers with; tests change it as people would.
 pub(super) struct World {
+    pub(super) rate_limit_posts: bool,
+    pub(super) lose_receipt: bool,
+    pub(super) member: Value,
     pub(super) app: Value,
     pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
@@ -104,6 +107,9 @@ impl Fake {
         let address = listener.local_addr().unwrap();
         let world = Arc::new(Mutex::new(World {
             app: app("9"),
+            rate_limit_posts: false,
+            lose_receipt: false,
+            member: json!({ "id": JOHN, "username": name_of(JOHN) }),
             messages: HashMap::new(),
             open: Vec::new(),
             archived: Vec::new(),
@@ -409,6 +415,9 @@ impl World {
             }
             ["users", "@me", "guilds"] => json!([{ "id": SERVER, "name": "Lunar" }]),
             ["users", id] => json!({ "id": id, "username": "john" }),
+            ["guilds", SERVER] => json!({ "id": SERVER, "name": "Lunar" }),
+            ["guilds", SERVER, "members", "3"] => json!({ "user": self.member }),
+            ["guilds", _, "members", _] => return (404, json!({})),
             ["guilds", _, "channels"] => json!([name(CHANNEL), name(OTHER)]),
             ["guilds", ..] => json!({ "threads": self.open }),
             ["channels", id] => name(ChannelId(id.parse().unwrap())),
@@ -455,6 +464,9 @@ impl World {
             ["channels", _, "messages"] if self.no_history && replies(body) => {
                 return (400, json!({}))
             }
+            ["channels", _, "messages"] if method == "post" && self.rate_limit_posts => {
+                return (429, json!({ "retry_after": 0.0 }))
+            }
             ["channels", id, "messages"] if method == "post" => {
                 let place = ChannelId(id.parse().unwrap());
                 let post: Value = serde_json::from_slice(body).unwrap();
@@ -474,6 +486,9 @@ impl World {
                         .find(|to| to["id"] == post["message_reference"]["message_id"]),
                 });
                 messages.insert(0, message.clone());
+                if self.lose_receipt {
+                    return (200, json!({}));
+                }
                 message
             }
             ["channels", id, "messages"] => {

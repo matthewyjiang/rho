@@ -12,7 +12,7 @@ fn only_a_plan_longer_than_its_page_scrolls() {
         plan.frame(/*width*/ 40, /*height*/ 10, RequestKeys::Active);
 
         assert_eq!(
-            plan.scroll(PlanScroll::Pages(1)),
+            plan.scroll(QuestionScroll::Pages(1)),
             scrolls,
             "{paragraphs} paragraphs"
         );

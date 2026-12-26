@@ -202,7 +202,23 @@ impl App {
         self.pending_input_changed();
         self.select_pending_recall_target();
         let turn = TurnPrompt::standard(prompt.prompt.clone(), prompt.display_prompt.clone());
-        if let Err(error) = self.request_daemon_turn(&turn, &prompt.media).await {
+        let mut content = daemon_prompt::prompt_content(&turn, &prompt.media);
+        // A queued message is attended for hook checks, but is not a direct
+        // prompt. Context excludes a proposal regardless of what it says.
+        if crate::paths::rho_dir().ok().is_none_or(|home| {
+            matches!(
+                crate::paths::bot_place(self.info.session.daemon.workspace(), &home),
+                Some(crate::paths::BotPlace::Chat)
+            )
+        }) {
+            content.push(rho_protocol::ContentBlock::Context {
+                text: "Queued follow-up. Reply in private only.".into(),
+            });
+        }
+        if let Err(error) = self
+            .send_prompt_content(content, PromptAuthor::Person)
+            .await
+        {
             self.show_taken_daemon_views(terminal).await?;
             self.pending.push_follow_up_front(prompt);
             self.pending_input_changed();
@@ -237,14 +253,19 @@ impl App {
         media: &[ChatMedia],
         author: PromptAuthor,
     ) -> anyhow::Result<()> {
+        self.send_prompt_content(daemon_prompt::prompt_content(turn, media), author)
+            .await
+    }
+
+    async fn send_prompt_content(
+        &mut self,
+        content: Vec<rho_protocol::ContentBlock>,
+        author: PromptAuthor,
+    ) -> anyhow::Result<()> {
         // The person moved on from a report still on its way.
         self.awaited_daemon_report = None;
         let mode = self.prompt_mode();
-        self.info
-            .session
-            .daemon
-            .prompt(daemon_prompt::prompt_content(turn, media), author, mode)
-            .await
+        self.info.session.daemon.prompt(content, author, mode).await
     }
 
     /// Shows what the daemon sent up to now without waiting, so a turn the
