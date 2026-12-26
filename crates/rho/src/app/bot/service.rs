@@ -480,7 +480,7 @@ impl Bots {
         }
     }
 
-    pub(super) fn tell_changed(&self) {
+    pub(crate) fn tell_changed(&self) {
         self.0.changed.notify_waiters();
     }
 

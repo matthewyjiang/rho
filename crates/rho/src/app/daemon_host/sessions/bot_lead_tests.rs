@@ -260,8 +260,9 @@ async fn overlap(cancelling: bool) {
     sessions.check_lead(&lead).await.unwrap();
     bots.set_lead(CHANNEL, Some(lead)).unwrap();
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
-    fake.require_work_approval(&bots, /*required*/ false);
-    sessions.open_bot_chat(&bots).await.unwrap();
+    let required = !cancelling;
+    fake.require_work_approval(&bots, required);
+    let chat = sessions.open_bot_chat(&bots).await.unwrap();
     // Reserve a real turn behind the engine so cancellation cannot settle it early.
     let engine = recipient.engine.try_lock().unwrap();
     sessions
@@ -285,17 +286,38 @@ async fn overlap(cancelling: bool) {
     assert_eq!(recipient.turn().cancel.is_cancelled(), cancelling);
     let task = "Send the lead the updated shipping address";
     Box::pin(fake.propose(&bots, 201, task)).await;
-    assert_eq!(bots.requests(/*required*/ false).len(), 1);
     Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    if required {
+        let owner = sessions
+            .loaded()
+            .get(&parse_session(&chat).unwrap())
+            .cloned()
+            .unwrap();
+        let asks = owner.feed.attach(ResumeFrom::default()).inputs;
+        assert_eq!(asks.len(), 1);
+        let answer = SessionAnswerQuery::from(SessionAnswerParams {
+            session: chat,
+            request: asks[0].id,
+            answer: InputAnswer::AllowOnce,
+        });
+        Box::pin(sessions.answer(answer)).await.unwrap();
+    }
+    assert_eq!(bots.requests(/*waiting*/ false).len(), 1);
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["Message queued."]);
     assert_eq!(recipient.turn().cancel.is_cancelled(), cancelling);
     if !cancelling {
         recipient.cancel_turn();
     }
-    drop(engine);
-    assert!(recipient.feed.until_settled().await);
-    Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    let dispatch = Box::pin(sessions.show_bot_approvals(&bots));
+    tokio::select! {
+        biased;
+        () = dispatch=>panic!("dispatcher stopped"),
+        () = async {
+            drop(engine);
+            until(|| bots.requests(/*waiting*/false).is_empty(),"no settlement wake").await;
+        }=>{}
+    }
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["Message queued.", "Message delivered."]);
     let count = || {

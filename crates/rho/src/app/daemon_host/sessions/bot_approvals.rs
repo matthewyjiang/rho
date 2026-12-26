@@ -228,6 +228,11 @@ impl Sessions {
         if matches!(decision, Decision::Owner { .. }) {
             let work = opened.map(|(work, worker)| work.done_in(worker.as_str()));
             session.leave_line(bot::ended_line(approval, &ended, &machine_name()), work);
+            if waiting.is_some() {
+                // A refresh racing the answer could see Ready before it could claim it.
+                drop(deciding);
+                bot.tell_changed();
+            }
         }
         Ok(waiting)
     }
