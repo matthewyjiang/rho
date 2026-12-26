@@ -409,7 +409,7 @@ impl AgentExecutor {
             .permission_mode = mode;
     }
 
-    #[cfg(test)]
+    /// The mode of the session that starts the runs, as it is now.
     pub(crate) fn launch_permission_mode(&self) -> crate::permission::PermissionMode {
         self.config
             .read()

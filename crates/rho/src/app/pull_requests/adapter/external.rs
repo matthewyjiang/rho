@@ -27,7 +27,8 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        gh::{Forge, ReadError},
+        forge::Forge,
+        gh::ReadError,
         interest::SHOWN_POLL,
         model::{
             Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
@@ -709,6 +710,22 @@ impl Answered {
 }
 
 impl Forge for ExternalForge {
+    fn reference(
+        &self,
+        text: &str,
+        origin: Option<&RepoId>,
+    ) -> Result<super::super::target::Named, &'static str> {
+        super::super::target::adapter_reference(text, origin)
+    }
+
+    fn repository(&self, url: &str) -> Option<RepoId> {
+        RepoId::from_url_nested(url)
+    }
+
+    fn adapter(self: Arc<Self>) -> Option<Arc<Self>> {
+        Some(self)
+    }
+
     fn read<'a>(
         &'a self,
         _host: &'a str,

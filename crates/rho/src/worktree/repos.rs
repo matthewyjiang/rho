@@ -23,8 +23,8 @@ use rho_sdk::CancellationToken;
 
 use super::{
     canonical, check_out, folder::Linked, git_dir_of, new_name, opening, present, remove_tree,
-    repository::toplevel, start_by, succeeded, tip_of, Kind, Made, Opening, Start, Started,
-    WorktreeError, FETCH_TIMEOUT,
+    repository::toplevel, start_by, succeeded, tip_of, Allowed, Kind, Made, Opening, Programs,
+    Start, Started, WorktreeError, FETCH_TIMEOUT,
 };
 
 /// The most repositories that check out at once.
@@ -83,6 +83,7 @@ pub(crate) async fn add_repos(
     workspace: &Path,
     repos: &[PathBuf],
     start: Start,
+    allowed: Allowed,
     stopping: &CancellationToken,
 ) -> Result<AddedRepos, WorktreeError> {
     let name = new_name(workspace);
@@ -93,11 +94,12 @@ pub(crate) async fn add_repos(
             other,
         });
     }
+    let programs = allowed.below_project();
     // Before anything is made, so there is nothing to undo.
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
     let fetches = repos
         .iter()
-        .map(|folder| start_at(workspace.join(folder), start, deadline));
+        .map(|folder| start_at(workspace.join(folder), start, deadline, programs));
     let starts = tokio::select! {
         biased;
         () = stopping.cancelled() => return Err(WorktreeError::Stopping),
@@ -127,7 +129,8 @@ pub(crate) async fn add_repos(
             path,
             origin,
         } = &each[ix];
-        check_out(origin, branch, path, &starts[ix].1)
+        let added = check_out(origin, branch, path, &starts[ix].1, programs);
+        async move { added.await.map(drop) }
     })
     .await;
     let each_tried = tried.iter().map(|(ix, _)| *ix).collect::<Vec<_>>();
@@ -205,6 +208,7 @@ async fn start_at(
     repository: PathBuf,
     start: Start,
     deadline: tokio::time::Instant,
+    programs: Programs,
 ) -> Result<(Started, String), WorktreeError> {
     let toplevel = toplevel(&repository).await?;
     if toplevel != repository {
@@ -214,7 +218,7 @@ async fn start_at(
             detail: format!("git has its repository at {}", toplevel.display()),
         });
     }
-    Ok(start_by(&repository, start, deadline).await)
+    Ok(start_by(&repository, start, deadline, programs).await)
 }
 
 /// Removes the folder of worktrees `worktree` that [`add_repos`] just made of

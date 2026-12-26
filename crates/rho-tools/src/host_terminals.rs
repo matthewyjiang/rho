@@ -282,7 +282,8 @@ pub(crate) async fn run(
             exit_code: exit.exit_code,
             truncated,
             wall_time_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
-            process: ProcessResult::new(exit.exit_code, text, "").with_truncated(truncated),
+            process: Some(ProcessResult::new(exit.exit_code, text, "").with_truncated(truncated)),
+            still_running: None,
         };
         let fits = crate::json_len(&outcome)
             .map_err(|error| ToolError::Message(format!("could not encode the result: {error}")))?

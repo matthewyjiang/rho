@@ -295,9 +295,13 @@ fn all_finished(checks: &[CheckRun]) -> Change {
 /// do. Posts from before the watch began are never told; those since are,
 /// even on its first read.
 fn remarks(next: &mut WatchState, read: &PrDetail) -> Option<Change> {
-    // A read that didn't say who it read as falls back to the PR's author,
-    // as t3 does.
-    let own = read.viewer.as_deref().unwrap_or(&read.author);
+    use super::model::Viewer;
+    let own = match &read.viewer {
+        Viewer::Login(login) => login,
+        Viewer::Unspecified => &read.author,
+        // Keep the watermark until we can distinguish our replies from theirs.
+        Viewer::Unavailable => return None,
+    };
     let through = next.remarks_through;
     let posts = read.posts.iter().map(|post| (None, post));
     let on_lines = read.threads.iter().flat_map(|thread| {

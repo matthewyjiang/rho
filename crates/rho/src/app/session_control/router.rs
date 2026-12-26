@@ -25,8 +25,8 @@
 use std::{future::Future, time::Duration};
 
 use rho_protocol::{
-    methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, JobState,
-    SessionAddress, SessionId,
+    methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError,
+    JobState, SessionAddress, SessionId,
 };
 
 use super::{
@@ -192,7 +192,10 @@ impl Reached<'_> {
             Self::Local(daemon) => Ok(daemon.request::<M>(params).await?),
             Self::Peer { machine, link, .. } => match link.client.request::<M>(params).await {
                 Ok(answered) => Ok(answered),
-                Err(ClientError::Closed | ClientError::Frame(_)) => Err(MachineError::Dropped {
+                Err(
+                    ClientError::Closed
+                    | ClientError::Frame(FrameError::Io(_) | FrameError::Stalled { .. }),
+                ) => Err(MachineError::Dropped {
                     machine: machine.name.clone(),
                     did,
                 }

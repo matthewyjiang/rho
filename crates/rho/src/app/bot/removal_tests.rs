@@ -213,3 +213,21 @@ async fn nothing_is_deleted_through_a_link() {
         }
     }
 }
+
+// Covers: who asked the bot for what kept after it was deleted, as Rho was once
+// killed while it wrote that; a file another part of Rho is just writing
+// deleted with it
+// Owner: runtime contract
+#[tokio::test]
+async fn what_a_kill_left_of_writing_the_record_goes_with_the_bot() {
+    let fake = Fake::start().await;
+    let bots = talking(&fake).await;
+    let folder = fake.file().parent().unwrap().to_owned();
+    fs::copy(fake.file(), folder.join("bot.json.tmp")).unwrap();
+    write(&folder.join(".tmpOther1"));
+    fake.remove(&bots, Part::Whole).await;
+    let left = fs::read_dir(&folder).unwrap();
+    let left: BTreeSet<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, [".tmpOther1", "bot.json"].map(Into::into).into());
+    assert!(!fs::read_to_string(fake.file()).unwrap().contains("first"));
+}

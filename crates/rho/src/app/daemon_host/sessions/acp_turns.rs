@@ -62,7 +62,7 @@ use crate::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
-        session_events::{runtime_model, ExternalEvents},
+        session_events::ExternalEvents,
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         starter_report::StarterReport,
@@ -224,7 +224,7 @@ impl AcpTurns {
             agent.permission_mode().into(),
         )?;
         Ok(Self {
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             id,
             workspace,
             agent,
@@ -299,7 +299,7 @@ impl AcpTurns {
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
@@ -528,18 +528,18 @@ impl AcpTurns {
                 view.name_session(title);
             }
         }
-        let RunEnd { prompted, ended } = self
+        let run = self
             .run(view, sent, record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
-        if prompted {
+        if run.prompted {
             self.prompted = true;
             view.session.mark_turn_started();
         }
         // What the adapter said as the turn started it reaches clients.
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
-        if let (PromptSave::OnceSent(message), true) = (save, prompted) {
+        if let (PromptSave::OnceSent(message), true) = (save, run.prompted) {
             if let Err(error) = self.save_messages(vec![message]) {
                 tracing::warn!(
                     session = %self.id,
@@ -548,19 +548,11 @@ impl AcpTurns {
                 );
             }
         }
-        let (status, said, left_plan_for) = ended?;
-        // The agent left plan mode as the person approved: so do its later
-        // turns, and the session's clients see it.
-        if let Some(mode) = left_plan_for {
-            if let Err(error) = self.set_permission_mode(mode) {
-                tracing::warn!(
-                    session = %self.id,
-                    error = format!("{error:#}"),
-                    "could not keep the mode an approved plan moved the agent to"
-                );
-            }
-            view.session.update_options(self.options());
+        // However its run ended.
+        if let Some(mode) = run.left_plan_for {
+            self.keep_left_plan_for(mode, &view.session);
         }
+        let (status, said) = run.ended?;
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -790,6 +782,12 @@ impl AcpTurns {
                     // The calls of rho's tools the agent makes once it
                     // leaves plan mode run in the mode it leaves for.
                     if let Some(plan) = asks.answered(answer, allowed) {
+                        // Exclude steers above their cap before either the
+                        // served tools or the agent learns of the approval.
+                        {
+                            let _turn = view.session.turn();
+                            view.session.feed.update_permission_mode(plan.mode().into());
+                        }
                         if let Some(served) = served.as_mut() {
                             served.leave_plan(plan.mode()).await;
                         }
@@ -818,6 +816,10 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
+        // An approval the agent never took changes no later turn.
+        if left_plan_for.is_none() && mode == PermissionMode::Plan {
+            view.session.feed.update_permission_mode(mode.into());
+        }
         let Told { said, prompted } = of_run;
         let ended = ran
             .map_err(|error| failed(format!("{error:#}")))
@@ -826,9 +828,13 @@ impl AcpTurns {
                 if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
                     unkept.keep();
                 }
-                (status, said, left_plan_for)
+                (status, said)
             });
-        RunEnd { prompted, ended }
+        RunEnd {
+            prompted,
+            left_plan_for,
+            ended,
+        }
     }
 }
 
@@ -857,11 +863,12 @@ enum PromptSave {
 struct RunEnd {
     /// Whether the run sent the agent its prompt.
     prompted: bool,
-    /// Its final status, what was said in it after its prompt (its replies,
-    /// one for each of its turns that gave one, and the steers the agent
-    /// took), and the mode a plan the person approved moved it to; or why
-    /// it failed to run.
-    ended: Result<(RunStatus, Vec<Message>, Option<PermissionMode>), wire::TurnError>,
+    /// The mode a plan the person approved moved it to.
+    left_plan_for: Option<PermissionMode>,
+    /// Its final status, and what was said in it after its prompt (its
+    /// replies, one for each of its turns that gave one, and the steers the
+    /// agent took); or why it failed to run.
+    ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
 }
 
 /// The user message a steer the agent took saves as, if `event` shows one:
@@ -987,14 +994,4 @@ fn failed(message: String) -> wire::TurnError {
         kind: wire::TurnErrorKind::Other,
         message,
     }
-}
-
-/// The model the session's file records its turns on.
-fn model_of(agent: &ExternalAgent) -> ModelIdentity {
-    let identity = agent.agent().artifact_identity();
-    ModelIdentity::new(
-        identity.provider.clone(),
-        identity.runtime.as_str(),
-        runtime_model(identity.model.as_deref()),
-    )
 }

@@ -15,7 +15,7 @@ use crate::{
         daemon_host::auth::off_workers,
     },
     caller_context::Workspaces,
-    worktree,
+    worktree::is_whole_project,
 };
 
 impl Mesh {
@@ -28,17 +28,17 @@ impl Mesh {
         let Driving::Within(sessions, limit) = driving else {
             return Ok(BotLinkedFolderResponse::SessionsOff);
         };
-        let bots = sessions.bot()?.clone();
+        let bots = sessions.bot().clone();
         let workspaces = limit.workspaces.clone();
-        let lent = off_workers(move || bots.lend(&folder, &workspaces)).await?;
-        let Lent { path, shown, lead } = match lent {
+        let lent = off_workers(move || bots.lend(&folder, &workspaces));
+        let Lent { path, shown, lead } = match lent.await? {
             Ok(lent) => lent,
             Err(NotLent::OutsideLink) => return Ok(BotLinkedFolderResponse::OutsideLink),
             Err(NotLent::NotReadable) => return Ok(BotLinkedFolderResponse::NotReadable),
         };
         let work = if matches!(limit.workspaces, Workspaces::Only(_)) {
             BotLinkedWork::NoWorktrees
-        } else if !worktree::in_repository(&path).await {
+        } else if !is_whole_project(&path).await {
             BotLinkedWork::NoRepository
         } else {
             let mode = sessions.opens_in(&limit).await?.into();
@@ -57,7 +57,7 @@ impl Mesh {
         let Driving::Within(sessions, limit) = driving else {
             return Ok(BotLinkedReadResponse::NotAllowed);
         };
-        let bots = sessions.bot()?;
+        let bots = sessions.bot();
         let max_bytes = sessions.max_output_bytes();
         Ok(bots.read_lent(params, limit.workspaces, max_bytes).await)
     }

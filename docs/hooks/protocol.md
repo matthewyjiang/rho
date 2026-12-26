@@ -76,7 +76,8 @@ call authorized, ran, and exited with status 1:
 `process` reports how a process the call ran to completion exited, so a hook
 reads the exit code and output instead of parsing the text the model saw. It is
 `null` for tools that run no process and for calls that timed out, were
-cancelled, or never started. `exit_code` is `null` when the process ended
+cancelled, never started, or left their command
+[running in the background](/tools-workspace/background-processes#commands-that-take-long). `exit_code` is `null` when the process ended
 without one, for example when a signal killed it.
 
 Output is cut at two layers. The built-in shell tools give the model the start
@@ -160,6 +161,11 @@ case $command in
   *) echo '{"version": 1, "decision": "continue"}' ;;
 esac
 ```
+
+This pattern only matches at the start, so `RTK_DISABLED=1; git push`,
+`FOO=1; git push` and `cd app && git push` get past it. Matching
+`*"git push"*` catches those, but also commands that only mention it, and still
+misses forms such as `git -C app push`.
 
 A rule about exactly what runs should read `shell_command`. Approvals, including
 "Allow for session", always match the command that runs.

@@ -54,7 +54,7 @@ struct Commit {
 }
 
 /// What `pull_request` changes, its patch cut to `limit` bytes.
-pub(super) async fn read(
+pub(in crate::app::daemon_host::machine_forge) async fn read(
     gh: &Path,
     environment: &ClientEnvironment,
     pull_request: &PullRequestId,

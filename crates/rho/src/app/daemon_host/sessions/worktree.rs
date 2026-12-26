@@ -65,7 +65,8 @@ use super::{
 };
 use crate::{
     app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, Removed},
-    worktree::{Checkout, Folder, Head, Merge, Survey, Unowned, WorktreeError},
+    workspace::ProjectTrust,
+    worktree::{Allowed, Checkout, Folder, Head, Merge, Survey, Unowned, WorktreeError},
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -204,8 +205,9 @@ pub(super) enum Restored {
     Nothing,
     /// Added it back on its branch, for good.
     OnBranch,
-    /// Checked its commit out alone for a read, or for a folder of worktrees
-    /// made only the directory, which the read removes again after
+    /// Checked its commit out alone for a read, or made only the directory, for
+    /// a folder of worktrees or for one whose files need programs that nobody
+    /// allowed. The read removes it again after
     /// ([`Sessions::end_read_checkout`]); it still counts as removed.
     ForReading,
 }
@@ -213,22 +215,36 @@ pub(super) enum Restored {
 impl Sessions {
     /// Adds back the worktree of `record`, the job of a session about to be
     /// opened for `purpose`, if the daemon's cleanup removed it, at the
-    /// commit it removed, so the session works where it did. The caller
-    /// holds the session's reopen lock.
+    /// commit it removed, so the session works where it did. `trust` is the
+    /// session's in its project's hooks, for a read only if it last opened
+    /// with it. The caller holds the session's reopen lock.
     pub(super) async fn restore_worktree(
         &self,
         record: &mut JobRecord,
         purpose: Restore,
+        trust: ProjectTrust,
     ) -> Result<Restored, RpcError> {
         let (Some(own), Some(removed)) = (&record.worktree, record.removed_worktree()) else {
             return Ok(Restored::Nothing);
+        };
+        let opening = record.opening.as_ref();
+        let trust = match purpose {
+            Restore::Reading if !opening.is_some_and(|last| last.trusts_hooks()) => {
+                ProjectTrust::Untrusted
+            }
+            Restore::Reading | Restore::Turns => trust,
+        };
+        let allowed = match opening {
+            // Bypass lets no other machine start a repository's programs.
+            Some(opening) if !record.is_from_another_machine() => opening.allowed(trust),
+            Some(_) | None => Allowed::to_session(trust, /*mode*/ None),
         };
         let removed = match removed {
             Removed::Worktree(removed) => removed,
             Removed::Folder(worktrees) => {
                 let folder = own.path.clone();
                 return self
-                    .restore_folder(record, &folder, &worktrees, purpose)
+                    .restore_folder(record, &folder, &worktrees, purpose, allowed)
                     .await;
             }
         };
@@ -254,6 +270,24 @@ impl Sessions {
             .await
             .map_err(failed)?;
         let worktree = &resolved;
+        let make_workspace = || {
+            std::fs::create_dir_all(&record.workspace).map_err(|error| {
+                let path = record.workspace.clone();
+                failed(WorktreeError::Io { path, error })
+            })
+        };
+        // What a read cut short left.
+        Self::end_directory_read(&record.workspace, &worktree.path);
+        crate::worktree::forget_unstarted(worktree)
+            .await
+            .map_err(failed)?;
+        let by_hand = crate::worktree::added_by_hand(worktree).await;
+        if by_hand.map_err(failed)? {
+            make_workspace()?;
+            record.set_removed_worktree(None);
+            self.record_removed(&record.id, None);
+            return Ok(Restored::OnBranch);
+        }
         if crate::worktree::present(&worktree.path).map_err(failed)? {
             let removed = self.remove_checkout(record, worktree).await;
             match (removed, purpose) {
@@ -262,23 +296,39 @@ impl Sessions {
                 (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
             }
         }
-        let restore =
-            |checkout| crate::worktree::restore(worktree, commit, &record.workspace, checkout);
-        let restored = match (restore(Checkout::Branch).await, purpose) {
-            (Ok(()), _) => Ok(Checkout::Branch),
+        let workspace = &record.workspace;
+        let restore = |checkout, allowed| {
+            crate::worktree::restore(worktree, commit, workspace, checkout, allowed)
+        };
+        let restored = match (restore(Checkout::Branch, allowed).await, purpose) {
+            (Ok(_), _) => Ok(Checkout::Branch),
+            (Err(error @ WorktreeError::NeedsPrograms(_)), _) => Err(error),
             (Err(error), Restore::Reading) => {
                 tracing::warn!(
                     branch = %worktree.branch,
                     %error,
                     "could not add back a session worktree on its branch; checking its commit out alone to read it"
                 );
-                restore(Checkout::Detached)
+                // It goes again after the read, which must tell that it is
+                // unchanged without starting a program: one that needs the
+                // repository's own is not worth its files.
+                restore(Checkout::Detached, Allowed::Nothing)
                     .await
-                    .map(|()| Checkout::Detached)
+                    .map(|_| Checkout::Detached)
             }
             (Err(error), Restore::Turns) => Err(error),
         };
-        let checkout = restored.map_err(failed)?;
+        let checkout = match (restored, purpose) {
+            // Reading needs only the directory.
+            (
+                Err(WorktreeError::NeedsPrograms(_) | WorktreeError::SettingsUnread { .. }),
+                Restore::Reading,
+            ) => {
+                make_workspace()?;
+                return Ok(Restored::ForReading);
+            }
+            (restored, _) => restored.map_err(failed)?,
+        };
         tracing::info!(
             branch = %worktree.branch,
             path = %worktree.path.display(),

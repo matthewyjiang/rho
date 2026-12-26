@@ -34,16 +34,6 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
-/// Turns the bot on, when `1`, in the daemon and in `rho bot`.
-const SWITCH: &str = "RHO_UNRELEASED_BOT";
-
-/// Whether this Rho has the bot at all, which no release offers before it is
-/// whole. The PR that completes the bot takes this out with all that asks it,
-/// and brings the docs.
-pub(crate) fn is_on() -> bool {
-    std::env::var_os(SWITCH).is_some_and(|value| value == "1")
-}
-
 mod addressed;
 mod answering;
 mod approvals;
@@ -72,7 +62,9 @@ mod there;
 mod work;
 
 pub(crate) use answering::AskedTurn;
-pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended, Work};
+pub(crate) use approvals::{
+    approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, There, Work, WorkSession,
+};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
@@ -83,4 +75,5 @@ pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;
-pub(crate) use work::{OverWork, LONGEST_TASK};
+pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
+pub(crate) use work::{FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};

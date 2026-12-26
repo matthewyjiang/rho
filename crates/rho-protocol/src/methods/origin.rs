@@ -232,6 +232,16 @@ pub struct SessionPromptQuery {
     /// prompts follows that session instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,
+    /// The work this prompt starts, which the person approved on the linked
+    /// machine that sends it, where their bot is: the message is marked
+    /// [`MessageOrigin::approved_work`]. It gives no right. The daemon writes
+    /// the message itself, from this alone: the prompt's `content` is not
+    /// read. It takes it only from a linked machine, as the first prompt of a
+    /// session that machine started, and without [`Self::from_address`]: the turn owes no notice, as that
+    /// machine follows the session. Anyone else's is ignored, as by a daemon
+    /// that does not name [`super::DaemonFeature::LinkedBot`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_bot: Option<Box<super::BotWorkFor>>,
 }
 
 impl SessionPromptQuery {
@@ -258,6 +268,7 @@ impl SessionPromptQuery {
             from: None,
             from_address: None,
             unattended: false,
+            for_bot: None,
             frontend: false,
             role: None,
         }
@@ -279,6 +290,15 @@ impl SessionPromptQuery {
     pub fn sent_from(self, from: super::SessionAddress) -> Self {
         Self {
             from_address: Some(from),
+            ..self
+        }
+    }
+
+    /// The prompt, which starts `work` of the sender's bot ([`Self::for_bot`]).
+    #[must_use]
+    pub fn for_bot(self, work: super::BotWorkFor) -> Self {
+        Self {
+            for_bot: Some(Box::new(work)),
             ..self
         }
     }

@@ -375,6 +375,12 @@ pub(crate) enum ShowTarget {
 }
 
 impl Snapshot {
+    pub(super) fn viewer_unavailable(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|read| matches!(read.detail.viewer, super::model::Viewer::Unavailable))
+    }
+
     pub(super) fn saw_summary(&mut self, summary: PrSummary, now: u64) {
         self.summary = Some(summary);
         self.read_at = Some(now);

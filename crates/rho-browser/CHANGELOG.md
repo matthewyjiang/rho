@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.5.0...rho-browser-v0.6.0) (2026-12-25)
+
+
+### Features
+
+* **browser:** follow a page that sends the tab on by itself ([#3040](https://github.com/matthewyjiang/rho/issues/3040)) ([370cd75](https://github.com/matthewyjiang/rho/commit/370cd754b838cffdce80272a40b943071b16b0cb))
+* **browser:** read only the part of the page in view ([af2018e](https://github.com/matthewyjiang/rho/commit/af2018eb0c312d02e6ea227198bd10eaf356fc0a))
+* **browser:** say at once that a page's process died ([#3057](https://github.com/matthewyjiang/rho/issues/3057)) ([af158ad](https://github.com/matthewyjiang/rho/commit/af158ada337df6ea21359c7c0872e00c0d1f5893))
+
+
+### Bug Fixes
+
+* **browser:** finish what site isolation breaks in the browser tools ([#2963](https://github.com/matthewyjiang/rho/issues/2963)) ([6625628](https://github.com/matthewyjiang/rho/commit/662562834680d75d482e7a211a87154463f3e39a))
+
+
+### Performance Improvements
+
+* **browser:** return on a page that keeps loading once it can be read ([#2970](https://github.com/matthewyjiang/rho/issues/2970)) ([30d02f3](https://github.com/matthewyjiang/rho/commit/30d02f31b8a31d3397067ce7ba8259325a506cc6))
+
 ## [0.5.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.4.0...rho-browser-v0.5.0) (2026-12-25)
 
 

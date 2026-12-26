@@ -172,7 +172,7 @@ impl Tool for StartWork {
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
             let WantedWork { folder, task } = arguments(invocation)?;
-            output(START_WORK, self.channel.start_work(&folder, &task))
+            output(START_WORK, self.channel.start_work(&folder, &task).await)
         })
     }
 }

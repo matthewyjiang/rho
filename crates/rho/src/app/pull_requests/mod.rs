@@ -2,7 +2,8 @@
 //!
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
-//! - [`gh`]: the [`gh::Forge`] seam and `GhCli`, which runs `gh` for it.
+//! - [`forge`]: the provider interface for reads and machine operations.
+//! - [`gh`]: `GhCli`, which runs `gh` for GitHub.
 //! - [`adapter`]: programs that connect other forges, run as another one.
 //! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
 //! - [`target`]: which pull request a text names.
@@ -28,8 +29,10 @@
 pub(crate) mod adapter;
 pub(crate) mod checkout;
 mod due;
+mod forge;
 mod gh;
 mod gh_query;
+mod gitlab;
 mod inbox;
 mod interest;
 mod model;
@@ -51,6 +54,7 @@ mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
+    forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
     gh::{
         gh_failure, holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli, Sought,
         GH_ACTIONS, GH_TOKEN_DEADLINE,
@@ -64,7 +68,7 @@ pub(crate) use self::{
     patch::{quoted, Changes, Cut, Cutter},
     poller::WATCH_POLL,
     record::LinkOrigin,
-    registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
+    registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
     target::adapter_url as url_on_adapter,

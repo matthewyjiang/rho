@@ -8,7 +8,8 @@ use std::{
 };
 
 use super::{
-    gh::{Forge, ReadError, GH_ACTIONS},
+    forge::Forge,
+    gh::{ReadError, GH_ACTIONS},
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
         Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
@@ -111,7 +112,7 @@ impl ScriptedForge {
             threads: Vec::new(),
             older_threads: 0,
             merge_methods: vec![MergeMethod::Squash],
-            viewer: Some("me".into()),
+            viewer: super::model::Viewer::Login("me".into()),
             merged_by: None,
             merge_commit: None,
             actions: GH_ACTIONS.to_vec(),

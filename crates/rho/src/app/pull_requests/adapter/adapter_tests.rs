@@ -26,7 +26,8 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        gh::{Forge as _, ReadError},
+        forge::Forge as _,
+        gh::ReadError,
         inbox::PullRequestError,
         model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
         record::LinkOrigin,
