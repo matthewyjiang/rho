@@ -34,8 +34,8 @@ use super::{
 };
 use crate::{
     app::triggers::{
-        Destination, HeldTrigger, Opened, Opening, Refused, Rights, TriggerHost, Triggers, Undelivered,
-        CLOCK_LOOK, START_GAP,
+        Destination, HeldTrigger, Opened, Opening, Refused, Rights, TriggerHost, Triggers,
+        Undelivered, CLOCK_LOOK, START_GAP,
     },
     caller_context::{CallerContext, ModeCap, Scope},
     daemon::user_login::UserLogin,
