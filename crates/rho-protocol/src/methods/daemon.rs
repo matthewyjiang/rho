@@ -792,9 +792,6 @@ pub enum DaemonFeature {
     /// # Next major
     ///
     /// NEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.
-    ///
-    /// A daemon of an earlier minor refuses the path, so a client tells one
-    /// that takes it by this name until then.
     RepoWorktreesByPath,
     /// It serves [`super::GUEST_INSTALL`], so a client reaching it over a
     /// bridge too can have it download the pack a guest link serves. An

@@ -6314,7 +6314,7 @@
         },
         {
           "const": "repo_worktrees_by_path",
-          "description": "It takes a repository's absolute path in\n[`super::SessionNewQuery::worktree_repos`], also for a `cwd` in a\nrepository. An earlier daemon that names [`Self::RepoWorktrees`]\nrefuses both with [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.\n\nA daemon of an earlier minor refuses the path, so a client tells one\nthat takes it by this name until then.",
+          "description": "It takes a repository's absolute path in\n[`super::SessionNewQuery::worktree_repos`], also for a `cwd` in a\nrepository. An earlier daemon that names [`Self::RepoWorktrees`]\nrefuses both with [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.",
           "type": "string"
         },
         {
