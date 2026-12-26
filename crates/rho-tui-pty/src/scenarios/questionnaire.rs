@@ -50,6 +50,51 @@ pub(super) const QUESTIONNAIRE_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
+pub(super) const PROMPT_SCROLL: Scenario = Scenario::new(
+    "questionnaire_prompt_scroll",
+    "Page through a long plain-text prompt without losing the choices",
+    super::PtySize { rows: 20, cols: 64 },
+    &[
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText(concat!(
+            r#"fixture tools call {"tool":"questionnaire","arguments":{"title":"Review","questions":[{"type":"choice","question":"Destination 123\n"#,
+            r#"Line 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\n"#,
+            r#"Line 09\nLine 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\nLast line", "choices":["Do not send","Send now"]}]}}"#,
+        )),
+        Step::WaitText {
+            text: "PgUp/PgDn",
+            timeout: STREAM,
+        },
+        Step::AssertText("▸ Destination 123"),
+        Step::AssertText("Do not send"),
+        Step::Key(Key::PageDown),
+        Step::Key(Key::PageDown),
+        Step::Key(Key::PageDown),
+        Step::WaitText {
+            text: "  Last line",
+            timeout: STREAM,
+        },
+        Step::AssertText("Send now"),
+        Step::Key(Key::PageUp),
+        Step::Key(Key::PageUp),
+        Step::Key(Key::PageUp),
+        Step::WaitText {
+            text: "▸ Destination 123",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "tools calls complete: 1",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+);
+
 const CLICK: WaitTimeout = WaitTimeout::secs(10, "choice click");
 
 /// 1-based SGR cell of the lowest on-screen occurrence of `needle`. The
