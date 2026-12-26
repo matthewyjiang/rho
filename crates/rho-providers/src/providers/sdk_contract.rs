@@ -202,6 +202,11 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             }
         }
         ModelError::Request(error) => provider_error_from_transport_request(error),
+        ModelError::Io(error) if error.get_ref().is_some_and(|source| source.is::<crate::credentials::process_lock::LockError>()) => ProviderError::new(
+            ProviderErrorKind::Timeout,
+            error.to_string(),
+            Retryability::Retryable,
+        ),
         ModelError::Io(_) => ProviderError::new(
             ProviderErrorKind::Other,
             "provider I/O failed",

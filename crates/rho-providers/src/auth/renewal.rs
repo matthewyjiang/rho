@@ -1,4 +1,5 @@
 //! The task owns the exchange and save. Dropping a turn only drops its wait.
+use crate::credentials::process_lock::{LockError, LockPath, RETRY};
 use std::{
     future::Future,
     sync::{Arc, LazyLock, OnceLock},
@@ -16,6 +17,19 @@ use crate::{
 pub const RENEWAL_TIMEOUT: Duration = Duration::from_secs(45);
 
 static PROCESS_KIND: OnceLock<&'static str> = OnceLock::new();
+
+pub(crate) fn process_kind() -> &'static str {
+    match PROCESS_KIND.get().copied() {
+        Some(kind @ ("daemon" | "workflow" | "rho run")) => kind,
+        _ => "rho",
+    }
+}
+
+tokio::task_local! { static WAITING: Arc<OnceLock<LockPath>>; }
+
+fn lock_error(error: LockError) -> ModelError {
+    ModelError::Io(std::io::Error::other(error))
+}
 
 /// Names the host for renewal diagnostics, for example `daemon`, `rho run`
 /// or `workflow`. The first call sets the name for this process.
@@ -38,12 +52,19 @@ pub(crate) fn wait_timeout_message() -> String {
 pub(crate) async fn wait_for_turn<T>(
     auth: impl Future<Output = Result<T, ModelError>>,
 ) -> Result<T, ModelError> {
-    tokio::time::timeout(TURN_WAIT, auth)
+    let waiting = Arc::default();
+    tokio::time::timeout(TURN_WAIT, WAITING.scope(Arc::clone(&waiting), auth))
         .await
-        .map_err(|_| ModelError::ProviderReported {
-            kind: ProviderReportedErrorKind::Timeout,
-            error_type: WAIT_TIMEOUT.into(),
-            message: wait_timeout_message(),
+        .map_err(|_| {
+            if let Some(path) = waiting.get() {
+                lock_error(path.timeout(TURN_WAIT))
+            } else {
+                ModelError::ProviderReported {
+                    kind: ProviderReportedErrorKind::Timeout,
+                    error_type: WAIT_TIMEOUT.into(),
+                    message: wait_timeout_message(),
+                }
+            }
         })?
 }
 
@@ -92,9 +113,10 @@ pub(crate) async fn run<T: Send + 'static>(
     }
     // A synchronous keychain prompt must not occupy the executor worker
     // driving the network and shutdown timers.
+    let waiting = WAITING.try_with(Arc::clone).unwrap_or_default();
     tokio::task::spawn_blocking(move || {
         let _pending = pending;
-        tokio::runtime::Handle::current().block_on(work)
+        tokio::runtime::Handle::current().block_on(WAITING.scope(waiting, work))
     })
     .await
     .map_err(|_| ModelError::Interrupted)?
@@ -112,9 +134,23 @@ impl<'a> Renewal<'a> {
         store: &'a dyn CredentialStore,
         account: &'static str,
     ) -> Result<Self, ModelError> {
-        let (gate, pinned) = store.renewal_gate(account)?;
+        let ((gate, pinned), pending) = crate::credentials::renewal::resolve(store, account)?;
+        let guard = if let Some(pending) = pending {
+            let _ = WAITING.try_with(|slot| slot.set(pending.path.clone()));
+            tokio::time::timeout(RENEWAL_TIMEOUT, async {
+                let guard = gate.lock_owned().await;
+                while !pending.acquire().map_err(lock_error)? {
+                    tokio::time::sleep(RETRY).await;
+                }
+                Ok::<_, ModelError>(guard)
+            })
+            .await
+            .map_err(|_| lock_error(pending.path.timeout(RENEWAL_TIMEOUT)))??
+        } else {
+            gate.lock_owned().await
+        };
         Ok(Self {
-            _guard: gate.lock_owned().await,
+            _guard: guard,
             original: store,
             pinned,
             account,

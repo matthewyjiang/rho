@@ -36,6 +36,8 @@ Stopping the daemon also ends the commands and background processes your session
 
 On Linux and macOS, a stop waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before another daemon can start. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
 
+If another process is renewing the same saved sign-in, rho waits up to 45 seconds for it instead of spending the same token twice. A turn stops waiting after 30 seconds. Check for a keychain prompt on the machine named in the message, then retry. If a daemon isn't responding, `rho daemon stop` stops its running turns too. It needs a working connection to the daemon. With a shared home, this protection requires file locks that work across machines.
+
 After releasing its lock, the daemon normally exits within about two seconds and logs what it gave up. On Linux and macOS it can wait longer for other credential writes, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives those up too, so that it can't replace a newer sign-in.
 
 ### Background processes and subagents a stop ends {#lost-processes}

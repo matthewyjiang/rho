@@ -57,15 +57,19 @@ impl FileCredentialStore {
     pub fn with_directory(directory: impl Into<PathBuf>) -> CredentialResult<Self> {
         let directory = directory.into();
         ensure_private_directory(&directory)?;
-        let store = Self {
+        let store = Self::at(directory);
+        // Touch the lock file with private permissions so later openers inherit mode 0600.
+        store.ensure_lock_file()?;
+        Ok(store)
+    }
+
+    fn at(directory: PathBuf) -> Self {
+        Self {
             secrets_path: directory.join(SECRETS_FILE_NAME),
             lock_path: directory.join(LOCK_FILE_NAME),
             directory,
             process_lock: Mutex::new(()),
-        };
-        // Touch the lock file with private permissions so later openers inherit mode 0600.
-        store.ensure_lock_file()?;
-        Ok(store)
+        }
     }
 
     /// Returns the private credentials directory used by this store.
@@ -143,14 +147,14 @@ impl FileCredentialStore {
 
 impl CredentialStore for FileCredentialStore {
     fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
-        Ok(super::gate(
-            super::StoreKey::File(self.directory.canonicalize().map_err(|_| {
-                super::CredentialError::StoreUnavailable(
-                    "cannot resolve credential directory".into(),
-                )
-            })?),
+        let directory = self.directory.canonicalize().map_err(|_| {
+            super::CredentialError::StoreUnavailable("cannot resolve credential directory".into())
+        })?;
+        super::renewal::persistent_gate(
+            super::StoreKey::File(directory.clone()),
             account,
-        ))
+            Self::at(directory),
+        )
     }
 
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
