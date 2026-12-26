@@ -394,16 +394,7 @@ impl State {
                 } else {
                     None
                 };
-                let noticed = discord.notice(channel, &at);
-                if let Some(ask) = discord.channels.get_mut(&channel).and_then(|added| {
-                    added
-                        .waiting
-                        .iter_mut()
-                        .find(|ask| ask.message == at.message)
-                }) {
-                    ask.live = source;
-                }
-                return noticed || changed;
+                return discord.notice(channel, &at, source) || changed;
             }
             (None, _) => discord.noticed(channel, message.id),
         }

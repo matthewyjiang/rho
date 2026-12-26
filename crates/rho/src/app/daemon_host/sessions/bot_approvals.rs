@@ -150,7 +150,7 @@ impl Sessions {
             .ok_or_else(|| not_counted(Refused::NoBot))?;
         let bot = seat.owner();
         let deciding = bot
-            .claim(question, id.is_some(), Some(session.id.as_str().to_owned()))
+            .claim_request(question, id.is_some(), Some(session.id.as_str().to_owned()))
             .map_err(not_counted)?;
         let mut waiting = None;
         let mut opened = None;

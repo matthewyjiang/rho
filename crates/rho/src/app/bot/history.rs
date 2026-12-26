@@ -123,11 +123,11 @@ impl Bots {
             discord.person_wrote(channel);
         }
         for at in &ats {
-            asked |= discord.notice(channel, at);
+            asked |= discord.notice(channel, at, /*live*/ None);
         }
         for at in reading.heard.take().into_iter().flatten() {
             if !reading.read.contains(&at.message) {
-                asked |= discord.notice(channel, &at);
+                asked |= discord.notice(channel, &at, /*live*/ None);
             }
         }
         if let Some((_, last)) = found.last() {

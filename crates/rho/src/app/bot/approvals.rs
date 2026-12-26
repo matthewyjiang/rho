@@ -438,10 +438,10 @@ impl Bots {
 
     #[cfg(test)]
     pub(crate) fn decide(&self, id: &QuestionId) -> Result<Deciding<'_>, Refused> {
-        self.claim(id, true, self.chat()?)
+        self.claim_request(id, true, self.chat()?)
     }
 
-    pub(crate) fn claim(
+    pub(crate) fn claim_request(
         &self,
         id: &QuestionId,
         waiting: bool,

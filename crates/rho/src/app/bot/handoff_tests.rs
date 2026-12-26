@@ -43,6 +43,22 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     begin(203, ROBOT);
     assert!(propose().await.is_err());
     begin(204, JOHN);
+    let prompt = session.host_prompt(&rho_tools::SeenFiles::default()).text;
+    assert!(prompt.contains("`target` set to `lead`") && prompt.contains("`folder`"));
+    let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
+    tools.add_channel_tools(&session, 64 * 1024);
+    let schema = tools
+        .tools()
+        .iter()
+        .find(|tool| tool.spec().name == "start_work")
+        .unwrap()
+        .spec()
+        .input_schema;
+    assert_eq!(schema["properties"]["target"]["enum"], json!(["lead"]));
+    assert_eq!(
+        schema["oneOf"],
+        json!([{"required":["folder"]},{"required":["target"]}])
+    );
     for arguments in [
         json!({"task":"x"}),
         json!({"folder":"/code","target":"lead","task":"x"}),
@@ -123,7 +139,7 @@ async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
     let ready = bots.requests(/*waiting*/ false);
     assert_eq!(ready.len(), 2);
     let claim = bots
-        .claim(&ready[0].0, /*waiting*/ false, bots.chat().unwrap())
+        .claim_request(&ready[0].0, /*waiting*/ false, bots.chat().unwrap())
         .unwrap();
     assert!(claim.queued().unwrap());
     fake.require_work_approval(&bots, /*required*/ true);
@@ -133,7 +149,7 @@ async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
     Box::pin(fake.propose(&bots, 203, "three")).await;
     let id = bots.requests(/*waiting*/ false).remove(0).0;
     let claim = bots
-        .claim(&id, /*waiting*/ false, bots.chat().unwrap())
+        .claim_request(&id, /*waiting*/ false, bots.chat().unwrap())
         .unwrap();
     assert!(claim.sending().unwrap().contains("three"));
     let reopened = fake.bots();

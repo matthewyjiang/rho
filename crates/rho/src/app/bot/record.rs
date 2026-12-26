@@ -476,7 +476,12 @@ impl Discord {
     }
 
     /// Someone @s the bot in `channel`. Returns whether that waits now.
-    pub(super) fn notice(&mut self, channel: ChannelId, at: &At) -> bool {
+    pub(super) fn notice(
+        &mut self,
+        channel: ChannelId,
+        at: &At,
+        live: Option<super::handoff::LiveRequest>,
+    ) -> bool {
         self.noticed(channel, at.message);
         let level = self.level(channel, at.asker);
         let Some(channel) = self
@@ -487,7 +492,7 @@ impl Discord {
             return false;
         };
         let ask = Ask {
-            live: None,
+            live,
             message: at.message,
             thread: at.thread,
             asker: at.asker,
