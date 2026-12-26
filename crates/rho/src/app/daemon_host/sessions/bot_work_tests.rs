@@ -434,7 +434,9 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
 // Covers: work that waits for its person though Auto's classifier can decide;
 // or that runs with no classifier in Auto, or in the private chat's Bypass, or
 // in another mode than its question named, or reaches a session in Bypass with
-// nobody asked.
+// nobody asked; or work in Auto that waits for someone after denials in a row,
+// or for an answer, or can't finish then, or still goes on alone once its
+// person took it over.
 // Owner: daemon work dispatch and the live worker's approvals
 #[tokio::test]
 async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
@@ -535,15 +537,27 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
-        let call = ToolCall::new(
-            "change".into(),
-            "write".into(),
-            serde_json::json!({"path":"note.txt","content":"changed"}),
-        );
-        let turns = [Block::ToolCall(call), Block::Text("done".into())]
+        let call = |id: usize, tool: &str, arguments| {
+            Block::ToolCall(ToolCall::new(format!("call-{id}"), tool.into(), arguments))
+        };
+        let write = |id| {
+            let note = serde_json::json!({"path":"note.txt","content":"changed"});
+            call(id, "write", note)
+        };
+        // In Auto, one more than its classifier may deny in a row.
+        let mut blocks: Vec<_> = (0..if mode == auto { 4 } else { 1 }).map(write).collect();
+        if mode == auto {
+            let form = serde_json::json!({"questions":[
+                {"question":"Which color?","type":"choice","choices":["red","blue"]}
+            ]});
+            blocks.push(call(9, "questionnaire", form));
+        }
+        blocks.push(Block::Text("done".into()));
+        let turns = blocks
+            .into_iter()
             .map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
         let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
-        run_on(&worker, provider).await;
+        run_on(&worker, provider.clone()).await;
         let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
         let open = || worker.feed.attach(ResumeFrom::default()).inputs;
         let ended = tokio::select! {
@@ -569,6 +583,9 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         };
         assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
+        let read = format!("{:?}", provider.recorded_requests().last().unwrap());
+        let told = read.matches("nobody is there").count();
+        assert_eq!(told, if mode == auto { 2 } else { 0 }, "{read}");
         let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
         assert_eq!(limit.unwrap().scope.max_mode, Some(ModeCap(mode)));
         let child = SessionNewQuery::from(SessionNewParams {
