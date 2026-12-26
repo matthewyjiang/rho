@@ -43,7 +43,7 @@ impl Sessions {
         self.lead_recipient(lead).await.map(drop)
     }
 
-    async fn lead_recipient(
+    pub(super) async fn lead_recipient(
         &self,
         lead: &SessionId,
     ) -> Result<std::sync::Arc<LoadedSession>, RpcError> {
@@ -68,14 +68,12 @@ impl Sessions {
         Ok(session)
     }
 
-    /// Called after consuming the approval. Reopen only with the lead's
-    /// own saved rights. Never follow the turn or forward its answer.
-    pub(in crate::app::daemon_host) async fn deliver_to_lead(
+    /// No await between the final authority check and starting the turn.
+    pub(super) fn deliver_to_lead(
         &self,
-        lead: &SessionId,
+        session: &std::sync::Arc<LoadedSession>,
         request: String,
     ) -> Result<(), RpcError> {
-        let session = self.lead_recipient(lead).await?;
         // Discord origin keeps the prompt out of slash command resolution.
         // The framed request itself carries the attribution.
         let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
@@ -86,7 +84,7 @@ impl Sessions {
             vec![message],
             /*older_left_out*/ false,
         );
-        let started = self.start_bot_turn(&session, Asker::Other, /*key*/ None, || {
+        let started = self.start_bot_turn(session, Asker::Other, /*key*/ None, || {
             // Under the turn lock, after any reopen or agent change.
             if self.takes_no_daemon_turns(&session.id) {
                 return Err(not_lead());

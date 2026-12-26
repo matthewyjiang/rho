@@ -2,7 +2,7 @@
 title: The bot
 ---
 
-Rho can keep one bot on a machine. You talk to it in a private chat in Rho, and people can @ it in the Discord channels you choose. It is the same bot in all of them, with one memory. It answers while Rho runs.
+Rho can keep several bots on one machine. Each has its own chat, memory and permissions. You talk to a bot in a private chat in Rho, and people can @ it in the Discord channels you choose. It is the same bot in all of them, with one memory. It answers while Rho runs.
 
 With it, a friend can ask about a project you share while you're away, and get an answer from its files. In a channel, it does nothing unless someone with access @s it.
 
@@ -16,6 +16,22 @@ rho bot chat
 ```
 
 The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set` changes the name or the face.
+
+## Choose a bot
+
+Run `rho bot add --name Finch` to create another bot. You don't need Discord. If you already had a bot, you can keep using it without setting it up again.
+
+`rho bot` and `rho bot list` show each bot's name and ID. Names can repeat. Copy the ID from the list and put `--id` before the command:
+
+```bash
+rho bot --id <id> chat
+rho bot --id <id> set --name Sparrow
+rho bot --id <id> add discord
+rho bot --id <id> channel
+rho bot --id <id> rm
+```
+
+With one bot you can omit `--id`, as in the examples below. For scripts, use `rho bot list --json` and keep the ID. Renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot. Each command makes its own selection.
 
 ## Your private chat
 
@@ -48,7 +64,7 @@ rho bot add discord
 3. Open the link Rho prints to add the bot to a server. That takes the right to manage the server.
 4. Choose a channel, who has access there, and the folders the bot can read for it.
 
-The app must belong to you, not to a team. To replace its token, run the command again.
+Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run the command again.
 
 ### Who may do what
 
@@ -134,14 +150,16 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 In your own terminal, choose one existing local lead by its full session ID. This doesn't share any files or give the channel access to that session.
 
 ```bash
-rho bot lead agents "$LEAD_SESSION_ID"
-rho bot lead agents            # check the destination
-rho bot lead agents --rm       # stop accepting handoffs
+rho bot --id "$BOT_ID" lead agents "$LEAD_SESSION_ID"
+rho bot --id "$BOT_ID" lead agents            # check the destination
+rho bot --id "$BOT_ID" lead agents --rm       # stop accepting handoffs
 ```
 
 The lead must accept daemon turns and match the current built-in lead definition. A custom agent called `lead` doesn't count. After an upgrade, a lead that kept older instructions may no longer qualify. Choose another eligible local lead and check the destination again. A busy lead can't take a message; wait until it's idle before asking again.
 
 While the bot is connected, a person with `work` access can mention it directly in the channel: `@Pip handoff: Check why the nightly test failed.` Start a new text message, not a reply, thread or attachment. The bot doesn't take handoffs from other bots, from history or through its model.
+
+Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. Private approval blocks agent answers, but it does not verify a human at the keyboard.
 
 In the bot's private Rho chat, check the Discord account, channel, local lead ID and full escaped message. Allow once to send just that message, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination, lowering access or restarting the daemon cancels pending requests. If delivery fails, send a new request.
 
@@ -185,7 +203,7 @@ Each says what it deletes and asks first; `--yes` skips the question.
 | `rho bot rm discord` | that for every channel, and the token | the private chat and the memory |
 | `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
 
-Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. Until all is gone, you can't add a bot, Discord or a channel. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
 ## Your duties
 

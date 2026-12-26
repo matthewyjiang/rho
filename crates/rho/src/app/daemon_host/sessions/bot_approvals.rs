@@ -45,8 +45,17 @@ impl Sessions {
         }
     }
 
-    async fn show_bot_approvals_now(&self, bot: &Bots) {
-        let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
+    pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) {
+        let belongs = |session: &Arc<LoadedSession>| {
+            session
+                .bot
+                .as_ref()
+                .is_some_and(|seat| seat.owner().root() == bot.root())
+        };
+        let is_chat = |session: &Arc<LoadedSession>| {
+            belongs(session)
+                && matches!(&session.bot, Some(seat @ BotSession::Chat(_)) if seat.is_current())
+        };
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
             // As if they were there: a question runs nothing, and they see
             // what is wrong with a hook beside it (see `bot_hooks`).
@@ -58,7 +67,7 @@ impl Sessions {
         // As a rename left it: a question names the machine too.
         let here = machine_name();
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
-        for session in loaded.iter().filter(|session| session.bot.is_some()) {
+        for session in loaded.iter().filter(|session| belongs(session)) {
             let asks_here = is_chat(session);
             if asks_here {
                 self.reload_chat_hooks(session).await;
@@ -92,12 +101,30 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let bot = &self.bot;
+        let seat = session
+            .bot
+            .as_ref()
+            .filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current())
+            .ok_or_else(|| not_counted(Refused::NoBot))?;
+        let bot = seat.owner();
         if let rho_protocol::BotAction::Handoff { lead, .. } = &answered.approval.action {
-            let text = if answered.allowed {
-                Some(bot.handoff_text(&answered.approval).await)
+            // Reopening can block. Leave the question revocable until every
+            // asynchronous preparation has finished, including the message check.
+            let prepared = if answered.allowed {
+                match self.lead_recipient(lead).await {
+                    Ok(recipient) => bot
+                        .handoff_text(&answered.approval)
+                        .await
+                        .map(|text| (recipient, text))
+                        .map_err(|_| {
+                            Ended::Closed(
+                                "the original Discord message changed or is unavailable".to_owned(),
+                            )
+                        }),
+                    Err(error) => Err(lead_failure(&error)),
+                }
             } else {
-                None
+                Err(Ended::Refused)
             };
             let (channel, ask) = session
                 .change_inputs(|inputs| {
@@ -107,19 +134,11 @@ impl Sessions {
                     Ok::<_, Refused>(taken)
                 })
                 .map_err(not_counted)?;
-            let ended = match text {
-                None => Ended::Refused,
-                Some(Err(_)) => Ended::Closed(
-                    "the original Discord message changed or is unavailable".to_owned(),
-                ),
-                Some(Ok(text)) => match self.deliver_to_lead(lead, text).await {
+            let ended = match prepared {
+                Err(ended) => ended,
+                Ok((recipient, text)) => match self.deliver_to_lead(&recipient, text) {
                     Ok(()) => Ended::Allowed,
-                    Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
-                        Ended::Closed("the lead is busy; ask again when idle".to_owned())
-                    }
-                    Err(_) => {
-                        Ended::Closed("unable to deliver; check the designated lead".to_owned())
-                    }
+                    Err(error) => lead_failure(&error),
                 },
             };
             bot.handoff_outcome(channel, ask, ended == Ended::Allowed);
@@ -151,7 +170,9 @@ impl Sessions {
         };
         let waited = session.change_inputs(|inputs| {
             let waited = match &work {
-                Some(work) => deciding.started(work.as_str()),
+                Some(work) => self
+                    .bots
+                    .start_work(work.as_str(), || deciding.started(work.as_str())),
                 None => deciding.refused(),
             }?;
             if waited {
@@ -171,6 +192,14 @@ impl Sessions {
         let line = bot::ended_line(&answered.approval, &ended, &machine_name());
         session.leave_line(line, work);
         Ok(())
+    }
+}
+
+fn lead_failure(error: &RpcError) -> Ended {
+    if error.error_code() == Some(ErrorCode::SessionBusy) {
+        Ended::Closed("the lead is busy; ask again when idle".to_owned())
+    } else {
+        Ended::Closed("unable to deliver; check the designated lead".to_owned())
     }
 }
 

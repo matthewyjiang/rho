@@ -570,6 +570,19 @@ impl Client {
         let method = M::NAME;
         let params = serde_json::to_value(params)
             .map_err(|source| ClientError::EncodeParams { method, source })?;
+        if requires_multiple_bots(method, &params)
+            && !self
+                .daemon_features()
+                .contains(&DaemonFeature::MultipleBots)
+        {
+            return Err(ClientError::Rpc {
+                method,
+                error: RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "this daemon cannot select a bot by ID; upgrade or restart it",
+                ),
+            });
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
         self.shared.register(

@@ -28,7 +28,7 @@ impl Mesh {
         let Driving::Within(sessions, limit) = driving else {
             return Ok(BotLinkedFolderResponse::SessionsOff);
         };
-        let bots = sessions.bot().clone();
+        let bots = sessions.bots().legacy().clone();
         let workspaces = limit.workspaces.clone();
         let lent = off_workers(move || bots.lend(&folder, &workspaces));
         let Lent { path, shown, lead } = match lent.await? {
@@ -57,7 +57,7 @@ impl Mesh {
         let Driving::Within(sessions, limit) = driving else {
             return Ok(BotLinkedReadResponse::NotAllowed);
         };
-        let bots = sessions.bot();
+        let bots = sessions.bots().legacy();
         let max_bytes = sessions.max_output_bytes();
         Ok(bots.read_lent(params, limit.workspaces, max_bytes).await)
     }

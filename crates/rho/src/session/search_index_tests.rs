@@ -446,7 +446,7 @@ fn an_upgrade_shows_a_bots_channel_to_its_chat_alone() {
 
     assert_eq!(found(&connection, Reader::Session), persons);
     assert_eq!(
-        found(&connection, Reader::BotChat),
+        found(&connection, Reader::BotChat(BotRoot::Legacy)),
         BTreeSet::from([in_channel, in_project])
     );
     // It alone is read again, and what it holds isn't written again.

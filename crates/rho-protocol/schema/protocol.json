@@ -1529,6 +1529,10 @@
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
       "properties": {
+        "additional": {
+          "description": "Permit creation even when the machine already has a bot.",
+          "type": "boolean"
+        },
         "face": {
           "$ref": "#/$defs/BotFace"
         },
@@ -1661,6 +1665,17 @@
           "description": "Whether the bot may read it from now on.",
           "type": "boolean"
         },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1768,6 +1783,17 @@
           "description": "The account's id.",
           "type": "string"
         },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1815,6 +1841,17 @@
     "BotChannelParams": {
       "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1843,6 +1880,19 @@
     },
     "BotChannelsParams": {
       "description": "Params of [`BOT_CHANNELS`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotChannelsResponse": {
@@ -1983,6 +2033,21 @@
     "BotDiscordAddParams": {
       "description": "Params of [`BOT_DISCORD_ADD`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
+        "create_only": {
+          "description": "Create only on an empty machine. Mutually exclusive with `bot_id`.",
+          "type": "boolean"
+        },
         "token": {
           "$ref": "#/$defs/SecretValue",
           "description": "The bot's token, which the daemon keeps in its credential store and\nnever returns."
@@ -1995,6 +2060,47 @@
     },
     "BotDiscordRemoveParams": {
       "description": "Params of [`BOT_DISCORD_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
+      "type": "object"
+    },
+    "BotEntry": {
+      "description": "A bot or the unfinished deletion of one.",
+      "properties": {
+        "bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "removal_waits": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "BotFace": {
@@ -2052,6 +2158,10 @@
     "BotGetParams": {
       "description": "Params of [`BOT_GET`].",
       "type": "object"
+    },
+    "BotId": {
+      "description": "Stable opaque identity on one machine, independent of the bot's name and Discord app.",
+      "type": "string"
     },
     "BotLevel": {
       "anyOf": [
@@ -2375,6 +2485,19 @@
     },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotOpenResponse": {
@@ -2507,6 +2630,17 @@
     "BotRemovalParams": {
       "description": "Params of [`BOT_REMOVAL`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "part": {
           "$ref": "#/$defs/BotPart"
         }
@@ -2518,6 +2652,19 @@
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotServer": {
@@ -2539,6 +2686,17 @@
     "BotSetParams": {
       "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "face": {
           "anyOf": [
             {
@@ -2572,7 +2730,7 @@
       "type": "object"
     },
     "BotState": {
-      "description": "The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]\nand [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "description": "With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.\nOtherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
       "properties": {
         "bot": {
           "anyOf": [
@@ -2584,8 +2742,14 @@
             }
           ]
         },
+        "bots": {
+          "description": "The full roster for [`BOT_GET`] and [`BOT_CHANGED`]. Exactly the affected\nentry for [`BOT_ADD`] and [`BOT_DISCORD_ADD`].",
+          "items": {
+            "$ref": "#/$defs/BotEntry"
+          },
+          "type": "array"
+        },
         "removal_waits": {
-          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
           "type": [
             "string",
             "null"
@@ -6224,6 +6388,11 @@
         {
           "const": "bot",
           "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "multiple_bots",
+          "description": "Bot snapshots carry stable machine-local IDs. Send those IDs on\nmanagement requests; older daemons would ignore them.\n\nNEXT_MAJOR(rho-protocol): require bot IDs without a capability check.",
           "type": "string"
         },
         {
@@ -10236,7 +10405,7 @@
       ]
     },
     "HooksConfigSetParams": {
-      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the\nwhole file must still load as a session would load it, and a change the\ndaemon refuses leaves the file as it was.",
+      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does, and a\nrefused one leaves the file as it was. Each hook a change puts must load\nas a session would load it, and no other may stop loading. One that did not\nload before may stay as it is, so a file with several wrong hooks can be\nfixed one at a time; [`super::HOOKS_LIST`] names those left, or only the\nfirst for a project's file the client does not trust. A daemon before rho\n3.36 refuses the changes while any hook does not load.",
       "properties": {
         "changes": {
           "description": "Applied in order.",
@@ -10376,7 +10545,7 @@
           "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
         },
         "text": {
-          "description": "The file's new text, written atomically once it loads as a session\nwould load it, which includes finding each hook's program when it is\nnamed by an absolute path. Text that does not load is refused with\n[`crate::ErrorCode::InvalidParams`] naming the problem. Absent or\n`null` deletes the file.",
+          "description": "The file's new text, written atomically when each hook of it loads as\na session would load it, which includes finding a program named by an\nabsolute path. A hook that did not load before may stay as it is, and\n[`super::HOOKS_LIST`] names it; a daemon before rho 3.36 refuses that\ntoo. Any other that does not load, or text that is no hooks file, is\nrefused with [`crate::ErrorCode::InvalidParams`] naming the problem.\nAbsent or `null` deletes the file.",
           "type": [
             "string",
             "null"
@@ -22061,7 +22230,7 @@
           "type": "array"
         },
         "missing": {
-          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, on an\nobserve of a session that is neither loaded nor written by a run\nunder way of a subagent or a workflow's agent, and for a run on an\nexternal agent runtime, which runs none of Rho's hooks.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },

@@ -7,6 +7,9 @@
 //! which alone has a session run outside the daemon. Sessions open in a folder
 //! and processes in it keep it by the check of [`Sessions::take_folder`],
 //! which every removal makes.
+//!
+//! Also makes room for a session's worktree that is added back
+//! ([`Sessions::take_half_added`], [`Sessions::remove_checkout`]).
 
 use std::{
     path::Path,
@@ -28,7 +31,10 @@ use super::{
 use crate::{
     app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
     session::Session as StoredSession,
-    worktree::{identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, Unfit},
+    worktree::{
+        git_dir_of, identify, is_opening_in, on_no_branch, survey, Allowed, Folder, Head, Made,
+        ToBringBack, Unfit, WorktreeError,
+    },
 };
 
 /// From when on work in a folder keeps it, in Unix seconds.
@@ -98,8 +104,7 @@ impl Sessions {
     /// ending.
     pub(super) async fn keeps_opened(&self, made: &Made) -> Option<WorktreeVerdict> {
         let path = &made.worktree.path;
-        // In this order: a session is loaded before it stops opening.
-        if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
+        if self.is_open_in(path) {
             return Some(WorktreeVerdict::InUse);
         }
         let surveyed = async {
@@ -142,6 +147,46 @@ impl Sessions {
                 "kept the checkout a read of a session added"
             );
         }
+    }
+
+    /// Whether a session is open, or opens, in the folder at `path`.
+    pub(super) fn is_open_in(&self, path: &Path) -> bool {
+        // In this order: a session is loaded before it stops opening.
+        is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path)
+    }
+
+    /// Takes away what is left at `worktree`, removed at `commit`, of adding it
+    /// back when that was killed ([`ToBringBack::take_half_added`]).
+    pub(super) async fn take_half_added(
+        &self,
+        worktree: &SessionWorktree,
+        commit: &str,
+        git_dir: Option<&Path>,
+        allowed: Allowed,
+    ) -> Result<(), WorktreeError> {
+        if self.is_open_in(&worktree.path) {
+            // `Self::remove_checkout` says so of a folder that is there.
+            return Ok(());
+        }
+        let git_dir = match git_dir {
+            Some(git_dir) => git_dir.to_owned(),
+            None => git_dir_of(&worktree.origin).await?,
+        };
+        let half = ToBringBack {
+            folder: &worktree.path,
+            place: Path::new(""),
+            git_dir: &git_dir,
+            commit,
+            branch: Some(&worktree.branch),
+            allowed,
+        };
+        let mut left = Vec::new();
+        let taken = half.take_half_added(&mut left).await;
+        for left in left {
+            // Logged there, and tried again later.
+            let _ = self.delete_or_sweep_later(left).await;
+        }
+        taken
     }
 
     /// Removes the checkout in the place of `record`'s worktree, which the

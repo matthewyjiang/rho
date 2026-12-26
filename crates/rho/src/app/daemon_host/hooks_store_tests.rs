@@ -4,6 +4,14 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+/// `text` as a whole-file save brings it.
+fn text(text: &str) -> Replacement {
+    Replacement::Edited(EditedHooks {
+        text: text.to_owned(),
+        written: std::collections::BTreeSet::new(),
+    })
+}
+
 /// Replaces what `target` holds, as a client that has just read it.
 async fn edit(
     store: &HooksStore,
@@ -23,10 +31,7 @@ async fn edit(
 // Owner: hooks files.
 #[tokio::test]
 async fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
-    for replacement in [
-        Replacement::Text("version = 1 # mine\n".to_owned()),
-        Replacement::Delete,
-    ] {
+    for replacement in [text("version = 1 # mine\n"), Replacement::Delete] {
         let home = tempfile::tempdir().unwrap();
         let store = HooksStore::new(home.path());
         let path = store.user.clone();
@@ -56,7 +61,7 @@ async fn only_the_users_hooks_are_written_through_a_link() {
     let kept = home.path().join("kept.toml");
     fs::write(&kept, "# old\n").unwrap();
     std::os::unix::fs::symlink(&kept, &store.user).unwrap();
-    let mine = || Replacement::Text("version = 1 # mine\n".to_owned());
+    let mine = || text("version = 1 # mine\n");
 
     assert_eq!(edit(&store, &store.user(), mine()).await, Ok(()));
     assert!(store.user.is_symlink());
@@ -69,7 +74,7 @@ async fn only_the_users_hooks_are_written_through_a_link() {
         root: project.path().to_owned(),
         path,
     };
-    let theirs = Replacement::Text("version = 1 # project\n".to_owned());
+    let theirs = text("version = 1 # project\n");
     assert_eq!(
         edit(&store, &target, theirs).await,
         Err(ErrorCode::InvalidParams)

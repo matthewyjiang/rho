@@ -128,7 +128,11 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             let (provider_kind, public_message, retryability) = match kind {
                 crate::model::ProviderReportedErrorKind::Timeout => (
                     ProviderErrorKind::Timeout,
-                    "provider reported a timeout".to_string(),
+                    if error_type == crate::auth::renewal::WAIT_TIMEOUT {
+                        crate::auth::renewal::wait_timeout_message()
+                    } else {
+                        "provider reported a timeout".to_string()
+                    },
                     Retryability::Retryable,
                 ),
                 crate::model::ProviderReportedErrorKind::RateLimit => (

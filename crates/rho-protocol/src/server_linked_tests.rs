@@ -164,7 +164,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         ),
         (
             BOT_CHANNEL_LEAD,
-            json!({"kind": "status", "channel": "1"}),
+            json!({"kind": "status", "bot_id": "local", "channel": "1"}),
             Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (

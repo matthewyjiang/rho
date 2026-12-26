@@ -156,6 +156,7 @@ pub(super) async fn read(
     Ok(attach_response(
         workspace,
         feed.attach(super::ResumeFrom::cursor(after)),
+        /*missing*/ Vec::new(),
     ))
 }
 

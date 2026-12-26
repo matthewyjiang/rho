@@ -342,7 +342,7 @@ async fn refresh_github_token(
         return Ok(false);
     };
     let refreshed = tokio::time::timeout(
-        super::renewal::NETWORK_LIMIT,
+        super::RENEWAL_TIMEOUT,
         github_copilot_device::refresh_github_copilot_github_token(client, refresh_token),
     )
     .await

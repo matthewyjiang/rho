@@ -288,8 +288,10 @@ pub struct SessionAttachAnswer {
     /// What the session runs without because a hooks file is wrong, as its
     /// hooks report lists it ([`super::SessionHooksReport::missing`]), which
     /// a daemon refuses during a turn. A client that shows it tells the
-    /// person at once. Empty from a daemon of an earlier minor, and for a
-    /// session the client only observes.
+    /// person at once. Empty from a daemon of an earlier minor, on an
+    /// observe of a session that is neither loaded nor written by a run
+    /// under way of a subagent or a workflow's agent, and for a run on an
+    /// external agent runtime, which runs none of Rho's hooks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<super::MissingHook>,
 }

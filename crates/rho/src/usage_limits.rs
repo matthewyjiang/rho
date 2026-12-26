@@ -333,16 +333,11 @@ impl<P: UsageProvider> TokenUsageSource<P> {
                 // the executor, including Codex's internal persistence.
                 let client = self.endpoint.client().clone();
                 let previous = tokens.clone();
-                let rotated = tokio::task::spawn_blocking(move || {
-                    tokio::runtime::Handle::current().block_on(P::refresh(
-                        &client,
-                        store.as_ref(),
-                        &previous,
-                        source,
-                    ))
+                let rotated = crate::credential_store::renewals::run_blocking(move || async move {
+                    P::refresh(&client, store.as_ref(), &previous, source).await
                 })
                 .await
-                .map_err(|_| UsageLimitsError::InvalidReport)??;
+                .ok_or(UsageLimitsError::InvalidReport)??;
                 let Some(refreshed) = rotated else {
                     return Ok(None);
                 };

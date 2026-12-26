@@ -194,7 +194,7 @@ pub(in crate::app::daemon_host) enum Opener {
     /// private chat the work is started from, which trusts no project.
     ApprovedWork,
     /// The machine's bot, for the session that talks in this place.
-    Bot(BotPlace),
+    Bot(crate::paths::BotRoot, BotPlace),
 }
 
 impl Opener {
@@ -208,9 +208,9 @@ impl Opener {
             Self::LinkedMachine(_)
             | Self::Trigger
             | Self::ApprovedWork
-            | Self::Bot(BotPlace::Channel(_)) => Admission::SharedBudget,
+            | Self::Bot(_, BotPlace::Channel(_)) => Admission::SharedBudget,
             // Its owner waits for it, as in any session of theirs.
-            Self::Bot(BotPlace::Chat) => Admission::Immediate,
+            Self::Bot(_, BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -324,7 +324,7 @@ impl Sessions {
             | Opener::Client
             | Opener::Trigger
             | Opener::ApprovedWork
-            | Opener::Bot(_) => (None, None),
+            | Opener::Bot(..) => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -357,7 +357,7 @@ impl Sessions {
             (None, _) => AskedMode::Unasked,
             (
                 Some(mode),
-                Opener::Client | Opener::Trigger | Opener::ApprovedWork | Opener::Bot(_),
+                Opener::Client | Opener::Trigger | Opener::ApprovedWork | Opener::Bot(..),
             ) => AskedMode::OpensIn(mode),
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
@@ -414,8 +414,8 @@ impl Sessions {
                 let starter = self.loaded().get(&starter.id).cloned();
                 with = with.watched_like(starter.as_deref());
             }
-            (Opener::Client | Opener::Bot(_), _) if unattended => with = with.watched_like(None),
-            (Opener::Client | Opener::Bot(_), _) => {}
+            (Opener::Client | Opener::Bot(..), _) if unattended => with = with.watched_like(None),
+            (Opener::Client | Opener::Bot(..), _) => {}
         }
         // Checked before anything opens, against the cap the session opens
         // under, as a prompt of a session running above it is refused; its
@@ -523,7 +523,9 @@ impl Sessions {
                             Opener::Client
                             | Opener::LinkedMachine(_)
                             | Opener::Trigger
-                            | Opener::Bot(_) => parent.as_ref().and_then(|id| self.loaded_mode(id)),
+                            | Opener::Bot(..) => {
+                                parent.as_ref().and_then(|id| self.loaded_mode(id))
+                            }
                         };
                         Allowed::to_session(with.hooks.decide(trust), mode)
                     }
@@ -630,7 +632,7 @@ impl Sessions {
                             Opener::LinkedMachine(_)
                             | Opener::Trigger
                             | Opener::ApprovedWork
-                            | Opener::Bot(_),
+                            | Opener::Bot(..),
                             _,
                         ) => Ok(()),
                     }

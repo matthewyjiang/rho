@@ -34,7 +34,9 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
-Once it stopped serving, the daemon's process ends within about two seconds and gives up what is still under way, which its log says. On Linux and macOS, only a sign-in it is saving is finished first, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives that up too, so that it can't replace a newer sign-in.
+On Linux and macOS, a stop waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before another daemon can start. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
+
+After releasing its lock, the daemon normally exits within about two seconds and logs what it gave up. On Linux and macOS it can wait longer for other credential writes, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives those up too, so that it can't replace a newer sign-in.
 
 ### Background processes and subagents a stop ends {#lost-processes}
 

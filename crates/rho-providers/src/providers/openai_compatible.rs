@@ -10,6 +10,7 @@ use crate::{
     auth::kimi_token::KimiAuthManager,
     auth::meta_token::MetaAuthManager,
     auth::ollama_device::OllamaDeviceKey,
+    auth::renewal,
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ModelUsage},
     protocol::openai_chat::{
         convert_openai_response, invalid_stream_utf8, response_without_stream_context,
@@ -208,16 +209,16 @@ impl OpenAiCompatibleProvider {
             CompatibleAuth::None => self.send_request(body, RequestAuth::None).await,
             CompatibleAuth::ApiKey(key) => self.send_request(body, RequestAuth::Bearer(key)).await,
             CompatibleAuth::KimiOAuth(auth) => {
-                let token = auth.access_token().await?;
+                let token = renewal::wait_for_turn(auth.access_token()).await?;
                 self.send_refreshing(body, on_request_event, &token, || {
-                    auth.force_refresh(&token)
+                    renewal::wait_for_turn(auth.force_refresh(&token))
                 })
                 .await
             }
             CompatibleAuth::MetaOAuth(auth) => {
-                let token = auth.access_token().await?;
+                let token = renewal::wait_for_turn(auth.access_token()).await?;
                 self.send_refreshing(body, on_request_event, &token, || {
-                    auth.force_refresh(&token)
+                    renewal::wait_for_turn(auth.force_refresh(&token))
                 })
                 .await
             }

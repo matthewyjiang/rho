@@ -312,32 +312,6 @@ pub(crate) fn project_hooks_path(root: &Path) -> PathBuf {
     root.join(".rho").join("hooks.toml")
 }
 
-/// Checks `text` as a session would load it from the user's hooks file at
-/// `path`, before `rho/hooks/file/set` or `rho/hooks/config/set` writes it
-/// there.
-pub(crate) fn check_user_hooks(path: &Path, text: &str) -> Result<(), HookConfigError> {
-    parse_hooks_file(path, text, HookSource::User, None, canonical_tool_names()).and_then(all_right)
-}
-
-/// Checks `text` as a session that trusts the project at `root` would load
-/// it from the project's hooks file, before `rho/hooks/config/set` writes it
-/// there: each program must be named by path, and one named so must exist.
-pub(crate) fn check_project_hooks(root: &Path, text: &str) -> Result<(), HookConfigError> {
-    parse_hooks_file(
-        &project_hooks_path(root),
-        text,
-        HookSource::Project,
-        Some(root),
-        canonical_tool_names(),
-    )
-    .and_then(all_right)
-}
-
-/// Refuses a file with a wrong entry: Rho writes none.
-fn all_right(parsed: ParsedHooks) -> Result<(), HookConfigError> {
-    parsed.wrong.into_iter().next().map_or(Ok(()), Err)
-}
-
 fn read_definitions(
     path: &Path,
     source: HookSource,

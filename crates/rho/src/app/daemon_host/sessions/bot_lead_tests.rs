@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotLevel, ContentBlock, InputAnswer, SessionAnswerParams, SessionAnswerQuery, SessionEvent,
-    SessionNewParams, SessionNewQuery,
+    BotChannelLeadParams as Target, BotId, BotLevel, ContentBlock, InputAnswer,
+    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionNewParams, SessionNewQuery,
 };
 
 use super::{parse_session, Sessions, LEAD_AGENT_ID};
@@ -67,27 +67,63 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     sessions.check_lead(&lead).await.unwrap();
     let id = parse_session(&lead).unwrap();
     let recipient = sessions.loaded().get(&id).cloned().unwrap();
-    bots.set_lead(CHANNEL, Some(lead)).unwrap();
+    let first = BotId::new(bots.id().to_string());
+    let set = |bot_id, session| {
+        sessions.channel_lead(Target::Set {
+            bot_id,
+            channel: CHANNEL.to_string(),
+            session,
+        })
+    };
+    let status = |bot_id| {
+        sessions.channel_lead(Target::Status {
+            bot_id,
+            channel: CHANNEL.to_string(),
+        })
+    };
+    assert!(serde_json::from_str::<Target>(r#"{"kind":"status","channel":"100"}"#).is_err());
+    assert!(status(BotId::new(uuid::Uuid::new_v4().to_string()))
+        .await
+        .is_err());
+    set(first.clone(), lead.clone()).await.unwrap();
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    let other = sessions
+        .bots()
+        .create(
+            "Robin",
+            rho_protocol::BotFace::default(),
+            /*additional*/ true,
+        )
+        .unwrap();
+    fake.another_in_channel(&other).await;
+    let second = BotId::new(other.id().to_string());
+    assert_eq!(status(second.clone()).await.unwrap().session, None);
+    let sibling = open(rho_protocol::IdleWake::Turn).await.unwrap().session;
+    let other_id = parse_session(&sibling).unwrap();
+    let other_lead = sessions.loaded().get(&other_id).cloned().unwrap();
+    set(second.clone(), sibling.clone()).await.unwrap();
+    assert_eq!(
+        status(first.clone()).await.unwrap().session,
+        Some(lead.clone())
+    );
+    assert_eq!(status(second.clone()).await.unwrap().session, Some(sibling));
+    let other_chat = sessions.open_bot_chat(&other).await.unwrap();
     let request = "/compact investigate the missing shipment";
     for (id, decision) in [
         (201, InputAnswer::Deny { reason: None }),
         // The fake assigns 202 to the bot's reply to the first request.
         (203, InputAnswer::AllowOnce),
+        (204, InputAnswer::AllowOnce),
     ] {
         fake.handoff(&bots, id, request);
-        let chat = || {
-            sessions
-                .loaded()
-                .values()
-                .find(|session| session.has_bot_approvals())
-                .cloned()
-        };
-        tokio::select! {
-            () = sessions.show_bot_approvals(&bots) => panic!("it stopped asking"),
-            () = until(|| chat().is_some(), "no private approval") => {}
-        }
-        let chat = chat().unwrap();
+        sessions.show_bot_approvals_now(&bots).await;
+        sessions.show_bot_approvals_now(&other).await;
+        let chat = sessions
+            .loaded()
+            .values()
+            .find(|session| session.has_bot_approvals())
+            .cloned()
+            .unwrap();
         let asked = chat.feed.attach(ResumeFrom::default()).inputs;
         let answer = |answer| {
             SessionAnswerQuery::from(SessionAnswerParams {
@@ -96,6 +132,14 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
                 answer,
             })
         };
+        assert_ne!(session_to_wire(chat.id.clone()), other_chat);
+        let wrong = SessionAnswerQuery::from(SessionAnswerParams {
+            session: other_chat.clone(),
+            request: asked[0].id,
+            answer: InputAnswer::AllowOnce,
+        });
+        assert!(Box::pin(sessions.answer(wrong)).await.is_err());
+        assert!(other.open_approvals().is_empty());
         let linked_send = InputAnswer::Answers {
             answers: [("send".to_owned(), vec![uuid::Uuid::new_v4().to_string()])].into(),
         };
@@ -103,6 +147,24 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
             .await
             .is_err());
         assert_eq!(prompts_shown(&recipient), 0);
+        if id == 203 {
+            let owner = bots.clone();
+            fake.during_message_read(move || owner.set_lead(CHANNEL, /*lead*/ None).unwrap());
+            assert!(Box::pin(sessions.answer(answer(decision))).await.is_err());
+            assert_eq!(status(first.clone()).await.unwrap().session, None);
+            set(first.clone(), lead.clone()).await.unwrap();
+            continue;
+        }
+        if id == 204 {
+            sessions
+                .channel_lead(Target::Remove {
+                    bot_id: second.clone(),
+                    channel: CHANNEL.to_string(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(status(second.clone()).await.unwrap().session, None);
+        }
         Box::pin(sessions.answer(answer(decision))).await.unwrap();
         assert!(Box::pin(sessions.answer(answer(InputAnswer::AllowOnce)))
             .await
@@ -122,7 +184,8 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
         .iter()
         .any(|block| matches!(block, ContentBlock::Text { text } if text.contains(request))));
     assert_eq!(prompts.next(), None);
-    assert_eq!(sessions.loaded().len(), 3);
+    assert_eq!(prompts_shown(&other_lead), 0);
+    assert_eq!(sessions.loaded().len(), 5);
     assert!(bots.works().is_empty());
     recipient.cancel_turn();
 }

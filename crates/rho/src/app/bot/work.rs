@@ -83,7 +83,7 @@ pub(super) struct Started {
     ask: Ask,
     work: Work,
     /// Its id, on the machine the work is on.
-    session: String,
+    pub(super) session: String,
     /// Whether its session has its first message.
     #[serde(default, skip_serializing_if = "Told::is_not")]
     told: Told,

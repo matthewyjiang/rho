@@ -16,6 +16,7 @@ use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
 
 mod client;
 mod read_worker;
+pub(crate) mod renewals;
 mod selection;
 mod startup_notice;
 pub(crate) mod under_way;

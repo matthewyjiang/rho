@@ -74,7 +74,7 @@ use crate::{
     browser::SessionBrowser,
     config::Config,
     hooks::Presence,
-    paths::BotPlace,
+    paths::{BotPlace, BotRoot},
     permission::PermissionMode,
     session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
@@ -313,7 +313,7 @@ enum Purpose<'a> {
         setup: Box<SessionSetup>,
         services: RunServices<'a>,
         /// Where it talks, if it is the bot's.
-        place: Option<BotPlace>,
+        place: Option<(BotRoot, BotPlace)>,
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
         opener: Opener,
@@ -391,21 +391,23 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
-    let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
+    let place = opening
+        .bot_address(services.rho_home)
+        .map_err(open_failed)?;
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
     let requested = match place {
-        Some(BotPlace::Chat) => for_chat(with.setup.clone()),
+        Some((_, BotPlace::Chat)) => for_chat(with.setup.clone()),
         _ => with.setup.clone(),
     };
     let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
         .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
         .watched(with.watch.clone());
-    if matches!(place, Some(BotPlace::Channel(_))) {
+    if matches!(place, Some((_, BotPlace::Channel(_)))) {
         // Whoever opens it, the channel is answered next, and its people see
         // no warning.
         environment = environment.watched(with.watch.reopened(Presence::NobodyThere));
@@ -596,10 +598,13 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    let bots = services.map(|services| services.bot);
-    let bot = bots
-        .zip(place)
-        .map(|(bots, place)| bots.session_in(place, &id));
+    let bot = match services.zip(place) {
+        Some((services, (root, place))) => {
+            let owner = services.bots.by_root(root)?;
+            Some(owner.session_in(place, &id))
+        }
+        None => None,
+    };
     let is_new = matches!(opening, Opening::New { .. });
     let is_channel = bot.as_ref().is_some_and(|bot| bot.channel().is_some());
     // An agent on another runtime runs the session's turns itself, with

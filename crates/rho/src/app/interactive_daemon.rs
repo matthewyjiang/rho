@@ -195,7 +195,7 @@ pub(super) async fn open(
         StartupSession::ById(prefix) => {
             resumed(Session::resolve_target(cwd, prefix)?, agent, bound)?
         }
-        StartupSession::BotChat => super::super::bot_cli::open_chat().await?,
+        StartupSession::BotChat(id) => super::super::bot_cli::open_chat(*id).await?,
         StartupSession::Latest(target) => resumed(target.clone(), agent, bound)?,
     };
     tui::DaemonSession::open(launch, id, tui::InitialSettings::Required(changes)).await
