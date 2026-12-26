@@ -21,20 +21,21 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    super::jobs::WorkLeft,
+    super::jobs::{TurnEnd, WorkLeft},
     awaited::{self, AwaitedWork},
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
 };
 use crate::{
     app::{
-        lost_processes::{LostInbox, LostKind},
+        lost_processes::LostKind,
+        lost_work::LostInbox,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
-        triggers::TriggerInbox,
+        triggers::{RunTurn, TriggerInbox},
     },
     subagent::RunState,
     tools::{
@@ -71,8 +72,9 @@ pub(super) struct SessionBackground {
 #[derive(Clone, Default)]
 pub(super) struct Sources {
     pub(super) processes: Option<ProcessManager>,
-    /// Those an earlier daemon's end took from the session.
-    pub(super) lost_processes: Option<LostInbox>,
+    /// What an earlier daemon's end took from the session, or an idle unload
+    /// left untold.
+    pub(super) lost_work: Option<LostInbox>,
     pub(super) subagents: Option<SubagentManager>,
     pub(super) surfaces: Option<SurfaceHost>,
     pub(super) pull_requests: Option<PullRequestInbox>,
@@ -88,7 +90,7 @@ impl Sources {
     fn of(runtime: &SessionRuntime) -> Self {
         Self {
             processes: runtime.tools().processes().cloned(),
-            lost_processes: runtime.lost_processes().cloned(),
+            lost_work: runtime.lost_work().cloned(),
             subagents: runtime.tools().subagents().cloned(),
             surfaces: runtime.tools().surfaces().cloned(),
             pull_requests: runtime.tools().pull_requests().cloned(),
@@ -133,6 +135,18 @@ impl SessionBackground {
             recording: Mutex::default(),
             dropped: CancellationToken::new(),
         }
+    }
+
+    /// Tells the triggers whose runs the session's `turn` read how it ended.
+    pub(super) fn tell_triggers(&self, turn: &wire::TurnId, end: &TurnEnd) {
+        let Some(triggers) = self.sources().triggers.clone() else {
+            return;
+        };
+        triggers.turn_ended(&match end {
+            TurnEnd::Completed | TurnEnd::Cancelled => RunTurn::Done,
+            TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunTurn::Failed,
+            TurnEnd::Interrupted => RunTurn::CutOff(turn.clone()),
+        });
     }
 
     /// The background work of session `session_id`, which waits for it as
@@ -184,9 +198,9 @@ impl SessionBackground {
         self.sources().processes
     }
 
-    /// The processes an earlier daemon's end took from the session.
-    pub(super) fn lost_processes(&self) -> Option<LostInbox> {
-        self.sources().lost_processes
+    /// See [`Sources::lost_work`].
+    pub(super) fn lost_work(&self) -> Option<LostInbox> {
+        self.sources().lost_work
     }
 
     /// The workflow runs the session started.
@@ -252,7 +266,7 @@ impl SessionBackground {
         if let Some(history) = self.history.get() {
             history.set_held(held);
         }
-        if let Some(lost) = self.lost_processes() {
+        if let Some(lost) = self.lost_work() {
             lost.set_held(held);
         }
     }
@@ -277,11 +291,8 @@ impl SessionBackground {
             .iter()
             .flat_map(ProcessManager::kept_summaries)
             .map(|kept| {
-                let sighting = Sighting::new(process_work(kept.summary), kept.started);
-                let sighting = match kept.stop_asked {
-                    true => sighting.stop_asked(),
-                    false => sighting,
-                };
+                let sighting = Sighting::new(process_work(kept.summary), kept.started)
+                    .stop_asked(kept.stop_asked);
                 match (kept.told, kept.role) {
                     (true, _) => sighting,
                     (false, ProcessRole::Task { .. }) => sighting.untold(LostKind::Task),
@@ -294,13 +305,29 @@ impl SessionBackground {
             .subagents
             .iter()
             .flat_map(|subagents| subagents.kept_children(session))
-            .map(|(started, child)| Sighting::new(subagent_work(child), started));
+            .map(|kept| {
+                let sighting = Sighting::new(subagent_work(kept.child), kept.started)
+                    .stop_asked(kept.stop_asked);
+                match kept.told {
+                    true => sighting,
+                    false => sighting.untold(LostKind::Task),
+                }
+            });
         history.observe(
             &processes
                 .chain(workflows)
                 .chain(subagents)
                 .collect::<Vec<_>>(),
         );
+    }
+
+    /// Keeps the ends the agent was not told of for its next turn, as the idle
+    /// session is about to be unloaded.
+    pub(super) fn keep_untold(&self) {
+        self.record();
+        if let Some(history) = self.history.get() {
+            history.keep_untold();
+        }
     }
 
     /// Resolves once a process, subagent or workflow run may have started
@@ -320,6 +347,7 @@ impl SessionBackground {
             .as_ref()
             .map(ProcessManager::started_owned);
         let told = sources.processes.as_ref().map(ProcessManager::told_owned);
+        let results = sources.subagents.as_ref().map(SubagentManager::told_owned);
         let subagents = sources.subagents.as_ref().map(SubagentManager::changed);
         // A turn it started may stop owing it, which settles it.
         let peers = sources.peers.as_ref().map(PeerInbox::arrived_owned);
@@ -334,6 +362,7 @@ impl SessionBackground {
                 () = or_pending(exited) => {}
                 () = or_pending(started) => {}
                 () = or_pending(told) => {}
+                () = or_pending(results) => {}
                 () = or_pending(subagents) => {}
                 () = or_pending(peers) => {}
                 () = finished => {}
@@ -394,16 +423,6 @@ impl LoadedSession {
     /// since they were last told.
     pub(super) fn report_background(&self) {
         self.feed.update_background(|| self.background.pending());
-    }
-
-    /// Stops all its background work that still runs.
-    pub(super) async fn stop_background(&self) {
-        for work in self.background.pending() {
-            if let Err(error) = self.background.stop(&work.item).await {
-                // Most often as it had ended.
-                tracing::debug!(session = %self.id, %error, "could not stop background work");
-            }
-        }
     }
 }
 

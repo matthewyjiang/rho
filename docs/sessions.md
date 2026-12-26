@@ -241,7 +241,8 @@ Copy the returned `session`, `anchor`, and excerpt `start` into a focused read:
 {"action":"read","session":"<returned handle>","anchor":"<returned anchor>","start":0,"chars":4096}
 ```
 
-Use the same explicit scope when reading a cross-project result. Reads return
+A read needs no `scope`, whichever project or machine the result is from, except
+in [the current session](#searching-the-current-session). Reads return
 one evidence message, not the entire conversation. Follow `next_start` to page
 through a long message, or `previous_anchor` / `next_anchor` to inspect adjacent
 evidence. Anchors bind the evidence's position and contents: appending messages
@@ -270,7 +271,7 @@ Because there is only one session, current-scope search pages matching
 messages rather than session groups: it returns the session handle,
 `total_matches`, and up to `limit` excerpts in `matches`, with `next_offset`
 for the rest. A message repeated in a later turn is a separate match. Read a
-match with the same scope; reads default to `repo`, which excludes this session:
+match with the same scope; reads default to `all`, which excludes this session:
 
 ```json
 {"action":"read","session":"<returned handle>","anchor":"<returned anchor>","scope":"current"}
@@ -322,8 +323,7 @@ into the current turn, use [subagents](/subagents) instead.
 | --- | --- |
 | `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
 | `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
-| `prompt` | Starts the session's next turn with `prompt`. |
-| `steer` | Adds `prompt` to the running turn's next model request. |
+| `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one: `turn` in the result says `started` or `joined`. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
 | `read` | Without an `anchor`, pages through a session's transcript, including the turn in progress. |
@@ -334,15 +334,60 @@ into the current turn, use [subagents](/subagents) instead.
 {"action":"wait","session":"<returned id>","timeout_secs":50}
 ```
 
+Every action answers in compact JSON. In a `list`, a session's `worktree`
+names its `path` only where that is not the session's `workspace`. A
+[`codemode` script](/tools-workspace/codemode) gets the whole result as `data`,
+so it can filter a long list and return only what matters:
+
+```python
+listed = call_tool("sessions", {"action": "list", "limit": 200})["data"]["sessions"]
+result = [entry["session"] for entry in listed if entry["state"] == "failed"]
+```
+
 In a daemon session whose client takes daemon turns, the agent need not
 `wait`: rho tells it when a turn it started with `new` or `prompt` ends or
 asks a question, in a turn of its own if it is idle (see
 [the daemon](/daemon#sessions-other-sessions-start)).
 
-Apart from `answer`, these are the same tools the [MCP server](/mcp-server)
-offers, with the same rules. Know these before you approve one:
+### Prompting a busy session
 
-- `new`, `prompt`, `steer`, `cancel`, and `answer` ask for approval, and
+A `prompt` never sends its message twice. What becomes of it depends on what the
+session is doing:
+
+| The session | What `prompt` does |
+| --- | --- |
+| Has no turn running | Starts its next turn. |
+| Runs a turn, or a tool in one | Joins that turn, which reads the message at its next model request. |
+| Waits for an answer or an approval | Joins the turn too, and says so with `waiting_for_input`. The message answers nothing: use `answer`, or leave it to the person. |
+| Has a turn that is queued, starting or ending, or runs `/compact` | Tries again for about 30 seconds, then fails with why. The message was not sent. |
+| Runs a turn, and the message is a command such as `/compact` | The same: a command starts a turn of its own and joins none. |
+| Runs a turn on a runtime that takes no message mid-turn | Fails at once with the runtime's reason. Send it once the turn ended. |
+
+A joined turn keeps the permissions of whoever started it. If it is cancelled,
+fails or is interrupted before its next model request, it never reads the
+message. Rho tells the agent once when a turn it joined ends, however many
+messages it sent, as for one it started, but a turn tells at most two sessions,
+and one on a [linked machine](#sessions-on-another-machine) tells only the
+session that started it. The result's last line says whether to call `wait`
+instead. A session that reports to its starter tells that starter only its
+reports, also of a turn the starter joined.
+
+If the connection breaks or the daemon stops before the answer comes, Rho can't
+know whether the message arrived. The error then says that it may have, so look with `read` or
+`wait` before sending it again.
+
+Some prompts are refused though a turn runs: one that would open the session
+in other [project trust](/daemon#environment) than it has, and one from an
+agent held to a permission mode while the turn runs in a more permissive one.
+
+Earlier releases had a `steer` action for joining a running turn. It is still
+accepted.
+
+The [MCP server](/mcp-server) offers the same actions as tools, with the same
+rules apart from `answer`'s, and keeps `steer`. Know these before you approve
+one:
+
+- `new`, `prompt`, `cancel`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
   session storage. The approval of `new` names what the call sets: a new
   worktree and the repositories it lists for one, the agent, the runtime, its
@@ -401,9 +446,11 @@ Limits apply:
   session keeps its own depth when another session prompts it, so a prompt is
   never refused for depth.
 - Two sessions that did not start each other may prompt each other in reply,
-  each from a turn the other's prompt started or whose notice it took, at most
+  each from a turn the other's prompt started or joined, or whose notice it
+  took, at most
   [`behavior.max_peer_conversation_hops`](/configuration#behavior) times, 20
-  by default, until a person prompts either one. A session and one it
+  by default. The count starts over once a person writes to either one, or the
+  session that started one of them writes to that one. A session and one it
   started never count. See
   [peer conversations](/daemon#sessions-other-sessions-start).
 - A session can have at most 512 sessions it started or prompted running or
@@ -440,9 +487,9 @@ What the other machine lets this one do there decides what the agent may do, as 
 
 - The session opens with that machine's environment, credentials and settings, in at most the mode the link allows. A stricter mode chosen for the starter's child sessions, even an inherited one, lowers that cap. Later changes on the starter don't reach a child already on another machine. Approvals wait for a person there.
 - It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
-- The cap holds a prompt but not yet a steer: such a session may steer a turn running in a more permissive mode, which a person here set. Every call it makes waits for that person's approval first, as its own mode is below bypass.
+- The cap also holds what its messages start or join: a `prompt` or `steer` to a session that runs in a more permissive mode is refused and not sent. A message of an agent here that is itself held to a mode joins a turn there, by `steer` or `prompt`, only once that machine's rho checks this: an earlier one gets nothing, and the call asks you to update rho there. The agent's `prompt` still starts a turn in a session there that isn't busy. At its limit on running sessions, a `prompt` to a machine with such an earlier rho is refused for the limit instead.
 - A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.
-- The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
+- The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each message, whether it starts a turn or joins one. A message from a person, or from the session that started one of the two, starts over only the count kept on the machine it is written to.
 - `answer` answers the questions of a session the agent started there, which the agent is told of as they open.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
 - The agent is told how a turn it started or prompted there ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
@@ -586,6 +633,7 @@ The daemon also clears a deleted session's text from Rho's databases: its title 
 Rho overwrites the text in its files. It can't reach copies your disk, file system or backups keep. A delete also leaves:
 
 - the prompts you sent, in the terminal's prompt history
+- the name of its file, with its project's folder and the time it was created, in the session index
 - files you exported
 - workflow runs the session started
 - what other sessions or linked machines got from it

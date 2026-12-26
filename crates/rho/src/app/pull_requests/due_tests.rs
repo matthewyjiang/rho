@@ -94,7 +94,7 @@ fn quiet(number: u32) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: Vec::new(),
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
@@ -412,6 +412,25 @@ fn a_lease_decides_what_a_tick_reads() {
                     .interest
                     .show(&session(), Checkout::NotGit, Shown::Linked(pr(12)), NOW);
                 read_quiet(state, 12, ago(30));
+            },
+            asked: asks(&[], &[12], &[], &[12], &[]),
+            period: SHOWN_POLL,
+        },
+        Case {
+            name: "a shown request without a watch does not retry the viewer lookup",
+            given: |state| {
+                link(state, 12);
+                state
+                    .interest
+                    .show(&session(), Checkout::NotGit, Shown::Linked(pr(12)), NOW);
+                let mut detail = quiet(12);
+                detail.viewer = super::super::model::Viewer::Unavailable;
+                read_quiet(state, 12, ago(30));
+                state
+                    .snapshots
+                    .get_mut(&pr(12))
+                    .unwrap()
+                    .saw_detail(detail, ago(30));
             },
             asked: asks(&[], &[12], &[], &[12], &[]),
             period: SHOWN_POLL,

@@ -222,6 +222,8 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
+    /// The session follows its restarted daemon again.
+    Reconnected,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -497,6 +499,8 @@ pub(super) struct ToolEntry {
     /// call runs. Set when a tool starts running; preserved across card
     /// updates; absent on historical, finished, interrupted, and preview rows.
     pub(in crate::tui) started_at: Option<Instant>,
+    /// The person ran it, with `!`.
+    pub(in crate::tui) of_person: bool,
     /// Live-layout paint cache. Boxed so [`Entry::Tool`] stays small; not cloned.
     pub(in crate::tui) render_cache: Option<Box<LiveCardRenderCache>>,
     /// What find sees of the card while it is folded. Not cloned.
@@ -511,6 +515,7 @@ impl Clone for ToolEntry {
             fold: self.fold,
             image: self.image.clone(),
             started_at: self.started_at,
+            of_person: self.of_person,
             render_cache: None,
             folded_rows: None,
         }
@@ -526,6 +531,22 @@ impl ToolEntry {
         )
     }
 
+    /// Whether it stands among the messages of a bot's talk: a message, what
+    /// the person ran, or questions with their answers.
+    pub(in crate::tui) fn is_said(&self) -> bool {
+        self.visible_in_zen()
+            || self.of_person
+            || super::daemon_answers::is_questions(&self.presentation)
+    }
+
+    /// The card of a command the person ran with `!`.
+    pub(in crate::tui) fn of_person(card: rho_protocol::display::ToolCard) -> Self {
+        Self {
+            of_person: true,
+            ..Self::new(card, /*expanded*/ true, None, None)
+        }
+    }
+
     pub(in crate::tui) fn new(
         presentation: impl Into<rho_protocol::display::Presentation>,
         expanded: bool,
@@ -538,6 +559,7 @@ impl ToolEntry {
             fold: CardFold::Preview,
             image,
             started_at,
+            of_person: false,
             render_cache: None,
             folded_rows: None,
         }
@@ -565,6 +587,8 @@ pub(in crate::tui) enum CardFold {
 pub(super) enum Entry {
     User(String),
     Assistant(AssistantEntry),
+    /// By another than the person, in a talk with the bot.
+    Said(super::bot_talk::Said),
     Reasoning(ReasoningEntry),
     Tool(ToolEntry),
     /// An A2UI surface, under the card of the `ui` call that showed it.

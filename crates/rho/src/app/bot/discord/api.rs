@@ -4,7 +4,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
+    header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
 use rho_protocol::SecretValue;
@@ -227,7 +227,7 @@ impl Api {
         // One part of the path, whatever is in it.
         let emoji: String = url::form_urlencoded::byte_serialize(emoji.as_bytes()).collect();
         let route = format!("/channels/{place}/messages/{message}/reactions/{emoji}/@me");
-        let request = self.request(Method::PUT, &route, "");
+        let request = self.bodiless(Method::PUT, &route);
         self.write("PUT /channels/messages/reactions", request)
             .await
     }
@@ -235,7 +235,7 @@ impl Api {
     /// Shows for about ten seconds that the bot is writing in `channel`.
     pub(in crate::app::bot) async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
         let route = format!("/channels/{channel}/typing");
-        let request = self.request(Method::POST, &route, "");
+        let request = self.bodiless(Method::POST, &route);
         self.write(&format!("POST {route}"), request).await
     }
 
@@ -335,6 +335,12 @@ impl Api {
             status if status.is_success() => read(response).await,
             status => Err(refused(status)),
         }
+    }
+
+    /// A write without a body, whose length the client leaves out by itself.
+    /// A server may refuse it then with a 411.
+    fn bodiless(&self, method: Method, path: &str) -> RequestBuilder {
+        self.request(method, path, "").header(CONTENT_LENGTH, 0)
     }
 
     /// Sends `request`, which writes something, and tells why Discord did not

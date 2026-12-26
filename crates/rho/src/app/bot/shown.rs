@@ -62,11 +62,14 @@ impl Bots {
         let state = self.state();
         let State { record, live } = &*state;
         let on_discord = |discord| self.shown_discord(discord, live);
-        BotState::new(record.bot.as_ref().map(|bot| {
+        let bot = record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
             let chat = bot.chat.clone().map(SessionId::new);
             Bot::new(&bot.name, bot.face, chat, discord)
-        }))
+        });
+        let removal_waits = record.removal.as_ref();
+        let removal_waits = removal_waits.and_then(|_| live.removal_failed.clone());
+        BotState::new(bot, removal_waits)
     }
 
     fn shown_discord(&self, discord: &record::Discord, live: &Live) -> BotDiscord {

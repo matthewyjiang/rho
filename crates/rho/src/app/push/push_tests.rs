@@ -19,8 +19,8 @@ use super::{
     jwt::{tests::verified, Signer},
     sender::{ApnsSender, Endpoints},
     test_key::{TEST_KEY_ID, TEST_KEY_PEM, TEST_TEAM_ID},
-    trigger::Due,
-    Push, PushContext, Target,
+    trigger::{Category, Due},
+    Notification, Push, PushContext, Target,
 };
 
 /// RFC 9180 A.2.1's receiver keys, as `docs/push.md`'s vector uses them:
@@ -220,6 +220,21 @@ fn due(session: &SessionId, request: &wire::SessionEvent) -> Due {
 
 fn title() -> Option<String> {
     Some("Fix the flaky test".to_owned())
+}
+
+// Covers: what the bot asks taking a tool approval, and its buttons, off the
+// lock screen, as Apple replaces a notification by one with the same id
+// Owner: push notification.
+#[test]
+fn what_the_bot_asks_replaces_no_other_request() {
+    let session = SessionId::new("sess-1");
+    let approval = due(&session, &approval(7));
+    let of_bot = Due {
+        category: Category::Bot,
+        ..approval.clone()
+    };
+    let id = |due| Notification::request(due, "").collapse_id;
+    assert_ne!(id(&of_bot), id(&approval));
 }
 
 // Covers: a waiting spell's push is one POST to the device's

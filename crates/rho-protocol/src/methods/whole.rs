@@ -135,7 +135,7 @@ impl Method for SessionMcpReloadAnswered {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+/// NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
 ///
 /// [`JobListParams`] cannot gain fields in a minor, so the query that
 /// carries them travels under this marker until the major.
@@ -173,7 +173,7 @@ impl Method for SessionNewQueried {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// [`SessionSteerParams`] cannot gain fields in a minor, so the query that
 /// carries the attachments travels under this marker until the major.

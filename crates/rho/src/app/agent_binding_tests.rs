@@ -798,13 +798,59 @@ fn provider_without_auth_keeps_compatible_host_auth() {
         },
         &host,
         /*model_override*/ None,
-        &credentials(&["xai-api-key"]),
+        &credentials(&["xai-api-key", "xai-oauth"]),
     )
     .unwrap();
     let config = bound.rho_config().unwrap();
     assert_eq!(config.expect_conversation_model().provider, "xai");
     assert_eq!(config.expect_conversation_model().auth, "xai-oauth");
     assert_eq!(config.expect_conversation_model().model, "grok-4.5");
+}
+
+// Covers: with both credentials, a root agent's own model is bound on the
+// account its session will run on, so `fast`, which only the account serves,
+// is not refused for the key; and a child on another provider than its
+// parent's takes the auth the file names for it.
+// Owner: agent binding
+#[test]
+fn a_model_without_auth_binds_on_what_its_role_runs_on() {
+    let file = |auth: &str| {
+        Config::parse_settings(&format!(
+            "[model]\nprovider = \"xai\"\nmodel = \"grok-4.7\"\n{auth}"
+        ))
+        .unwrap()
+    };
+    let mut on_openai = file("auth = \"xai-api-key\"\n");
+    on_openai.set_conversation_model(
+        "openai".into(),
+        "gpt-5.5".into(),
+        "api-key".into(),
+        crate::config::AuthOrigin::Configured,
+    );
+    for (host, role, fast, expected) in [
+        (file(""), AgentRole::DaemonRoot, true, "xai-oauth"),
+        (file(""), AgentRole::Workflow, true, "xai-oauth"),
+        (on_openai, AgentRole::Delegated, false, "xai-api-key"),
+    ] {
+        let bound = AgentBinder::bind_with_credentials(
+            definition_with_model(ModelPolicy::Prefer(ModelSelection {
+                provider: Some("xai".into()),
+                model: "grok-4.7".into(),
+                auth: None,
+                fast,
+            })),
+            AgentInvocation {
+                role,
+                available_tools: capabilities(),
+            },
+            &host,
+            /*model_override*/ None,
+            &credentials(&["xai-api-key", "xai-oauth"]),
+        )
+        .unwrap();
+        let runs = bound.rho_config().unwrap().expect_conversation_model();
+        assert_eq!(runs.auth, expected, "{role:?}");
+    }
 }
 
 // Covers: explicit auth pin overrides host auth for the bound run
@@ -879,7 +925,7 @@ fn provider_switch_without_auth_uses_available_host_credentials() {
         (
             "provider: xai\nmodel: grok-4.5",
             &["xai-oauth", "xai-api-key"],
-            "xai-api-key",
+            "xai-oauth",
         ),
         ("provider: xai\nmodel: grok-4.5", &[], "xai-api-key"),
         ("provider: xai\nmodel: grok-4.5", &["codex"], "xai-api-key"),
@@ -1216,19 +1262,20 @@ fn configured_model_override_replaces_the_definition_model() {
 // Covers: an entry that names no auth moves its agent to another provider's
 // account, such as from an OpenAI key to the conversation's ChatGPT login or
 // back, or off the auth it has always had while that one has credentials.
-// Goes over every provider and every auth a conversation can have.
+// Goes over every built-in provider and every auth a conversation can have.
 // Owner: agent binding
 #[test]
 fn a_configured_agent_stays_on_the_provider_its_entry_names() {
     use rho_providers::{
         credentials::CredentialStore,
-        provider::{providers, ProviderAuthKind},
+        provider::{builtin_providers, ProviderAuthKind},
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
+    // Not `providers()`, which adds the custom hosts another test has active.
     let chat = || {
-        providers()
-            .into_iter()
+        builtin_providers()
+            .iter()
             .filter(|provider| provider.serves_chat())
     };
     let mut moved = Vec::new();
@@ -1279,7 +1326,8 @@ fn a_configured_agent_stays_on_the_provider_its_entry_names() {
 }
 
 // Covers: a configured agent whose entry names no auth asks for the
-// provider's default when only another of its auths has credentials.
+// provider's default when only another of its auths has credentials, or
+// bills an API key beside an account someone signed in to.
 // Owner: agent binding
 #[test]
 fn a_configured_agent_uses_the_sign_in_that_is_there() {
@@ -1289,11 +1337,12 @@ fn a_configured_agent_uses_the_sign_in_that_is_there() {
         // The AWS CLI holds that login, so the store holds nothing.
         ("aws-bedrock", &[][..], "aws-login"),
         ("xai", &["xai-oauth"], "xai-oauth"),
+        ("xai", &["xai-api-key", "xai-oauth"], "xai-oauth"),
     ] {
         std::fs::write(
             &path,
             format!(
-                "[model]\nprovider = \"openai\"\nmodel = \"m\"\n\n[internal_agents.test]\nprovider = \"{provider}\"\nmodel = \"n\"\n"
+                "[model]\nprovider = \"openai\"\nmodel = \"m\"\n\n[internal_agents.test]\nprovider = \"{provider}\"\nmodel = \"grok-4.7\"\n"
             ),
         )
         .unwrap();

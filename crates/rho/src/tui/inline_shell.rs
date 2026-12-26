@@ -484,11 +484,8 @@ impl super::App {
                 exit_code: "cancelled".into(),
                 ok: false,
             };
-            self.insert_entry(&super::Entry::Tool(super::ToolEntry::new(
+            self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
                 display_card(&output, task.mode.included_in_context()),
-                true,
-                None,
-                None,
             )));
         }
         self.set_status("inline shell cancelled");
@@ -612,11 +609,8 @@ impl super::App {
             })?;
         }
         self.finish_streams();
-        self.insert_entry(&super::Entry::Tool(super::ToolEntry::new(
+        self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
             display_card(&output, task.mode.included_in_context()),
-            true,
-            None,
-            None,
         )));
         self.refresh_git_after_command(Some(output.command.as_str()));
         self.set_status(if output.ok {

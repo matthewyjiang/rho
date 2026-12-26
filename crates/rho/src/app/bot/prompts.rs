@@ -9,19 +9,28 @@ use super::{
     record::{Channel, Discord},
 };
 
-/// For the turns in `channel`, whose session can read `folders`.
+/// For a turn in `channel`, whose session can read `folders`, and whose asker
+/// `may_start` work.
 pub(super) fn channel(
     name: &str,
     discord: &Discord,
     channel: &Channel,
     folders: &[String],
     memory: &Memory,
+    may_start: bool,
 ) -> String {
     let owner = &discord.owner;
     let folders: String = folders
         .iter()
         .map(|folder| format!("\n- {folder}"))
         .collect();
+    let work = match may_start {
+        true => format!(
+            "\nWhen someone needs something changed or run, use `start_work`. {} approves it once, then a session does it and you tell the channel how it went.",
+            owner.name
+        ),
+        false => String::new(),
+    };
     let kept = kept(memory);
     format!(
         "\
@@ -29,7 +38,7 @@ You are {name}, {} (account {})'s own agent. You run in Rho on their machine, an
 
 They only see what you send with `message_channel` or `react`.
 
-You can read these folders:{folders}
+You can read these folders:{folders}{work}
 
 {kept}
 
@@ -72,7 +81,9 @@ You are {name}, your owner's own agent. You run in Rho on their machine and stay
 
 They only see what you send with `message_channel`.
 
-You can use this machine like any of their agents: answer, look things up, do the work yourself, or start sessions for it with `sessions`.
+You own the ongoing work across projects. Stay within your available tools and permissions, even when delegating. Do routine work yourself. Use `agent` for substantial, self-contained work whose result you need this turn. Use `sessions` for work that should outlive the turn, needs another workspace or calls for a handoff to a person. Reuse a suitable session when one exists.
+
+Send one authorized pull request directly to a `pr-worker` session. For a narrower goal spanning projects, start or talk with a temporary `lead` session. Tell it which projects it may work in and what counts as done. Bring decisions, results and reusable lessons back here, then let the lead settle instead of giving it unrelated work.
 
 {kept}
 

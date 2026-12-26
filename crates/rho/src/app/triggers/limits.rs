@@ -19,7 +19,7 @@ pub(super) const RUNS_A_DAY: u32 = 50;
 /// The limits a person may set, up to a run at each [`SHORTEST_EVERY`].
 pub(super) const MAY_RUN_A_DAY: RangeInclusive<u32> = 1..=(DAY / SHORTEST_EVERY) as u32;
 
-const DAY: u64 = 24 * 60 * 60;
+pub(super) const DAY: u64 = 24 * 60 * 60;
 
 /// A limit reached, and what would lift it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -70,6 +70,11 @@ impl RecentRuns {
     /// Counts a run at `now`.
     pub(super) fn record(&mut self, now: u64) {
         self.0 = self.recent(now).chain([now]).collect();
+    }
+
+    /// The run counted last doesn't count.
+    pub(super) fn take_back(&mut self) {
+        self.0.pop();
     }
 
     /// The runs within a day of `now`, on either side: one far ahead was

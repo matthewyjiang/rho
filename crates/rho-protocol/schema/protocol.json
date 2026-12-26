@@ -2234,7 +2234,7 @@
           "type": "object"
         },
         {
-          "description": "The folder is in no Git repository, so it has no worktrees.",
+          "description": "The folder is not the top one of a Git repository: it is in none, or\nbelow its top, and a worktree would have all of the repository.",
           "properties": {
             "kind": {
               "const": "no_repository",
@@ -2296,6 +2296,54 @@
       ],
       "type": "object"
     },
+    "BotPart": {
+      "description": "The bot, or a part of it that can be deleted by itself.",
+      "oneOf": [
+        {
+          "description": "As [`BOT_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "whole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_DISCORD_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_CHANNEL_REMOVE`] deletes it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2313,6 +2361,62 @@
         }
       ],
       "description": "A tool that reads for a channel. Protocol minors may add tools."
+    },
+    "BotRemoval": {
+      "description": "What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].",
+      "properties": {
+        "channel_conversations": {
+          "description": "How many conversations in channels, earlier ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chat": {
+          "description": "Its private chat.",
+          "type": "boolean"
+        },
+        "file_count": {
+          "description": "How many such files there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Some of the files in the folder that goes which Rho didn't put there,\nby their path in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "description": "Its `MEMORY.md`.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Its Discord token.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "channel_conversations",
+        "memory",
+        "token",
+        "file_count"
+      ],
+      "type": "object"
+    },
+    "BotRemovalParams": {
+      "description": "Params of [`BOT_REMOVAL`].",
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/BotPart"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -2381,6 +2485,13 @@
               "type": "null"
             }
           ]
+        },
+        "removal_waits": {
+          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2412,6 +2523,17 @@
           "description": "The project, as a person reads it: from `~` under their home.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine `folder` is on and the session starts on; absent\nfor the bot's own."
+        },
         "mode": {
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."
@@ -2425,6 +2547,23 @@
         "folder",
         "task",
         "mode"
+      ],
+      "type": "object"
+    },
+    "BotWorkFor": {
+      "description": "Whose work a prompt starts ([`super::SessionPromptQuery::for_bot`]).",
+      "properties": {
+        "asker": {
+          "$ref": "#/$defs/BotAsker"
+        },
+        "task": {
+          "$ref": "#/$defs/DiscordMessage",
+          "description": "The task, as the bot, which wrote it, is named."
+        }
+      },
+      "required": [
+        "asker",
+        "task"
       ],
       "type": "object"
     },
@@ -5726,7 +5865,7 @@
         },
         {
           "const": "job_changes",
-          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores both fields and answers every job\nonce, so a client polls it instead.",
+          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
           "type": "string"
         },
         {
@@ -6007,6 +6146,11 @@
         {
           "const": "trigger_daily_limit",
           "description": "It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).\nAn earlier daemon ignores it and keeps the normal one, so a client\nsends it only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.\n\nA daemon of an earlier minor ignores the field, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "steer_mode_caps",
+          "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
           "type": "string"
         },
         {
@@ -7019,9 +7163,23 @@
     "DiscordMessage": {
       "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
       "properties": {
+        "avatar_url": {
+          "description": "The writer's global Discord CDN picture, also a fallback if the server picture fails.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bot": {
           "description": "Whether a bot wrote it, or a webhook, which takes any name.",
           "type": "boolean"
+        },
+        "member_avatar_url": {
+          "description": "The writer's picture for this server. Validate both URLs before fetching.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "description": "The name of whoever wrote it, as it was then.",
@@ -7327,7 +7485,7 @@
           "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
         },
         "host": {
-          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to.",
+          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to. For Discord\npictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,\nwithout credentials or redirects. Older daemons refuse that pairing.",
           "type": "string"
         },
         "max_bytes": {
@@ -7399,7 +7557,7 @@
           "type": "object"
         },
         {
-          "description": "A program someone wrote to connect another forge.",
+          "description": "A program connecting another forge, built in or configured by the user.",
           "properties": {
             "kind": {
               "const": "adapter",
@@ -7587,7 +7745,7 @@
       "anyOf": [
         {
           "const": "built_in",
-          "description": "It is `github.com`, which rho serves with no config.",
+          "description": "Rho serves this host without configuration.",
           "type": "string"
         },
         {
@@ -9669,6 +9827,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_held",
+          "description": "Something keeps a trigger from running, and a person should look.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -11225,7 +11388,7 @@
       "description": "Params of [`JOB_CHANGED`]: what changed in the jobs the connection's\nfollowing [`JOB_LIST`] lists since its answer or the last notification.\nThe daemon sends one when a job is added, moves or is forgotten, about\nevery half second while a job's `live` state changes, and none when\nnothing changed.",
       "properties": {
         "jobs": {
-          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does.",
+          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does, unless the\nclient counts that time itself ([`JobListQuery::counts_turn_time`]).",
           "items": {
             "$ref": "#/$defs/JobSummary"
           },
@@ -11271,8 +11434,12 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores both fields and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
       "properties": {
+        "counts_turn_time": {
+          "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
+          "type": "boolean"
+        },
         "finished": {
           "anyOf": [
             {
@@ -12691,6 +12858,17 @@
             }
           ],
           "description": "What keeps it from running, or kept its last run from a session."
+        },
+        "last_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run whose turn failed, for a day, also when a later one went\nwell."
         },
         "last_run": {
           "anyOf": [
@@ -15195,11 +15373,15 @@
           "type": "object"
         },
         {
-          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "description": "Someone wrote it on Discord, to the bot in a channel, or had the bot\nask for the work it is. The message's text is what the model gets,\nwith notes for it: show `messages`.",
           "properties": {
             "account": {
               "description": "The account's id.",
               "type": "string"
+            },
+            "approved": {
+              "description": "Whether it is the first message of work the account asked for and\nthe person approved ([`super::BotAction::StartWork`]). `messages`\nthen has one, the task, which the bot wrote.",
+              "type": "boolean"
             },
             "channel": {
               "description": "The channel's name as it was then.",
@@ -15210,7 +15392,7 @@
               "type": "string"
             },
             "messages": {
-              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. Of the bot's account it\nhas only what Rho itself said there, such as that work is over:\nwhat the session sent is in its `message_channel` calls. For\ndisplay alone.",
               "items": {
                 "$ref": "#/$defs/DiscordMessage"
               },
@@ -15248,7 +15430,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a\nkind with `..`."
     },
     "MissingHook": {
       "description": "An entry of a hooks file, or a whole file, that does not run because\nsomething in it is wrong. Every other entry and file still does.",
@@ -16789,6 +16971,17 @@
               "const": "bot_approval",
               "type": "string"
             },
+            "machine": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DaemonId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The linked machine `session` is on; absent when it is on the\nbot's own."
+            },
             "session": {
               "anyOf": [
                 {
@@ -16798,7 +16991,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The session a yes started; absent when it started none."
+              "description": "The session a yes started, by its id on the machine it is on;\nabsent when it started none."
             }
           },
           "required": [
@@ -25529,6 +25722,17 @@
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The prompting client's environment, which the processes this turn\nstarts run with, and those of later turns until another prompt\nbrings another. Processes already running keep theirs. One whose\nproject trust is not the session's is refused as\n[`crate::ErrorCode::ProjectTrustMismatch`]."
         },
+        "for_bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkFor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The work this prompt starts, which the person approved on the linked\nmachine that sends it, where their bot is: the message is marked\n[`MessageOrigin::approved_work`]. It gives no right. The daemon writes\nthe message itself, from this alone: the prompt's `content` is not\nread. It takes it only from a linked machine, as the first prompt of a\nsession that machine started, and without [`Self::from_address`]: the turn owes no notice, as that\nmachine follows the session. Anyone else's is ignored, as by a daemon\nthat does not name [`super::DaemonFeature::LinkedBot`]."
+        },
         "from": {
           "anyOf": [
             {
@@ -26414,7 +26618,7 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
+      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
         "attachments": {
           "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
@@ -26466,6 +26670,17 @@
             }
           ],
           "description": "The client's name for this steer, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nsteer whose key an earlier steer on the session named stages\nnothing and answers with that steer's id, even after its turn\nended, so it applies once. The daemon compares only the key, never\nthe text. It knows a key while it has the session loaded, and the\nkeys of the session's latest turn across unloads and restarts. A\nsteer and a prompt naming the same key are unrelated. An empty key\nis [`crate::ErrorCode::InvalidParams`]. Send it only to a daemon that\nnames [`crate::methods::DaemonFeature::SteerRetries`]: an earlier one\nignores it and stages a steer sent again a second time."
+        },
+        "max_permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The most permissive mode the session may run in for the steer to\njoin its turn, as [`crate::methods::SessionGrant::max_permission_mode`]\nholds a prompt: above it, the steer is\n[`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any\nmode. Send it only to a daemon that names\n[`crate::methods::DaemonFeature::SteerModeCaps`]: an earlier one\nignores it."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -30530,6 +30745,25 @@
       ],
       "type": "object"
     },
+    "TriggerFailure": {
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
+      "properties": {
+        "at": {
+          "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "at",
+        "session"
+      ],
+      "type": "object"
+    },
     "TriggerHold": {
       "anyOf": [
         {
@@ -33851,6 +34085,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
+    "rho/bot/removal": {
+      "params": {
+        "$ref": "#/$defs/BotRemovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotRemoval"
       }
     },
     "rho/bot/remove": {

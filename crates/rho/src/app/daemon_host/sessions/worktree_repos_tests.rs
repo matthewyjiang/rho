@@ -19,7 +19,8 @@ use crate::{
         pull_requests::ScriptedForge,
     },
     git::test_git::git,
-    worktree::Start,
+    workspace::ProjectTrust,
+    worktree::{Allowed, Start},
 };
 
 // Covers: the repositories a session's worktree is added of are those
@@ -165,7 +166,10 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
             .map(|name| (*name).to_owned())
             .collect::<Vec<_>>()
     };
-    let refusal = |error: RpcError| (error.error_code(), error.message);
+    let refusal = |why: NotOpened| {
+        let error = RpcError::from(why);
+        (error.error_code(), error.message)
+    };
 
     let none_named = add_for_session(
         root,
@@ -173,6 +177,7 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
         &found,
         &[],
         Start::Head,
+        Allowed::Nothing,
         &CancellationToken::new(),
     )
     .await;
@@ -182,6 +187,7 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
         &found,
         &names(&["api", "api-feature"]),
         Start::Head,
+        Allowed::Nothing,
         &CancellationToken::new(),
     )
     .await;
@@ -192,6 +198,7 @@ async fn a_folder_of_repositories_gets_a_worktree_of_each_one_named() {
         &found,
         &names(&["src/web", "api"]),
         Start::Head,
+        Allowed::Nothing,
         &CancellationToken::new(),
     )
     .await
@@ -271,8 +278,17 @@ async fn a_search_cut_short_with_none_found_is_not_a_folder_of_none() {
     ] {
         let opened_in = Workspace::parse("cwd", &folder).unwrap();
         let stopping = CancellationToken::new();
-        let added = add_for_session(root, &opened_in, found, named, Start::Head, &stopping).await;
-        ended.push(added.map(|_| ()).map_err(|error| error.message));
+        let added = add_for_session(
+            root,
+            &opened_in,
+            found,
+            named,
+            Start::Head,
+            Allowed::Nothing,
+            &stopping,
+        )
+        .await;
+        ended.push(added.map(|_| ()).map_err(|why| RpcError::from(why).message));
     }
 
     let cut = cut(&workspace);
@@ -302,9 +318,29 @@ async fn a_repository_inside_another_gets_no_worktree_of_its_own() {
     let both = ["src".to_owned(), "src/web".to_owned()];
     let stopping = CancellationToken::new();
 
-    let refused = add_for_session(root, &opened_in, &found, &both, Start::Head, &stopping).await;
-    let refused = refused.err().and_then(|error| error.error_code());
-    let outer = add_for_session(root, &opened_in, &found, &[], Start::Head, &stopping).await;
+    let refused = add_for_session(
+        root,
+        &opened_in,
+        &found,
+        &both,
+        Start::Head,
+        Allowed::Nothing,
+        &stopping,
+    )
+    .await;
+    let refused = refused
+        .err()
+        .and_then(|why| RpcError::from(why).error_code());
+    let outer = add_for_session(
+        root,
+        &opened_in,
+        &found,
+        &[],
+        Start::Head,
+        Allowed::Nothing,
+        &stopping,
+    )
+    .await;
 
     let folder = outer.unwrap().made.worktree.path;
     assert_eq!(
@@ -333,7 +369,16 @@ async fn a_folder_made_for_a_session_is_removed_deleted_and_brought_back() {
     let names = ["api", "src/web"];
     let (named, stopping) = (names.map(str::to_owned), CancellationToken::new());
     let root = &sessions.worktrees.root;
-    let added = add_for_session(root, &opened_in, &found, &named, Start::Head, &stopping).await;
+    let added = add_for_session(
+        root,
+        &opened_in,
+        &found,
+        &named,
+        Start::Head,
+        Allowed::Nothing,
+        &stopping,
+    )
+    .await;
     let added = added.unwrap();
     let (folder, branch) = (
         added.made.worktree.path.clone(),
@@ -367,7 +412,9 @@ async fn a_folder_made_for_a_session_is_removed_deleted_and_brought_back() {
         }
         let gone = !folder.exists();
         let mut record = sessions.jobs.list().remove(0);
-        let back = sessions.restore_worktree(&mut record, Restore::Turns).await;
+        let back = sessions
+            .restore_worktree(&mut record, Restore::Turns, ProjectTrust::Untrusted)
+            .await;
         let on = names.map(|name| git(&folder.join(name), &["branch", "--show-current"]));
         ends.push((gone, back.unwrap(), on));
     }

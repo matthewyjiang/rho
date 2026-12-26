@@ -65,7 +65,19 @@ pub(super) fn shell_result_card(
             });
         }
     }
-    if let Some(code) = parsed.exit_code {
+    if parsed.running && status == ToolCardStatus::Ok {
+        // Words that stay true once the command ended too.
+        let seconds = parsed.duration_ms.unwrap_or_default() / 1000;
+        let (value, label) = match seconds {
+            seconds if seconds > 0 && seconds % 60 == 0 => (seconds / 60, "min"),
+            seconds => (seconds, "s"),
+        };
+        card.push_fact(ToolFact::Count {
+            value,
+            label: label.into(),
+            detail: Some("then in background".into()),
+        });
+    } else if let Some(code) = parsed.exit_code {
         card.push_fact(ToolFact::Exit {
             code,
             duration_ms: parsed.duration_ms,

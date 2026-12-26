@@ -60,6 +60,7 @@ use std::{
 use rho_protocol::{
     self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
+use tokio::sync::Notify;
 
 use crate::{
     app::{
@@ -101,6 +102,8 @@ const TURN_START_EVICTED: &str =
 /// A loaded session's event stream.
 pub(super) struct Feed {
     state: Mutex<FeedState>,
+    /// Told as the session settles, or as the feed closes.
+    settled: Notify,
 }
 
 struct FeedState {
@@ -132,12 +135,9 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
-    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
-    /// push can tell its spell is still the one under way.
-    spells: u64,
-    /// Whether the push of the last spell told no one, which ended it
-    /// though requests may still wait.
-    last_push_missed: bool,
+    /// The waiting spells `inputs` started, for each `Asks`
+    /// (`feed_spells.rs`).
+    spells: [spells::Spells; 2],
     /// The requests that wait on the person and whose push went, whether or
     /// not it arrived: none starts a spell again.
     pushed: BTreeSet<wire::InputRequestId>,
@@ -302,6 +302,7 @@ impl Feed {
         agent: String,
     ) -> Self {
         Self {
+            settled: Notify::new(),
             state: Mutex::new(FeedState {
                 guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
@@ -318,8 +319,7 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
-                spells: 0,
-                last_push_missed: false,
+                spells: Default::default(),
                 pushed: BTreeSet::new(),
                 title,
                 first_message: None,
@@ -416,6 +416,19 @@ impl Feed {
         }
     }
 
+    /// Tells attached clients the session runs in `mode` now, its other
+    /// options as they are, unless it already does.
+    pub(super) fn update_permission_mode(&self, mode: wire::PermissionMode) {
+        let mut state = self.state();
+        if state.options.permission_mode.current != mode {
+            let mut options = state.options.clone();
+            options.permission_mode.current = mode;
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
     /// Tells attached clients the session runs as agent `id` now, unless
     /// they already know: an `/agent:` rebind changes it.
     pub(super) fn update_agent(&self, id: &str) {
@@ -494,6 +507,9 @@ impl Feed {
         };
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
+        }
+        if activity == wire::SessionActivity::Settled {
+            self.settled.notify_waiters();
         }
         activity
     }
@@ -736,6 +752,7 @@ impl Feed {
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
+        self.settled.notify_waiters();
     }
 
     fn state(&self) -> MutexGuard<'_, FeedState> {
@@ -936,6 +953,8 @@ mod guest;
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_settled.rs"]
+mod settled;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;

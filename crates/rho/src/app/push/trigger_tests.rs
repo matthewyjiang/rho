@@ -100,7 +100,7 @@ fn a_spells_request_becomes_its_push() {
     let of_bot = due(&requested(4, of_bot, /*held_by*/ None));
     assert_eq!(
         (of_bot.category, &*of_bot.question, of_bot.choices),
-        (Category::Question, "Needs you", None)
+        (Category::Bot, "Needs you", None)
     );
     assert_eq!(
         [question(2, None), requested(3, plan, /*held_by*/ None)].map(|event| {

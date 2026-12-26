@@ -196,6 +196,10 @@ impl Store {
         UnderWay::of(&self.requests, self.current())
     }
 
+    pub(super) fn document_failure(&self, loader: &str) -> Option<String> {
+        self.requests.document_failure(loader)
+    }
+
     pub(super) fn request(&self, id: RequestId) -> Option<Request> {
         self.requests.get(id)
     }

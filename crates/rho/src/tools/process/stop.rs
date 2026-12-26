@@ -7,7 +7,8 @@ use rho_sdk::tool::ToolTextFilter;
 use tokio::sync::{mpsc, Notify};
 
 use super::{
-    manager::{ended, snapshot, SharedRecord},
+    manager::{ended, snapshot},
+    record::SharedRecord,
     types::{terminal, Chunk, Snapshot, Stream},
     ProcessManager,
 };
@@ -134,7 +135,7 @@ impl Drop for ExitClaim {
             let _delivery = crate::app::notification_delivery::lock();
             let mut record = self.record.lock().unwrap();
             record.exit_claims -= 1;
-            record.result_pending()
+            record.news_pending()
         };
         if untold {
             self.exited.notify_waiters();

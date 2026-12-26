@@ -25,13 +25,13 @@ use super::{
 use crate::{
     agent::{BOT_AGENT_ID, LEAD_AGENT_ID},
     app::{
-        bot::{self, Asker, BotSession, Bots, ChannelSession, Refused},
+        bot::{Asker, BotSession, Bots, ChannelSession, Refused},
         session_runtime::SessionRuntime,
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
-    paths::{bot_folder, bot_place, BotPlace},
+    paths::{bot_place, BotPlace},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     workspace::{HooksSaid, ProjectTrust},
@@ -40,12 +40,8 @@ use crate::{
 /// The bot's folders are no projects: its sessions trust no hooks there.
 pub(super) const NO_HOOKS: HooksSaid = HooksSaid::Trust(ProjectTrust::Untrusted);
 
-/// The bot of the daemon at `rho_home`, whose sessions' jobs are `jobs`;
-/// none, and nothing read of it, while the bot is off.
-fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Option<Bots> {
-    if !bot::is_on() {
-        return None;
-    }
+/// The bot of the daemon at `rho_home`, whose sessions' jobs are `jobs`.
+fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Bots {
     let jobs = Arc::clone(jobs);
     let lead_name = move |folder: &Path| {
         let of_folder = jobs.list().into_iter().filter(|job| {
@@ -56,12 +52,12 @@ fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Option<Bots> {
         });
         of_folder.filter_map(|job| job.title).next_back()
     };
-    Some(Bots::open(
+    Bots::open(
         &rho_home.join("daemon"),
         rho_home,
         Arc::new(UntrackedCredentialStore),
         Box::new(lead_name),
-    ))
+    )
 }
 
 /// `engine`'s session as one of the bot, if it is one.
@@ -131,20 +127,13 @@ impl Sessions {
         Self::with_bot(jobs, rho_home, forges, bot)
     }
 
-    /// The bot, or the answer of a daemon that has none to offer.
-    pub(in crate::app::daemon_host) fn bot(&self) -> Result<&Bots, RpcError> {
-        self.bot
-            .as_ref()
-            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, "this Rho has no bot"))
+    pub(in crate::app::daemon_host) fn bot(&self) -> &Bots {
+        &self.bot
     }
 
-    pub(in crate::app::daemon_host) fn has_bot(&self) -> bool {
-        self.bot.is_some()
-    }
-
-    /// Whether `folder` is the private chat's, also while the bot is off.
+    /// Whether `folder` is the private chat's.
     pub(in crate::app::daemon_host) fn is_chat_folder(&self, folder: &Path) -> bool {
-        bot_folder(folder, &self.rho_home) == Some(BotPlace::Chat)
+        bot_place(folder, &self.rho_home) == Some(BotPlace::Chat)
     }
 
     /// The folder session `id` works in; `SessionNotFound` for none here.
@@ -255,14 +244,15 @@ impl Sessions {
     }
 
     /// Keeps the bot connected, its channels answered and what it asks
-    /// open, until the daemon starts stopping.
+    /// open, and deletes what was removed of it, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
-        if let Some(bot) = &self.bot {
-            tokio::join!(
-                bot.run(self.stopping.cancelled()),
-                self.answer_channels(bot),
-                self.show_bot_approvals(bot),
-            );
-        }
+        let bot = &self.bot;
+        tokio::join!(
+            bot.run(self.stopping.cancelled()),
+            self.answer_channels(bot),
+            self.show_bot_approvals(bot),
+            self.follow_works(bot),
+            self.finish_removals(bot),
+        );
     }
 }

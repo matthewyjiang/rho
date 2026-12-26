@@ -262,7 +262,7 @@ impl App {
                 self.set_status("answers submitted");
                 // Its own card shows them, too, once the agent has them,
                 // except in zen mode, which hides it.
-                let on_card = self.shown_questions_have_card() && !self.info.runtime.zen_mode;
+                let on_card = self.shown_questions_have_card() && !self.info.runtime.is_zen();
                 if !on_card && !submitted.display.is_empty() {
                     self.insert_entry(&Entry::User(submitted.display));
                 }

@@ -52,6 +52,7 @@ pub(crate) enum BoundaryReply {
         accepted: oneshot::Sender<()>,
     },
     FinishAfterTool(String),
+    RespondOrEnd,
 }
 
 /// Creates a channel with room for the sole outstanding checkpoint of a run.
@@ -81,6 +82,19 @@ impl BoundaryInputRequest {
     /// Otherwise (including at other boundaries) this acts like `respond(None)`.
     pub fn finish_after_tool(self, call_id: String) {
         let _ = self.response.send(BoundaryReply::FinishAfterTool(call_id));
+    }
+
+    /// At [`InputBoundary::BeforeProvider`], has nothing to add and lets the
+    /// model end here: if it answers the next request without text or a tool
+    /// call, that is its end of the turn rather than a failure to retry. Use
+    /// only in place of `respond(None)`, once the run has done what it was for.
+    ///
+    /// [`InputBoundary::BeforeCompletion`] still follows, and the run completes
+    /// with an empty reply; the empty answer isn't kept in history. An answer
+    /// the provider cut short or refused is no such end. At other boundaries
+    /// this acts like `respond(None)`.
+    pub fn respond_or_end(self) {
+        let _ = self.response.send(BoundaryReply::RespondOrEnd);
     }
 
     /// Hands the collected input to the runtime and waits for its acceptance.

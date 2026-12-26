@@ -235,6 +235,15 @@ pub(crate) fn text_is_cleared(root: &Path, gone: &Gone) -> anyhow::Result<()> {
     })
 }
 
+/// Has the words of all that is still to clear count as due (see
+/// [`words_are_due`]).
+pub(crate) fn words_are_wanted(root: &Path) -> anyhow::Result<()> {
+    with_index(root, |connection| {
+        connection.execute("update to_clear set named_at=0", [])?;
+        Ok(())
+    })
+}
+
 /// Clears the words of sessions whose text is cleared from the full-text
 /// index, in small steps, between which others write. At once: a caller that
 /// can wait asks [`Pending::words_are_due`]. Then call [`empty_logs`].

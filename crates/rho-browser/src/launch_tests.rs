@@ -9,18 +9,21 @@ use super::*;
 #[cfg(unix)]
 #[tokio::test]
 async fn a_browser_that_never_answers_is_gone_when_the_launch_fails() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("silent-browser");
     // Records its pid in the profile, says so through a FIFO, then waits
-    // without reading the pipe.
-    std::fs::write(
-        &executable,
-        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\necho > \"$profile/ready\"\nexec sleep 30\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // without reading the pipe. A child process writes it: a child another
+    // test forks meanwhile would inherit a file open for writing here, and
+    // the launch would fail with ETXTBSY.
+    let script =
+        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\necho > \"$profile/ready\"\nexec sleep 30\n";
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
+        .arg(script)
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(written.success());
     let profile = dir.path().join("profile");
     std::fs::create_dir(&profile).unwrap();
     let ready = profile.join("ready");

@@ -1,12 +1,13 @@
 //! Watches a page that is still loading, for the text an early return needs.
 
 use super::early::{verdict, Look, Verdict};
-use super::Tab;
-use crate::capture::{OpenRequest, RequestId, UnderWay};
+use super::journey::Stage;
+use super::{Effect, LoadError, Tab, ANSWER_LIMIT};
+use crate::capture::{OpenRequest, RequestId, Resource, UnderWay};
 use crate::frames::Frame;
 use crate::CdpError;
 use serde::Deserialize;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -20,17 +21,82 @@ pub struct StillLoading {
     pub requests: Vec<OpenRequest>,
 }
 
-/// What one wait last saw its page wait for, until it ends.
+/// What a wait for a page left open, though the tab shows one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfinished {
+    /// The page can be read, or the wait was at its limit, and it still loads.
+    Loading(StillLoading),
+    /// The page is ready but shows little text, and these data requests may
+    /// bring the rest or send the tab on.
+    LittleText(StillLoading),
+    /// The page sent the tab on to `to`, which had not loaded by the limit, so
+    /// that was stopped.
+    WentOn { to: String },
+    /// The page refreshes to `to` within seconds, which was not waited for, as
+    /// the limit came first.
+    GoesOn { to: String },
+}
+
+/// What a wait would leave if it ended now.
 #[derive(Debug, Default)]
-pub(super) struct Noted(Mutex<Option<StillLoading>>);
+pub(super) struct Left {
+    pub(super) unfinished: Option<Unfinished>,
+    /// How the wait ends at its limit, unless by having timed out: at a page
+    /// that is ready or has sent the tab on, or with a failure seen by then.
+    pub(super) at_limit: Option<Result<Effect, LoadError>>,
+    /// Whether the tab is at a page that is ready, with no other on its way.
+    /// To stop it would take away what it still loads, and its refresh.
+    pub(super) is_at_rest: bool,
+}
+
+/// What one wait leaves, kept for when its limit drops the rest of it.
+#[derive(Debug, Default)]
+pub(super) struct Noted(Mutex<Left>);
 
 impl Noted {
-    pub(super) fn set(&self, to: Option<StillLoading>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = to;
+    /// The wait is at `stage` now.
+    pub(super) fn start(&self, stage: &Stage) {
+        *self.lock() = match stage {
+            Stage::Coming { to: Some(to), .. } => Left {
+                unfinished: Some(Unfinished::WentOn { to: to.clone() }),
+                at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: false,
+            },
+            Stage::Refresh { to } => Left {
+                unfinished: Some(Unfinished::GoesOn { to: to.clone() }),
+                at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: true,
+            },
+            Stage::Ready { .. } => Left {
+                unfinished: None,
+                at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: true,
+            },
+            Stage::Coming { to: None, .. } | Stage::Loading { .. } | Stage::Stopped => {
+                Left::default()
+            }
+        };
     }
 
-    pub(super) fn take(&self) -> Option<StillLoading> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    pub(super) fn leave(&self, unfinished: Option<Unfinished>) {
+        self.lock().unfinished = unfinished;
+    }
+
+    /// The wait ends with `error`, of which there may be more to say.
+    pub(super) fn fail(&self, error: LoadError) {
+        self.lock().at_limit = Some(Err(error));
+    }
+
+    pub(super) fn is_at_rest(&self) -> bool {
+        self.lock().is_at_rest
+    }
+
+    pub(super) fn take(&self) -> Left {
+        std::mem::take(&mut *self.lock())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Left> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -40,7 +106,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(1);
 
 /// How long between two looks. One took 0.1 ms at the median and 109 at most
 /// (chrome-headless-shell 158, Linux; 870 with its CPU slowed six times).
-const BETWEEN: Duration = Duration::from_millis(500);
+pub(super) const BETWEEN: Duration = Duration::from_millis(500);
 
 /// How long the frames have to say how much text they show, all asked at
 /// once. One that is slower counts as having none.
@@ -116,6 +182,39 @@ pub(super) async fn readable(tab: &Tab, loader: &str, noted: &Noted) {
     }
 }
 
+/// A page with fewer characters than this outside links, menus and banners
+/// shows little text. Of 123 made-up pages that were ready, 33 of which still
+/// sent the tab on, any limit from 200 to 300 marked the same ones, and 100
+/// one fewer; at 50, most that sent it on were missed.
+const LITTLE: usize = 200;
+
+/// Looks once more at the page `loader` loaded, which is ready. By the time it
+/// answers, the browser has said whether the page is about to move on. Leaves
+/// in `noted` that there may be more to come, if it looks like that.
+pub(super) async fn last_look(tab: &Tab, loader: &str, noted: &Noted) {
+    let look = async {
+        tab.round_trip().await;
+        let mut requests = tab.under_way()?.open;
+        requests.retain(|open| open.resource == Resource::Data);
+        if requests.is_empty() || !shows_little(tab, loader).await.ok()? {
+            return None;
+        }
+        Some(Unfinished::LittleText(StillLoading { requests }))
+    };
+    if let Ok(left) = tokio::time::timeout(ANSWER_LIMIT, look).await {
+        noted.leave(left);
+    }
+}
+
+async fn shows_little(tab: &Tab, loader: &str) -> Result<bool, CdpError> {
+    let page = tab.page_frame().await?;
+    if page.document.loader != loader {
+        return Ok(false);
+    }
+    let shown: Shown = page.read(SHOWN).await?;
+    Ok(shown.content < LITTLE && shown.content + in_frames(tab).await?.text < LITTLE)
+}
+
 /// What the looks so far found.
 struct Seen {
     page: Longest,
@@ -151,9 +250,9 @@ impl Seen {
         let under_way = tab.under_way();
         let quiet = self.quiet(under_way.as_ref(), Instant::now());
         // First, as a page that is too busy to be asked waits for these too.
-        noted.set(Some(StillLoading {
+        noted.leave(Some(Unfinished::Loading(StillLoading {
             requests: under_way.map(|it| it.open).unwrap_or_default(),
-        }));
+        })));
         let page = tab.page_frame().await?;
         if page.document.loader != loader {
             return Ok(None);

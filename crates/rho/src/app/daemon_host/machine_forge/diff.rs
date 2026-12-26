@@ -3,7 +3,7 @@
 //! or a browser. All of it is read before the call answers, as the answer
 //! names what the patch leaves out; the patch then goes out as a stream.
 
-mod github;
+pub(super) mod github;
 mod listed;
 
 use rho_protocol::{
@@ -12,7 +12,7 @@ use rho_protocol::{
 };
 
 use super::{failed, log_call, serving::Login, spawn_stream, within_deadline, Machine};
-use crate::app::pull_requests::{Changes, Cut, PrId, Runs};
+use crate::app::pull_requests::{Changes, Cut};
 
 /// Answers `rho/forge/diff`. A client that leaves before the answer ends
 /// the `gh` or the adapter that reads for it.
@@ -76,17 +76,8 @@ async fn read(
 ) -> Result<Option<Changes>, RpcError> {
     let host = pull_request.host.as_str();
     let login = Login::of(machine).await;
-    match login.serving(machine, host).await? {
-        Runs::Gh(program) => {
-            let gh = login.locate(program, host).await?;
-            let read = github::read(&gh, &login.environment, pull_request, limit).await;
-            read.map(Some)
-        }
-        Runs::Adapter(adapter) => {
-            let read = adapter.diff(&PrId::from(pull_request), limit).await;
-            read.map_err(|error| failed(error.message))
-        }
-    }
+    let forge = login.serving(machine, host).await?;
+    forge.diff(&login, pull_request, limit).await
 }
 
 async fn send(patch: Vec<u8>, over: bool, mut writer: HostStreamWriter) {

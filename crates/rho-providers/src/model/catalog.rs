@@ -3,8 +3,11 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::{
+    credentials::{auth_has_credentials, CredentialStore},
     model::provider_models,
-    provider::{self, ProviderAuthKind, ProviderModelSource, KEYLESS_AUTH},
+    provider::{
+        self, AuthMode, AuthStanding, ProviderAuthKind, ProviderDescriptor, ProviderModelSource,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -346,9 +349,12 @@ fn descriptor_default_model(provider: &str) -> Option<&'static str> {
 
 /// Auth context a caller resolves model selections against.
 ///
-/// Selection prefers `current` when the target provider offers it, it is in
-/// `available`, and it is not keyless, then a stored key over a keyless
-/// mode, then the first offered mode in `available`, then the provider default.
+/// Selection keeps `current` when the target provider offers it and it is in
+/// `available`, unless it is keyless. Else nobody chose an auth, and it takes
+/// from `available`, in this order: an account someone signed in to, an API
+/// key, then access rho has no proof anyone set up (keyless, an AWS login). A
+/// model the provider's list leaves out takes a key before an account, which
+/// may not serve it. With nothing available it is the provider default.
 #[derive(Clone, Copy)]
 pub struct SelectionAuthContext<'a> {
     /// The auth mode active before the selection, if any.
@@ -366,36 +372,86 @@ impl SelectionAuthContext<'_> {
         }
     }
 
-    /// Selects the auth mode for a model selection from the given candidate
-    /// modes: current auth when it is offered, available, and not
-    /// [`crate::provider::KEYLESS_AUTH`], then a stored key over keyless, then
-    /// the first candidate so callers without credential context keep the
-    /// provider default.
+    /// Selects one of the candidate modes, for a model the provider lists.
+    /// Without credential context that is the first, the provider default.
     pub fn select(&self, auth_modes: &[String]) -> String {
-        self.current
-            .filter(|auth| {
-                *auth != KEYLESS_AUTH
-                    && auth_modes
-                        .iter()
-                        .any(|mode| mode == *auth && self.available.contains(mode))
-            })
-            .map(str::to_string)
-            .or_else(|| self.preferred_available(auth_modes))
+        self.select_unless(auth_modes, || false)
+    }
+
+    /// Selects one of `provider`'s modes for `model`, which its list may
+    /// leave out: config can name a model that is on no list.
+    pub fn select_for_model(&self, provider: &str, model: &str) -> String {
+        self.select_unless(&provider_auth_mode_ids(provider), || {
+            is_unlisted(provider, model)
+        })
+    }
+
+    /// The one place that ranks auths nobody chose. `unlisted` reads the
+    /// provider's list, so it is only asked when the answer decides.
+    fn select_unless(&self, auth_modes: &[String], unlisted: impl FnOnce() -> bool) -> String {
+        let mut available: Vec<(AuthStanding, &String)> = auth_modes
+            .iter()
+            .filter(|mode| self.available.contains(mode))
+            .map(|mode| (standing(mode), mode))
+            .collect();
+        let current = self
+            .current
+            .filter(|auth| *auth != provider::KEYLESS_AUTH)
+            .filter(|auth| available.iter().any(|(_, mode)| mode == auth));
+        if let Some(current) = current {
+            return current.to_owned();
+        }
+        available.sort_by_key(|(standing, _)| *standing);
+        let key = available
+            .iter()
+            .find(|(standing, _)| *standing == AuthStanding::ApiKey);
+        let picked = match (available.first(), key) {
+            (Some((AuthStanding::SignedIn, _)), Some(key)) if unlisted() => Some(key),
+            (first, _) => first,
+        };
+        picked
+            .map(|(_, mode)| (*mode).clone())
             .or_else(|| auth_modes.first().cloned())
             .unwrap_or_else(|| "api-key".into())
     }
+}
 
-    fn preferred_available(&self, auth_modes: &[String]) -> Option<String> {
-        let matches: Vec<&String> = auth_modes
-            .iter()
-            .filter(|mode| self.available.contains(mode))
-            .collect();
-        matches
-            .iter()
-            .find(|mode| mode.as_str() != KEYLESS_AUTH)
-            .or_else(|| matches.first())
-            .map(|mode| (*mode).clone())
+/// [`ProviderDescriptor::discovery_auth`]: a list is for no one model, so its
+/// account is the one listed models run on.
+pub(crate) fn list_auth(descriptor: ProviderDescriptor, store: &dyn CredentialStore) -> AuthMode {
+    let ids = |modes: Vec<AuthMode>| -> Vec<String> {
+        modes.iter().map(|mode| mode.id.to_owned()).collect()
+    };
+    let available = descriptor
+        .auth_modes()
+        .filter(|mode| auth_has_credentials(store, mode.id).unwrap_or(false))
+        .collect();
+    let selected = SelectionAuthContext {
+        current: None,
+        available: &ids(available),
     }
+    .select(&ids(descriptor.auth_modes().collect()));
+    descriptor
+        .auth_mode(&selected)
+        .unwrap_or_else(|| descriptor.default_auth())
+}
+
+/// An auth no provider registers counts as a key: someone named it.
+fn standing(auth: &str) -> AuthStanding {
+    provider::resolve_auth_mode(auth)
+        .map_or(AuthStanding::ApiKey, |(_, mode)| mode.auth_kind.standing())
+}
+
+/// Whether rho has a list of `provider`'s models and `model` is not on it.
+fn is_unlisted(provider: &str, model: &str) -> bool {
+    if !provider_uses_cached_models(provider) {
+        return !model_catalog()
+            .iter()
+            .any(|entry| entry.provider == provider && entry.model == model);
+    }
+    let cached = provider_models::cached_provider_models(provider);
+    let listed = provider_models::listed_model_id(provider, model);
+    !cached.is_empty() && cached.iter().all(|entry| entry.model != listed)
 }
 
 pub fn resolve_model_selection_for_provider(
@@ -668,8 +724,8 @@ fn resolve_model_selection_for_provider_from(
         };
         return Ok(ModelSelection {
             provider: provider.to_string(),
+            auth: auth_context.select_for_model(provider, &selected_model),
             model: selected_model,
-            auth: auth_context.select(&provider_auth_mode_ids(provider)),
             from_catalog: true,
         });
     }

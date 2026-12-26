@@ -503,17 +503,18 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
         .find(|s| s["id"] == sessions[2].id())
         .unwrap();
     let args = json!({"action":"read","session":foreign["session"],"anchor":foreign["excerpts"][0]["anchor"]});
+    let mut narrow = args.clone();
+    narrow["scope"] = json!("repo");
     assert!(execute(
         root.path(),
         caller(project.path(), current.id()),
-        serde_json::from_value(args.clone()).unwrap(),
+        serde_json::from_value(narrow).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
         &CancellationToken::new()
     )
     .is_err());
-    let mut args = args;
-    args["scope"] = json!("all");
+    // A hit reads as it is, whichever repository it is from.
     assert_eq!(
         run(root.path(), project.path(), current.id(), args)["text"],
         "scopeword"
@@ -994,9 +995,6 @@ fn a_busy_index_answers_and_says_it_may_be_behind() {
 // Owner: session storage/search integration.
 #[test]
 fn only_the_bots_chat_finds_its_channels() {
-    if !crate::app::bot::test_support::has_bot() {
-        return;
-    }
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

@@ -213,16 +213,22 @@ async fn an_edit_of_the_forges_applies_without_a_restart() {
             .map(|served| served.host)
             .collect::<Vec<_>>()
     };
-    assert_eq!(trusted().await, ["github.com"]);
+    assert_eq!(trusted().await, ["github.com", "gitlab.com"]);
 
     std::fs::write(&config, "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n").unwrap();
-    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+    assert_eq!(
+        trusted().await,
+        ["github.com", "gitlab.com", "ghe.example.com"]
+    );
 
     std::fs::write(&config, "[forges.\"https://broken\"]\n").unwrap();
-    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+    assert_eq!(
+        trusted().await,
+        ["github.com", "gitlab.com", "ghe.example.com"]
+    );
 
     std::fs::write(&config, "").unwrap();
-    assert_eq!(trusted().await, ["github.com"]);
+    assert_eq!(trusted().await, ["github.com", "gitlab.com"]);
 }
 
 // Covers: while an adapter hangs, a link and an unlink that wait for it

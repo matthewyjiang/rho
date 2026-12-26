@@ -121,14 +121,19 @@ pub struct ListedTrigger {
     /// a daemon before this field lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<SessionId>,
+    /// The last run whose turn failed, for a day, also when a later one went
+    /// well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<TriggerFailure>,
 }
 
 impl ListedTrigger {
-    /// Builds a person's from each of its other fields.
+    /// Builds a person's, none of whose runs failed, from each of its other
+    /// fields.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): take `added_by` in ListedTrigger::new and remove ListedTrigger::added_by.
+    /// NEXT_MAJOR(rho-protocol): take `added_by` and `last_failure` in ListedTrigger::new and remove ListedTrigger::added_by and ListedTrigger::last_failure.
     pub fn new(
         trigger: Trigger,
         next_run: Option<u64>,
@@ -141,6 +146,7 @@ impl ListedTrigger {
             last_run,
             held,
             added_by: None,
+            last_failure: None,
         }
     }
 
@@ -151,6 +157,33 @@ impl ListedTrigger {
             added_by: session,
             ..self
         }
+    }
+
+    /// This, with the last run whose turn failed, if one did.
+    #[must_use]
+    pub fn last_failure(self, failure: Option<TriggerFailure>) -> Self {
+        Self {
+            last_failure: failure,
+            ..self
+        }
+    }
+}
+
+/// A run of a trigger whose turn did not finish: it failed, ran past its
+/// limit, or Rho stopped during it. One that Rho continues after a restart ends
+/// as the continuation does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TriggerFailure {
+    /// When the run started, in Unix seconds, as in [`TriggerRun::at`].
+    pub at: u64,
+    pub session: SessionId,
+}
+
+impl TriggerFailure {
+    /// Builds it from each of its fields.
+    pub fn new(at: u64, session: SessionId) -> Self {
+        Self { at, session }
     }
 }
 

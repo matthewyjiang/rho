@@ -6,6 +6,7 @@
 //! - [`limits`]: how many triggers there may be, and how often one runs.
 //! - [`run`]: one run, until a turn read it.
 //! - [`record`]: one trigger as it was set, and where it stands.
+//! - [`told`]: which of its problems the user's hooks heard of.
 //! - [`rights`]: what an agent may do with one that sends beyond its session.
 //! - [`book`]: every trigger, kept in one file by [`store`].
 //! - [`check`]: running a check.
@@ -34,13 +35,14 @@ mod service;
 mod store;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod told;
 mod wording;
 
 pub(crate) use book::{Destination, Undelivered, START_GAP};
 pub(crate) use delivery::{RunBatch, TriggerInbox};
-pub(crate) use record::{By, Refused};
+pub(crate) use record::{By, HeldTrigger, Refused};
 pub(crate) use rights::{Act, Rights};
-pub(crate) use run::Opened;
+pub(crate) use run::{Opened, RunTurn};
 pub(crate) use service::{TriggerHost, Triggers, CLOCK_LOOK};
 pub(crate) use wording::{
     added, added_line, as_trigger, facts, in_full, ran, time_of, when, why_failed, Standing,

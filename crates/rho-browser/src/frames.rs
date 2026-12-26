@@ -29,7 +29,7 @@ use crate::cdp::runtime::{
 };
 use crate::cdp::{BackendNodeId, Command, FrameId};
 use crate::tab::Tab;
-use crate::{CdpError, PageSession};
+use crate::{CdpError, Crash, PageSession};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
@@ -86,12 +86,22 @@ pub struct Frames {
     /// a process.
     pub frames: Vec<Frame>,
     /// Frames with a process of their own that did not answer in time, or not
-    /// as they should, each with the frame around it. What is inside them, and
-    /// in the same process, is not known.
-    pub silent: Vec<(FrameId, FrameId)>,
+    /// as they should.
+    pub silent: Vec<Silent>,
     /// Whether frames with a process of their own are known at all, which
     /// takes a capture of the tab.
     pub isolated_known: bool,
+}
+
+/// A frame that did not say what it shows. What is inside it, and in the same
+/// process, is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Silent {
+    pub frame: FrameId,
+    /// The frame around it.
+    pub parent: FrameId,
+    /// Set when it cannot answer until the page loads again.
+    pub crash: Option<Crash>,
 }
 
 impl Frames {
@@ -99,6 +109,17 @@ impl Frames {
     /// it shows another, or when one around it is not known.
     pub fn path(&self, document: &DocumentId) -> Option<FramePath> {
         path(&self.frames, document)
+    }
+
+    /// Why `document`, which one of the silent frames may show, is not known.
+    fn why_silent(&self, document: &DocumentId) -> FrameError {
+        let own = self.silent.iter().find(|it| it.frame == document.frame);
+        match own.and_then(|it| it.crash.clone()) {
+            Some(crash) => FrameError::Crashed(crash),
+            // Also one inside a frame that died, as that cannot be told from
+            // one the page removed.
+            None => FrameError::Unanswered,
+        }
     }
 }
 
@@ -225,6 +246,19 @@ pub enum FrameError {
     Silent,
     #[error("the frame did not answer in time, or not as it should")]
     Unanswered,
+    /// It has a process of its own, or shares one with a frame around it.
+    #[error("the frame is gone: {0}")]
+    Crashed(Crash),
+}
+
+impl FrameError {
+    /// `error`, from the frame that `session` serves.
+    fn of(error: CdpError, session: &PageSession) -> Self {
+        match (error, session.crash()) {
+            (CdpError::Crashed { .. }, Some(crash)) => Self::Crashed(crash),
+            (error, _) => Self::Cdp(error),
+        }
+    }
 }
 
 /// The element that has a document's keyboard focus, inside open shadow roots
@@ -561,7 +595,7 @@ impl Tab {
                 // another document.
                 match find(&now.frames, &document.frame) {
                     Some(frame) if frame.document != *document => Ok(None),
-                    _ => Err(FrameError::Unanswered),
+                    _ => Err(now.why_silent(document)),
                 }
             }
             path => Ok(path),
@@ -577,19 +611,24 @@ impl Tab {
         for (parent, session) in isolated.unwrap_or_default() {
             asked.spawn(async move {
                 let id = FrameId::from(session.target_id().as_str());
-                let served = served(session, Some(parent.clone()));
+                let served = served(session.clone(), Some(parent.clone()));
                 let frames = tokio::time::timeout(limit, served).await;
-                ((id, parent), frames)
+                let silent = Silent {
+                    frame: id,
+                    parent,
+                    crash: session.crash(),
+                };
+                (silent, frames)
             });
         }
         let mut frames = served(self.page().clone(), /*parent*/ None).await?;
         let mut silent = Vec::new();
-        while let Some(Ok((id, answer))) = asked.join_next().await {
+        while let Some(Ok((unless, answer))) = asked.join_next().await {
             match answer {
                 Ok(Ok(served)) => frames.extend(served),
                 // It went away meanwhile.
                 Ok(Err(CdpError::Detached { .. })) => {}
-                Ok(Err(_)) | Err(_) => silent.push(id),
+                Ok(Err(_)) | Err(_) => silent.push(unless),
             }
         }
         Ok(Frames {
@@ -682,7 +721,8 @@ impl Tab {
                 .await?
                 .model
                 .content;
-            frames = served(inner, Some(parent)).await?;
+            let crashed = |error| FrameError::of(error, &inner);
+            frames = served(inner.clone(), Some(parent)).await.map_err(crashed)?;
             view = frames[0].read(VIEW).await?;
             // In the inner frame's viewport.
             let within = |x, y| view.within(&drawn, x, y).ok_or(FrameError::Unsettled);
@@ -728,9 +768,14 @@ impl Tab {
             for (parent, session) in isolated.unwrap_or_default() {
                 if parent == *around {
                     asked.spawn(async move {
-                        let frames = served(session, Some(parent)).await?;
-                        let child = frames[0].clone();
-                        Ok::<_, CdpError>((child.focus().await?, child, Arc::new(frames)))
+                        let focused = async {
+                            let frames = served(session.clone(), Some(parent)).await?;
+                            let child = frames[0].clone();
+                            Ok((child.focus().await?, child, Arc::new(frames)))
+                        };
+                        focused
+                            .await
+                            .map_err(|error| FrameError::of(error, &session))
                     });
                 }
             }
@@ -742,7 +787,7 @@ impl Tab {
                 // On an element in the closed shadow root after all.
                 Asked::None if focus.focused && focus.holder == Holder::Host && covered => break,
                 Asked::None => return Err(FrameError::Unsettled),
-                Asked::Silent => return Err(FrameError::Silent),
+                Asked::Silent(why) => return Err(why),
             }
         }
         Ok(FramePath(path))
@@ -755,14 +800,14 @@ type FocusOf = (Focus, Frame, Arc<Vec<Frame>>);
 enum Asked {
     Focused(Focus, Frame, Arc<Vec<Frame>>),
     None,
-    /// None that answered, and not all did.
-    Silent,
+    /// None that answered, and not all did: why.
+    Silent(FrameError),
 }
 
 /// The first of `asked` to say that it has the focus, however long the others
 /// take.
-async fn first_focused(mut asked: JoinSet<Result<FocusOf, CdpError>>) -> Asked {
-    let mut failed = false;
+async fn first_focused(mut asked: JoinSet<Result<FocusOf, FrameError>>) -> Asked {
+    let mut failed = None;
     let first = async {
         while let Some(answer) = asked.join_next().await {
             match answer {
@@ -770,15 +815,17 @@ async fn first_focused(mut asked: JoinSet<Result<FocusOf, CdpError>>) -> Asked {
                     return Some((focus, frame, frames))
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(_)) | Err(_) => failed = true,
+                // It says the most: that frame cannot answer.
+                Ok(Err(crashed @ FrameError::Crashed(_))) => failed = Some(crashed),
+                Ok(Err(_)) | Err(_) => failed = failed.take().or(Some(FrameError::Silent)),
             }
         }
         None
     };
     match tokio::time::timeout(FOCUS_LIMIT, first).await {
         Ok(Some((focus, frame, frames))) => Asked::Focused(focus, frame, frames),
-        Ok(None) if !failed => Asked::None,
-        Ok(None) | Err(_) => Asked::Silent,
+        Ok(None) => failed.map_or(Asked::None, Asked::Silent),
+        Err(_) => Asked::Silent(FrameError::Silent),
     }
 }
 

@@ -257,7 +257,7 @@ fn input_works_during_the_post_login_check() {
         checking.display(),
         release.display(),
     );
-    std::fs::write(&fake.adapter, script.replacen("#!/bin/sh\n", &hold, 1)).unwrap();
+    rho_tui_pty::write_program(&fake.adapter, &script.replacen("#!/bin/sh\n", &hold, 1));
 
     let plan = ollama_plan(&home).with_env("PATH", &fake.path);
     let mut harness =

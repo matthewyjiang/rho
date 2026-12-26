@@ -47,7 +47,9 @@ flowchart TD
 - Stores full source pages only when `includeContent` succeeds and the provider
   returned fetchable URLs.
 - The summary stays inline as numbered `title` / url / snippet lines under a
-  `responseId` header. Call `get_search_content` for stored snippets or pages.
+  `responseId` header. Pass a hit’s number as `urlIndex` to `get_search_content`.
+  Numbers start at zero and continue across queries. A query with no hits
+  still occupies one index for its stored message.
 
 ### `fetch_content`
 

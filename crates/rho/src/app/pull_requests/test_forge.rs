@@ -4,11 +4,15 @@ use std::{
     collections::{HashMap, VecDeque},
     future::{self, Future},
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
+
 use super::{
-    gh::{Forge, ReadError, GH_ACTIONS},
+    forge::Forge,
+    gh::{ReadError, GH_ACTIONS},
+    gh_query,
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
         Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
@@ -24,12 +28,21 @@ pub(crate) const DEFAULT_BRANCH: &str = "main";
 /// the way GitHub would answer that plan, and records each plan it was
 /// asked. Every repository's default branch is [`DEFAULT_BRANCH`]. A
 /// failure queued with [`Self::fail_next`] answers the next read instead,
-/// and one that [`Self::hang`]s answers none. It holds a sign-in for every
+/// and one that [`Self::hang`]s answers none until it [`Self::resume`]s. It holds a sign-in for every
 /// host unless [`Self::sign_out`] says otherwise.
 #[derive(Default)]
 pub(crate) struct ScriptedForge {
     world: Mutex<World>,
     asked: Mutex<Vec<FetchPlan>>,
+    hangs: watch::Sender<bool>,
+    waited_on: Notify,
+    /// See [`Self::step`].
+    steps: OnceLock<Steps>,
+}
+
+struct Steps {
+    started: mpsc::UnboundedSender<Vec<String>>,
+    go: Semaphore,
 }
 
 #[derive(Default)]
@@ -39,7 +52,6 @@ struct World {
     branches: HashMap<BranchId, PrId>,
     failures: VecDeque<ReadError>,
     budget: Option<Budget>,
-    hangs: bool,
     signed_out: bool,
 }
 
@@ -111,7 +123,7 @@ impl ScriptedForge {
             threads: Vec::new(),
             older_threads: 0,
             merge_methods: vec![MergeMethod::Squash],
-            viewer: Some("me".into()),
+            viewer: super::model::Viewer::Login("me".into()),
             merged_by: None,
             merge_commit: None,
             actions: GH_ACTIONS.to_vec(),
@@ -158,9 +170,41 @@ impl ScriptedForge {
         self.world().failures.push_back(error);
     }
 
+    /// The next read fails as one past its deadline does. For tests outside
+    /// this module, which cannot name a [`ReadError`].
+    pub(crate) fn time_out_next(&self) {
+        self.fail_next(ReadError::Failed("timed out".into()));
+    }
+
     /// No read is answered from now on, as from a host that is down.
     pub(crate) fn hang(&self) {
-        self.world().hangs = true;
+        self.hangs.send_replace(true);
+    }
+
+    /// Resolves once a read hangs.
+    pub(crate) async fn waited_on(&self) {
+        self.waited_on.notified().await;
+    }
+
+    /// Every read is answered again. Resolves once those that hang got their
+    /// answer, or were dropped.
+    pub(crate) async fn resume(&self) {
+        self.hangs.send_replace(false);
+        self.hangs.closed().await;
+    }
+
+    /// From now on each read says here what it asks as it starts, each branch
+    /// by name and each pull request as `#N`, then waits for [`Self::go`].
+    pub(crate) fn step(&self) -> mpsc::UnboundedReceiver<Vec<String>> {
+        let (started, reads) = mpsc::unbounded_channel();
+        let go = Semaphore::new(0);
+        assert!(self.steps.set(Steps { started, go }).is_ok());
+        reads
+    }
+
+    /// Lets `reads` more reads answer.
+    pub(crate) fn go(&self, reads: usize) {
+        self.steps.get().expect("it steps").go.add_permits(reads);
     }
 
     /// It holds no sign-in from now on.
@@ -238,6 +282,7 @@ impl ScriptedForge {
             missing: Vec::new(),
             failed_branches: Vec::new(),
             failed_prs: Vec::new(),
+            out_of_reach: None,
         })
     }
 }
@@ -250,13 +295,34 @@ impl From<Arc<ScriptedForge>> for ForgeRegistry {
 }
 
 impl Forge for ScriptedForge {
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
+    }
+
     fn read<'a>(
         &'a self,
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
-        if self.world().hangs {
-            return Box::pin(future::pending());
+        if let Some(Steps { started, go }) = self.steps.get() {
+            let branches = plan.branches.iter().map(|branch| branch.head.to_string());
+            let prs = plan.links.iter().chain(&plan.details);
+            let asked = branches.chain(prs.map(|pr| format!("#{}", pr.number)));
+            // A test may have seen all it wants to.
+            let _ = started.send(asked.collect());
+            return Box::pin(async move {
+                go.acquire().await.expect("never closed").forget();
+                self.answer(plan)
+            });
+        }
+        let mut hangs = self.hangs.subscribe();
+        if *hangs.borrow() {
+            self.waited_on.notify_one();
+            return Box::pin(async move {
+                let resumed = hangs.wait_for(|hangs| !hangs).await;
+                drop(resumed.expect("the forge outlives its reads"));
+                self.answer(plan)
+            });
         }
         Box::pin(future::ready(self.answer(plan)))
     }
