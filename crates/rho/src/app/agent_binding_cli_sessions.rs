@@ -13,8 +13,11 @@ use crate::{
     claude_runtime::fence::ClaudeFence,
     kiro_runtime::fence::KiroFence,
     permission::PermissionMode,
-    prompt::agent_session::{
-        agent_session_instructions, ProjectInstructionFiles, ServedToolGuide, SkillFiles,
+    prompt::{
+        agent_session::{
+            agent_session_instructions, ProjectInstructionFiles, ServedToolGuide, SkillFiles,
+        },
+        UnreadInstructions,
     },
 };
 
@@ -405,6 +408,8 @@ pub(in crate::app) enum ResumedInstructions {
 pub(in crate::app) struct SessionInstructions {
     pub(in crate::app) text: String,
     pub(in crate::app) resumed: ResumedInstructions,
+    /// The AGENTS.md files `text` lacks because they could not be read.
+    pub(in crate::app) unread: Vec<UnreadInstructions>,
 }
 
 impl ExternalLaunch {
@@ -461,9 +466,9 @@ impl ExternalLaunch {
                 ResumedInstructions::Refreshed,
             ),
         };
-        let text = match system_prompt {
+        let (text, unread) = match system_prompt {
             PromptPolicy::Extend(text) => {
-                *text = agent_session_instructions(
+                let (instructions, unread) = agent_session_instructions(
                     text,
                     cwd,
                     &added_dirs,
@@ -472,13 +477,18 @@ impl ExternalLaunch {
                     served,
                     skills,
                 );
-                text.clone()
+                text.clone_from(&instructions);
+                (instructions, unread)
             }
             // A definition that replaces the agent's system prompt owns all
             // of it. The session definitions extend.
-            PromptPolicy::Replace(text) => text.clone(),
+            PromptPolicy::Replace(text) => (text.clone(), Vec::new()),
         };
-        SessionInstructions { text, resumed }
+        SessionInstructions {
+            text,
+            resumed,
+            unread,
+        }
     }
 
     /// Whether the run resumes the agent's session.
