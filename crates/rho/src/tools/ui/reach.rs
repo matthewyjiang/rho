@@ -87,7 +87,9 @@ pub(super) fn misplaced(
 ) -> Option<String> {
     let had = before.map(reached).unwrap_or_default();
     let has = reached(after);
-    let defined = defined(messages);
+    let defined: HashSet<_> = definitions(messages)
+        .filter_map(|component| component.get("id")?.as_str())
+        .collect();
     after.components().iter().map(Component::id).find_map(|id| {
         match (defined.contains(id), has.contains(id)) {
             (true, false) => Some(format!("Component '{id}' is not reachable from 'root'")),
@@ -100,8 +102,8 @@ pub(super) fn misplaced(
     })
 }
 
-/// The ids of the components `messages` define.
-fn defined(messages: &[Value]) -> HashSet<&str> {
+/// The components `messages` define.
+pub(super) fn definitions(messages: &[Value]) -> impl Iterator<Item = &Value> {
     messages
         .iter()
         .flat_map(|message| {
@@ -110,8 +112,6 @@ fn defined(messages: &[Value]) -> HashSet<&str> {
                 .filter_map(|kind| message.get(kind)?.get("components")?.as_array())
         })
         .flatten()
-        .filter_map(|component| component.get("id")?.as_str())
-        .collect()
 }
 
 /// Adds the ids of the children `property` names.
