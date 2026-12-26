@@ -413,6 +413,16 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     );
 }
 
+fn missing_gitlab() -> ListedForge {
+    ListedForge::new(
+        "gitlab.com",
+        "GitLab",
+        ForgeKind::Glab,
+        ForgeSource::BuiltIn,
+        ForgeState::Missing,
+    )
+}
+
 /// The `gh` forge of `host`, found as `found` says, with its accounts
 /// still to add.
 fn gh_forge(
@@ -484,6 +494,7 @@ async fn list_answers_for_every_forge_by_host() {
         [
             gh_forge("github.com", on_path, ForgeSource::BuiltIn, ready())
                 .with_accounts(me("github.com")),
+            missing_gitlab(),
             gh_forge(
                 "signed.example.com",
                 on_path,
@@ -525,6 +536,7 @@ async fn list_answers_though_a_forge_hangs() {
         [
             missing("github.com", ForgeSource::BuiltIn),
             gh_forge("a.example.com", set, ForgeSource::Config, late),
+            missing_gitlab(),
             missing("z.example.com", ForgeSource::Config),
         ]
     );
@@ -627,6 +639,7 @@ esac
                 ForgeState::Missing,
             ),
             entry("d.example.com", "Forge adapter", found(), broken(unset)),
+            missing_gitlab(),
         ]
     );
 

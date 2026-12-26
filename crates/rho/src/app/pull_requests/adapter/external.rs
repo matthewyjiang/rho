@@ -710,6 +710,18 @@ impl Answered {
 }
 
 impl Forge for ExternalForge {
+    fn reference(
+        &self,
+        text: &str,
+        origin: Option<&RepoId>,
+    ) -> Result<super::super::target::Named, &'static str> {
+        super::super::target::adapter_reference(text, origin)
+    }
+
+    fn repository(&self, url: &str) -> Option<RepoId> {
+        RepoId::from_url_nested(url)
+    }
+
     fn adapter(self: Arc<Self>) -> Option<Arc<Self>> {
         Some(self)
     }

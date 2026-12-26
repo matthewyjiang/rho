@@ -593,7 +593,7 @@ enum Given {
     Merged,
     ReadFails(ReadError),
     Watching(u32),
-    /// PR 100 named on a host that is neither github.com nor the
+    /// PR 100 named on a host that is neither built-in nor the
     /// workspace's origin's.
     ForeignHost,
 }
@@ -636,10 +636,10 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
             watching_25,
         ),
         (
-            "a host that is neither github.com nor origin's",
+            "a host that is neither built-in nor origin's",
             Given::ForeignHost,
             PullRequestError::InvalidTarget(
-                "rho only reads pull requests on github.com or this workspace's origin host, \
+                "rho only reads pull requests on github.com, gitlab.com or this workspace's origin host, \
                  not ghe.example.com"
                     .into(),
             ),

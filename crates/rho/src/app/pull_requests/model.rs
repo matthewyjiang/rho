@@ -48,14 +48,18 @@ impl RepoId {
     /// subgroups do: the owner is all of the path before the name.
     pub(crate) fn from_url_nested(url: &str) -> Option<Self> {
         let location = crate::git::remote::location(url)?;
-        let (owner, name) = location.path.rsplit_once('/')?;
+        Self::nested(location.host, &location.path)
+    }
+
+    pub(super) fn nested(host: String, path: &str) -> Option<Self> {
+        let (owner, name) = path.rsplit_once('/')?;
         if owner.is_empty() || name.is_empty() {
             return None;
         }
         Some(Self {
             owner: owner.to_owned(),
             name: name.to_owned(),
-            host: location.host,
+            host,
         })
     }
 }
@@ -142,13 +146,13 @@ impl std::fmt::Display for PrId {
 }
 
 impl PrId {
-    /// Where the PR shows on its forge: `https://host/owner/name/pull/12`.
+    /// Where the PR shows on a GitHub host: `https://host/owner/name/pull/12`.
     pub(crate) fn url(&self) -> String {
         let RepoId { host, owner, name } = &self.repo;
         format!("https://{host}/{owner}/{name}/pull/{}", self.number)
     }
 
-    /// The PR `text` names: its URL (`https://github.com/owner/name/pull/12`),
+    /// The GitHub PR `text` names: its URL (`https://github.com/owner/name/pull/12`),
     /// `owner/name#12`, or `#12` or `12` in `repo`, the workspace's origin.
     ///
     /// # Errors
@@ -156,7 +160,6 @@ impl PrId {
     /// When `text` names no PR, or only a number with no `repo`: why.
     pub(crate) fn parse(text: &str, repo: Option<&RepoId>) -> Result<Self, &'static str> {
         const FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
-        // Such as a GitLab merge request's or a GitHub issue's URL.
         const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's, such as \
                                     https://github.com/owner/name/pull/12. For another forge, \
                                     name an adapter under its host in [forges] in config.toml.";
