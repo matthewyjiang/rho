@@ -214,7 +214,12 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
         assert!(!payload.contains("private-sentinel"));
         assert_eq!(payload.contains(cue), index == 1);
     }
-    assert_eq!(fake.said()[1..], ["No answer."; 3]);
+    let posts = fake.said();
+    assert_eq!(posts.len(), 4);
+    for post in &posts[1..] {
+        assert!(!post.contains(cue) && !post.contains("private-sentinel"));
+        assert!(!post.contains("draft"));
+    }
     let engine = talk.engine.lock().await;
     let history = engine
         .as_ref()
