@@ -107,7 +107,6 @@ impl TriggerHost for Host {
                     continue;
                 }
             };
-            let before = activity.messages.len();
             for row in rows {
                 let Some(at) = row.saved_at.filter(|at| *at / 1000 >= boundary) else {
                     continue;
@@ -120,13 +119,12 @@ impl TriggerHost for Host {
                         address: None,
                         ..
                     }) => Some(id.clone()),
-                    None if persons_blocks(&row).is_some() => None,
+                    // A row from the checkpoint second can predate the
+                    // restriction. Only a strictly later person can clear it.
+                    None if at / 1000 > boundary && persons_blocks(&row).is_some() => None,
                     _ => continue,
                 };
                 activity.messages.push((at, id.clone(), from));
-            }
-            if activity.active.contains(&id) && activity.messages.len() == before {
-                activity.uncertain.insert(id);
             }
         }
         triggers.recover_messages(activity);

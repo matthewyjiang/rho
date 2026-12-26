@@ -157,8 +157,22 @@ impl Book {
                     break;
                 }
             }
+            // Keep all senders fixed while replaying each recipient's own
+            // transcript. A person can clear only the session they wrote in.
+            let mut cleared = BTreeSet::new();
             for (_, session, sender) in group {
-                self.spoke(sender.as_ref().map_or(By::Person, By::Agent), session);
+                match sender {
+                    None => {
+                        cleared.insert(session);
+                    }
+                    Some(from) if self.triggered.contains(from) => {
+                        cleared.remove(session);
+                    }
+                    Some(_) => {}
+                }
+            }
+            for session in cleared {
+                self.spoke(By::Person, session);
             }
         }
     }

@@ -1094,3 +1094,29 @@ fn a_turn_that_has_the_run_of_a_replaced_trigger_ends_it_or_gives_it_back() {
         assert_eq!(book.undelivered()[0].to, limited);
     }
 }
+
+// Covers: a person clearing the sender in the same second as a forward
+// clearing its recipient too, depending on which job is read first.
+// Owner: pure unit
+#[test]
+fn forwarding_follows_each_transcript_not_job_order() {
+    let sender = session("sender");
+    let recipient = session("recipient");
+    let clear = (NOW, sender.clone(), None);
+    let person = (NOW, recipient.clone(), None);
+    let forward = (NOW, recipient.clone(), Some(sender.clone()));
+    for (messages, restricted) in [
+        (vec![clear.clone(), person.clone(), forward.clone()], true),
+        (vec![person.clone(), forward.clone(), clear.clone()], true),
+        (vec![clear, forward, person], false),
+    ] {
+        let mut book = Book::default();
+        book.triggered.insert(sender.clone());
+        book.recover(super::Activity {
+            messages,
+            ..Default::default()
+        });
+        assert!(!book.triggered.contains(&sender));
+        assert_eq!(book.triggered.contains(&recipient), restricted);
+    }
+}
