@@ -351,6 +351,7 @@ const NEEDS_ANSWER: &[&str] = &[
     // A trigger's check runs a command with the user's authority, and its
     // prompt starts turns, with no one there. A session's agent has the
     // `trigger` tool, which its permissions hold.
+    TRIGGERS_LIMIT,
     TRIGGERS_PAUSE,
     TRIGGERS_REMOVE,
     TRIGGERS_RUN,

@@ -290,6 +290,7 @@ rho/sync/recipient gap: copying keys and MCP servers to another machine
 rho/sync/revert gap: undoing a copy of keys and MCP servers
 rho/sync/status gap: undoing a copy of keys and MCP servers
 rho/triggers/changed no: /triggers asks for the list again
+rho/triggers/limit cli: rho triggers limit
 rho/triggers/list tui
 rho/triggers/pause tui
 rho/triggers/remove tui

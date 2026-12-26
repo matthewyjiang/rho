@@ -23,10 +23,10 @@ use rho_protocol::{
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
     RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
-    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
-    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
-    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
-    WorktreeListResponse,
+    TriggerRunAnswer, TriggerWatch, TriggersLimitParams, TriggersLimitResponse, TriggersListParams,
+    TriggersPauseParams, TriggersPauseResponse, TriggersRemoveParams, TriggersRemoveResponse,
+    TriggersRunParams, TriggersSaveParams, TriggersSaveResponse, WorktreeDeleteParams,
+    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -339,6 +339,15 @@ impl rho_protocol::TriggerService for Machine {
         let by = params.session.as_ref().map_or(By::Person, By::Agent);
         sessions.triggers().pause(&params.name, params.paused, by)?;
         Ok(TriggersPauseResponse::default())
+    }
+
+    async fn limit(&self, params: TriggersLimitParams) -> Result<TriggersLimitResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        sessions
+            .triggers()
+            .limit(&params.name, params.daily_limit, by)?;
+        Ok(TriggersLimitResponse::default())
     }
 
     async fn run(&self, params: TriggersRunParams) -> Result<TriggerRunAnswer, RpcError> {

@@ -51,6 +51,15 @@ pub enum TriggersCommand {
         #[arg(long)]
         stdin: bool,
     },
+    /// Let a trigger run up to COUNT times in 24 hours, from 1 to 1440.
+    ///
+    /// It stays its agent's, if one added it. Only a person can set it.
+    Limit {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(value_name = "COUNT")]
+        count: u32,
+    },
     /// Stop a trigger from running by itself.
     Pause {
         #[arg(value_name = "NAME")]

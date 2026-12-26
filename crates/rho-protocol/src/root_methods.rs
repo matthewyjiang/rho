@@ -879,6 +879,8 @@ pub use crate::methods::TriggerRun;
 pub use crate::methods::TriggerRunAnswer;
 pub use crate::methods::TriggerTarget;
 pub use crate::methods::TriggerTime;
+pub use crate::methods::TriggersLimitParams;
+pub use crate::methods::TriggersLimitResponse;
 pub use crate::methods::TriggersListParams;
 pub use crate::methods::TriggersPauseParams;
 pub use crate::methods::TriggersPauseResponse;

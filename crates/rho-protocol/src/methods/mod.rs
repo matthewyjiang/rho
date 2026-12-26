@@ -106,6 +106,7 @@
 //! | [`TRIGGERS_LIST`] | [`TriggersListParams`] | [`TriggerList`] |
 //! | [`TRIGGERS_SAVE`] | [`TriggersSaveParams`] | [`TriggersSaveResponse`] |
 //! | [`TRIGGERS_REMOVE`] | [`TriggersRemoveParams`] | [`TriggersRemoveResponse`] |
+//! | [`TRIGGERS_LIMIT`] | [`TriggersLimitParams`] | [`TriggersLimitResponse`] |
 //! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
 //! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
 //! | [`BOT_GET`] | [`BotGetParams`] | [`BotState`] |
@@ -641,6 +642,7 @@ protocol! {
         TriggersList = TRIGGERS_LIST: TriggersListParams => TriggerList,
         TriggersSave = TRIGGERS_SAVE: TriggersSaveParams => TriggersSaveResponse,
         TriggersRemove = TRIGGERS_REMOVE: TriggersRemoveParams => TriggersRemoveResponse,
+        TriggersLimit = TRIGGERS_LIMIT: TriggersLimitParams => TriggersLimitResponse,
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
         BotGet = BOT_GET: BotGetParams => BotState,

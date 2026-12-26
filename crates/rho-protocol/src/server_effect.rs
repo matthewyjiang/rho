@@ -165,7 +165,9 @@ impl ServiceCall {
 impl TriggerCall {
     fn effect(&self) -> Effect {
         match self {
-            Self::Save(_) | Self::Remove(_) | Self::Pause(_) | Self::Run(_) => Effect::Changes,
+            Self::Save(_) | Self::Remove(_) | Self::Pause(_) | Self::Limit(_) | Self::Run(_) => {
+                Effect::Changes
+            }
         }
     }
 }

@@ -31132,6 +31132,40 @@
       ],
       "description": "When a trigger runs by itself. Protocol minors may add kinds."
     },
+    "TriggersLimitParams": {
+      "description": "Params of [`TRIGGERS_LIMIT`].",
+      "properties": {
+        "daily_limit": {
+          "description": "As [`Trigger::daily_limit`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as [`TriggersSaveParams::session`],\nwhich is refused: only a person sets a limit."
+        }
+      },
+      "required": [
+        "name",
+        "daily_limit"
+      ],
+      "type": "object"
+    },
+    "TriggersLimitResponse": {
+      "description": "Result of [`TRIGGERS_LIMIT`].",
+      "type": "object"
+    },
     "TriggersListParams": {
       "description": "Params of [`TRIGGERS_LIST`].",
       "type": "object"
@@ -35751,6 +35785,14 @@
       },
       "result": {
         "$ref": "#/$defs/SyncStatusResponse"
+      }
+    },
+    "rho/triggers/limit": {
+      "params": {
+        "$ref": "#/$defs/TriggersLimitParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggersLimitResponse"
       }
     },
     "rho/triggers/list": {

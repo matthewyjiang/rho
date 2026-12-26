@@ -83,6 +83,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             PLUGINS_REMOVE,
             PLUGINS_SET_ENABLED,
             PLUGINS_UPDATE,
+            TRIGGERS_LIMIT,
             TRIGGERS_PAUSE,
             TRIGGERS_REMOVE,
             TRIGGERS_RUN,

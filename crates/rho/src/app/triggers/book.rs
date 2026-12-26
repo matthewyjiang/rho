@@ -229,6 +229,23 @@ impl Book {
         Ok(())
     }
 
+    /// Has the trigger `name` run up to `daily_limit` times in 24 hours. It
+    /// stays that of who added it, with what limits its new sessions.
+    pub(super) fn limit(
+        &mut self,
+        name: &str,
+        daily_limit: u32,
+        by: By<'_>,
+    ) -> Result<(), Refused> {
+        let record = self.get_mut(name)?;
+        let mut trigger = record.trigger.clone();
+        trigger.daily_limit = Some(daily_limit);
+        permit_limit(by, &trigger)?;
+        parse(&trigger)?;
+        record.trigger = trigger;
+        Ok(())
+    }
+
     /// Starts the run that is due at `now`, one each [`START_GAP`]. One that
     /// now waits is to be saved. Also says when to look next.
     pub(super) fn look<Z: TimeZone>(&mut self, now: u64, zone: &Z) -> (Option<Step>, Option<u64>) {

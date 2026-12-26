@@ -165,6 +165,7 @@ pub use crate::methods::SYNC_RECIPIENT;
 pub use crate::methods::SYNC_REVERT;
 pub use crate::methods::SYNC_STATUS;
 pub use crate::methods::TRIGGERS_CHANGED;
+pub use crate::methods::TRIGGERS_LIMIT;
 pub use crate::methods::TRIGGERS_LIST;
 pub use crate::methods::TRIGGERS_PAUSE;
 pub use crate::methods::TRIGGERS_REMOVE;
