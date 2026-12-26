@@ -485,6 +485,8 @@ For GitCafe, Gitea and Forgejo on Codeberg, install the CLI on the daemon machin
 | gitea.com | `tea` with `tea api` | `tea login add` and select `https://gitea.com` |
 | codeberg.org | `tea` with `tea api` | `tea login add` and select `https://codeberg.org` |
 
+On Windows, rho looks for `cafe.exe` on the daemon’s `PATH`. Check that `cafe --version` prints a version. The standalone Windows 0.14.1 executable returned no output in testing, so GitCafe support on Windows is unverified.
+
 Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. Other Gitea and Forgejo servers still use [forge adapters](/integrations/forge-adapters).
 
 These three providers read PR state, description, branches and change counts. They don't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on Gitea and Codeberg). Branch discovery on Gitea and Codeberg checks up to 100 open and then 100 closed PRs. If the search is incomplete, link the PR by URL.

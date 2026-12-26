@@ -290,8 +290,30 @@ impl Forge for CliForge {
                 .1
                 .environment_finding(|env| client::program(self.0, env).is_some())
                 .await;
-            let api = lookup(Instant::now() + DEADLINE, Api::new(self.0, env)).await?;
-            Ok(read(&api, plan).await)
+            let started = Instant::now();
+            match lookup(started + DEADLINE, Api::new(self.0, env)).await {
+                Ok(api) => Ok(read(&api, plan, started).await),
+                Err(error) if error.definite().is_none() && started.elapsed() >= SLOW_FAILURE => {
+                    Ok(Batch {
+                        failed_branches: plan
+                            .branches
+                            .iter()
+                            .cloned()
+                            .map(|branch| (branch, error.clone()))
+                            .collect(),
+                        failed_prs: plan
+                            .links
+                            .iter()
+                            .chain(&plan.details)
+                            .cloned()
+                            .map(|id| (id, error.clone()))
+                            .collect(),
+                        out_of_reach: Some(error),
+                        ..Batch::default()
+                    })
+                }
+                Err(error) => Err(error),
+            }
         })
     }
 
@@ -312,8 +334,7 @@ async fn lookup<T>(
     })?
 }
 
-async fn read(api: &Api, plan: &FetchPlan) -> Batch {
-    let started = Instant::now();
+async fn read(api: &Api, plan: &FetchPlan, started: Instant) -> Batch {
     let end = started + DEADLINE;
     let mut batch = Batch::default();
     let mut defaults = HashMap::new();

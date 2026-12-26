@@ -129,8 +129,8 @@ impl Api {
             Site::GitCafe => None,
             Site::Gitea | Site::Codeberg => {
                 let output = cli.run(&["login", "list", "--output", "json"]).await?;
-                if !output.status.success() || output.stdout.is_empty() {
-                    return Err(site.signed_out());
+                if !output.status.success() {
+                    return Err(ReadError::Failed("Could not list tea accounts. Check `tea login list --output json` on the daemon machine.".into()));
                 }
                 let logins = serde_json::from_slice(&output.stdout).map_err(|_| site.invalid())?;
                 Some(tea_login(site, logins)?)
