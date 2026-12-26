@@ -56,6 +56,7 @@ pub(super) struct World {
     pub(super) asked: Vec<String>,
     /// What the bot posted, and where, the oldest first.
     pub(super) posted: Vec<(ChannelId, Value)>,
+    pub(super) file: Option<String>,
     /// The reactions of the bot, each with where, on what and as it came.
     pub(super) reactions: Vec<String>,
     /// Refuses what the bot writes, with this code of Discord's.
@@ -121,6 +122,7 @@ impl Fake {
             archived: Vec::new(),
             asked: Vec::new(),
             posted: Vec::new(),
+            file: None,
             reactions: Vec::new(),
             refuses: None,
             no_history: false,
@@ -605,7 +607,20 @@ impl World {
             }
             ["channels", id, "messages"] if method == "post" => {
                 let place = ChannelId(id.parse().unwrap());
-                let post: Value = serde_json::from_slice(body).unwrap();
+                let body = std::str::from_utf8(body).unwrap();
+                let payload = if body.starts_with("--rho-") {
+                    let (boundary, _) = body.split_once("\r\n").unwrap();
+                    let mut parts = body.split(boundary).skip(1).map(|part| {
+                        let (_, data) = part.split_once("\r\n\r\n").unwrap();
+                        data.strip_suffix("\r\n").unwrap()
+                    });
+                    let payload = parts.next().unwrap();
+                    self.file = Some(parts.next().unwrap().to_owned());
+                    payload
+                } else {
+                    body
+                };
+                let post: Value = serde_json::from_str(payload).unwrap();
                 let messages = self.messages.entry(place).or_default();
                 let is_same = |old: &&Value| old["nonce"] == post["nonce"];
                 if let Some(old) = messages.iter().find(is_same) {

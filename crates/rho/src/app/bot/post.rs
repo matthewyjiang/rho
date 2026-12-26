@@ -95,6 +95,17 @@ pub(super) fn name(account: AccountId) -> String {
     format!("<@{account}> ")
 }
 
+pub(super) fn place_names(text: &str, names: Vec<(&str, AccountId)>) -> String {
+    let mut out = String::new();
+    crate::tools::message_channel::inline_parts(text, names, |literal, recipient| {
+        out.push_str(literal);
+        if let Some(id) = recipient {
+            out += &format!("<@{id}>");
+        }
+    });
+    out
+}
+
 fn with_names(text: &str, mention: &[AccountId]) -> String {
     let missing = mention
         .iter()
