@@ -294,7 +294,14 @@ async fn an_approval_says_what_the_trigger_does() {
         assert_ne!(hourly, often);
         assert_eq!(hourly.purpose(), Some(says));
         if let CapabilityOperation::ControlSession(to) = hourly.operation() {
+            assert_eq!(hourly.source(), &CapabilitySource::built_in_tool("trigger"));
+            assert_eq!(
+                hourly.legacy_hook_source(),
+                Some(&CapabilitySource::built_in_tool("sessions"))
+            );
             assert_eq!(to.text.as_deref(), Some(prompt));
+        } else {
+            assert_eq!(hourly.legacy_hook_source(), None);
         }
         triggers.remove("q").unwrap();
     }

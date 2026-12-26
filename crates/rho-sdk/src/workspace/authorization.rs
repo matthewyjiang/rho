@@ -11,10 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::hooks::{
-    summarize_capability, BeforeToolUsePayload, HookDecision, HookPayload, HookPolicyOutcome,
-    HookTool, HookWiring, PreToolUseRequest,
-};
+use crate::hooks::{HookDecision, HookPolicyOutcome, HookTool, HookWiring, PreToolUseRequest};
 
 use super::{
     approval::{
@@ -355,30 +352,28 @@ async fn consult_pre_tool_gate(
         return HookDecision::Continue;
     };
 
-    let tool_name = HookTool::source_name(request.source());
-    if !gate.applies_to_tool(tool_name) {
+    let applies = |source| gate.applies_to_tool(HookTool::source_name(source));
+    if !applies(request.source()) && !request.legacy_hook_source().is_some_and(applies) {
         return HookDecision::Continue;
     }
 
     let scope = &services.scope;
-    let mut builder = hooks.builder(
+    let builder = hooks.builder(
         Some(services.session_id()),
         scope.run_id.as_ref(),
         scope.workspace_root(),
     );
-    let tool = HookTool::from_source(
-        request.source(),
-        tool_call_id.map(|id| id.as_str().to_owned()),
-        hooks.bounds(),
-        builder.truncation(),
-    );
-    let capability = summarize_capability(request, hooks.bounds(), builder.truncation());
-    let payload = HookPayload::BeforeToolUse(BeforeToolUsePayload {
-        tool,
-        capability,
-        policy,
+    let tool_call_id = tool_call_id.map(|id| id.as_str());
+    let legacy = request.legacy_hook_source().map(|source| {
+        builder
+            .clone()
+            .finish_before_tool_use(request, source, tool_call_id, policy)
     });
     hooks
-        .evaluate_pre_tool_use(PreToolUseRequest::new(builder.finish(payload), policy))
+        .evaluate_pre_tool_use(PreToolUseRequest::new(
+            builder.finish_before_tool_use(request, request.source(), tool_call_id, policy),
+            legacy,
+            policy,
+        ))
         .await
 }

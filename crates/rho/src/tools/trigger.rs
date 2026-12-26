@@ -358,10 +358,10 @@ impl TriggerTool {
 
 /// Asks for what the `sessions` tool would to act on `to`.
 fn session_request(to: SessionControlTarget) -> CapabilityRequest {
-    CapabilityRequest::session_control(
-        to,
-        CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
-    )
+    CapabilityRequest::session_control(to, CapabilitySource::built_in_tool(NAME))
+        .with_legacy_hook_source(CapabilitySource::built_in_tool(
+            crate::session::search::TOOL_NAME,
+        ))
 }
 
 /// What a call shows as it starts.

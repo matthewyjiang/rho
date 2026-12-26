@@ -426,23 +426,31 @@ impl PreToolUseGate for CommandHookGate {
     fn evaluate(&self, request: PreToolUseRequest) -> HookGateFuture<'_> {
         Box::pin(async move {
             let catalog = self.engine.catalog();
-            let tool = request.envelope().payload().tool_name();
-            let hooks = catalog.matching(HookEventKind::BeforeToolUse, tool);
-            if hooks.is_empty() {
-                return HookDecision::Continue;
-            }
+            let hooks = catalog.matching(HookEventKind::BeforeToolUse, /*tool*/ None);
             let deadline = tokio::time::Instant::now() + MAX_BLOCKING_DISPATCH;
-            let Ok(encoded) = request.envelope().to_bounded_json(self.engine.bounds) else {
-                // A payload we cannot bound is an infrastructure failure, and
-                // blocking infrastructure failures deny.
-                return deny_all(
-                    &self.engine,
-                    &hooks,
-                    "event payload exceeded its size bound",
-                );
-            };
+            let mut primary = None;
+            let mut legacy = None;
             for hook in hooks {
-                match evaluate_one(&self.engine, hook, &encoded, deadline).await {
+                let matches = |event: &HookEnvelope| {
+                    event
+                        .payload()
+                        .tool_name()
+                        .is_none_or(|name| hook.tools().matches(name))
+                };
+                let (event, cache) =
+                    if let Some(old) = request.legacy_envelope().filter(|e| matches(e)) {
+                        (old, &mut legacy)
+                    } else if matches(request.envelope()) {
+                        (request.envelope(), &mut primary)
+                    } else {
+                        continue;
+                    };
+                let Ok(encoded) =
+                    cache.get_or_insert_with(|| event.to_bounded_json(self.engine.bounds))
+                else {
+                    return deny_oversize(&self.engine, hook);
+                };
+                match evaluate_one(&self.engine, hook, encoded, deadline).await {
                     HookDecision::Continue => {}
                     denial => return denial,
                 }
@@ -603,18 +611,17 @@ fn record_denial(
     HookDecision::Deny { reason }
 }
 
-fn deny_all(engine: &HookEngine, hooks: &[&HookDefinition], detail: &str) -> HookDecision {
-    let id = hooks
-        .first()
-        .map(|hook| hook.qualified_id())
-        .unwrap_or_else(|| "<unknown>".into());
+fn deny_oversize(engine: &HookEngine, hook: &HookDefinition) -> HookDecision {
+    let id = hook.qualified_id();
     record_denial(
         engine,
         &id,
         HookEventKind::BeforeToolUse,
         None,
         true,
-        format!("denied: hook `{id}` was not run because the {detail}"),
+        format!(
+            "denied: hook `{id}` was not run because the event payload exceeded its size bound"
+        ),
     )
 }
 

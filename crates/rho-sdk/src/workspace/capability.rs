@@ -520,6 +520,7 @@ impl SessionControlTarget {
 pub struct CapabilityRequest {
     operation: CapabilityOperation,
     source: CapabilitySource,
+    legacy_hook_source: Option<CapabilitySource>,
     purpose: Option<String>,
 }
 
@@ -528,8 +529,23 @@ impl CapabilityRequest {
         Self {
             operation,
             source,
+            legacy_hook_source: None,
             purpose: None,
         }
+    }
+
+    /// Also match `before_tool_use` handlers for a previous source. This
+    /// never substitutes that source for policy or remembered approvals.
+    pub fn with_legacy_hook_source(self, source: CapabilitySource) -> Self {
+        Self {
+            legacy_hook_source: Some(source),
+            ..self
+        }
+    }
+
+    /// The previous source for blocking hooks, if one was configured.
+    pub fn legacy_hook_source(&self) -> Option<&CapabilitySource> {
+        self.legacy_hook_source.as_ref()
     }
 
     /// Says what the operation is for, when it does more than its own facts
