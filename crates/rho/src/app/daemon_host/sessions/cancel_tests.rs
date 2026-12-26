@@ -7,7 +7,10 @@ use rho_sdk::{
     provider::{ScriptedProvider, ScriptedTurn},
 };
 use tempfile::TempDir;
-use tokio::time::{timeout, Instant};
+use tokio::{
+    runtime::Handle,
+    time::{timeout, Instant},
+};
 
 use super::{
     super::{
@@ -192,17 +195,19 @@ async fn the_stop_waits_for_the_end_of_a_turn_cancelled_in_line() {
     );
 
     // The turn lock keeps the end from being recorded, on a thread of its own.
-    let waiting = Arc::clone(session);
+    let (waiting, runtime) = (Arc::clone(session), Handle::current());
     let let_go_early = tokio::task::spawn_blocking(move || {
         let slot = waiting.turn();
         waiting.cancel_turn_for(&slot, CancelCause::Stopped);
         // The cancelled turn gives its context back before it waits for the
         // turn lock.
-        let deadline = std::time::Instant::now() + TEST_BUDGET;
-        while *waiting.held_context.lock().unwrap() == PromptContext::default() {
-            assert!(std::time::Instant::now() < deadline, "the turn ends");
-            std::thread::yield_now();
-        }
+        let given_back = async {
+            while *waiting.held_context.lock().unwrap() == PromptContext::default() {
+                tokio::task::yield_now().await;
+            }
+        };
+        let ended = runtime.block_on(timeout(TEST_BUDGET, given_back));
+        ended.expect("the cancelled turn ends");
         drop(held);
         waiting.engine.try_lock().is_ok()
     });
