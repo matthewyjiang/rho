@@ -1,8 +1,8 @@
 name: Keep the cached packages
 description: Date the packages rust-cache restored anew, so that it doesn't delete them as old
 
-# Used right after rust-cache in each job that saves a cache, except in the
-# release workflows. When rust-cache restores a cache of another Cargo.lock, it
+# Used right after rust-cache in jobs that cache target.
+# When rust-cache restores a cache of another Cargo.lock, it
 # deletes what is dated over a week ago in target/<profile>/build. Cargo keeps
 # a folder per package there and leaves its date when it rebuilds inside, so
 # packages in use go too, with all that depends on them: in rho-ui, one new

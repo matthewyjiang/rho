@@ -16,6 +16,8 @@ pub(super) struct TurnSlot {
     /// turn that arms a T3 wake watcher replaces it once more as its run
     /// ends, so a later cancel still reaches its host calls.
     pub(super) cancel: CancellationToken,
+    /// The last turn's end, while a lookup may still mark the session for it.
+    pub(super) settling: Option<super::marks::Settling>,
     /// Whether a client stopped the session's current or last turn, which
     /// held the queue as it was then (see [`super::queue`]).
     pub(super) stopped: bool,

@@ -3308,7 +3308,7 @@ async fn model_list_answers_then_forwards_each_changed_list() {
 
 /// Serves the job list, which the test publishes.
 struct JobService {
-    jobs: tokio::sync::watch::Sender<Arc<JobListResponse>>,
+    jobs: tokio::sync::watch::Sender<Arc<crate::BuiltJobs>>,
 }
 
 impl Service for JobService {
@@ -3321,11 +3321,11 @@ impl Service for JobService {
     async fn restart(&self) {}
 
     async fn list_jobs(&self) -> JobListResponse {
-        JobListResponse::clone(&self.jobs.borrow())
+        self.jobs.borrow().list.clone()
     }
 
     async fn watch_jobs(&self) -> Option<JobWatch> {
-        Some(JobWatch::new(self.jobs.subscribe()))
+        Some(JobWatch::built(self.jobs.subscribe()))
     }
 
     nobody_uses_it!();
@@ -3366,6 +3366,47 @@ fn job(id: &str, state: JobState) -> JobSummary {
     }
 }
 
+/// `jobs`, as a list built `after` some moment.
+fn built_jobs(after: Duration, jobs: Vec<JobSummary>) -> Arc<crate::BuiltJobs> {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000) + after;
+    Arc::new(crate::BuiltJobs::new(JobListResponse { jobs }, at))
+}
+
+/// A client on a connection of its own to `service`.
+async fn job_client(service: &Arc<JobService>) -> (Client, crate::Notifications) {
+    let (client, server) = duplex(64 * 1024);
+    let service = Arc::clone(service);
+    tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let hello = crate::ClientHello::frontend(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    });
+    let (client, notifications, _) = Client::handshake(client, hello).await.unwrap();
+    (client, notifications)
+}
+
+async fn listed_jobs(client: &Client, query: JobListQuery) -> Vec<JobSummary> {
+    tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
+        .await
+        .expect("the list answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .jobs
+}
+
+/// The jobs of the next notification, which removes none.
+async fn next_job_change(notifications: &mut crate::Notifications) -> Vec<JobSummary> {
+    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
+        .await
+        .expect("the change arrives within RESPONSE_DEADLINE");
+    let Some(DaemonNotification::JobChanged(changed)) = received else {
+        panic!("expected a job change, got {received:?}");
+    };
+    assert_eq!(changed.removed, []);
+    changed.jobs
+}
+
 // Covers: a followed `rho/job/list` answers without finished jobs by
 // default, then sends `rho/job/changed` with the jobs that changed, a
 // followed job that finished included, as the client decodes it; a list
@@ -3376,30 +3417,13 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
     let running = job("a", JobState::Running);
     let done = job("b", JobState::Completed);
     let service = Arc::new(JobService {
-        jobs: tokio::sync::watch::Sender::new(Arc::new(JobListResponse {
-            jobs: vec![running.clone(), done.clone()],
-        })),
+        jobs: tokio::sync::watch::Sender::new(built_jobs(
+            Duration::ZERO,
+            vec![running.clone(), done.clone()],
+        )),
     });
-    let (client, server) = duplex(64 * 1024);
-    tokio::spawn({
-        let service = Arc::clone(&service);
-        async move { serve_connection(server, &test_info(), service, std::future::pending()).await }
-    });
-    let hello = crate::ClientHello::frontend(ClientInfo {
-        name: "test".into(),
-        version: "0".into(),
-    });
-    let (client, mut notifications, _) = Client::handshake(client, hello).await.unwrap();
-    let request = |query| {
-        let client = &client;
-        async move {
-            tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
-                .await
-                .expect("the list answers within RESPONSE_DEADLINE")
-                .unwrap()
-                .jobs
-        }
-    };
+    let (client, mut notifications) = job_client(&service).await;
+    let request = |query| listed_jobs(&client, query);
     let follow = JobListQuery {
         follow: true,
         ..JobListQuery::default()
@@ -3412,19 +3436,62 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
 
     let finished = job("a", JobState::Completed);
     let started = job("c", JobState::Running);
-    service.jobs.send_replace(Arc::new(JobListResponse {
-        jobs: vec![finished.clone(), done, started.clone()],
-    }));
-    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
-        .await
-        .expect("the change arrives within RESPONSE_DEADLINE");
+    service.jobs.send_replace(built_jobs(
+        Duration::ZERO,
+        vec![finished.clone(), done, started.clone()],
+    ));
     assert_eq!(
-        received,
-        Some(DaemonNotification::JobChanged(JobChangedParams::new(
-            vec![finished, started],
-            Vec::new(),
-        )))
+        next_job_change(&mut notifications).await,
+        [finished, started]
     );
+}
+
+// Covers: of two connections that follow the same list, the one that
+// counts the turns' time itself gets no job of which only that time passed,
+// and the job whole once something else of it changes, while the one that
+// does not ask for it gets both, as before the field.
+// Owner: protocol server job forwarding.
+#[tokio::test]
+async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
+    let running = |elapsed, title: Option<&str>| JobSummary {
+        live: Some(crate::JobLive {
+            title: title.map(str::to_owned),
+            model: ModelRef {
+                provider: "xai".into(),
+                model: "grok-fixture".into(),
+            },
+            turn_elapsed_ms: Some(elapsed),
+            usage: None,
+            inputs: Vec::new(),
+        }),
+        ..job("a", JobState::Running)
+    };
+    let service = Arc::new(JobService {
+        jobs: tokio::sync::watch::Sender::new(built_jobs(
+            Duration::ZERO,
+            vec![running(5_000, None)],
+        )),
+    });
+    let (counting, mut counted) = job_client(&service).await;
+    let (plain, mut every) = job_client(&service).await;
+    let follow = JobListQuery::following(FinishedJobs::Omit);
+    listed_jobs(&counting, follow.clone().counting_turn_time()).await;
+    listed_jobs(&plain, follow).await;
+
+    let ran = running(5_500, None);
+    service
+        .jobs
+        .send_replace(built_jobs(Duration::from_millis(500), vec![ran.clone()]));
+    assert_eq!(next_job_change(&mut every).await, [ran]);
+    let titled = running(6_000, Some("Bench the parser"));
+    service
+        .jobs
+        .send_replace(built_jobs(Duration::from_secs(1), vec![titled.clone()]));
+    assert_eq!(
+        next_job_change(&mut every).await,
+        std::slice::from_ref(&titled)
+    );
+    assert_eq!(next_job_change(&mut counted).await, [titled]);
 }
 
 /// Records which connection took a session's browser over, and which

@@ -13,7 +13,6 @@
 //! conflicts when it began the watch, so they are recorded and not told.
 
 use super::{
-    adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     model::{CheckRun, CheckStatus, Mergeable, Post, PrDetail, PrState},
     state::{Baseline, Change, CheckRef, End, Failure, Gate, Owed, Remark, WatchState},
@@ -79,22 +78,11 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
 
 /// What a read that failed with `error` tells a watch in `watch`.
 pub(crate) fn failed_read(watch: &WatchState, error: &ReadError) -> Report {
-    match error {
-        ReadError::NotInstalled(why) | ReadError::SignedOut(why) | ReadError::NoForge(why) => {
-            refused_read(watch, why)
-        }
-        ReadError::Adapter(AdapterFailed {
-            kind:
-                FailedAs::NoProgram | FailedAs::NoVariable | FailedAs::SignedOut | FailedAs::NotFound,
-            message,
-        }) => refused_read(watch, message),
+    match error.definite() {
+        Some(why) => refused_read(watch, why),
         // The network, the deadline, or the forge having a bad moment:
         // nothing about this pull request, so the watch carries on.
-        ReadError::Failed(_)
-        | ReadError::Adapter(AdapterFailed {
-            kind: FailedAs::NotStarted | FailedAs::TimedOut | FailedAs::BadAnswer | FailedAs::Failed,
-            ..
-        }) => Report {
+        None => Report {
             changes: Vec::new(),
             next: WatchState {
                 read_failures: 0,
@@ -295,9 +283,13 @@ fn all_finished(checks: &[CheckRun]) -> Change {
 /// do. Posts from before the watch began are never told; those since are,
 /// even on its first read.
 fn remarks(next: &mut WatchState, read: &PrDetail) -> Option<Change> {
-    // A read that didn't say who it read as falls back to the PR's author,
-    // as t3 does.
-    let own = read.viewer.as_deref().unwrap_or(&read.author);
+    use super::model::Viewer;
+    let own = match &read.viewer {
+        Viewer::Login(login) => login,
+        Viewer::Unspecified => &read.author,
+        // Keep the watermark until we can distinguish our replies from theirs.
+        Viewer::Unavailable => return None,
+    };
     let through = next.remarks_through;
     let posts = read.posts.iter().map(|post| (None, post));
     let on_lines = read.threads.iter().flat_map(|thread| {

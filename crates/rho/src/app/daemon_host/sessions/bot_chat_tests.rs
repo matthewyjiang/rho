@@ -35,8 +35,7 @@ async fn no_next_message_is_suggested_in_the_chat() {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
-        let sessions =
-            Sessions::with_bot(jobs, home.path(), ScriptedForge::new(), Some(bots.clone()));
+        let sessions = Sessions::with_bot(jobs, home.path(), ScriptedForge::new(), bots.clone());
         let session = opened_waking(&sessions, &root).await;
         bots.set_chat(&session.id).unwrap();
         let bot = bots.session_in(BotPlace::Chat, &session.id);

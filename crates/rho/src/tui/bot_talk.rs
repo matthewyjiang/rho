@@ -1,0 +1,327 @@
+//! A talk with the machine's bot, in its private chat or as it goes on in a
+//! channel. The person sees what they and the others wrote, and what the bot
+//! sent with `message_channel`; its work shows only with the details.
+
+use std::{collections::HashMap, path::Path};
+
+use rho_protocol::{
+    display::{
+        NotificationCard, NotificationDelivery, NotificationPreview, NotificationSubject,
+        NotificationTone, NotificationVisibility,
+    },
+    AnswerStop, MessageId, MessageOrigin, PastEnd, SessionEvent, SessionId, ToolCallId,
+    ToolCallUpdate, ToolStatus, TurnOutcome,
+};
+use serde_json::Value;
+
+use super::{
+    daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
+};
+use crate::{
+    app::bot::{saved_talk, SavedTalk},
+    session::discord_writer,
+    tools::message_channel::{REACT, TOOL_NAME},
+};
+
+/// Something said in a talk by another than the person here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Said {
+    pub(super) name: String,
+    pub(super) text: String,
+    pub(super) by: Speaker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Speaker {
+    /// The bot sent it, in Markdown.
+    Bot,
+    /// The model wrote it in a turn that sent nothing.
+    Unsent,
+    /// The bot put this emoji on the message above it.
+    Reaction,
+    /// Someone on Discord, whose text is shown as it is.
+    Other,
+}
+
+impl Said {
+    /// It without its text, if what is left says that it wasn't sent.
+    pub(super) fn note_only(&self) -> Option<Self> {
+        (self.by == Speaker::Unsent).then(|| Self {
+            text: String::new(),
+            ..self.clone()
+        })
+    }
+}
+
+/// What the screen says of a talk around its messages.
+impl SavedTalk {
+    #[cfg(test)]
+    pub(super) fn chat_with(bot: &str) -> Self {
+        Self {
+            bot: bot.to_owned(),
+            channel: None,
+        }
+    }
+
+    /// What stands above the talk: the bot, and the channel it is in.
+    pub(super) fn title(&self) -> String {
+        match &self.channel {
+            Some(channel) => format!("{} / #{channel}", self.bot),
+            None => self.bot.clone(),
+        }
+    }
+
+    /// What the empty input line says. Only the bot reads what is typed
+    /// there, also in a channel's talk.
+    fn input_hint(&self) -> String {
+        format!("Message {}", self.bot)
+    }
+
+    /// Where the others read what the bot answers, in a channel's talk.
+    fn answers_in(&self) -> Option<String> {
+        let channel = self.channel.as_ref()?;
+        Some(format!("Answers in #{channel}"))
+    }
+}
+
+/// Reads a talk's events for what its person sees of them.
+pub(super) struct BotTalk {
+    shown: SavedTalk,
+    /// The `message_channel` and `react` calls under way, with what each says.
+    calls: HashMap<ToolCallId, Said>,
+    /// Whether the turn under way sent a message or a reaction.
+    sent: bool,
+    /// The last message the model wrote in the turn under way.
+    wrote: Option<(MessageId, String)>,
+}
+
+impl BotTalk {
+    /// The talk that `session` is, which works in `workspace`.
+    pub(super) fn of(session: &SessionId, workspace: &Path) -> Option<Self> {
+        saved_talk(session.as_str(), workspace).map(Self::with)
+    }
+
+    fn with(shown: SavedTalk) -> Self {
+        Self {
+            shown,
+            calls: HashMap::new(),
+            sent: false,
+            wrote: None,
+        }
+    }
+
+    pub(super) fn shown(&self) -> &SavedTalk {
+        &self.shown
+    }
+
+    /// The same talk, from its start.
+    pub(super) fn again(&self) -> Self {
+        Self::with(self.shown.clone())
+    }
+
+    /// What `update` shows, if it is of a call that sends a message or a
+    /// reaction: nothing until it is sent. One that failed is a call like any other.
+    pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
+        let by = match update.title.as_deref() {
+            Some(TOOL_NAME) => Some(Speaker::Bot),
+            Some(REACT) => Some(Speaker::Reaction),
+            _ => None,
+        };
+        if let Some(by) = by {
+            let said = self.said(String::new(), by);
+            self.calls.entry(update.id.clone()).or_insert(said);
+        }
+        let said = self.calls.get_mut(&update.id)?;
+        let input = |field| update.raw_input.as_ref()?.get(field);
+        let text = input("text").or_else(|| input("emoji"));
+        if let Some(text) = text.and_then(Value::as_str) {
+            let mention = input("mention").and_then(Value::as_array);
+            let names = mention.into_iter().flatten().filter_map(Value::as_str);
+            let names = names.map(|name| format!("@{} ", name.trim_start_matches('@')));
+            said.text = names.chain([text.to_owned()]).collect();
+        }
+        match update.status {
+            Some(ToolStatus::Completed) => {
+                let said = self.calls.remove(&update.id)?;
+                self.sent = true;
+                Some(vec![DaemonView::Said(said)])
+            }
+            Some(ToolStatus::Failed | ToolStatus::Cancelled) => {
+                self.calls.remove(&update.id);
+                None
+            }
+            _ => Some(Vec::new()),
+        }
+    }
+
+    /// What says so if `event` ends a turn that answered and sent nothing: in
+    /// the chat with the model's last text, which in a channel only the
+    /// details show.
+    pub(super) fn unsent(&mut self, event: &SessionEvent) -> Option<DaemonView> {
+        let mut whole = None;
+        let answered = match event {
+            SessionEvent::AgentMessageChunk { message, text } => {
+                match &mut self.wrote {
+                    Some((last, wrote)) if last == message => wrote.push_str(text),
+                    wrote => *wrote = Some((message.clone(), text.clone())),
+                }
+                return None;
+            }
+            SessionEvent::PastTurnEnd { end, .. } => matches!(
+                end,
+                PastEnd::Answered | PastEnd::Refused | PastEnd::TokenLimit
+            ),
+            SessionEvent::TurnEnded { outcome, .. } => match outcome {
+                TurnOutcome::Answered { text, stop } => {
+                    // Not every provider sends its reply in chunks.
+                    if !text.is_empty() {
+                        whole = Some(text.clone());
+                    }
+                    *stop != AnswerStop::Command
+                }
+                _ => false,
+            },
+            _ => return None,
+        };
+        let turn = std::mem::replace(self, self.again());
+        let wrote = whole.or(turn.wrote.map(|(_, text)| text));
+        let wrote = wrote.filter(|_| turn.shown.channel.is_none());
+        let wrote = wrote.unwrap_or_default();
+        (answered && !turn.sent).then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
+    }
+
+    fn said(&self, text: String, by: Speaker) -> Said {
+        let name = self.shown.bot.clone();
+        Said { name, text, by }
+    }
+}
+
+/// What people wrote in the channel, if `origin` is a prompt from there.
+pub(super) fn from_discord(origin: Option<&MessageOrigin>) -> Option<Vec<DaemonView>> {
+    let Some(MessageOrigin::Discord {
+        messages,
+        older_left_out,
+        ..
+    }) = origin
+    else {
+        return None;
+    };
+    let left_out = older_left_out.then(|| DaemonView::Notice(OLDER_LEFT_OUT.to_owned()));
+    let said = messages.iter().map(|message| {
+        DaemonView::Said(Said {
+            name: discord_writer(message),
+            text: message.text.clone(),
+            by: Speaker::Other,
+        })
+    });
+    Some(left_out.into_iter().chain(said).collect())
+}
+
+/// The card of what Rho told the bot's model without one, such as a reminder
+/// to answer: work, where a notice of its own would stand among the messages.
+pub(super) fn told(title: String, plain: String) -> NotificationCard {
+    NotificationCard {
+        title,
+        sender: "rho".into(),
+        recipient: "bot".into(),
+        delivery: NotificationDelivery::Queued,
+        tone: NotificationTone::Neutral,
+        preview: NotificationPreview::Truncated,
+        visibility: NotificationVisibility::Activity,
+        reference: None,
+        subtitle: None,
+        body: plain,
+        output: None,
+        details: Vec::new(),
+    }
+}
+
+/// Counts what `views` tell the model as the bot's work. A card `about`
+/// something that no model reads is for the person, and stays among the
+/// messages.
+pub(super) fn count_as_work(views: &mut [DaemonView], about: Option<&NotificationSubject>) {
+    if let Some(NotificationSubject::BotApproval { .. } | NotificationSubject::ProjectHooks) = about
+    {
+        return;
+    }
+    for view in views {
+        if let DaemonView::LineCard(card) | DaemonView::Card(card) = view {
+            card.visibility = NotificationVisibility::Activity;
+        }
+    }
+}
+
+impl RuntimeModelView {
+    /// Whether zen mode hides work here: a bot's talk has details instead.
+    pub(super) fn is_zen(&self) -> bool {
+        self.zen_mode && self.bot.is_none()
+    }
+
+    /// Whether the transcript is a bot's talk without the details.
+    pub(super) fn shows_only_messages(&self) -> bool {
+        self.bot.is_some() && !self.bot_details
+    }
+
+    /// What the empty input line says.
+    pub(super) fn input_hint(&self) -> String {
+        let talk = self.bot.as_ref();
+        talk.map_or_else(|| "Type a message".to_owned(), SavedTalk::input_hint)
+    }
+
+    /// What stands below the input line of a bot's talk: where its answers
+    /// go, and the key that turns the details on and off.
+    pub(super) fn bot_talk_hint(&self) -> Option<String> {
+        let talk = self.bot.as_ref()?;
+        let does = if self.bot_details { "hide" } else { "show" };
+        let key = self.keybindings.toggle_tool_output.hint();
+        let details = format!("{key} {does} details");
+        Some(match talk.answers_in() {
+            Some(place) => format!("{place} · {details}"),
+            None => details,
+        })
+    }
+}
+
+impl App {
+    /// The session shown is this talk with the bot, or none.
+    pub(super) fn show_bot_talk(&mut self, talk: Option<SavedTalk>) {
+        if self.info.runtime.bot != talk {
+            self.info.runtime.bot = talk;
+            self.history.set_session_header_cache(None);
+        }
+    }
+
+    /// Shows a reaction below the message that @ed the bot: the last one from
+    /// Discord, as only such a message starts a turn that can react.
+    pub(super) fn insert_reaction(&mut self, said: Said) {
+        self.finish_streams();
+        let entries = self.history.entries();
+        let len = entries.len();
+        let asked = entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::Said(said) if said.by == Speaker::Other));
+        let at = asked.map_or(len, |index| index + 1);
+        self.row_inserted(at);
+        self.history.change_entries(|entries| {
+            entries.insert(at, Entry::Said(said));
+            Some(at)
+        });
+        // It no longer stands between the text before the call and after it.
+        self.turn.close_rows(len + 1);
+    }
+
+    /// Turns the details of a bot's talk on or off. `false` in any other
+    /// session.
+    pub(super) fn toggle_bot_details(&mut self) -> bool {
+        let runtime = &mut self.info.runtime;
+        if runtime.bot.is_none() {
+            return false;
+        }
+        runtime.bot_details = !runtime.bot_details;
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "bot_talk_tests.rs"]
+mod tests;

@@ -5,6 +5,8 @@ pub(super) enum Collected {
     Empty,
     Applied,
     FinishAfterTool(String),
+    /// Nothing, and an empty answer to the next request ends the run.
+    MayEnd,
 }
 
 pub(super) struct TerminalCall {
@@ -96,6 +98,7 @@ pub(super) async fn collect(
     let (input, accepted) = match reply {
         BoundaryReply::Respond { input, accepted } => (input, accepted),
         BoundaryReply::FinishAfterTool(id) => return Ok(Collected::FinishAfterTool(id)),
+        BoundaryReply::RespondOrEnd => return Ok(Collected::MayEnd),
     };
     if let Some(input) = &input {
         // Typed so readers never mistake host input for human steering;

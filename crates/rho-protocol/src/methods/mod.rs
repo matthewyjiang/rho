@@ -588,7 +588,7 @@ protocol! {
         SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
         // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
         SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
-        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         // NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
@@ -642,7 +642,7 @@ protocol! {
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
-        // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+        // NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,

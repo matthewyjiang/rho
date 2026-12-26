@@ -3,6 +3,8 @@
 //! each is one JSON object on a line, which says who wrote it, in a fence that
 //! outgrows any in it. Only what is outside of the fence is Rho's.
 
+use std::{collections::BTreeMap, sync::Arc};
+
 use chrono::{DateTime, Local, SecondsFormat};
 use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::Serialize;
@@ -13,7 +15,8 @@ use super::{
         wire::{Attachment, Message},
     },
     history::PAGES,
-    ids::{AccountId, ChannelId, MessageId, RoleId},
+    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
+    owed::Sentence,
     shown::cleaned,
 };
 use crate::app::prompt_content::fence_context;
@@ -96,11 +99,12 @@ impl File {
     }
 }
 
-/// What others wrote before an @, as far as it fits.
-#[derive(Default)]
+/// What was written before an @, as far as it fits.
 pub(super) struct Backlog {
-    /// The newest first, for the model and for people.
-    lines: Vec<(String, DiscordMessage)>,
+    avatars: MemberAvatars,
+    /// The newest first, for the model and for people. Those see what the
+    /// bot's session sent where it did, so here only what Rho itself said.
+    lines: Vec<(String, Option<DiscordMessage>)>,
     bytes: usize,
     left_out: bool,
 }
@@ -122,11 +126,14 @@ impl Backlog {
         api: &Api,
         span: &Span,
         me: AccountId,
+        avatars: MemberAvatars,
         already: usize,
     ) -> Result<Self, ApiError> {
         let mut backlog = Self {
             bytes: already,
-            ..Self::default()
+            avatars,
+            lines: Vec::new(),
+            left_out: false,
         };
         let mut before = span.ask;
         for _ in 0..PAGES {
@@ -164,8 +171,9 @@ impl Backlog {
         }
         let written = line.with_files(api, message, self.bytes).await;
         self.bytes += written.len();
-        let shown = shown(message);
-        self.lines.push((written, shown));
+        let to_show = message.author.id != me || Sentence::is_one(&message.content);
+        self.lines
+            .push((written, to_show.then(|| shown(message, &self.avatars))));
         true
     }
 
@@ -192,7 +200,7 @@ impl Backlog {
         role: Option<RoleId>,
         name: &str,
     ) -> MessageOrigin {
-        let lines = self.lines.into_iter().rev().map(|(_, shown)| shown);
+        let lines = self.lines.into_iter().rev().filter_map(|(_, shown)| shown);
         let named = |mut shown: DiscordMessage| {
             if let Some(role) = role {
                 shown.text = shown
@@ -239,14 +247,20 @@ pub(super) struct Asked {
 
 impl Asked {
     /// `message` with its text files, as far as they fit. `me` is the bot.
-    pub(super) async fn read(api: &Api, message: &Message, me: AccountId, in_thread: bool) -> Self {
+    pub(super) async fn read(
+        api: &Api,
+        message: &Message,
+        me: AccountId,
+        avatars: &MemberAvatars,
+        in_thread: bool,
+    ) -> Self {
         let line = Line::new(message, me);
         let line = line.with_files(api, message, /*already*/ 0).await;
         Self {
             asker: message.author.id,
             name: cleaned(&message.author.username),
             in_thread,
-            shown: shown(message),
+            shown: shown(message, avatars),
             line,
         }
     }
@@ -257,8 +271,39 @@ impl Asked {
     }
 }
 
+/// Discord includes the member on gateway events but can omit it when
+/// the turn rereads the message. Keep one backlog's worth per live server.
+#[derive(Clone)]
+pub(super) struct MemberAvatars {
+    server: ServerId,
+    heard: Arc<BTreeMap<(MessageId, AccountId), String>>,
+}
+
+impl MemberAvatars {
+    pub(super) fn new(server: ServerId) -> Self {
+        Self {
+            server,
+            heard: Arc::default(),
+        }
+    }
+
+    pub(super) fn remember(&mut self, message: &Message) {
+        let Some(hash) = &message.member_avatar else {
+            return;
+        };
+        if message.webhook_id.is_some() {
+            return;
+        }
+        let heard = Arc::make_mut(&mut self.heard);
+        heard.insert((message.id, message.author.id), hash.clone());
+        if heard.len() > PAGE * PAGES {
+            heard.pop_first();
+        }
+    }
+}
+
 /// `message` as people see it on Discord, as far as it is text.
-fn shown(message: &Message) -> DiscordMessage {
+fn shown(message: &Message, avatars: &MemberAvatars) -> DiscordMessage {
     let mut text = message.content.clone();
     for someone in &message.mentions {
         let name = format!("@{}", cleaned(&someone.username));
@@ -270,7 +315,28 @@ fn shown(message: &Message) -> DiscordMessage {
         text += &format!("\n[{}]", cleaned(&file.filename));
     }
     let bot = message.author.bot || message.webhook_id.is_some();
-    DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot)
+    let mut shown = DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot);
+    let user = message.author.id;
+    if message.webhook_id.is_none() && user.0 != 0 {
+        shown.avatar_url = message
+            .author
+            .avatar
+            .as_ref()
+            .map(|hash| format!("https://cdn.discordapp.com/avatars/{user}/{hash}.png"));
+        let server = avatars.server;
+        if server.0 != 0 {
+            let hash = message
+                .member_avatar
+                .as_ref()
+                .or_else(|| avatars.heard.get(&(message.id, user)));
+            shown.member_avatar_url = hash.map(|hash| {
+                format!(
+                    "https://cdn.discordapp.com/guilds/{server}/users/{user}/avatars/{hash}.png"
+                )
+            });
+        }
+    }
+    shown
 }
 
 fn files(attachments: &[Attachment]) -> Vec<File> {

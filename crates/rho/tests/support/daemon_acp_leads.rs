@@ -340,7 +340,7 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
         "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"],
         "refused": ["Task", "Agent"],
         "effort": "high",
-        "served": ["questionnaire", "sessions"],
+        "served": ["process", "questionnaire", "sessions"],
     });
     let mut given = [
         stage.given(1, "session/new"),

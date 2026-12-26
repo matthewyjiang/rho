@@ -54,6 +54,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
+    bot_talk::count_as_work,
     daemon_background::BackgroundUpdate,
     daemon_events::{DaemonEvents, DaemonView},
     daemon_requests::{DaemonRequests, Target},
@@ -569,7 +570,11 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    if attachment.events.bot().is_some() {
+                        let about = notification.as_ref().map(|info| &info.subject);
+                        count_as_work(&mut mapped, about);
+                    }
                     views.extend(match notification.as_deref() {
                         Some(info) if info.subject == NotificationSubject::ProjectHooks => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()
@@ -762,6 +767,7 @@ fn begin_replay(
     if response.replay == rho_protocol::Replay::Reset {
         events.awaiting_persistent = true;
     }
+    views.push(DaemonView::BotTalk(events.bot()));
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));

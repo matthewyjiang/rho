@@ -267,33 +267,43 @@ fn an_earlier_turn_still_names_its_message() {
 }
 
 // Covers: a deleted session's queued text stays in no file, also when the
-// queue's file was damaged and set aside, which no list of queues shows.
+// queue's files were damaged and set aside, the later ones beside the first,
+// which no list of queues shows.
+// Kills: a second unreadable file replacing the first.
 // Owner: the queues' files.
 #[test]
 fn a_forgotten_session_leaves_no_file() {
-    for contents in [None, Some("{ damaged")] {
+    for damaged in [&[][..], &["{ first", "{ second", "{ third"]] {
         let home = TempDir::new().unwrap();
         let id = SessionId::from_string(SESSION).unwrap();
         let dir = home.path().join("queues");
-        let queues = match contents {
-            None => {
-                let queues = queues(&home);
-                let first = message("first", Owner::Person);
-                queue(&queues).add(&first, Place::Last).unwrap();
-                queues
-            }
-            Some(contents) => {
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(dir.join(format!("{SESSION}.json")), contents).unwrap();
-                queues(&home)
-            }
-        };
-        let files = || std::fs::read_dir(&dir).unwrap().count();
-        assert_eq!(files(), 1, "{contents:?}");
+        std::fs::create_dir_all(&dir).unwrap();
+        for contents in damaged {
+            std::fs::write(dir.join(format!("{SESSION}.json")), contents).unwrap();
+            queues(&home);
+        }
+        let queues = queues(&home);
+        let first = message("first", Owner::Person);
+        queue(&queues).add(&first, Place::Last).unwrap();
+        let files = || std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap());
+        let mut kept: Vec<_> = files()
+            .map(|file| std::fs::read_to_string(file.path()).unwrap())
+            .filter(|contents| !contents.contains("messages"))
+            .collect();
+        kept.sort();
+        assert_eq!(
+            (kept, files().count()),
+            (
+                damaged.iter().map(ToString::to_string).collect(),
+                damaged.len() + 1
+            )
+        );
 
+        let told = format!("{SESSION}.unreadable-2.told");
+        std::fs::write(dir.join(told), "").unwrap();
         queues.forget(&id).unwrap();
 
-        assert_eq!(files(), 0, "{contents:?}");
+        assert_eq!(files().count(), 0, "{damaged:?}");
     }
 }
 

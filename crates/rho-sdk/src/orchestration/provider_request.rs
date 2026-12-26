@@ -78,12 +78,28 @@ fn end_if_refused(result: TurnResult) -> TurnResult {
     }
 }
 
+/// Makes an empty answer the model's end of the turn. One the provider cut
+/// short stays a failure.
+fn end_if_empty(result: TurnResult) -> TurnResult {
+    match result {
+        Err(failure)
+            if failure.error.is_empty_response() && failure.capture.stop_reason().is_none() =>
+        {
+            Ok((ModelResponse::Assistant(Vec::new()), failure.capture))
+        }
+        result => result,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ProviderRequestScope<'a> {
     pub runtime: &'a Rho,
     pub session_id: &'a crate::SessionId,
     pub run_id: &'a crate::RunId,
     pub step_index: usize,
+    /// Whether an empty answer ends the run. It is then returned as one
+    /// without content.
+    pub may_end_empty: bool,
 }
 
 pub(super) async fn request_valid_response(
@@ -116,11 +132,20 @@ pub(super) async fn request_valid_response(
         )
         .await;
         drop(permit);
-        let (response, capture) = match end_if_refused(result) {
+        let mut result = end_if_refused(result);
+        if scope.may_end_empty {
+            result = end_if_empty(result);
+        }
+        let issue_in = |response: &ModelResponse, capture: &StreamCapture| {
+            let ModelResponse::Assistant(content) = response;
+            let ends = scope.may_end_empty && content.is_empty() && capture.stop_reason().is_none();
+            response.protocol_issue().filter(|_| !ends)
+        };
+        let (response, capture) = match result {
             Ok((response, mut capture)) => {
                 next_attempt_index =
                     record_failed_provider_attempts(&scope, next_attempt_index, &mut capture).await;
-                let outcome = if response.protocol_issue().is_none() {
+                let outcome = if issue_in(&response, &capture).is_none() {
                     crate::ProviderRequestOutcome::Completed
                 } else {
                     crate::ProviderRequestOutcome::InvalidResponse
@@ -186,7 +211,7 @@ pub(super) async fn request_valid_response(
                 continue;
             }
         };
-        let Some(issue) = response.protocol_issue() else {
+        let Some(issue) = issue_in(&response, &capture) else {
             return Ok((response, capture));
         };
         invalid_responses += 1;

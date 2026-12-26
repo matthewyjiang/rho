@@ -88,7 +88,7 @@ pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
-pub(crate) use persistence::{discord_line, NoSessionFound};
+pub(crate) use persistence::{discord_line, discord_writer, NoSessionFound};
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
 pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
@@ -178,10 +178,8 @@ impl SessionSummary {
     }
 
     /// The channel it answers in as the bot of `rho_home`, or did, by id.
-    /// While the bot is off, it is a session like any other.
     pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
-        let channel = crate::paths::bot_channel(&self.cwd, rho_home);
-        channel.filter(|_| crate::app::bot::is_on())
+        crate::paths::bot_channel(&self.cwd, rho_home)
     }
 }
 

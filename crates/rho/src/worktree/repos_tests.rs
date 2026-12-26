@@ -43,6 +43,7 @@ async fn each_repository_gets_a_worktree_at_its_place_on_one_branch() {
         &workspace,
         &repos,
         Start::Head,
+        Allowed::Nothing,
         &CancellationToken::new(),
     )
     .await
@@ -116,6 +117,7 @@ async fn one_that_fails_leaves_nothing_of_the_others() {
         &workspace,
         &repos,
         Start::Head,
+        Allowed::Nothing,
         &CancellationToken::new(),
     )
     .await;
@@ -175,6 +177,7 @@ async fn a_failed_start_is_undone_and_forgets_no_other_worktree() {
         &workspace,
         &repos,
         Start::Head,
+        Allowed::All,
         &CancellationToken::new(),
     )
     .await;
@@ -193,6 +196,51 @@ async fn a_failed_start_is_undone_and_forgets_no_other_worktree() {
         ),
         (true, 0, [(String::new(), 2), (String::new(), 2)]),
         "{refused:?}"
+    );
+}
+
+// Covers: when one of several repositories needs a program that only its own
+// settings name, though the session trusts projects' hooks, its program never
+// starts, and no folder, record or branch is left in any of them.
+// Owner: session worktrees (a folder of repositories).
+#[cfg(unix)]
+#[tokio::test]
+async fn one_that_needs_its_own_program_leaves_nothing_of_the_others() {
+    let home = TempDir::new().unwrap();
+    let workspace = folder_of_repositories(home.path(), &["api", "auth", "web"], &[]);
+    let auth = workspace.join("auth");
+    let program = home.path().join("program");
+    let ran = home.path().join("ran");
+    executable(&program, &format!("touch '{}'\ncat", ran.display()));
+    git(
+        &auth,
+        &["config", "filter.x.smudge", program.to_str().unwrap()],
+    );
+    let info = auth.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* filter=x\n").unwrap();
+    let root = home.path().join("worktrees");
+    let repos = ["api", "auth", "web"].map(PathBuf::from);
+    let stopping = CancellationToken::new();
+
+    let allowed = Allowed::Project;
+    let refused = add_repos(&root, &workspace, &repos, Start::Head, allowed, &stopping).await;
+
+    let of_auth = |refused: &Result<_, WorktreeError>| matches!(refused, Err(WorktreeError::NeedsPrograms(needs)) if needs.repository == auth);
+    assert!(of_auth(&refused), "{refused:?}");
+    let left = repos.map(|repo| {
+        let repository = workspace.join(repo);
+        let branches = git(&repository, &["branch", "--list", "rho/*"]);
+        (branches, worktrees(&repository))
+    });
+    let nothing = || (String::new(), 1);
+    assert_eq!(
+        (
+            ran.exists(),
+            std::fs::read_dir(&root).unwrap().count(),
+            left
+        ),
+        (false, 0, [nothing(), nothing(), nothing()])
     );
 }
 
@@ -239,7 +287,15 @@ async fn undoing_deletes_nothing_elsewhere_and_says_what_is_left() {
         let root = home.path().join("worktrees");
         let repos = [PathBuf::from("src/api"), PathBuf::from("new")];
         let stopping = CancellationToken::new();
-        let refused = add_repos(&root, &workspace, &repos, Start::Head, &stopping).await;
+        let refused = add_repos(
+            &root,
+            &workspace,
+            &repos,
+            Start::Head,
+            Allowed::All,
+            &stopping,
+        )
+        .await;
         let left = (
             std::fs::read_dir(&root).unwrap().count(),
             !git(&api, &["branch", "--list", "rho/*"]).is_empty(),
@@ -421,7 +477,14 @@ async fn every_repository_fetches_at_once() {
     let stopping = CancellationToken::new();
 
     let (added, ()) = tokio::join!(
-        add_repos(&root, &workspace, &repos, Start::Remote, &stopping),
+        add_repos(
+            &root,
+            &workspace,
+            &repos,
+            Start::Remote,
+            Allowed::All,
+            &stopping
+        ),
         async {
             held.arrived(repos.len()).await;
             held.open();
@@ -459,7 +522,14 @@ async fn a_failure_or_a_stop_does_not_wait_for_the_fetches() {
         let root = home.path().join("worktrees");
         let repos = [PathBuf::from("slow"), PathBuf::from("bad")];
         let stopping = CancellationToken::new();
-        let adding = add_repos(&root, &workspace, &repos, Start::Remote, &stopping);
+        let adding = add_repos(
+            &root,
+            &workspace,
+            &repos,
+            Start::Remote,
+            Allowed::All,
+            &stopping,
+        );
         let (refused, ()) = tokio::join!(tokio::time::timeout(TRIPWIRE, adding), async {
             if stops {
                 held.arrived(1).await;
@@ -501,7 +571,14 @@ async fn a_stop_amid_the_checkouts_undoes_them() {
     let stopping = CancellationToken::new();
 
     let (refused, ()) = tokio::join!(
-        add_repos(&root, &workspace, &repos, Start::Head, &stopping),
+        add_repos(
+            &root,
+            &workspace,
+            &repos,
+            Start::Head,
+            Allowed::All,
+            &stopping
+        ),
         async {
             held.arrived(CHECKOUTS_AT_ONCE).await;
             stopping.cancel();

@@ -4,7 +4,7 @@ use rho_sdk::model::Message;
 
 use super::super::{
     removal::Part,
-    test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER, ROBOT},
+    test_support::{Fake, CHANNEL, JOHN, OTHER, ROBOT},
 };
 
 use super::*;
@@ -102,9 +102,6 @@ async fn a_channel_added_again_has_no_session() {
 // Owner: runtime contract
 #[tokio::test]
 async fn a_session_that_answers_no_more_is_listed_as_done() {
-    if !has_bot() {
-        return;
-    }
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let folder = bots.folder(CHANNEL);

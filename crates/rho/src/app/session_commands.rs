@@ -213,6 +213,18 @@ pub(crate) async fn resolve(
     }
 }
 
+/// Whether the prompt `text` may start with a command rather than with what
+/// the model reads, for a caller that knows neither the session's files nor
+/// its tools: a built-in one, or a name some session defines. A path, as
+/// `/etc/hosts`, is no command.
+pub(crate) fn may_be_command(text: &str) -> bool {
+    let first_line = text.trim_end().lines().next().unwrap_or_default();
+    match crate::commands::parse_command(first_line) {
+        Ok(command) => command.is_some(),
+        Err(CommandParseError::Unknown(name)) => name.contains(':') || !name.contains('/'),
+    }
+}
+
 /// The command on a multiline prompt's first line, whose arguments a pasted
 /// body can span. The shared parser declines multiline text. A built-in
 /// `commands` does not run stays prose there, as does a name [`dynamic`]

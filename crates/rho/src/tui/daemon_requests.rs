@@ -69,6 +69,7 @@ use crate::config::Config;
 pub(super) use settle::{Settle, SyncChange};
 
 mod calling_sessions;
+mod counted_jobs;
 mod in_turn;
 mod jobs_follow;
 mod reads;

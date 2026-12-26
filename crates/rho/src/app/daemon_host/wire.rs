@@ -190,7 +190,6 @@ pub(super) fn job_summary(
     let bot_channel = crate::paths::rho_dir()
         .ok()
         .and_then(|rho_home| crate::paths::bot_channel(&workspace, &rho_home))
-        .filter(|_| crate::app::bot::is_on())
         .map(|channel| channel.to_string());
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.

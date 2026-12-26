@@ -47,6 +47,8 @@ mod interactive;
 pub(crate) mod interactive_presenter;
 mod login;
 pub(crate) mod lost_processes;
+pub(crate) mod lost_subagents;
+pub(crate) mod lost_work;
 pub(crate) mod machines_cli;
 pub(crate) mod machines_sync;
 mod mcp_cli;
@@ -108,7 +110,7 @@ mod worktrees_cli;
 
 pub(crate) use agent_binding::relaunch_config;
 pub use automation::{AutomationExit, AutomationInterrupted};
-pub use bootstrap::run;
+pub use bootstrap::{run, runtime};
 pub(crate) use daemon_host::new_session_commands;
 pub(crate) use login::confirms_sign_in;
 pub(crate) use session_events::{row_locations, RESUME_NOTICE};

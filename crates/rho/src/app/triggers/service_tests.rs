@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, Trigger, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
 use tempfile::TempDir;
 
 use super::{super::test_support::triggers_in, By, Refused, Triggers};
@@ -102,6 +102,44 @@ async fn a_run_wakes_only_its_own_session() {
     assert_eq!(triggers.run("ci", None, By::Person).await, started());
     assert!(futures_util::poll!(&mut own).is_ready());
     assert!(futures_util::poll!(&mut other).is_pending());
+}
+
+// Covers: a problem told again after a restart as what was told is not saved
+// first, by a check that failed or as Rho starts with a run given up
+// Owner: service
+#[tokio::test]
+async fn what_was_told_is_saved_before_a_hook_hears_it() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let change_saved = |change: fn(&mut serde_json::Value)| {
+        let saved = std::fs::read(daemon.state_file()).unwrap();
+        let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        change(&mut state["triggers"][0]);
+        std::fs::write(daemon.state_file(), state.to_string()).unwrap();
+    };
+    // A check that fails can't be added, only fail later.
+    change_saved(|saved| saved["trigger"]["check"] = "exit 1".into());
+    for told in [1, 0] {
+        let triggers = daemon.start();
+        let failed = triggers.run("ci", None, By::Person).await;
+        assert!(matches!(failed, Err(Refused::Check(_))), "{failed:?}");
+        assert_eq!(triggers.take_held().len(), told);
+    }
+
+    // It was handed over three times, and Rho stopped each time.
+    change_saved(|saved| saved["pending"] = serde_json::json!({"text": "one", "tries": 3}));
+    let starts = || {
+        let triggers = daemon.start();
+        triggers.look();
+        triggers.take_held()
+    };
+    let told = starts();
+    assert!(
+        matches!(&told[..], [told] if matches!(told.held, TriggerHold::NotOpened { .. })),
+        "{told:?}"
+    );
+    assert_eq!(starts(), []);
 }
 
 // Covers: a state file this Rho can't read overwritten with nothing, or shown

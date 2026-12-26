@@ -359,7 +359,7 @@ static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
         "agent",
         Some("Subagents"),
         "Peer conversation hops",
-        "Most prompts two sessions that did not start each other may send each other in reply, since a person last prompted either. A person's prompt to either starts the count over. A tripwire against sessions replying to each other forever.",
+        "Most prompts two sessions that did not start each other may send each other in reply. The count starts over once a person writes to either, or the session that started one of them writes to that one. A tripwire against sessions replying to each other forever.",
         Apply::NextSession,
     ),
     // The ceiling is the type's: a larger count turns the tripwire off

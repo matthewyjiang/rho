@@ -44,6 +44,7 @@ use shown_turn::ShownTurn;
 
 use super::{
     activity::ProviderRetryHint,
+    bot_talk::{from_discord, told, BotTalk, Said},
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_content::{card_text, todo_list, user_text},
@@ -53,7 +54,6 @@ use super::{
     model_switch::LaunchSwitch,
     sent_message::user_view,
     turn_end::{PastTurn, TurnEnd, TurnEnds},
-    unsent_answer::UnsentAnswer,
     StreamKind,
 };
 use crate::presentation::compaction::CompactionUiOutcome;
@@ -99,6 +99,9 @@ pub(super) enum DaemonView {
     /// session sent or rho wrote ([`super::sent_message`]), or a card
     /// that fits its title ([`Self::on_one_line`]).
     LineCard(Box<rho_protocol::display::NotificationCard>),
+    /// The session is this talk with the bot, or none.
+    BotTalk(Option<crate::app::bot::SavedTalk>),
+    Said(Said),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to
@@ -304,6 +307,8 @@ pub(super) enum DaemonView {
     Retrying(Option<ProviderRetryHint>),
     /// Status-line feedback.
     Status(String),
+    /// The session follows its restarted daemon again, as the text says.
+    Reconnected(String),
     Notice(String),
     /// A background result or a child's message the model was given, as
     /// the card an in-process turn shows for it.
@@ -389,8 +394,8 @@ pub(super) struct DaemonEvents {
     held_title: Option<String>,
     inputs: OpenInputs,
     handoff_need: HandoffNeed,
-    /// What the turn sent, in the bot's private chat.
-    unsent: Option<UnsentAnswer>,
+    /// What the bot said, if the session is a talk with it.
+    talk: Option<BotTalk>,
     /// The model the launch asked for, which waits for the replay to say
     /// whether switching to it hands conversation off.
     launch_switch: Option<LaunchSwitch>,
@@ -414,7 +419,7 @@ impl DaemonEvents {
     /// Those of `session`, which works in `workspace`.
     pub(super) fn of(session: &SessionId, workspace: &Path) -> Self {
         Self {
-            unsent: UnsentAnswer::of(session, workspace),
+            talk: BotTalk::of(session, workspace),
             ..Self::default()
         }
     }
@@ -429,7 +434,7 @@ impl DaemonEvents {
                 *self = Self {
                     reset: true,
                     shown_turn: self.shown_turn.across_reset(),
-                    unsent: self.unsent.is_some().then(UnsentAnswer::default),
+                    talk: self.talk.as_ref().map(BotTalk::again),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
@@ -440,6 +445,11 @@ impl DaemonEvents {
                 DaemonView::InputsReset
             }
         }
+    }
+
+    /// The talk with the bot that the session is.
+    pub(super) fn bot(&self) -> Option<crate::app::bot::SavedTalk> {
+        self.talk.as_ref().map(|talk| talk.shown().clone())
     }
 
     /// Starts an attachment whose response lists `inputs` as the requests
@@ -561,10 +571,7 @@ impl DaemonEvents {
     fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
         self.handoff_need.observe(&event);
-        let unsent = self.unsent.as_mut();
-        let unsent = unsent
-            .is_some_and(|turn| turn.ends_unsent(&event))
-            .then(|| DaemonView::Notice("not sent to you as a message".into()));
+        let unsent = self.talk.as_mut().and_then(|talk| talk.unsent(&event));
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -580,8 +587,11 @@ impl DaemonEvents {
                 if steer.is_none() {
                     self.compactions.prompted(&text);
                 }
-                if !text.is_empty() {
-                    views.push(user_view(text, origin.as_ref()));
+                let is_talk = self.talk.is_some();
+                match from_discord(origin.as_ref()).filter(|_| is_talk) {
+                    Some(said) => views.extend(said),
+                    None if text.is_empty() => {}
+                    None => views.push(user_view(text, origin.as_ref())),
                 }
                 views
             }
@@ -655,6 +665,7 @@ impl DaemonEvents {
                 self.open_message = None;
                 vec![match display {
                     Some(card) => DaemonView::Card(card),
+                    None if self.talk.is_some() => DaemonView::Card(Box::new(told(title, plain))),
                     None => DaemonView::Notice(card_text(title, &plain)),
                 }]
             }
@@ -688,8 +699,11 @@ impl DaemonEvents {
                 views
             }
             // A replayed rename only sets the title, which the attach
-            // already showed; a live one says so too.
-            SessionEvent::TitleChanged { title } if self.inputs.replaying() => {
+            // already showed; a live one says so too, but not in a bot's talk,
+            // where Rho names the session.
+            SessionEvent::TitleChanged { title }
+                if self.inputs.replaying() || self.talk.is_some() =>
+            {
                 // A notice held since before the replay says this title,
                 // not the one it replaced.
                 if let Some(held) = &mut self.held_title {
@@ -882,6 +896,7 @@ impl DaemonEvents {
     fn tool_call(&mut self, update: ToolCallUpdate) -> Vec<DaemonView> {
         // The step's text ends at its calls; the next text starts a row.
         self.open_message = None;
+        let said = self.talk.as_mut().and_then(|talk| talk.call(&update));
         let ToolCallUpdate {
             id,
             kind,
@@ -909,11 +924,9 @@ impl DaemonEvents {
                 // daemon sends.
                 _ => None,
             });
-        self.cards
-            .update(id, call, kind, status, display)
-            .into_iter()
-            .chain(surface)
-            .collect()
+        let card = self.cards.update(id, call, kind, status, display);
+        // One cut off before it was sent shows the card it had until then.
+        said.unwrap_or_else(|| card.into_iter().chain(surface).collect())
     }
 
     /// What the end of `turn` shows: the answer text its chunks missed

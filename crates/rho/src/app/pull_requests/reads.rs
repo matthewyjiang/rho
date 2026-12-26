@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
-    gh_query,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
     service::{DefaultBranch, State, Trouble},
@@ -82,11 +81,23 @@ impl Reads {
     }
 }
 
+/// After this many reads in a row that say the forge is out of reach
+/// ([`Batch::out_of_reach`]), the rest fails unasked: each may take as long as
+/// a call may to say the same. One alone may have asked only what hangs.
+const SILENT_READS: usize = 2;
+
 /// Reads `plan` from `reader`'s host into `reads`, in as many queries as
-/// [`gh_query::split`] makes of it, while the host's budget allows.
+/// its forge splits it into, while the host's budget allows.
 pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, reads: &mut Reads) {
     let host = reader.host().to_owned();
-    let plans = gh_query::split(plan);
+    if plan.is_empty() || reader.paused(now).is_some() {
+        return;
+    }
+    let forge = match reader.forge().await {
+        Ok(forge) => forge,
+        Err(error) => return reads.fail(&host, &plan, &error),
+    };
+    let plans = forge.split(plan);
     if plans.len() > 1 {
         tracing::info!(
             host,
@@ -94,12 +105,26 @@ pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, re
             "reading this host's pull requests takes more than one query"
         );
     }
+    let mut silent = 0;
+    let mut out_of_reach = None;
     for plan in plans {
+        if let Some(error) = out_of_reach.as_ref().filter(|_| silent >= SILENT_READS) {
+            reads.fail(&host, &plan, error);
+            continue;
+        }
         if reader.paused(now).is_some() {
             return;
         }
-        match reader.read(&plan).await {
-            Ok(batch) => reads.extend(answer(&plan, batch)),
+        match reader.read(&*forge, &plan).await {
+            Ok(mut batch) => {
+                out_of_reach = batch.out_of_reach.take();
+                silent = if out_of_reach.is_some() {
+                    silent + 1
+                } else {
+                    0
+                };
+                reads.extend(answer(&plan, batch));
+            }
             Err(error) => reads.fail(&host, &plan, &error),
         }
     }
@@ -152,6 +177,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         missing,
         failed_branches,
         failed_prs,
+        out_of_reach: _,
     } = batch;
     let refused = |repo: &RepoId| {
         missing

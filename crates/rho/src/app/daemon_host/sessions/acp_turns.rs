@@ -58,7 +58,6 @@ use crate::{
         agent_binding::ExternalAgent,
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
-        session_events::runtime_model,
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         subagent_pool::ChildObserver,
@@ -86,7 +85,7 @@ mod unjournaled;
 mod unsent;
 
 pub(super) use attendance::{attendance, Opener, StartedAs};
-use run::RunEnd;
+
 use unsent::UnsentPrompt;
 
 /// Opens what runs the turns of the session `opening` names, which `agent`,
@@ -222,7 +221,7 @@ impl AcpTurns {
             agent.permission_mode().into(),
         )?;
         Ok(Self {
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             id,
             workspace,
             agent,
@@ -297,7 +296,7 @@ impl AcpTurns {
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
-            model: model_of(&agent),
+            model: settings::model_of(&agent),
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
@@ -531,18 +530,18 @@ impl AcpTurns {
                 view.name_session(title);
             }
         }
-        let RunEnd { prompted, ended } = self
+        let run = self
             .run(view, sent, record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
-        if prompted {
+        if run.prompted {
             self.prompted = true;
             view.session.mark_turn_started();
         }
         // What the adapter said as the turn started it reaches clients.
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
-        if let (PromptSave::OnceSent(message), true) = (save, prompted) {
+        if let (PromptSave::OnceSent(message), true) = (save, run.prompted) {
             if let Err(error) = self.save_messages(vec![message], /*first_key*/ None) {
                 tracing::warn!(
                     session = %self.id,
@@ -551,19 +550,11 @@ impl AcpTurns {
                 );
             }
         }
-        let (status, said, left_plan_for) = ended?;
-        // The agent left plan mode as the person approved: so do its later
-        // turns, and the session's clients see it.
-        if let Some(mode) = left_plan_for {
-            if let Err(error) = self.set_permission_mode(mode) {
-                tracing::warn!(
-                    session = %self.id,
-                    error = format!("{error:#}"),
-                    "could not keep the mode an approved plan moved the agent to"
-                );
-            }
-            view.session.update_options(self.options());
+        // However its run ended.
+        if let Some(mode) = run.left_plan_for {
+            self.keep_left_plan_for(mode, &view.session);
         }
+        let (status, said) = run.ended?;
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -709,14 +700,4 @@ fn failed(message: String) -> wire::TurnError {
         kind: wire::TurnErrorKind::Other,
         message,
     }
-}
-
-/// The model the session's file records its turns on.
-fn model_of(agent: &ExternalAgent) -> ModelIdentity {
-    let identity = agent.agent().artifact_identity();
-    ModelIdentity::new(
-        identity.provider.clone(),
-        identity.runtime.as_str(),
-        runtime_model(identity.model.as_deref()),
-    )
 }

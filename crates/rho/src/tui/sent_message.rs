@@ -22,6 +22,9 @@ struct Sender {
     from: String,
 }
 
+/// What stands for the messages a turn didn't read.
+pub(super) const OLDER_LEFT_OUT: &str = "(older messages left out)";
+
 impl Sender {
     /// `None` for a kind a newer daemon sends: not the person's, naming no
     /// sender.
@@ -79,7 +82,7 @@ fn discord_view(
 ) -> DaemonView {
     let asked = messages.last().map_or("", |asked| &asked.text);
     let lines = messages.iter().map(discord_line);
-    let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
+    let left_out = older_left_out.then(|| OLDER_LEFT_OUT.to_owned());
     let body: Vec<_> = left_out.into_iter().chain(lines).collect();
     card(sender, asked, body.join("\n"))
 }

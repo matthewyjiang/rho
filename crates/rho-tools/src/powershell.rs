@@ -1,7 +1,9 @@
 use crate::cancellation::RunCancellation;
+use crate::long_command::HandOver;
 use crate::shell_process::{self, ProcessSupervisor, ShellArgs};
 use crate::tool::*;
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits};
+use std::time::Duration;
 use tokio::process::Command;
 
 /// The application PowerShell tool. It runs commands unchanged; agent hosts use
@@ -16,13 +18,20 @@ impl PowerShell {
     }
 }
 
+/// The spec, for commands that end in their call or go to the host after
+/// `hand_over_after`.
+pub(crate) fn spec(hand_over_after: Option<Duration>) -> ToolSpec {
+    shell_process::shell_tool_spec(
+        "powershell",
+        "Runs a PowerShell command with `powershell.exe -NoProfile -NonInteractive -Command`",
+        "`New-TemporaryFile` or under `$env:TEMP`, never to a fixed path such as `C:\\Temp\\out.md`",
+        hand_over_after,
+    )
+}
+
 impl Tool for PowerShell {
     fn spec(&self) -> ToolSpec {
-        shell_process::shell_tool_spec(
-            "powershell",
-            "Runs a PowerShell command with `powershell.exe -NoProfile -NonInteractive -Command`",
-            "`New-TemporaryFile` or under `$env:TEMP`, never to a fixed path such as `C:\\Temp\\out.md`",
-        )
+        spec(/*hand_over_after*/ None)
     }
 
     fn call<'a>(
@@ -78,9 +87,11 @@ impl Tool for PowerShell {
                 ProcessEnvironment::InheritAll,
                 ProcessOutputLimits::new(ctx.max_output_bytes, timeout),
             );
-            Ok(execute_process(execution, cancellation, on_update)
-                .await?
-                .into_result(id))
+            Ok(
+                execute_process(execution, cancellation, on_update, /*hand_over*/ None)
+                    .await?
+                    .into_result(id),
+            )
         })
     }
 }
@@ -89,8 +100,16 @@ pub(super) async fn execute_process(
     execution: ProcessExecution,
     cancellation: RunCancellation,
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<shell_process::ShellOutcome>, ToolError> {
-    shell_process::run::<ProcessTreeGuard>(execution, "PowerShell", cancellation, on_update).await
+    shell_process::run::<ProcessTreeGuard>(
+        execution,
+        "PowerShell",
+        cancellation,
+        on_update,
+        hand_over,
+    )
+    .await
 }
 
 struct ProcessTreeGuard(crate::process_supervision::WindowsJob);
@@ -108,6 +127,10 @@ impl ProcessSupervisor for ProcessTreeGuard {
 
     fn kill(&mut self) {
         self.0.kill();
+    }
+
+    fn let_go(self) -> crate::process_supervision::WindowsJob {
+        self.0
     }
 }
 

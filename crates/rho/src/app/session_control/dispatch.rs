@@ -30,10 +30,14 @@ impl Action {
                  send it its first prompt. Returns the \
                  session id at once; call `wait` to follow the turn."
             }
-            Self::Prompt => "Start a new turn on a rho session whose last turn ended.",
+            Self::Prompt => {
+                "Send a rho session a message: it starts the next turn, or joins the running \
+                 one, which reads it at its next model request unless it is cancelled, fails or is \
+                 interrupted first. The result's `turn` says which."
+            }
             Self::Steer => {
                 "Send input to a rho session's running turn, which it reads at its next model \
-                 request."
+                 request, or fail when no turn takes it. `prompt` does both."
             }
             Self::Cancel => "Cancel a rho session's turn in progress.",
             Self::Wait => {

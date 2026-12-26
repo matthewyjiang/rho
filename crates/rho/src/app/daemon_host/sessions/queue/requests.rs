@@ -64,8 +64,8 @@ impl Sessions {
         }
         // Again as it starts: what the chat misses may change by then.
         session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
-        let may_wait =
-            message.kept && !session.lists_command(message) && !self.work_waits_to_begin(session);
+        let work_waits = message.kept && self.work_waits_to_begin(session);
+        let may_wait = message.kept && !session.lists_command(message) && !work_waits;
         // One that may wait does so for a setting too, which holds it when it
         // does not apply, and for what the bot is to answer before it.
         let waits = self.queue_due(session)
@@ -88,6 +88,10 @@ impl Sessions {
                     sent_again: false,
                 })
             }
+            Err(refused) if work_waits && is_busy(&refused) => Err(RpcError::new(
+                ErrorCode::SessionBusy,
+                "the bot's work here has not started yet; send this once it has",
+            )),
             started => started,
         }
     }

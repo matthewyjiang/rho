@@ -52,6 +52,8 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             added_dirs: Default::default(),
             show_reasoning_output: true,
             zen_mode: false,
+            bot: None,
+            bot_details: false,
             advisor_mode: false,
             show_header_hints: true,
             notifications: true,

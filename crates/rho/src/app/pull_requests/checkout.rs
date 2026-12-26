@@ -15,16 +15,16 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
 };
 
-use tokio::{process::Command, sync::oneshot};
+use tokio::sync::oneshot;
 
 use super::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
 };
-use crate::git::{git_may_find_repository, output_within, GIT_DEADLINE};
+use crate::git::{git_may_find_repository, output_within, Reader, GIT_DEADLINE};
 
 /// The most workspaces a caller asks `git` about at once with [`resolve`]
 /// or [`held_by_git`].
@@ -558,27 +558,20 @@ pub(super) async fn origin(
 /// for its host names repositories.
 async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
     let repo = RepoId::from_url(url)?;
-    if forges.adapter(&repo.host).await.is_some() {
-        return RepoId::from_url_nested(url);
+    match forges.trusted_host(&repo.host).await {
+        Some(forge) => forge.repository(url),
+        None => Some(repo),
     }
-    Some(repo)
 }
 
-/// `git -C workspace args`, run with the daemon's own environment within
-/// [`GIT_DEADLINE`] ([`output_within`]), whatever its exit code; one a
-/// signal ended has none, and said nothing. Past the deadline a warning
-/// names the command and the deadline.
+/// `git args` in `workspace`, reading it ([`Reader`]) with the daemon's own
+/// environment within [`GIT_DEADLINE`] ([`output_within`]), whatever its
+/// exit code; one a signal ended has none, and said nothing. Past the
+/// deadline a warning names the command and the deadline.
 async fn git(workspace: &Path, args: &[&str]) -> Result<Output, Unanswered> {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    command
-        .arg("-C")
-        .arg(workspace)
-        .args(args)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    let mut command = Reader::of_this_process(workspace)
+        .started_elsewhere()
+        .names(args);
     match output_within(&mut command, workspace).await {
         Ok(output) if output.status.code().is_some() => Ok(output),
         Ok(_) | Err(_) => Err(Unanswered),

@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::id_match::{path_id, prefer_exact};
+use super::lease::FollowingRows;
 use super::persistence::{
     clamp_u64_to_i64, session_file_stats, session_id_from_path, summarize_session_file,
     workspace_key,
@@ -27,6 +29,9 @@ pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
 pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
+#[path = "index_saves.rs"]
+mod saves;
+use saves::SavedRow;
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
@@ -73,18 +78,20 @@ pub(super) fn list_workspace_sessions(
 ) -> anyhow::Result<Vec<SessionSummary>> {
     sync_workspace(session_root, cwd)?;
     let index = open_spelled(session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
     let workspace_key = workspace_key(cwd);
-    let mut statement = connection.prepare(&format!(
-        "select {SUMMARY_COLUMNS}
-         from sessions
-         where workspace_key = ?1
-         order by updated_at desc, created_at desc, id asc"
-    ))?;
-    let rows = statement.query_map(params![workspace_key], |row| {
-        summary_from_row(&index.spelling, row)
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let mut summaries = list::read_unsorted(
+        &connection,
+        &index.spelling,
+        "where workspace_key = ?1",
+        params![workspace_key],
+    )?;
+    drop(connection);
+    list::sort_newest_first(&mut summaries);
+    Ok(summaries)
 }
 
 pub(super) fn matching_session_paths(
@@ -94,15 +101,19 @@ pub(super) fn matching_session_paths(
 ) -> anyhow::Result<Vec<PathBuf>> {
     let index = open_spelled(session_root)?;
     let connection = index.db.lock().expect("session index connection poisoned");
-    let paths = query_existing_paths(
-        &connection,
-        &index.spelling,
+    let mut statement = connection.prepare(
         "select path
          from sessions
          where workspace_key = ?1 and substr(id, 1, length(?2)) = ?2
          order by id asc",
-        params![workspace_key(cwd), id_prefix],
     )?;
+    let rows = statement.query_map(params![workspace_key(cwd), id_prefix], |row| {
+        let path: String = row.get(0)?;
+        Ok(index.spelling.to_own(path))
+    })?;
+    let paths = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    let paths = still_saved(connection, paths, |path| path);
     Ok(prefer_exact(paths, id_prefix, |path| {
         session_id_from_path(path)
     }))
@@ -154,37 +165,50 @@ pub(super) fn matching_sessions_any_workspace(
         let cwd: String = row.get(1)?;
         Ok((index.spelling.to_own(path), PathBuf::from(cwd)))
     })?;
-    let matches = rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|(path, _)| path.exists())
-        .collect();
+    let matches = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    let matches = still_saved(connection, matches, |(path, _)| path);
     Ok(prefer_exact(matches, id_prefix, path_id))
 }
 
-/// Runs a `select path` query and returns the paths whose files still exist.
-fn query_existing_paths(
-    connection: &Connection,
-    spelling: &RootSpelling,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> anyhow::Result<Vec<PathBuf>> {
-    let mut statement = connection.prepare(sql)?;
-    let rows = statement.query_map(params, |row| {
-        let path: String = row.get(0)?;
-        Ok(spelling.to_own(path))
-    })?;
-    Ok(rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|path| path.exists())
-        .collect())
+/// Those of `found` whose file, at `path`, is still there. Takes the
+/// connection they were read on to release it first: a check can wait for the
+/// disk, and every other list, lookup or save would wait with it.
+fn still_saved<T>(
+    connection: MutexGuard<'_, Connection>,
+    mut found: Vec<T>,
+    path: impl Fn(&T) -> &Path,
+) -> Vec<T> {
+    drop(connection);
+    #[cfg(test)]
+    BEFORE_FILE_CHECK.with(|hook| {
+        if let Some(hook) = &*hook.borrow() {
+            hook();
+        }
+    });
+    found.retain(|item| path(item).exists());
+    found
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_FILE_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub(super) fn sync_session_file(
     session_root: &Path,
     cwd: &Path,
     path: &Path,
+) -> anyhow::Result<()> {
+    sync_session_file_with_hook(session_root, cwd, path, || ())
+}
+
+fn sync_session_file_with_hook(
+    session_root: &Path,
+    cwd: &Path,
+    path: &Path,
+    before_transaction: impl FnOnce(),
 ) -> anyhow::Result<()> {
     let index = open_spelled(session_root)?;
     let stored_path = index.spelling.to_stored(path);
@@ -195,17 +219,14 @@ pub(super) fn sync_session_file(
     // Check staleness under the lock, then release it before the expensive
     // transcript parse so other index operations are not blocked during I/O.
     let (file_size, file_mtime) = session_file_stats(path);
+    let followed = FollowingRows::now().contains(session_root, &workspace_key, &id);
     let needs_sync = {
         let connection = index.db.lock().expect("session index connection poisoned");
-        !indexed_file_is_current(
-            &connection,
-            &workspace_key,
-            &id,
-            cwd,
-            &stored_path,
-            file_size,
-            file_mtime,
-        )?
+        !indexed_file(&connection, &workspace_key, &id)?.is_some_and(|indexed| {
+            indexed.cwd == cwd.to_string_lossy()
+                && (indexed.is_current(&stored_path, file_size, file_mtime)
+                    || followed && indexed.stands_while_followed(&stored_path))
+        })
     };
 
     if needs_sync {
@@ -217,22 +238,28 @@ pub(super) fn sync_session_file(
             record.summary.cwd.display(),
             cwd.display()
         );
-        // Re-check metadata under the lock to handle a concurrent writer that
-        // changed the file between the staleness check and the parse.
+        before_transaction();
+        let mut connection = index.db.lock().expect("session index connection poisoned");
+        // A save may have written a newer row since the parse, and while its
+        // session is open that row is not checked against the file again. So
+        // look at both once no other writer can come between. Without a row,
+        // write even an older record: `set_title` needs one to update. But not
+        // once the file is gone: a deleted session's text must not come back.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (file_size, file_mtime) = session_file_stats(path);
-        let connection = index.db.lock().expect("session index connection poisoned");
-        let stale = !indexed_file_is_current(
-            &connection,
-            &workspace_key,
-            &id,
-            cwd,
-            &stored_path,
-            file_size,
-            file_mtime,
-        )?;
-        if stale {
-            upsert_record(&connection, &stored_path, &workspace_key, &record)?;
+        let write = match indexed_file(&transaction, &workspace_key, &id)? {
+            None => file_size.is_some(),
+            Some(indexed) => {
+                let unchanged = record.file_size == file_size && record.file_mtime == file_mtime;
+                let already_synced = indexed.cwd == cwd.to_string_lossy()
+                    && indexed.is_current(&stored_path, file_size, file_mtime);
+                unchanged && !already_synced
+            }
+        };
+        if write {
+            upsert_record(&transaction, &stored_path, &workspace_key, &record)?;
         }
+        transaction.commit()?;
     }
     Ok(())
 }
@@ -246,8 +273,6 @@ pub(super) fn record_created(
     engine: Option<&SessionEngine>,
     provenance: SessionProvenance,
 ) -> anyhow::Result<()> {
-    let index = open_spelled(&session.session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
     let (file_size, file_mtime) = session_file_stats(&session.path);
     let record = SessionIndexRecord {
         summary: SessionSummary {
@@ -275,12 +300,7 @@ pub(super) fn record_created(
         effective_format_version: SessionEngine::header_version(engine),
         parent_session: provenance.parent,
     };
-    upsert_record(
-        &connection,
-        &index.spelling.to_stored(&session.path),
-        &session.workspace_key,
-        &record,
-    )
+    record_snapshot_record(session, &record)
 }
 
 pub(super) fn set_title(
@@ -370,13 +390,12 @@ pub(super) fn record_snapshot_record(
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
     let index = open_spelled(&session.session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
-    upsert_record(
-        &connection,
-        &index.spelling.to_stored(&session.path),
-        &session.workspace_key,
-        record,
-    )
+    let row = SavedRow {
+        stored_path: index.spelling.to_stored(&session.path).into_owned(),
+        workspace_key: session.workspace_key.clone(),
+        record: record.clone(),
+    };
+    index.saves.save(&index.db, row)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -390,9 +409,20 @@ struct IndexedFile {
     added_dirs_read_at: Option<FileStamp>,
     /// The transcript stamp `agent_starter` was read at, if it was.
     agent_starter_read_at: Option<FileStamp>,
+    message_count: i64,
 }
 
 impl IndexedFile {
+    /// Whether the row can be listed as it is, however far its transcript
+    /// has gone on, while its session's saves here write it
+    /// ([`FollowingRows`]). A save of settings alone counts no messages and
+    /// may still be rewritten without one, so such a row is read as any is.
+    fn stands_while_followed(&self, stored_path: &Path) -> bool {
+        self.message_count > 0
+            && self.file_size.is_some()
+            && self.is_current(stored_path, self.file_size, self.file_mtime)
+    }
+
     fn is_current(
         &self,
         stored_path: &Path,
@@ -524,6 +554,7 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             file_mtime: row.get(5)?,
             added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
             agent_starter_read_at: agent_starter_read_at(row.get(7)?, row.get(8)?),
+            message_count: row.get(9)?,
         },
     ))
 }
@@ -537,29 +568,12 @@ fn indexed_file(
     connection
         .prepare_cached(
             "select workspace_key, id, cwd, path, file_size, file_mtime,
-                    added_dirs, agent_starter, effective_format_version
+                    added_dirs, agent_starter, effective_format_version, message_count
              from sessions where workspace_key = ?1 and id = ?2",
         )?
         .query_row(params![workspace_key, id], indexed_file_from_row)
         .optional()
         .map(|row| row.map(|(_, indexed)| indexed))
-}
-
-fn indexed_file_is_current(
-    connection: &Connection,
-    workspace_key: &str,
-    id: &str,
-    cwd: &Path,
-    stored_path: &Path,
-    file_size: Option<i64>,
-    file_mtime: Option<i64>,
-) -> rusqlite::Result<bool> {
-    Ok(
-        indexed_file(connection, workspace_key, id)?.is_some_and(|indexed| {
-            indexed.cwd == cwd.to_string_lossy()
-                && indexed.is_current(stored_path, file_size, file_mtime)
-        }),
-    )
 }
 
 /// Writes `record`'s row, whose transcript the index names `stored_path`.
@@ -714,6 +728,10 @@ fn encode_origin(origin: SessionOrigin) -> String {
 fn decode_origin(column: String) -> Option<SessionOrigin> {
     serde_json::from_str(&column).ok()
 }
+
+#[cfg(test)]
+#[path = "index_open_session_tests.rs"]
+mod open_session_tests;
 
 #[cfg(test)]
 #[path = "index_sync_tests.rs"]

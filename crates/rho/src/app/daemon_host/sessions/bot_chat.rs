@@ -14,7 +14,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn open_bot_chat(
         &self,
     ) -> Result<wire::SessionId, RpcError> {
-        let bot = self.bot()?;
+        let bot = &self.bot;
         let session = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
@@ -25,9 +25,7 @@ impl Sessions {
 
     /// Names the bot's chat, if there is one, as the bot is called.
     pub(in crate::app::daemon_host) async fn name_bot_chat(&self) {
-        let Some(bot) = &self.bot else {
-            return;
-        };
+        let bot = &self.bot;
         if let Ok(Some(chat)) = bot.chat() {
             self.name_bot_session(bot, BotPlace::Chat, wire::SessionId::new(chat))
                 .await;

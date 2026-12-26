@@ -182,7 +182,7 @@ pub enum ForgeKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found_by: Option<GhFoundBy>,
     },
-    /// A program someone wrote to connect another forge.
+    /// A program connecting another forge, built in or configured by the user.
     Adapter {
         /// The program, or its name as the config gives it when it was not
         /// found; never its arguments.
@@ -199,7 +199,7 @@ pub enum ForgeKind {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ForgeSource {
-    /// It is `github.com`, which rho serves with no config.
+    /// Rho serves this host without configuration.
     BuiltIn,
     /// Its entry in `[forges]` of `config.toml`
     /// ([`super::ConfigTable::Forges`]).
@@ -651,7 +651,9 @@ pub struct ForgeFetchParams {
     /// GitHub keeps attachments; anything else is refused.
     pub url: String,
     /// The forge the picture is for, such as `github.com`: which hosts may
-    /// be fetched from, and the one `gh`'s token goes to.
+    /// be fetched from, and the one `gh`'s token goes to. For Discord
+    /// pictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,
+    /// without credentials or redirects. Older daemons refuse that pairing.
     pub host: String,
     /// The `gh` signed in to `host`, as [`FORGE_LIST`]
     /// ([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose

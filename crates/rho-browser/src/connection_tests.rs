@@ -318,6 +318,83 @@ async fn a_detached_session_fails_its_calls() {
     script.finished().await;
 }
 
+// Covers: when a page's process dies, the calls Chrome leaves unanswered fail
+// at once, on every session of the page, while a reload still goes out, and
+// once a page shows again, all is as before. Otherwise each call hangs until its caller's limit,
+// or the page cannot be brought back.
+// Owner: connection
+#[tokio::test]
+async fn a_dead_page_fails_its_calls_until_it_loads_again() {
+    let shows = |frame: &str| json!({ "method": "Page.frameNavigated", "params": { "frame": { "id": frame } }, "sessionId": "S1" });
+    let (connection, browser) = connect();
+    let script = play(browser, move |browser| {
+        browser.attach("T1", "S1");
+        let waiting = browser.request().unwrap();
+        assert_eq!(waiting["method"], "Page.waiting");
+        browser
+            .send(json!({ "method": "Inspector.targetCrashed", "params": {}, "sessionId": "S1" }));
+        browser.send(json!({
+            "method": "Target.targetCrashed",
+            "params": { "targetId": "T1", "status": "killed", "errorCode": 9 },
+            "sessionId": "own",
+        }));
+        // The later calls to the dead page fail before they are written.
+        browser.attach("T1", "S2");
+        let reload = browser.request().unwrap();
+        assert_eq!(reload["method"], "Page.reload");
+        browser.send(json!({ "method": "Inspector.targetReloadedAfterCrash", "params": {}, "sessionId": "S1" }));
+        browser.send(json!({ "id": reload["id"], "result": {} }));
+        let asked = browser.request().unwrap();
+        browser.send(json!({ "id": asked["id"], "result": { "alive": true } }));
+        let asked = browser.request().unwrap();
+        browser.send(shows("inner"));
+        browser.send(json!({ "id": asked["id"], "result": {} }));
+        let asked = browser.request().unwrap();
+        browser.send(shows("T1"));
+        browser.send(json!({ "id": asked["id"], "result": {} }));
+        assert_eq!(browser.request(), None);
+    });
+    let target = TargetId::from("T1");
+    let page = within(connection.attach(&target)).await.unwrap();
+    let crashed = |method: &str| {
+        Err(CdpError::Crashed {
+            method: method.to_owned(),
+        })
+    };
+    assert_eq!(page.crash(), None);
+    assert_eq!(
+        within(page.call_raw("Page.waiting", json!({}))).await,
+        crashed("Page.waiting")
+    );
+    let other = within(connection.attach(&target)).await.unwrap();
+    assert_eq!(
+        within(other.call_raw("Page.later", json!({}))).await,
+        crashed("Page.later")
+    );
+    let killed = Crash {
+        status: Some("killed".to_owned()),
+        code: 9,
+    };
+    assert_eq!(page.crash(), Some(killed.clone()));
+
+    // It has a process again, but no page yet.
+    within(page.call(&cdp::page::Reload {})).await.unwrap();
+    assert_eq!(
+        within(other.call_raw("Page.later", json!({}))).await,
+        Ok(json!({ "alive": true }))
+    );
+    within(page.call_raw("Page.first", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(page.crash(), Some(killed));
+    within(page.call_raw("Page.second", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(page.crash(), None);
+    drop((connection, page, other));
+    script.finished().await;
+}
+
 // Covers: when the pipe ends or carries garbage, waiting calls fail with the
 // reason, later calls fail at once, event streams end, and whoever waits
 // for the close learns the reason.
@@ -452,7 +529,7 @@ fn a_watched_pipe_leaves_closing_to_the_watcher() {
             shared.pipe_ended(reason);
         }
 
-        let closed = match shared.register(1, &Scope::Browser, Answer::ToCaller) {
+        let closed = match shared.register(1, &Scope::Browser, "Browser.late", Answer::ToCaller) {
             Ok(_) => None,
             Err(Reply::Closed(reason)) => Some(reason),
             Err(_) => panic!("{case}: the browser scope is always live"),

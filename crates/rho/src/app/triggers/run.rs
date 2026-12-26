@@ -126,6 +126,11 @@ impl Pending {
         (self.is_held() && waits).then_some(self.waits_until)
     }
 
+    /// Whether its next try waits as long as one ever does.
+    pub(super) fn waits_longest(&self, now: u64) -> bool {
+        self.waits_until(now) == Some(now + LONGEST_WAIT)
+    }
+
     /// Whether its session could not be opened, so that it is tried again.
     pub(super) fn is_to_retry(&self) -> bool {
         matches!(self.place, Place::Failed(_))
@@ -221,14 +226,17 @@ impl Pending {
 
     /// `session` was deleted, or left before it saved anything. A run opened
     /// for it alone gets another with the next run, not at once: what made
-    /// this one leave may do so again.
-    pub(super) fn forget(&mut self, session: &SessionId) {
-        if self.session.as_ref() == Some(session) {
-            self.session = None;
-            if self.place == Place::Opened {
-                self.place = Place::Left;
-            }
+    /// this one leave may do so again. Says whether that left it without one.
+    pub(super) fn forget(&mut self, session: &SessionId) -> bool {
+        if self.session.as_ref() != Some(session) {
+            return false;
         }
+        self.session = None;
+        let left = self.place == Place::Opened;
+        if left {
+            self.place = Place::Left;
+        }
+        left
     }
 
     /// Its text, for a turn that is about to read it.

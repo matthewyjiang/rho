@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.22.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.21.0...rho-providers-v3.22.0) (2026-12-25)
+
+
+### Features
+
+* **auth:** use a signed-in subscription before an API key ([#3029](https://github.com/matthewyjiang/rho/issues/3029)) ([f3850b8](https://github.com/matthewyjiang/rho/commit/f3850b84911d242264b7b44df6d248d9c25b4a98))
+* **bot:** keep a bot to talk to in Rho and on Discord ([#3070](https://github.com/matthewyjiang/rho/issues/3070)) ([4a6d651](https://github.com/matthewyjiang/rho/commit/4a6d651b68ccbb5e97c3a0a2b13a151a7bb6e2a2))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+
 ## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.20.0...rho-providers-v3.21.0) (2026-12-25)
 
 

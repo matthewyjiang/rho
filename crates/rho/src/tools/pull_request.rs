@@ -401,6 +401,7 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
             url,
             origin,
             watched,
+            comments_paused,
             last_read,
             trouble,
         } = pull_request;
@@ -409,7 +410,13 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
             LinkOrigin::Agent => "linked by the agent",
             LinkOrigin::Branch => "linked for this session's branch",
         };
-        let watched = if *watched { "watched" } else { "not watched" };
+        let watched = if *comments_paused {
+            "watched; comment notifications paused until the forge identifies your account, retrying next check"
+        } else if *watched {
+            "watched"
+        } else {
+            "not watched"
+        };
         let read = match last_read {
             Some(LastRead { state, rollup, age }) => {
                 let checks = match rollup {

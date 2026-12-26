@@ -32,6 +32,19 @@ use super::{
     sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
 
+/// The runtime [`run`] runs `cli` on: a thread per core, but only the calling
+/// thread for the workflow planner worker. Each further thread takes about
+/// 64 MiB of address space for its memory arena, so on a machine with many
+/// cores they alone would exceed the worker's address-space limit.
+pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
+    let mut builder = if workflow_cli::planner_worker_requested(cli) {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    builder.enable_all().build()
+}
+
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if !daemon_cli::runs_daemon(cli.command.as_ref()) {
         crate::logging::install_from_env();
@@ -235,9 +248,8 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
-    // The chat opens a terminal further on, but for a Rho with no bot.
-    let opens_chat = cli.opens_bot_chat() && super::bot::is_on();
-    if let (Some(Command::Bot { command, json }), false) = (&cli.command, opens_chat) {
+    // The chat opens a terminal further on.
+    if let (Some(Command::Bot { command, json }), false) = (&cli.command, cli.opens_bot_chat()) {
         return Ok(EarlyDispatch::Handled(
             bot_cli::run(command.clone(), *json).await,
         ));
@@ -438,7 +450,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
         let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let added = {
+            // The person asks for it themselves.
+            let allowed = crate::worktree::Allowed::All;
+            crate::worktree::add(&root, &workspace, start, allowed).await?
+        };
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)

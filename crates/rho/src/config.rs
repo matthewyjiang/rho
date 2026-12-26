@@ -185,7 +185,8 @@ pub const DEFAULT_MAX_SESSION_DEPTH: u32 = 10;
 
 /// Default for `behavior.max_peer_conversation_hops`, the most prompts two
 /// sessions, neither of which started the other, may send each other from
-/// turns that heard from the other, since a person last prompted either.
+/// turns that heard from the other, since a person, or the session that
+/// started one of them, last wrote to it.
 ///
 /// Receipt (2026-12-07, the 38 session files of one heavy user that took a
 /// session notification): the most prompts one session sent another from

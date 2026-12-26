@@ -430,6 +430,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     surface_unsent::SCENARIO,
     surface::SENT_CHOICE,
+    surface::SEARCH,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,

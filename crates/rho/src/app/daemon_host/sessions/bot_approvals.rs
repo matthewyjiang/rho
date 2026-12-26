@@ -6,7 +6,6 @@
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
-    self as wire,
     display::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
@@ -14,10 +13,10 @@ use rho_protocol::{
     ErrorCode, InputRequestId, Resolution, RpcError,
 };
 
-use super::{engine::Engine, inputs::Answered, LoadedSession, Sessions};
+use super::{bot_work::NotOpened, engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
     app::{
-        bot::{self, BotSession, Bots, Ended, Refused},
+        bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
         daemon_http::device_pair::machine_name,
         session_events::card,
     },
@@ -93,21 +92,23 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let bot = self.bot()?;
+        let bot = &self.bot;
         let deciding = bot.decide(&answered.question).map_err(not_counted)?;
         let work = &deciding.work;
         // Its asker had the level a moment ago, or it would be withdrawn.
         let (ended, work) = match answered.allowed {
             false => (Ended::Refused, None),
-            true => match bot.project(deciding.channel, &work.folder) {
+            true => match bot.may_start(deciding.channel, work).await {
                 Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
                 // Another try can't help.
                 Err(why) => (Ended::Closed(why.to_string()), None),
-                Ok(folder) if folder != work.folder => (
-                    Ended::Closed("the folder is another by now".to_owned()),
-                    None,
-                ),
-                Ok(_) => (Ended::Allowed, Some(self.open_work(session, work).await?)),
+                Ok(()) => match self.open_work(session, work).await {
+                    Ok(opened) => (Ended::Allowed, Some(opened)),
+                    Err(NotOpened::FolderElse) => {
+                        (Ended::Closed(bot::FOLDER_ELSE.to_owned()), None)
+                    }
+                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
+                },
             },
         };
         let resolution = match ended {
@@ -125,13 +126,14 @@ impl Sessions {
             Ok::<_, Refused>(waited)
         });
         if !matches!(waited, Ok(true)) {
-            if let Some(work) = &work {
-                self.discard_work(work).await;
+            if let Some(opened) = &work {
+                self.discard_work(&deciding.work, opened).await;
             }
         }
         if !waited.map_err(not_counted)? {
             return Err(not_counted(Refused::NotAsked));
         }
+        let work = work.map(|opened| deciding.work.done_in(opened.as_str()));
         let line = bot::ended_line(&answered.approval, &ended, &machine_name());
         session.leave_line(line, work);
         Ok(())
@@ -163,7 +165,27 @@ impl LoadedSession {
     /// Has `line` stay in the conversation, for the person alone, with the way
     /// to the session of the `work` it tells of: after the turn under way,
     /// which its row must not cut in two.
-    fn leave_line(self: &Arc<Self>, line: String, work: Option<wire::SessionId>) {
+    pub(super) fn leave_line(self: &Arc<Self>, line: String, work: Option<WorkSession>) {
+        self.leave_line_over(line, /*below*/ None, work);
+    }
+
+    /// As [`Self::leave_line`], with the words `below` it as they are.
+    pub(super) fn leave_line_over(
+        self: &Arc<Self>,
+        line: String,
+        below: Option<String>,
+        work: Option<WorkSession>,
+    ) {
+        let subject = match work {
+            Some(WorkSession { session, machine }) => NotificationSubject::BotApproval {
+                session: Some(session),
+                machine,
+            },
+            None => NotificationSubject::BotApproval {
+                session: None,
+                machine: None,
+            },
+        };
         let session = Arc::clone(self);
         tokio::spawn(async move {
             let mut engine = session.engine.lock().await;
@@ -178,18 +200,15 @@ impl LoadedSession {
                     recipient: "you".to_owned(),
                     delivery: NotificationDelivery::Received,
                     tone: NotificationTone::Neutral,
-                    preview: NotificationPreview::default(),
+                    preview: NotificationPreview::Full,
                     visibility: NotificationVisibility::Conversation,
                     reference: None,
                     subtitle: None,
                     body: String::new(),
-                    output: None,
+                    output: below,
                     details: Vec::new(),
                 },
-                NotificationSubject::BotApproval {
-                    session: work,
-                    machine: None,
-                },
+                subject,
                 NotificationOutcome::Completed,
             );
             let row = DisplayRow::Notification(Box::new(row));

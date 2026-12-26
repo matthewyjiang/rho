@@ -16,6 +16,7 @@ use super::{
     limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
     run::{LastRun, Opened, Pending, Run, RunTurn, LATE},
     seen::Seen,
+    told::{Problem, Told},
 };
 
 /// The longest name, which every list shows whole.
@@ -115,6 +116,20 @@ pub(super) struct Record {
     /// Why its last check failed, if it did.
     #[serde(skip)]
     pub(super) check_failed: Option<String>,
+    #[serde(default, skip_serializing_if = "Told::is_empty")]
+    told: Told,
+    /// What [`Self::told`] has as told and no hook heard yet. Rho's stop
+    /// loses it: better than telling it again at each start.
+    #[serde(skip)]
+    pub(super) to_tell: Vec<TriggerHold>,
+}
+
+/// A trigger and what keeps it from running, for the user's hooks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldTrigger {
+    pub(crate) name: String,
+    pub(crate) target: TriggerTarget,
+    pub(crate) held: TriggerHold,
 }
 
 /// A check to run.
@@ -194,6 +209,8 @@ impl Record {
             last_failure: None,
             checking: None,
             check_failed: None,
+            told: Told::default(),
+            to_tell: Vec::new(),
         }
     }
 
@@ -205,20 +222,49 @@ impl Record {
 
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
-    /// that has seen and the run no turn has read yet.
-    pub(super) fn replace(&mut self, old: Self) {
-        if old.checks_as(&self.trigger) {
+    /// that has seen and the run no turn has read yet. What no hook heard yet
+    /// is still to be told while it is a problem.
+    pub(super) fn replace(&mut self, old: Self, now: u64) {
+        let checks_as_before = old.checks_as(&self.trigger);
+        self.told = old.told;
+        if !checks_as_before {
+            // A new check just went through.
+            self.told.check_passed();
+        }
+        let same_target = old.trigger.target == self.trigger.target;
+        if !same_target {
+            self.told.run_read();
+        }
+        if checks_as_before {
             self.seen = old.seen;
             self.pending = old.pending;
         }
         self.runs = old.runs;
         self.last_run = old.last_run;
         self.last_failure = old.last_failure;
+        for held in old.to_tell {
+            match held {
+                TriggerHold::CheckFailed { .. } if !checks_as_before => {}
+                TriggerHold::NotOpened { .. } if !same_target => {}
+                // Its limit may be another now.
+                TriggerHold::Limit { .. } => {
+                    self.told.limit_unheard();
+                    if let Err(LimitReached::Runs { until, .. }) =
+                        self.runs.admit(now, runs_a_day(&self.trigger))
+                    {
+                        self.tell_limit(until, now);
+                    }
+                }
+                held => self.to_tell.push(held),
+            }
+        }
     }
 
     /// The trigger as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
         self.pending = self.pending.map(Pending::after_restart);
+        // Every other run waits again.
+        self.tell_not_opened(Problem::GivenUp);
         self
     }
 
@@ -289,9 +335,69 @@ impl Record {
             return;
         };
         pending.opened(opened, now);
-        if pending.waits_until(now).is_some() && std::mem::take(&mut pending.counted) {
+        if pending.waits_until(now).is_none() {
+            return;
+        }
+        if std::mem::take(&mut pending.counted) {
             self.runs.take_back();
         }
+        // Until then it may still open at one of the next tries.
+        if pending.waits_longest(now) || self.schedule().is_none() {
+            self.tell_not_opened(Problem::NotOpened);
+        }
+    }
+
+    /// `session` is gone.
+    pub(super) fn forget(&mut self, session: &SessionId) {
+        if self.pending.as_mut().is_some_and(|run| run.forget(session)) {
+            self.tell_not_opened(Problem::Left);
+        }
+        self.last_run.take_if(|run| &run.session == session);
+        self.last_failure.take_if(|run| &run.session == session);
+    }
+
+    /// Its check failed with `message`, or went through.
+    pub(super) fn check_went(&mut self, failed: Option<String>) {
+        self.check_failed = failed.clone();
+        match failed {
+            Some(message) => self.tell(Problem::CheckFailed, TriggerHold::CheckFailed { message }),
+            None => self.told.check_passed(),
+        }
+    }
+
+    /// Its schedule's run at `now` was refused.
+    pub(super) fn held_back(&mut self, refused: &Refused, now: u64) {
+        if let Refused::Limit(LimitReached::Runs { until, .. }) = refused {
+            self.tell_limit(*until, now);
+        }
+    }
+
+    fn tell_limit(&mut self, until: u64, now: u64) {
+        if self.told.limit_begins(now) {
+            self.to_tell.push(TriggerHold::Limit { until });
+        }
+    }
+
+    fn tell_not_opened(&mut self, problem: Problem) {
+        if let Some(message) = self.pending.as_ref().and_then(Pending::not_opened) {
+            self.tell(problem, TriggerHold::NotOpened { message });
+        }
+    }
+
+    fn tell(&mut self, problem: Problem, held: TriggerHold) {
+        if self.told.begins(problem) {
+            self.to_tell.push(held);
+        }
+    }
+
+    /// What is to be told of it.
+    pub(super) fn take_held(&mut self) -> impl Iterator<Item = HeldTrigger> + '_ {
+        let held = std::mem::take(&mut self.to_tell);
+        held.into_iter().map(|held| HeldTrigger {
+            name: self.trigger.name.clone(),
+            target: self.trigger.target.clone(),
+            held,
+        })
     }
 
     /// The pending run, for a turn that is about to read it.
@@ -318,6 +424,7 @@ impl Record {
 
     /// A turn read `run`, which is the last one now.
     pub(super) fn taken(&mut self, run: LastRun) {
+        self.told.run_read();
         let before = self.last_run.replace(run);
         if let Some(failure) = before.filter(LastRun::failed) {
             self.last_failure = Some(failure);

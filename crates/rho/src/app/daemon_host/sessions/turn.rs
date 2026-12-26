@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use super::{
     super::{jobs::TurnEnd, wire::state_event},
     budget::{self, Lending},
+    cancel::{end_waiting, runtime_unless_cancelled},
     cost,
     engine::Engine,
     handoff::Gate,
@@ -191,14 +192,14 @@ impl TurnTask {
         } = self;
         let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
-        // Locked for the whole turn and released only after the turn's end
-        // is recorded, so the daemon's stop, which waits for the lock, finds
-        // every turn it waited for recorded. Free once the session's last
-        // turn recorded its end and the settings changes counted before
-        // this turn started applied (see `configure`).
-        let mut runtime = runtime.acquire().await;
-        // Declared after the lock, so even a panic records the end (see
-        // `DaemonView`'s drop) before the lock is released.
+        let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
+            Ok(runtime) => runtime,
+            Err(place) => {
+                let view = DaemonView::new(session, id, start, message, stopping.clone());
+                return end_waiting(place, view, input, &pull_requests, &stopping).await;
+            }
+        };
+        // After the lock, so a panic too records the end before its release.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
         if let TurnInput::Prompt { message, .. } = &input {
             view.runs(Arc::clone(message));
@@ -223,9 +224,8 @@ impl TurnTask {
             });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
-            // The daemon began stopping while the turn waited for the
-            // runtime, behind changes or the last turn: it ends interrupted
-            // without beginning its prompt, as the turns the stop stops do.
+            // The daemon began stopping while the turn waited: it ends
+            // interrupted without beginning its prompt, as the stop's do.
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
@@ -245,6 +245,9 @@ impl TurnTask {
                             kind: wire::TurnErrorKind::Other,
                             message: format!("{error:#}"),
                         })?;
+                    }
+                    if !session.may_begin_work() {
+                        return Ok(Ran::Cancelled);
                     }
                     let environment = session.environment.current();
                     let run = async {
@@ -329,6 +332,9 @@ impl TurnTask {
                         };
                         if matches!(slot, budget::Slot::Budgeted { .. }) {
                             session.take_stricter_mode(runtime).await?;
+                        }
+                        if !session.may_begin_work() {
+                            return Ok(Ran::Cancelled);
                         }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
@@ -429,19 +435,18 @@ impl TurnTask {
             }
             _ => None,
         };
+        // Before the end is told: from then on a prompt may start a turn.
+        let settling = settle.map(|settle| settle.begin(&session));
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
-        // Its forge lookup delays no client's news of the end; still under
-        // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(settle), Some(engine)) = (settle, &*runtime) {
-            let marked = marks::Marked::of(engine);
-            tokio::select! {
-                () = settle.settle(&session, marked, &pull_requests) => {}
-                () = stopping.cancelled() => {}
-            }
+        // Its forge lookup may wait for minutes, so it delays neither the
+        // news of the end nor whoever waits for the runtime.
+        drop(runtime);
+        if let Some(settling) = settling {
+            settling.run(&session, &pull_requests, &stopping).await;
         }
         end
     }
@@ -641,6 +646,9 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    let owner = matches!(asker, Asker::Owner)
+        && author == wire::PromptAuthor::Person
+        && written_by.is_none();
     view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
@@ -692,6 +700,9 @@ async fn run_turn(
     if author != wire::PromptAuthor::Person && !matches!(command, PromptCommand::StartWorkflow(_)) {
         anyhow::bail!(client_rejected());
     }
+    let private = owner
+        && matches!(origin, super::t3_wake::PromptOrigin::Other)
+        && matches!(command, PromptCommand::Turn { .. });
     let turn = match command {
         PromptCommand::Turn {
             input: model,
@@ -749,6 +760,13 @@ async fn run_turn(
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
+    let _context = match &view.session.bot {
+        Some(crate::app::bot::BotSession::Chat(chat)) if private => {
+            let chat = chat.clone();
+            Some(runtime.first_request(move || chat.take_exchanges()))
+        }
+        _ => None,
+    };
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
