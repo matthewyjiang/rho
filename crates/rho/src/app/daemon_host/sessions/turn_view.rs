@@ -115,7 +115,11 @@ impl DaemonView {
 
     /// Records that the turn ended as `end`, telling clients `outcome`
     /// when there are clients to tell (`None` while the daemon stops).
-    pub(super) fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
+    pub(in crate::app::daemon_host::sessions) fn end(
+        mut self,
+        outcome: Option<wire::TurnOutcome>,
+        end: TurnEnd,
+    ) {
         self.finish(outcome, end);
     }
 
