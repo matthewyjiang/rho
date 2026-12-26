@@ -784,6 +784,14 @@ impl Sessions {
         &self,
         starter: &wire::SessionId,
     ) -> Result<Option<PermissionMode>, RpcError> {
+        Ok(self.chosen_for_children(starter).await?.0)
+    }
+
+    /// The mode and the runtime chosen for the sessions `starter` starts.
+    pub(super) async fn chosen_for_children(
+        &self,
+        starter: &wire::SessionId,
+    ) -> Result<(Option<PermissionMode>, Option<wire::AgentRuntime>), RpcError> {
         let parent = reopen::parse_session(starter)?;
         let writer = self.job_writing(&parent);
         let choosing = self.choosing_session(&parent, writer.as_ref()).await?;
@@ -796,10 +804,11 @@ impl Sessions {
                 ),
             )
         })?;
-        chosen
+        let mode = chosen
             .permission_mode
             .map(|mode| readable_mode(&choosing.id, mode))
-            .transpose()
+            .transpose()?;
+        Ok((mode, chosen.runtime))
     }
 
     async fn chosen_by(

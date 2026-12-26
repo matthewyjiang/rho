@@ -23,7 +23,7 @@ use super::{
     prompts,
     record::{Ask, Level},
     reminder::Reminder,
-    service::Bots,
+    service::{Bots, Refused},
     shown::cleaned,
     work::LONGEST_TASK,
 };
@@ -440,7 +440,9 @@ impl ChannelSession {
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
         let folder = match target {
             WorkTarget::Lead => {
-                let required = bots.propose(*channel, ask, /*project*/ None, task).map_err(|_| "Cannot propose this message. It needs a live direct request from a person with work access and a designated lead.".to_owned())?;
+                let required = bots
+                    .propose(*channel, ask, /*project*/ None, task)
+                    .map_err(not_asked_for)?;
                 self.turn().wants_work = true;
                 if !required {
                     return Ok("Message requested. Only delivery status will be posted.".to_owned());
@@ -452,10 +454,10 @@ impl ChannelSession {
         let required = bots
             .want_work(*channel, ask, folder.trim(), task)
             .await
-            .map_err(|why| format!("Not asked for: {why}."))?;
+            .map_err(not_asked_for)?;
         self.turn().wants_work = true;
         if !required {
-            return Ok("Requested supervised work. Tell the channel it is pending.".to_owned());
+            return Ok("Requested work. Tell the channel it is pending.".to_owned());
         }
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
@@ -602,6 +604,62 @@ impl ChannelSession {
 /// What the model, and a person who reads along, is told of `error`.
 fn not_sent(error: impl std::fmt::Display) -> String {
     format!("Not sent: {error}.")
+}
+
+/// Why nothing was asked for, for the channel's model, which may post it: only
+/// what is worded for a channel. The log has the rest, which can name a path
+/// of this machine.
+fn not_asked_for(why: Refused) -> String {
+    let why = match why {
+        Refused::MayNotStart
+        | Refused::NoLead
+        | Refused::NotDirect
+        | Refused::AlreadyRequested
+        | Refused::TooManyOpen
+        | Refused::NotAdded
+        | Refused::Folder(_) => why.to_string(),
+        Refused::ApprovalChanged => {
+            "the owner's approval setting for work here changed meanwhile; it takes a new message"
+                .to_owned()
+        }
+        Refused::NoBot
+        | Refused::ChooseBot
+        | Refused::Creating
+        | Refused::UnknownBot
+        | Refused::ApplicationInUse
+        | Refused::NoName
+        | Refused::LongName(_)
+        | Refused::UnknownFace
+        | Refused::NotOnDiscord
+        | Refused::NotAToken
+        | Refused::BadToken
+        | Refused::Team
+        | Refused::AnotherBot(_)
+        | Refused::NotConnected
+        | Refused::Id(_)
+        | Refused::NotAChannel
+        | Refused::NoHistory
+        | Refused::Owner
+        | Refused::NoAccount
+        | Refused::LevelChanged
+        | Refused::OtherWork
+        | Refused::NotAsked
+        | Refused::Deciding
+        | Refused::NotReadable
+        | Refused::UnknownLevel
+        | Refused::UnknownPart
+        | Refused::Removing(_)
+        | Refused::NotRemoved(_)
+        | Refused::FolderAway(_)
+        | Refused::Discord(_)
+        | Refused::TokenNotRead(_)
+        | Refused::NotSaved(_)
+        | Refused::Unreadable(_) => {
+            tracing::warn!(%why, "could not ask for work a channel wants");
+            "Rho could not do that now, and its log says why".to_owned()
+        }
+    };
+    format!("Not asked for: {why}.")
 }
 
 #[cfg(test)]

@@ -86,6 +86,18 @@ pub(crate) enum Refused {
     #[error("that account can't start work there")]
     MayNotStart,
     #[error(
+        "this channel has no designated lead; the bot's owner sets one with \
+         `rho bot lead <channel> <session>`"
+    )]
+    NoLead,
+    #[error(
+        "it takes a new message in which someone who can start work @s the bot while it is \
+         connected, as plain text, with no reply or attachment"
+    )]
+    NotDirect,
+    #[error("this message has its request already; another one needs a new message")]
+    AlreadyRequested,
+    #[error(
         "{MOST_OPEN_APPROVALS} requests of that account wait for an answer here already, \
          the most there can be"
     )]

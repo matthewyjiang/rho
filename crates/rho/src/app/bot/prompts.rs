@@ -27,7 +27,7 @@ pub(super) fn channel(
     let approval = if channel.work_approval.required {
         "The owner must approve this exact request privately."
     } else {
-        "The owner skips the initial decision for local work and the lead only. Linked work always asks. New sessions still ask before individual operations."
+        "The owner skips the initial decision for local work and the lead only. Linked work always asks."
     };
     let work = match may_start {
         true => format!(

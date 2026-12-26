@@ -82,6 +82,12 @@ pub(crate) struct WorkSession {
 }
 
 impl Work {
+    /// Whether its mode is one that work runs in, now or when an earlier Rho
+    /// asked for it.
+    pub(crate) fn may_run(&self) -> bool {
+        matches!(self.mode, PermissionMode::Auto | PermissionMode::Supervised)
+    }
+
     /// `session`, which does it.
     pub(crate) fn done_in(&self, session: &str) -> WorkSession {
         WorkSession {
@@ -153,8 +159,10 @@ impl Channel {
             .as_ref()
             .filter(|turn| turn.ask == *ask && turn.tells.is_none())
             .and_then(|turn| turn.ask.live.as_ref())
-            .filter(|live| live.revision == self.work_approval.revision)
-            .ok_or(Refused::MayNotStart)?;
+            .ok_or(Refused::NotDirect)?;
+        if live.revision != self.work_approval.revision {
+            return Err(Refused::ApprovalChanged);
+        }
         if self
             .pending
             .iter()
@@ -173,7 +181,7 @@ impl Channel {
                     || matches!(item.target, Target::Lead { .. })
                     || matches!(target, Target::Lead { .. }))
         }) {
-            return Err(Refused::MayNotStart);
+            return Err(Refused::AlreadyRequested);
         }
         let state = if waiting {
             State::Waiting

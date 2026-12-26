@@ -24,9 +24,11 @@ use tokio::task::JoinSet;
 
 use super::{
     bot_hooks::wrong_hook,
+    bot_work_there::at_most,
     new::Opener,
     open::config_for_new,
     reopen::{parse_session, saved_file},
+    runtime_modes::opens_in_auto,
     triggers::untrusting,
     unattended::cannot_open,
     worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
@@ -123,10 +125,17 @@ impl Sessions {
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
-        let chat = session_to_wire(chat.id.clone());
+        let (chosen, runtime) = self
+            .chosen_for_children(&session_to_wire(chat.id.clone()))
+            .await?;
+        let config = config_for_new(&self.settings).await?;
+        // No other runtime asks Rho's classifier before each tool.
+        let runs_auto = matches!(runtime, None | Some(wire::AgentRuntime::Rho))
+            && opens_in_auto(&config, &self.login.environment().await).await?;
         Ok(Modes {
-            chosen: self.linked_child_mode(&chat).await?,
-            otherwise: config_for_new(&self.settings).await?.permission_mode,
+            chosen,
+            otherwise: config.permission_mode,
+            runs_auto,
         })
     }
 
@@ -136,9 +145,9 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, NotOpened> {
-        if work.mode != crate::permission::PermissionMode::Supervised {
+        if !work.may_run() {
             return Err(NotOpened::failed(
-                "Ask again to start this work in supervised mode.",
+                "Work doesn't start in this mode any more. Ask again.",
             ));
         }
         if let Some(there) = &work.there {
@@ -163,7 +172,9 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent: Some(session_to_wire(chat.id.clone())),
-            grant: None,
+            // Nobody approves what Auto lets it do, so it starts, prompts and
+            // steers no session in a looser mode, as one on a linked machine.
+            grant: Some(at_most(work.mode).into()),
             worktree: true,
         });
         // As the question said, whatever is set by now.
@@ -171,16 +182,15 @@ impl Sessions {
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
-            Ok(opened)
-                if opened.options.permission_mode.current == wire::PermissionMode::Supervised =>
-            {
+            Ok(opened) if opened.options.permission_mode.current == work.mode.into() => {
                 Ok(opened.session)
             }
             Ok(opened) => {
                 self.discard_work(work, &opened.session).await;
-                Err(NotOpened::failed(
-                    "This session did not open in supervised mode.",
-                ))
+                Err(NotOpened::failed(format!(
+                    "The session for this work did not open in {}.",
+                    work.mode.label()
+                )))
             }
             Err(NoSession::NeedsPrograms(needs)) => {
                 tracing::warn!(error = %needs, "could not open a session for the bot's work");
@@ -418,9 +428,7 @@ impl Sessions {
             // Once, also if this Rho ends before it hears that it began.
             let key = Some(IdempotencyKey::new(session));
             self.start_bot_turn(&loaded, Asker::Other, key, || {
-                if self.loaded_mode(&loaded.id)
-                    != Some(crate::permission::PermissionMode::Supervised)
-                {
+                if self.loaded_mode(&loaded.id) != Some(bot.work_of(session)?.work.mode) {
                     return Err(Refused::MayNotStart.into());
                 }
                 let first = bot.first_message(session)?;

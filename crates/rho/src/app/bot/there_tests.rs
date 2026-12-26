@@ -1,7 +1,8 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, DaemonIdentity};
 
-use super::FolderThere;
+use super::{still_runs, FolderThere};
+use crate::permission::PermissionMode;
 
 // Covers: a model that names a folder beside the allowed one, or a Windows
 // machine's in either way of writing it
@@ -34,5 +35,21 @@ fn a_path_is_in_the_folder_or_is_not_its() {
     ] {
         let relative = relative.map(|path: Option<&str>| path.map(str::to_owned));
         assert_eq!(folder(folder_path).relative(path), relative, "{path}");
+    }
+}
+
+// Covers: work approved in Auto starting on a machine that lost its
+// classifier since, or saved Supervised work refused by one that has one
+// Owner: the bot's check of a linked machine
+#[test]
+fn only_work_in_auto_needs_the_machine_to_say_so_again() {
+    use rho_protocol::PermissionMode as Now;
+    for (approved, now, runs) in [
+        (PermissionMode::Auto, Now::Auto, true),
+        (PermissionMode::Auto, Now::Supervised, false),
+        (PermissionMode::Supervised, Now::Auto, true),
+        (PermissionMode::Supervised, Now::Bypass, true),
+    ] {
+        assert_eq!(still_runs(approved, now), runs, "{approved} {now:?}");
     }
 }
