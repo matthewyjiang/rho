@@ -284,6 +284,11 @@ impl SavedOpening {
         Allowed::to_session(trust, Some(self.permission_mode.0))
     }
 
+    /// The mode the session was last in.
+    pub(super) fn mode(&self) -> ModeCap {
+        self.permission_mode
+    }
+
     /// The session runs in `mode` now; whether that is news.
     pub(in crate::app::daemon_host) fn set_mode(&mut self, mode: PermissionMode) -> bool {
         std::mem::replace(&mut self.permission_mode, ModeCap(mode)) != ModeCap(mode)
@@ -340,6 +345,14 @@ impl LoadedSession {
     pub(super) fn update_options(&self, options: SessionOptions) {
         self.jobs.set_opening_mode(&self.job, mode_of(&options));
         self.feed.update_options(options);
+    }
+
+    /// The session's agent left plan mode for `mode`, which it gives back.
+    /// Kept on its job at once, as a trigger the agent's next call adds goes
+    /// by it; the options follow as the turn ends.
+    pub(super) fn left_plan(&self, mode: PermissionMode) -> PermissionMode {
+        self.jobs.set_opening_mode(&self.job, mode);
+        mode
     }
 }
 

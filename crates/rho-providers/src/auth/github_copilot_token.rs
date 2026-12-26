@@ -125,9 +125,27 @@ impl GitHubCopilotAuthManager {
                 if let Some(token) = fresh_cached_copilot_token(&tokens, now_unix_seconds()) {
                     return Ok(material_from_stored_token(token, &tokens));
                 }
-                refresh_copilot_token_with_store(client, self.store.as_ref(), &mut tokens).await
+                self.renew(client, &mut tokens).await
             }
         }
+    }
+
+    async fn renew(
+        &self,
+        client: &reqwest::Client,
+        tokens: &mut GitHubCopilotTokens,
+    ) -> Result<GitHubCopilotAuthMaterial, ModelError> {
+        let client = client.clone();
+        let store = self.store.clone();
+        let mut current = tokens.clone();
+        let (fresh, material) = super::renewal::run(async move {
+            let material =
+                refresh_copilot_token_with_store(&client, store.as_ref(), &mut current).await?;
+            Ok((current, material))
+        })
+        .await?;
+        *tokens = fresh;
+        Ok(material)
     }
 
     pub(crate) async fn force_refresh(
@@ -138,9 +156,7 @@ impl GitHubCopilotAuthManager {
             GitHubCopilotCredential::Env(_) => Ok(None),
             GitHubCopilotCredential::Store(tokens) => {
                 let mut tokens = tokens.lock().await;
-                refresh_copilot_token_with_store(client, self.store.as_ref(), &mut tokens)
-                    .await
-                    .map(Some)
+                self.renew(client, &mut tokens).await.map(Some)
             }
         }
     }
@@ -206,39 +222,54 @@ async fn refresh_copilot_token_with_store(
     store: &dyn CredentialStore,
     tokens: &mut GitHubCopilotTokens,
 ) -> Result<GitHubCopilotAuthMaterial, ModelError> {
+    let renewal =
+        super::renewal::Renewal::begin(store, provider::GITHUB_COPILOT_TOKENS_ACCOUNT).await?;
+    if let Some(current) = renewal.newer(tokens, "github-copilot")? {
+        *tokens = current;
+        if let Some(token) = fresh_cached_copilot_token(tokens, now_unix_seconds()) {
+            return Ok(material_from_stored_token(token, tokens));
+        }
+    }
+    let client = client.clone();
+    let mut current = tokens.clone();
+    let (fresh, material) = renewal
+        .finish(move |store| {
+            Box::pin(async move {
+                let material = request_and_save(&client, store, &mut current).await?;
+                Ok((current, material))
+            })
+        })
+        .await?;
+    *tokens = fresh;
+    Ok(material)
+}
+
+async fn request_and_save(
+    client: &reqwest::Client,
+    store: &dyn CredentialStore,
+    tokens: &mut GitHubCopilotTokens,
+) -> Result<GitHubCopilotAuthMaterial, ModelError> {
     refresh_github_token_if_needed(client, store, tokens).await?;
     let endpoint = tokens
         .copilot_token_endpoint
         .clone()
         .unwrap_or_else(|| COPILOT_TOKEN_URL.to_string());
-    let mut response =
-        request_copilot_token(client, &endpoint, &tokens.github_access_token).await?;
-    if matches!(
-        response.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-    ) && refresh_github_token(client, store, tokens).await?
-    {
-        response = request_copilot_token(client, &endpoint, &tokens.github_access_token).await?;
-    }
-    if matches!(
-        response.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-    ) {
-        return Err(crate::model::registry::missing_credentials_error(
-            "github-copilot",
-        ));
-    }
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(ModelError::HttpStatus {
-            status,
-            body,
-            retry_after: None,
-        });
-    }
-    let response: CopilotTokenResponse = response.json().await?;
-
+    let first = request_copilot_token(client, &endpoint, &tokens.github_access_token).await?;
+    let response = match first {
+        Some(response) => response,
+        None if refresh_github_token(client, store, tokens).await? => {
+            request_copilot_token(client, &endpoint, &tokens.github_access_token)
+                .await?
+                .ok_or_else(|| {
+                    crate::model::registry::missing_credentials_error("github-copilot")
+                })?
+        }
+        None => {
+            return Err(crate::model::registry::missing_credentials_error(
+                "github-copilot",
+            ))
+        }
+    };
     let replacing = tokens.clone();
     let now = now_unix_seconds();
     tokens.copilot_token = Some(response.token.clone());
@@ -260,14 +291,33 @@ async fn request_copilot_token(
     client: &reqwest::Client,
     endpoint: &str,
     github_access_token: &str,
-) -> Result<reqwest::Response, ModelError> {
-    Ok(client
-        .get(endpoint)
-        .header("Authorization", format!("token {github_access_token}"))
-        .header("Accept", "application/json")
-        .header("User-Agent", crate::rho_user_agent())
-        .send()
-        .await?)
+) -> Result<Option<CopilotTokenResponse>, ModelError> {
+    super::renewal::exchange(async {
+        let response = client
+            .get(endpoint)
+            .header("Authorization", format!("token {github_access_token}"))
+            .header("Accept", "application/json")
+            .header("User-Agent", crate::rho_user_agent())
+            .send()
+            .await?;
+        if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(ModelError::HttpStatus {
+                status,
+                body,
+                retry_after: None,
+            });
+        }
+        Ok(Some(response.json().await?))
+    })
+    .await
 }
 
 async fn refresh_github_token_if_needed(
@@ -291,10 +341,13 @@ async fn refresh_github_token(
     let Some(refresh_token) = tokens.github_refresh_token.as_deref() else {
         return Ok(false);
     };
-    let refreshed =
-        github_copilot_device::refresh_github_copilot_github_token(client, refresh_token)
-            .await
-            .map_err(|_| crate::model::registry::missing_credentials_error("github-copilot"))?;
+    let refreshed = tokio::time::timeout(
+        super::renewal::NETWORK_LIMIT,
+        github_copilot_device::refresh_github_copilot_github_token(client, refresh_token),
+    )
+    .await
+    .map_err(|_| super::renewal::timed_out())?
+    .map_err(|_| crate::model::registry::missing_credentials_error("github-copilot"))?;
     let replacing = tokens.clone();
     tokens.github_access_token = refreshed.access_token;
     if refreshed.refresh_token.is_some() {
@@ -549,6 +602,7 @@ mod tests {
         let store = MemoryCredentialStore::default();
         let mut tokens = tokens(None, None, None);
         tokens.copilot_token_endpoint = Some(url);
+        crate::credentials::save_github_copilot_tokens(&store, &tokens).unwrap();
 
         let err = refresh_copilot_token_with_store(&crate::reqwest_client(), &store, &mut tokens)
             .await

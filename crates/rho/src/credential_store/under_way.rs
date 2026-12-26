@@ -106,6 +106,11 @@ impl Watched {
 }
 
 impl CredentialStore for Watched {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        let (gate, pinned) = self.0.renewal_gate(account)?;
+        Ok((gate, pinned.map(watched)))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.read(|store| store.get_secret(account))
     }

@@ -46,14 +46,25 @@ impl MetaAuthManager {
 
     pub(crate) async fn access_token(&self) -> Result<String, ModelError> {
         let mut tokens = self.tokens.lock().await;
-        ensure_fresh(
-            &self.client,
-            self.store.as_ref(),
-            &mut tokens,
-            &self.mint_url,
-        )
-        .await?;
+        if meta_api_key_is_expiring(&tokens, now_unix()) {
+            *tokens = self.remint(tokens.clone(), /*force*/ false).await?;
+        }
         Ok(tokens.api_key.clone())
+    }
+
+    async fn remint(&self, mut tokens: MetaTokens, force: bool) -> Result<MetaTokens, ModelError> {
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let url = self.mint_url.clone();
+        super::renewal::run(async move {
+            if force {
+                refresh_locked(&client, store.as_ref(), &mut tokens, &url).await?;
+            } else {
+                ensure_fresh(&client, store.as_ref(), &mut tokens, &url).await?;
+            }
+            Ok(tokens)
+        })
+        .await
     }
 
     pub(crate) async fn force_refresh(
@@ -64,13 +75,7 @@ impl MetaAuthManager {
         if tokens.api_key != rejected_key {
             return Ok(Some(tokens.api_key.clone()));
         }
-        refresh_locked(
-            &self.client,
-            self.store.as_ref(),
-            &mut tokens,
-            &self.mint_url,
-        )
-        .await?;
+        *tokens = self.remint(tokens.clone(), /*force*/ true).await?;
         Ok(Some(tokens.api_key.clone()))
     }
 }
@@ -99,10 +104,9 @@ pub(crate) async fn ensure_fresh(
     }
     // The 24 hour lifetime is assumed. A key Meta has not expired yet still
     // works if the proactive mint is rate limited or blips.
-    let still_accepted = tokens.api_key_expires_at_unix > now;
     match refresh_locked(client, store, tokens, mint_url).await {
         Ok(()) => Ok(()),
-        Err(_) if still_accepted => Ok(()),
+        Err(_) if tokens.api_key_expires_at_unix > now_unix() => Ok(()),
         Err(error) => Err(error),
     }
 }
@@ -113,9 +117,26 @@ pub(crate) async fn refresh_locked(
     tokens: &mut MetaTokens,
     mint_url: &str,
 ) -> Result<(), ModelError> {
-    let refreshed = refresh_meta_tokens(client, tokens, mint_url).await?;
-    save_refreshed_tokens(store, META_MUSE_TOKENS_ACCOUNT, tokens, &refreshed)?;
-    *tokens = refreshed;
+    let renewal = super::renewal::Renewal::begin(store, META_MUSE_TOKENS_ACCOUNT).await?;
+    if let Some(current) = renewal.newer(tokens, "meta-muse")? {
+        *tokens = current;
+        if tokens.api_key_expires_at_unix > now_unix() {
+            return Ok(());
+        }
+    }
+    let client = client.clone();
+    let previous = tokens.clone();
+    let url = mint_url.to_owned();
+    *tokens = renewal
+        .finish(move |store| {
+            Box::pin(async move {
+                let refreshed =
+                    super::renewal::exchange(refresh_meta_tokens(&client, &previous, &url)).await?;
+                save_refreshed_tokens(store, META_MUSE_TOKENS_ACCOUNT, &previous, &refreshed)?;
+                Ok(refreshed)
+            })
+        })
+        .await?;
     Ok(())
 }
 
