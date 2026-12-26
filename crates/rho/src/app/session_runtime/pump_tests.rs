@@ -62,6 +62,7 @@ fn seen(event: SessionEvent) -> Seen {
         SessionEvent::RunStarted { .. } => Seen::RunStarted,
         SessionEvent::Run(_) => Seen::Run,
         SessionEvent::BoundaryApplied { .. } => Seen::BoundaryApplied,
+        SessionEvent::StepSaved { .. } => unreachable!("the turn's saves report steps"),
         SessionEvent::ApprovalRequested { id, .. } => Seen::ApprovalRequested(id),
         SessionEvent::ApprovalWithdrawn { id } => Seen::ApprovalWithdrawn(id),
         SessionEvent::PlanApprovalRequested { id, .. } => Seen::PlanRequested(id),

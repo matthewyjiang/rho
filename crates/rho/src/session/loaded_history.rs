@@ -7,7 +7,7 @@ use rho_providers::model::{ContentBlock, Message, ToolResult};
 use super::{
     persistence::{parse_timestamp, StoredDisplayMessage},
     settled_turn::close_turns,
-    tree::{NodeId, ProjectedMessage, RestoredNode, SessionTree},
+    tree::{DisplayRowOrigin, NodeId, ProjectedMessage, RestoredNode, SessionTree},
 };
 
 /// The active leaf's model history, with placeholders for interrupted tool
@@ -40,20 +40,7 @@ pub(in crate::session) fn display_through(
     let mut messages: Vec<_> = tree
         .projected_display_rows(last)?
         .into_iter()
-        .map(|(origin, row)| ProjectedMessage {
-            turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
-            in_turn: tree
-                .node(&origin.node)
-                .is_some_and(|node| node.turn().in_turn()),
-            origin: Some(origin),
-            saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
-            message: row.message,
-            key: row.key,
-            subagent: row.subagent,
-            message_origin: row.message_origin,
-            output: row.output,
-            settled: None,
-        })
+        .map(|row| projected(tree, row))
         .collect();
     normalize_loaded_history_by(
         &mut messages,
@@ -73,6 +60,79 @@ pub(in crate::session) fn display_through(
     );
     close_turns(&mut messages, tree, last)?;
     Ok(messages)
+}
+
+/// The row saved at `origin` in `tree`, as a load replays it.
+fn projected(
+    tree: &SessionTree,
+    (origin, row): (DisplayRowOrigin, StoredDisplayMessage),
+) -> ProjectedMessage {
+    ProjectedMessage {
+        turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
+        in_turn: tree
+            .node(&origin.node)
+            .is_some_and(|node| node.turn().in_turn()),
+        origin: Some(origin),
+        saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
+        message: row.message,
+        key: row.key,
+        subagent: row.subagent,
+        message_origin: row.message_origin,
+        output: row.output,
+        settled: None,
+    }
+}
+
+/// The rows of `tree`'s active branch after the one saved at `after`, or all
+/// of them. Visits only the nodes saved since that row.
+pub(crate) fn display_rows_after(
+    tree: &SessionTree,
+    after: Option<&DisplayRowOrigin>,
+) -> anyhow::Result<Vec<ProjectedMessage>> {
+    let mut nodes = Vec::new();
+    let mut next = tree.active_leaf_id();
+    while let Some(id) = next {
+        let node = tree
+            .node(id)
+            .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
+        nodes.push(node);
+        next = node
+            .parent_id()
+            .filter(|_| after.is_none_or(|after| after.node != *id));
+    }
+    nodes.reverse();
+    let mut rows = SessionTree::rows_of(nodes);
+    if let Some(after) = after {
+        let read = rows.iter().position(|(origin, _)| origin == after);
+        let read =
+            read.ok_or_else(|| anyhow::anyhow!("the session's branch moved off its rows"))?;
+        rows.drain(..=read);
+    }
+    Ok(rows.into_iter().map(|row| projected(tree, row)).collect())
+}
+
+/// Where the last row of `tree`'s active branch was saved.
+pub(crate) fn last_display_row(tree: &SessionTree) -> anyhow::Result<Option<DisplayRowOrigin>> {
+    let mut next = tree.active_leaf_id();
+    while let Some(node) = next.and_then(|id| tree.node(id)) {
+        if let Some((origin, _)) = SessionTree::rows_of(vec![node]).pop() {
+            return Ok(Some(origin));
+        }
+        next = node.parent_id();
+    }
+    Ok(None)
+}
+
+/// Whether one of `rows` calls a tool whose result is not among those after
+/// it: a load would close the call as interrupted.
+pub(crate) fn leaves_call_open(rows: &[ProjectedMessage]) -> bool {
+    let mut answered = std::collections::HashSet::new();
+    rows.iter().rev().any(|row| {
+        if let Message::ToolResult(result) = &row.message {
+            answered.insert(result.id.as_str());
+        }
+        completed_tool_call_ids(&row.message).any(|id| !answered.contains(id))
+    })
 }
 
 pub(super) fn completed_tool_call_ids(message: &Message) -> impl Iterator<Item = &str> {

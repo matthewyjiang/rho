@@ -25,3 +25,21 @@ impl Anchor {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Followed {
+    /// History extends this turn; this many of its rows are written,
+    /// with `counted` replies and steers among them.
+    Tracking { written: usize, counted: Counted },
+    /// History stopped extending this turn, so its reply must be shown from
+    /// the run outcome instead.
+    Lost,
+}
+
+/// Model replies and steers among a turn's rows, which `TurnKeys`
+/// numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Counted {
+    pub(super) replies: u32,
+    pub(super) steers: u32,
+}

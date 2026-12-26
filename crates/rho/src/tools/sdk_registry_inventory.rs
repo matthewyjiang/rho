@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rho_sdk::tool::Tool;
 
 use super::super::code_mode::{CodeModeSurface, ContextExposure, ScriptTool};
+use super::AppToolSet;
 
 /// The parent registry can read tools, but only `extend` and `mutate` can
 /// write them. Every change publishes execution and discovery together in one
@@ -49,6 +50,15 @@ impl ToolInventory {
         self.mutate(|all| all.extend(tools.iter().cloned()));
     }
 
+    /// The same tools by name, published to no script.
+    pub(super) fn unpublished(&self) -> Self {
+        Self {
+            tools: self.tools.clone(),
+            names: self.names.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Removes `tools`, matched by identity, as their owner closed them.
     pub(super) fn remove(&mut self, tools: &[Arc<dyn Tool>]) {
         let removed = |tool: &Arc<dyn Tool>| tools.iter().any(|gone| Arc::ptr_eq(gone, tool));
@@ -69,5 +79,18 @@ impl ToolInventory {
                 ScriptTool::new(name.to_owned(), tool.clone(), exposure)
             }));
         result
+    }
+}
+
+impl AppToolSet {
+    /// What replaying saved calls reads of these tools.
+    pub(crate) fn for_replay(&self) -> Self {
+        Self {
+            inventory: self.inventory.unpublished(),
+            processes: self.processes.clone(),
+            mcp_report: self.mcp_report.clone(),
+            surfaces: self.surfaces.clone(),
+            ..Self::disabled_for(Arc::clone(&self.credentials))
+        }
     }
 }

@@ -1109,6 +1109,37 @@ fn a_replay_with_no_new_rows_reports_nothing_saved() {
     assert!(live.replay(&rows, Path::new("/work"), tools()).is_none());
 }
 
+// Covers: a call replayed as interrupted, as a load closes one its rows left
+// open, does not hide the rows saved next once its result is among them: a
+// mapper that counted rows would skip the first of those.
+// Owner: session event live and replay mapping
+#[test]
+fn a_replay_goes_on_after_the_last_saved_row_it_replayed() {
+    let tool_set = AppToolSet::disabled();
+    let tools = || SessionTools::of_tool_set_for_tests(&tool_set);
+    let saved = saved_rows(&[
+        Message::Assistant(vec![call_block("call")].into()),
+        Message::ToolResult(ToolResult::succeeded("call", "a.rs").into()),
+        Message::user_text("next"),
+    ]);
+    let placeholder = ProjectedMessage {
+        origin: None,
+        message: Message::ToolResult(ToolResult::interrupted("call").into()),
+        ..saved[1].clone()
+    };
+    let mut live = LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
+    let sent = |turn: Option<SavedTurn>| {
+        let mut transcript = SavedTranscript::default();
+        transcript.push(turn.expect("rows not replayed yet"));
+        transcript.len()
+    };
+
+    let loaded = [saved[0].clone(), placeholder];
+    assert_eq!(sent(live.replay(&loaded, Path::new("/work"), tools())), 1);
+    assert!(live.replay(&loaded, Path::new("/work"), tools()).is_none());
+    assert_eq!(sent(live.replay(&saved, Path::new("/work"), tools())), 2);
+}
+
 // Covers: a provider id the saved transcript already used is numbered live
 // as replay numbers it, so the live call opens its own card rather than
 // updating the saved one, and a client reset after the turn saves sees the

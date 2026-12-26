@@ -138,7 +138,7 @@ fn options(mode: wire::PermissionMode) -> wire::SessionOptions {
     }
 }
 
-pub(super) fn idle_feed() -> Feed {
+pub(in crate::app::daemon_host::sessions) fn idle_feed() -> Feed {
     Feed::new(
         wire::JobState::Idle,
         /*turn*/ None,

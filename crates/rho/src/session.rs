@@ -32,6 +32,7 @@ mod instructions;
 mod layout;
 mod lease;
 mod loaded_history;
+pub(crate) use loaded_history::{display_rows_after, last_display_row, leaves_call_open};
 mod mark;
 mod persistence;
 mod person_facing;

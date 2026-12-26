@@ -288,6 +288,7 @@ impl Inputs {
             | SessionEvent::RunStarted { .. }
             | SessionEvent::Run(_)
             | SessionEvent::BoundaryApplied { .. }
+            | SessionEvent::StepSaved { .. }
             | SessionEvent::Notice { .. }
             | SessionEvent::Card(_)
             | SessionEvent::RunClosed

@@ -54,6 +54,11 @@ impl Steers {
         std::mem::take(&mut self.applied)
     }
 
+    /// Whether every steer that applied is shown.
+    pub(super) fn all_shown(&self) -> bool {
+        self.applied.is_empty() && self.applied_unseen.is_empty()
+    }
+
     /// Forgets the steers the run dropped, and those the daemon never
     /// recorded, so they do not pile up.
     pub(super) fn run_ended(&mut self) {

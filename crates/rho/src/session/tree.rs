@@ -569,8 +569,15 @@ impl SessionTree {
         &self,
         target_id: &NodeId,
     ) -> anyhow::Result<Vec<(DisplayRowOrigin, StoredDisplayMessage)>> {
+        Ok(Self::rows_of(self.path_to(target_id)?))
+    }
+
+    /// The display rows `nodes`, a stretch of one branch, saved.
+    pub(super) fn rows_of(
+        nodes: Vec<&RestoredNode>,
+    ) -> Vec<(DisplayRowOrigin, StoredDisplayMessage)> {
         let mut display = Vec::new();
-        for node in self.path_to(target_id)? {
+        for node in nodes {
             let origin = |row| DisplayRowOrigin {
                 node: node.id().clone(),
                 row,
@@ -628,7 +635,7 @@ impl SessionTree {
                 );
             }
         }
-        Ok(display)
+        display
     }
 
     pub(crate) fn facts(&self) -> SessionTreeFacts {

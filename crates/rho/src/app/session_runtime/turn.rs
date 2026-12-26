@@ -232,6 +232,7 @@ impl SessionRuntime {
             ),
         };
         let checkpoint = checkpoint?;
+        checkpoint.report_steps(io.events.downgrade());
         let result = async {
             // The workspace checkpoint opens first, while the conversation's
             // leaf is still the one a rewind of this turn returns to.
