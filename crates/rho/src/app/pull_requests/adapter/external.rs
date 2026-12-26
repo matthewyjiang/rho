@@ -29,6 +29,7 @@ use crate::{
     app::pull_requests::{
         forge::Forge,
         gh::ReadError,
+        gh_query,
         interest::SHOWN_POLL,
         model::{
             Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
@@ -55,7 +56,7 @@ pub(super) const CALLS_AT_ONCE: usize = 8;
 /// Receipt (2026-12-22): on a Gitea on this machine the slowest of
 /// [`CALLS_AT_ONCE`] calls took 0.4 s. The documented adapter gives an
 /// unreachable forge 30 s.
-pub(super) const SLOW_FAILURE: Duration = Duration::from_secs(5);
+pub(crate) const SLOW_FAILURE: Duration = Duration::from_secs(5);
 
 /// How long rho believes what an adapter's `describe` said. Listing the
 /// forges asks it anew, and so does an edit of its entry.
@@ -724,6 +725,10 @@ impl Forge for ExternalForge {
 
     fn adapter(self: Arc<Self>) -> Option<Arc<Self>> {
         Some(self)
+    }
+
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
     }
 
     fn read<'a>(

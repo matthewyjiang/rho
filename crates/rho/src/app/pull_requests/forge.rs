@@ -37,6 +37,10 @@ pub(crate) trait Forge: MachineForge + Send + Sync {
         None
     }
 
+    /// `plan` as the reads to make of it, each within what this provider can
+    /// answer in one. Nothing is dropped.
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan>;
+
     /// Asks `host`, such as `github.com`, what `plan` asks.
     fn read<'a>(
         &'a self,

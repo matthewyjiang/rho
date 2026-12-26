@@ -17,6 +17,7 @@
 //! - [`interest`]: the leases clients take on what they list and show.
 //! - [`due`]: what a poll pass reads, from the state and the leases.
 //! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
+//! - [`line`]: who waits for a host, and the task that reads it in batches.
 //! - [`reader`]: the one door to the forges, a host at a time.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
@@ -35,6 +36,7 @@ mod gh_query;
 mod gitlab;
 mod inbox;
 mod interest;
+mod line;
 mod model;
 mod news;
 mod patch;
