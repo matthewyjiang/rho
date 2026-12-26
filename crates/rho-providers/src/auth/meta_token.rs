@@ -123,14 +123,19 @@ pub(crate) async fn refresh_locked(
         *tokens = current;
         return Ok(());
     }
-    let refreshed = super::renewal::exchange(refresh_meta_tokens(client, tokens, mint_url)).await?;
-    save_refreshed_tokens(
-        renewal.store(),
-        META_MUSE_TOKENS_ACCOUNT,
-        tokens,
-        &refreshed,
-    )?;
-    *tokens = refreshed;
+    let client = client.clone();
+    let previous = tokens.clone();
+    let url = mint_url.to_owned();
+    *tokens = renewal
+        .finish(move |store| {
+            Box::pin(async move {
+                let refreshed =
+                    super::renewal::exchange(refresh_meta_tokens(&client, &previous, &url)).await?;
+                save_refreshed_tokens(store, META_MUSE_TOKENS_ACCOUNT, &previous, &refreshed)?;
+                Ok(refreshed)
+            })
+        })
+        .await?;
     Ok(())
 }
 

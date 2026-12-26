@@ -494,7 +494,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
             cli_config::refresh_custom_provider_models_for_session(&cli, &config, Arc::new(store))
                 .await?;
     }
-    let provider_refresh = cli_config::refresh_model_cache(&cli, &config, Arc::new(store)).await?;
+    let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
     let config_changed = cli_config::apply_overrides(&mut config, &cli, &store)?;
     cli_config::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;

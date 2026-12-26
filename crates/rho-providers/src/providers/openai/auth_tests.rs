@@ -175,3 +175,32 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
         );
     }
 }
+
+// Covers: a retry belongs to the account that sent the original request.
+// Owner: Codex renewal after a second login.
+#[tokio::test]
+async fn a_replacement_login_cannot_take_over_a_codex_retry() {
+    let store = MemoryCredentialStore::default();
+    let previous = CodexTokens {
+        account_id: Some("first".into()),
+        ..old()
+    };
+    save_codex_tokens(
+        &store,
+        &CodexTokens {
+            account_id: Some("second".into()),
+            ..old()
+        },
+    )
+    .unwrap();
+    let result = refresh_codex_token_at(
+        &crate::reqwest_client(),
+        &store,
+        "once",
+        CodexAuthSource::Store,
+        &previous,
+        "http://127.0.0.1:0",
+    )
+    .await;
+    assert!(matches!(result, Err(ModelError::SignIn(_))));
+}

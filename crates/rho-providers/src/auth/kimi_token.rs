@@ -85,20 +85,28 @@ pub(crate) async fn refresh_locked(
         *tokens = current;
         return Ok(());
     }
-    let refresh_token = tokens.refresh_token.as_deref().ok_or(
-        crate::model::registry::missing_credentials_error("kimi-code"),
-    )?;
-    let refreshed =
-        refresh_kimi_tokens(client, refresh_token)
-            .await
-            .map_err(|error| match error {
-                KimiOAuthError::Timeout => super::renewal::timed_out(),
-                KimiOAuthError::Unauthorized(_) => {
-                    crate::model::registry::missing_credentials_error("kimi-code")
-                }
-                error => ModelError::InvalidResponse(error.to_string()),
-            })?;
-    save_refreshed_tokens(renewal.store(), KIMI_TOKENS_ACCOUNT, tokens, &refreshed)?;
+    let client = client.clone();
+    let previous = tokens.clone();
+    let refreshed = renewal
+        .finish(move |store| {
+            Box::pin(async move {
+                let refresh_token = previous.refresh_token.as_deref().ok_or(
+                    crate::model::registry::missing_credentials_error("kimi-code"),
+                )?;
+                let refreshed = refresh_kimi_tokens(&client, refresh_token).await.map_err(
+                    |error| match error {
+                        KimiOAuthError::Timeout => super::renewal::timed_out(),
+                        KimiOAuthError::Unauthorized(_) => {
+                            crate::model::registry::missing_credentials_error("kimi-code")
+                        }
+                        error => ModelError::InvalidResponse(error.to_string()),
+                    },
+                )?;
+                save_refreshed_tokens(store, KIMI_TOKENS_ACCOUNT, &previous, &refreshed)?;
+                Ok(refreshed)
+            })
+        })
+        .await?;
     *tokens = refreshed;
     Ok(())
 }

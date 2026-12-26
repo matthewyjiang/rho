@@ -62,6 +62,29 @@ impl<'a> Renewal<'a> {
         self.pinned.as_deref().unwrap_or(self.original)
     }
 
+    // Model discovery borrows a store. Rho's adapters give us an owned handle
+    // so only the exchange and save outlive cancellation, not publication of
+    // the model list. Embedders with borrowed-only stores own the outer task.
+    pub(super) async fn finish<T: Send + 'static>(
+        self,
+        work: impl FnOnce(
+                &dyn CredentialStore,
+            ) -> futures_util::future::BoxFuture<'_, Result<T, ModelError>>
+            + Send
+            + 'static,
+    ) -> Result<T, ModelError> {
+        if let Some(store) = self.pinned {
+            let guard = self._guard;
+            run(async move {
+                let _guard = guard;
+                work(store.as_ref()).await
+            })
+            .await
+        } else {
+            work(self.original).await
+        }
+    }
+
     pub(crate) fn newer<T: serde::de::DeserializeOwned + PartialEq>(
         &self,
         previous: &T,

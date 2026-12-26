@@ -127,28 +127,7 @@ pub(crate) async fn run_probe(
 ) -> DoctorProbeOutcome {
     match id {
         DoctorProbeId::ProviderEndpoint { provider, endpoint } => {
-            let name = provider.clone();
-            let probe =
-                async move { probe_provider_models(&name, &endpoint, store.as_ref()).await };
-            // The probe chooses its own credentials. Don't read them twice.
-            let may_renew = provider::provider_descriptor(&provider).is_some_and(|host| {
-                host.auth_modes().any(|mode| {
-                    matches!(
-                        mode.auth_kind,
-                        provider::ProviderAuthKind::KimiOAuth { .. }
-                            | provider::ProviderAuthKind::MetaOAuth { .. }
-                    )
-                })
-            });
-            let health = if may_renew {
-                tokio::spawn(probe)
-                    .await
-                    .unwrap_or_else(|_| ProviderModelHealth::InvalidResponse {
-                        error: "model probe interrupted".into(),
-                    })
-            } else {
-                probe.await
-            };
+            let health = probe_provider_models(&provider, &endpoint, store.as_ref()).await;
             DoctorProbeOutcome::ProviderEndpoint { provider, health }
         }
         DoctorProbeId::Claude => {

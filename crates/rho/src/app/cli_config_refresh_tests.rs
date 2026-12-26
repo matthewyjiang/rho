@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use rho_providers::{
     credentials::{CredentialError, CredentialResult, CredentialStore},
@@ -57,14 +57,14 @@ impl CredentialStore for RecordingStore {
 async fn cold_cache_refresh_uses_the_cli_auth_profile_credentials() {
     let cache = tempfile::tempdir().unwrap();
     set_provider_models_cache_dir_for_tests(Some(cache.path().into()));
-    let store = Arc::new(RecordingStore::default());
+    let store = RecordingStore::default();
     let cli = Cli {
         provider: Some("openrouter".into()),
         auth: Some("openrouter-oauth".into()),
         ..test_cli()
     };
 
-    let error = match refresh_model_cache(&cli, &Config::default(), store.clone()).await {
+    let error = match refresh_model_cache(&cli, &Config::default(), &store).await {
         Ok(_) => panic!("cold-cache refresh unexpectedly succeeded"),
         Err(error) => error,
     };
