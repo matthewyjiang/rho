@@ -111,7 +111,12 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
         let _turn = session.engine.lock().await;
 
         tokio::time::pause();
-        let drained = sessions.stop(ending, Instant::now()).await;
+        // Moved by hand: the paused clock stands still while a blocking read
+        // of the command's output is under way, as on Windows.
+        let (drained, ()) = tokio::join!(
+            sessions.stop(ending, Instant::now()),
+            advance(Duration::from_secs(60)),
+        );
         tokio::time::resume();
 
         let next = BackgroundHistory::open(home.path());
