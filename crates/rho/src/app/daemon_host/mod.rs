@@ -849,7 +849,11 @@ impl Service for DaemonHost {
     }
 
     async fn watch_jobs(&self) -> Option<JobWatch> {
-        Some(self.job_feed.follow())
+        let jobs = self.job_feed.follow();
+        Some(match crate::app::mesh::reach::MeshReach::get() {
+            Some(reach) => jobs.with_remote_sessions(reach.children.changes()),
+            None => jobs,
+        })
     }
 
     async fn prune_worktrees(

@@ -25,7 +25,7 @@ use crate::{
     server_outbox::Responder,
     server_settings::{self, WatchRequest},
     server_triggers::TriggerService as _,
-    ErrorCode,
+    ErrorCode, JobKind, JobSummary,
 };
 
 /// A request the service answers in its own task, after which the
@@ -56,12 +56,13 @@ pub(crate) enum StreamRequest {
 
 /// Answers `request` through `responder`, then forwards what follows it
 /// through `forwarders`.
-pub(crate) async fn serve<Svc: Service>(
-    service: &Svc,
+pub(crate) async fn serve<Svc: Service + 'static>(
+    host: &Arc<Svc>,
     request: StreamRequest,
     responder: Responder,
     forwarders: &Arc<Forwarders>,
 ) {
+    let service = host.as_ref();
     match request {
         StreamRequest::Attach(request, caller) => {
             let linked = service.host().linked();
@@ -80,10 +81,35 @@ pub(crate) async fn serve<Svc: Service>(
         StreamRequest::Watch(request) => {
             server_settings::watch(service, request, responder, forwarders).await;
         }
-        // No rho follows the jobs of a linked machine.
         StreamRequest::Jobs(query, caller) if caller.bridge_peer().is_some() && query.follow => {
-            let refused = "a linked machine can read the job list, not follow it";
-            responder.send(Err(RpcError::new(ErrorCode::InvalidParams, refused)));
+            let Some(watch) = service.watch_jobs().await else {
+                return responder.send(Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "this daemon cannot follow jobs",
+                )));
+            };
+            let machine = caller.bridge_peer().expect("linked caller").id.clone();
+            let service = Arc::clone(host);
+            let visible = move |job: &JobSummary| {
+                job.kind == JobKind::Session
+                    && job.session.is_some()
+                    && match (&job.parent_address, &job.started_by_machine) {
+                        (Some(parent), None) => parent.machine == machine,
+                        (None, Some(starter)) => starter.machine == machine,
+                        _ => false,
+                    }
+                    && service.host().linked().shows_in(&job.workspace)
+            };
+            let finished = query.finished_jobs();
+            forwarders.watch_jobs(
+                watch,
+                query,
+                responder.outbox.clone(),
+                Some(visible),
+                move |list| {
+                    responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
+                },
+            );
         }
         StreamRequest::Jobs(query, caller) if caller.bridge_peer().is_some() => {
             let mut list = service.list_jobs().await.listed(query.finished_jobs());
@@ -302,9 +328,15 @@ async fn list_jobs<Svc: Service>(
     match watch {
         Some(watch) => {
             let outbox = responder.outbox.clone();
-            forwarders.watch_jobs(watch, query, outbox, move |list| {
-                responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
-            });
+            forwarders.watch_jobs(
+                watch,
+                query,
+                outbox,
+                /*visible*/ None::<fn(&JobSummary) -> bool>,
+                move |list| {
+                    responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
+                },
+            );
         }
         None => {
             debug_assert!(

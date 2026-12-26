@@ -73,6 +73,9 @@ pub struct HolderRemoteSession {
     /// linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_since: Option<u64>,
+    /// The child's job on its machine, as last heard on a live link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<super::JobSummary>,
 }
 
 impl HolderRemoteSession {
@@ -95,6 +98,7 @@ impl HolderRemoteSession {
             state: None,
             updated_at,
             detached_since: None,
+            job: None,
         }
     }
 

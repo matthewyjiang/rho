@@ -254,6 +254,9 @@ pub enum DaemonFeature {
     /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
     JobChanges,
+    /// A linked machine may follow the jobs of sessions it started. Local
+    /// job followers hear [`super::REMOTE_SESSIONS_CHANGED`].
+    LinkedJobChanges,
     /// It opens a new session on its [`super::SessionSetup::model`]. An
     /// earlier daemon ignores the field and opens the session on the
     /// conversation model, so a client sends the model as a
