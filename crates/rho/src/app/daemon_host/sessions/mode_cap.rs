@@ -227,8 +227,8 @@ pub(super) fn refuse_above(
 /// while the session runs above it ([`above_cap`]). Enough for a steer
 /// staged under the same hold of the turn lock: a change queued on the
 /// session applies between turns. A turn itself changes mode only as a
-/// person approves its plan, which the session shows once the agent leaves
-/// plan mode; a steer staged before that is one the turn already held.
+/// person approves its plan, which the session shows under that same lock
+/// before telling the agent; an earlier steer is one the turn already held.
 pub(super) fn refuse_running_above(session: &LoadedSession, cap: ModeCap) -> Result<(), RpcError> {
     match above_cap(session, cap, PROMPTERS_GRANT) {
         Some(why) => Err(RpcError::new(ErrorCode::InvalidParams, why)),

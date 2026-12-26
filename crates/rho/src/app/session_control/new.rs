@@ -391,7 +391,7 @@ pub(super) async fn requires(
 }
 
 /// The refusal of what `opens` says, which the rho on `machine` predates.
-fn update_first(machine: &str, opens: &str) -> ControlError {
+pub(super) fn update_first(machine: &str, opens: &str) -> ControlError {
     ControlError::Invalid(format!("update rho on {machine} to {opens}"))
 }
 
