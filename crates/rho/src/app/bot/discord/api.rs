@@ -7,7 +7,7 @@ use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
-use rho_protocol::SecretValue;
+use rho_protocol::{BotFace, SecretValue};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
@@ -27,6 +27,8 @@ type Current<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 enum Policy<'a> {
     Ordinary,
     Once(Current<'a>),
+    /// Allow an in-flight gateway request to finish, but never retry.
+    Setup(Current<'a>),
 }
 
 /// Lets the bot read what messages say: the app's setting for a bot on
@@ -153,6 +155,53 @@ impl Api {
         self.get("/applications/@me", "").await
     }
 
+    /// Best effort after setup. Unlike a message author, the profile must
+    /// explicitly say the bot has no picture before we may give it one.
+    pub(in crate::app::bot) async fn fill_picture(
+        &self,
+        account: AccountId,
+        face: BotFace,
+        current: Current<'_>,
+    ) {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+        #[derive(Deserialize)]
+        struct Profile {
+            id: String,
+            bot: bool,
+            avatar: serde_json::Value,
+            // Require named fields, not a positional JSON array.
+            #[serde(flatten)]
+            _other: HashMap<String, serde::de::IgnoredAny>,
+        }
+
+        let Ok(profile) = self
+            .once::<Profile>("/users/@me", Policy::Setup(current))
+            .await
+        else {
+            return;
+        };
+        if !profile.bot || profile.id != account.to_string() || !profile.avatar.is_null() {
+            return;
+        }
+        let png: &[u8] = match face {
+            BotFace::Chat => include_bytes!("faces/chat.png"),
+            BotFace::Cat => include_bytes!("faces/cat.png"),
+            BotFace::Bunny => include_bytes!("faces/bunny.png"),
+            BotFace::Cloud => include_bytes!("faces/cloud.png"),
+            BotFace::Shield => include_bytes!("faces/shield.png"),
+            BotFace::Sprout => include_bytes!("faces/sprout.png"),
+            _ => return,
+        };
+        let avatar = format!("data:image/png;base64,{}", STANDARD.encode(png));
+        let request = self
+            .request(Method::PATCH, "/users/@me", "")
+            .json(&json!({ "avatar": avatar }));
+        let _ = self
+            .answer("PATCH /users/@me", request, Policy::Setup(current))
+            .await;
+    }
+
     /// Turns on that the bot reads what messages say, unless `app` has it.
     pub(in crate::app::bot) async fn turn_on_text(
         &self,
@@ -212,9 +261,10 @@ impl Api {
         struct Member {
             user: User,
         }
-        let app: Application = self.once("/applications/@me", current).await?;
-        let guild: Guild = self.once(&format!("/guilds/{server}"), current).await?;
-        let room: Channel = self.once(&format!("/channels/{channel}"), current).await?;
+        let policy = Policy::Once(current);
+        let app: Application = self.once("/applications/@me", policy).await?;
+        let guild: Guild = self.once(&format!("/guilds/{server}"), policy).await?;
+        let room: Channel = self.once(&format!("/channels/{channel}"), policy).await?;
         let changed =
             || ApiError::Refused("check the bot, linked channel and member IDs".to_owned());
         let bot = app.bot.filter(|user| user.bot).ok_or_else(changed)?;
@@ -229,7 +279,7 @@ impl Api {
         let mut names = Vec::new();
         for id in members {
             let member: Member = self
-                .once(&format!("/guilds/{server}/members/{id}"), current)
+                .once(&format!("/guilds/{server}/members/{id}"), policy)
                 .await?;
             if member.user.id != *id || member.user.bot || member.user.username.trim().is_empty() {
                 return Err(changed());
@@ -250,12 +300,10 @@ impl Api {
     async fn once<T: DeserializeOwned>(
         &self,
         path: &str,
-        current: Current<'_>,
+        policy: Policy<'_>,
     ) -> Result<T, ApiError> {
         let request = self.request(Method::GET, path, "");
-        let response = self
-            .answer(&format!("GET {path}"), request, Policy::Once(current))
-            .await?;
+        let response = self.answer(&format!("GET {path}"), request, policy).await?;
         match response.status() {
             status if status.is_success() => read(response).await,
             status => Err(refused(status)),
@@ -523,7 +571,7 @@ impl Api {
             Policy::Once(_) => self.free_at.try_lock().map_err(|_| {
                 ApiError::Refused("another Discord request is in progress".to_owned())
             })?,
-            Policy::Ordinary => self.free_at.lock().await,
+            Policy::Ordinary | Policy::Setup(_) => self.free_at.lock().await,
         };
         for _ in 0..TRIES {
             let now = Instant::now();
@@ -531,7 +579,7 @@ impl Api {
             let free = free_at.get(EVERY_ROUTE).max(free_at.get(route)).copied();
             if let Some(free) = free {
                 let pause = free - now;
-                if matches!(policy, Policy::Once(_)) || pause > MAX_PAUSE {
+                if !matches!(policy, Policy::Ordinary) || pause > MAX_PAUSE {
                     return Err(ApiError::TooSoon(pause));
                 }
                 tokio::time::sleep(pause).await;
@@ -541,7 +589,7 @@ impl Api {
                 .expect("no request here streams its body");
             let response = match policy {
                 Policy::Ordinary => request.send().await.map_err(unreachable)?,
-                Policy::Once(current) => {
+                Policy::Once(current) | Policy::Setup(current) => {
                     let request = request.build().map_err(unreachable)?;
                     let mut sending =
                         std::pin::pin!(async { self.one_shot.execute(request).await });
@@ -569,7 +617,7 @@ impl Api {
                     let key = if slow.global { EVERY_ROUTE } else { route };
                     let pause = Duration::try_from_secs_f64(slow.retry_after).unwrap_or(MAX_PAUSE);
                     free_at.insert(key.to_owned(), Instant::now() + pause);
-                    if matches!(policy, Policy::Once(_)) {
+                    if !matches!(policy, Policy::Ordinary) {
                         return Err(ApiError::TooSoon(pause));
                     }
                 }

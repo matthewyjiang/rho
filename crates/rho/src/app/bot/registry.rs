@@ -256,11 +256,14 @@ impl BotRegistry {
         } else {
             self.legacy.clone()
         };
-        bot.sign_in(token, /*creating*/ true).await?;
-        if fresh {
-            self.register(&bot)?;
-            self.directory.notify();
-        }
+        bot.sign_in(token, /*creating*/ true, || {
+            if fresh {
+                self.register(&bot)?;
+                self.directory.notify();
+            }
+            Ok(())
+        })
+        .await?;
         Ok(bot)
     }
 
