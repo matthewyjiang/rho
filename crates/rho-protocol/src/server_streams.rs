@@ -332,7 +332,7 @@ async fn list_jobs<Svc: Service>(
                 watch,
                 query,
                 outbox,
-                None::<fn(&JobSummary) -> bool>,
+                /*visible*/ None::<fn(&JobSummary) -> bool>,
                 move |list| {
                     responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
                 },

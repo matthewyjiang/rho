@@ -163,7 +163,7 @@ fn a_restart_retains_only_the_visible_childs_basic_job() {
     assert!(children.refresh(&mut children.lock(), &here, &mac(), &[job]));
     children.save();
     let reloaded = RemoteChildren::load(state.path());
-    let rows = reloaded.listed(None).0;
+    let rows = reloaded.listed(/*cwd*/ None).0;
     let saved = rows[0].job.as_ref().unwrap();
     assert_eq!(
         (saved.agent.as_deref(), saved.state, saved.error.as_ref()),
@@ -171,7 +171,7 @@ fn a_restart_retains_only_the_visible_childs_basic_job() {
     );
     assert!(children.refresh(&mut children.lock(), &here, &mac(), &[]));
     children.save();
-    let rows = RemoteChildren::load(state.path()).listed(None).0;
+    let rows = RemoteChildren::load(state.path()).listed(/*cwd*/ None).0;
     assert_eq!(
         (rows[0].title.as_deref(), rows[0].job.as_ref()),
         (Some("reviews"), None)
