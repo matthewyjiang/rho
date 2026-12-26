@@ -78,31 +78,50 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
     }
 }
 
-// Covers: a configure request arriving before reopen strands a saved queue.
+// Covers: a refused mode lets saved work run with wider permissions, or a
+// setting unrelated to permissions strands it before reopen.
 // Owner: daemon session queue.
 #[tokio::test]
-async fn a_setting_rejected_before_reopen_does_not_hold_saved_messages() {
+async fn only_a_permission_change_refused_before_reopen_holds_saved_messages() {
     use crate::app::daemon_host::sessions::test_sessions::{isolated_delete_home, sessions_folder};
 
     let Some(home) = isolated_delete_home() else {
         return;
     };
     let root = sessions_folder(&home);
-    let state = TempDir::new().unwrap();
-    let (sessions, session) = answered(&root, &state).await;
-    session
-        .queue_message(&message("waiting", Owner::Person))
-        .unwrap();
-    sessions.loaded().remove(&session.id);
-    let error = sessions
-        .configure(SessionConfigureParams {
-            session: session_to_wire(session.id.clone()),
-            change: plan(),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(error.error_code(), Some(ErrorCode::SessionNotLoaded));
-    assert!(session.queue.runs_on());
+    let fast = SessionChange::FastMode { enabled: true };
+    for (change, held) in [(fast, false), (plan(), true)] {
+        let state = TempDir::new().unwrap();
+        let (sessions, session) = answered(&root, &state).await;
+        let before = session.feed.options().permission_mode.current;
+        assert_ne!(before, Mode::Plan);
+        session
+            .queue_message(&message("waiting", Owner::Person))
+            .unwrap();
+        sessions.loaded().remove(&session.id);
+        let error = sessions
+            .configure(SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_code(), Some(ErrorCode::SessionNotLoaded));
+        sessions
+            .loaded()
+            .insert(session.id.clone(), session.clone());
+        sessions.run_queue(&session).await;
+        if held {
+            assert!(session.turn().active.is_none());
+        } else {
+            until(|| prompts_shown(&session) == 1, "saved message to run").await;
+        }
+        assert_eq!(session.feed.options().permission_mode.current, before);
+        assert!(!session.queue.settings_wait());
+        assert_eq!(session.queue.listed().problem.is_some(), held);
+        assert_eq!(session.queue.holds_any(), held);
+        assert_eq!(prompts_shown(&session), usize::from(!held));
+    }
     let _ = root.keep();
 }
 
