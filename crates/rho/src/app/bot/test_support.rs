@@ -216,17 +216,20 @@ impl Fake {
         folder: &Path,
         task: &str,
     ) {
+        let me = bots.state().record.discord().unwrap().account;
+        let text = format!("<@{me}> look");
         let work = Work {
+            approved: false,
             folder: folder.to_path_buf(),
             there: machine.map(|machine| There {
                 machine,
                 shown: folder.display().to_string(),
             }),
             task: task.to_owned(),
-            mode: PermissionMode::Bypass,
+            mode: PermissionMode::Supervised,
         };
         let ask = ask(201, /*thread*/ None, JOHN, Level::Work);
-        bots.change_channel(CHANNEL, |channel| channel.ask_for(ask, work));
+        bots.change_channel(CHANNEL, |channel| channel.fixture_request(ask, work, text));
     }
 
     /// Begins a new session, as after one that could not be resumed.
@@ -278,6 +281,78 @@ impl Fake {
             .unwrap();
     }
 
+    /// A live human mention answered through the real channel tool with a
+    /// scripted provider, not by constructing a pending approval.
+    pub(in crate::app) async fn propose(&self, bots: &Bots, id: u64, task: &str) {
+        self.work_request(
+            bots,
+            id,
+            "Please ask our lead to check the shipment.",
+            json!({"target":"lead","task":task}),
+        )
+        .await;
+    }
+
+    pub(in crate::app) async fn work_request(
+        &self,
+        bots: &Bots,
+        id: u64,
+        request: &str,
+        arguments: Value,
+    ) {
+        use rho_sdk::{
+            model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall},
+            provider::{ScriptedProvider, ScriptedTurn},
+            Rho, SessionOptions,
+        };
+        let account = bots.state().record.discord().unwrap().account;
+        let text = format!("<@{account}> {request}");
+        let session = rho_sdk::SessionId::from_string("channel").unwrap();
+        let ask = self.turn_on(bots, self.wrote(id, JOHN, CHANNEL, &text), session.as_str());
+        let channel = bots.channel_session(CHANNEL, &session);
+        channel.turn_began(super::Asker::At(ask.clone()));
+        let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
+        tools.add_channel_tools(&channel, 64 * 1024);
+        let call = ToolCall::new("proposal".into(), "start_work".into(), arguments);
+        let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                reply(ContentBlock::ToolCall(call)),
+                reply(ContentBlock::Text("Asked".into())),
+            ],
+        );
+        let runtime = tools
+            .tools()
+            .iter()
+            .cloned()
+            .fold(Rho::builder().provider(provider), |builder, tool| {
+                builder.tool_shared(tool)
+            })
+            .build()
+            .unwrap();
+        let model = runtime.session(SessionOptions::new()).await.unwrap();
+        model.complete(text).await.unwrap();
+        bots.answered(CHANNEL, &ask);
+        bots.turn_with_work_was(
+            CHANNEL,
+            super::TurnWas::Finished,
+            Some(super::Modes {
+                chosen: None,
+                otherwise: PermissionMode::Bypass,
+            }),
+        );
+    }
+
+    pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {
+        let revision = bots.state().record.discord().unwrap().channels[&CHANNEL]
+            .work_approval
+            .revision
+            .clone();
+        bots.set_work_approval(CHANNEL, &revision, required)
+            .unwrap();
+    }
+
     /// John @s the bot in [`CHANNEL`].
     pub(in crate::app) fn asks(&self, bots: &Bots, id: u64) {
         bots.hear(self.at(id, JOHN, CHANNEL));
@@ -285,10 +360,13 @@ impl Fake {
 
     /// `who` writes `text`, as [`Self::at`] an @.
     pub(super) fn wrote(&self, id: u64, who: AccountId, place: ChannelId, text: &str) -> Event {
-        let mentions = match text.contains(&format!("<@{BOT}>")) {
-            true => json!([{ "id": BOT, "username": name_of(BOT) }]),
-            false => json!([]),
-        };
+        let mentions = [BOT, ROBOT]
+            .into_iter()
+            .filter(|user| {
+                text.contains(&format!("<@{user}>")) || text.contains(&format!("<@!{user}>"))
+            })
+            .map(|user| json!({ "id": user, "username": name_of(user) }))
+            .collect::<Vec<_>>();
         let message = json!({
             "id": id.to_string(), "channel_id": place, "type": 0,
             "author": { "id": who, "username": name_of(who), "bot": who == ROBOT },
@@ -333,6 +411,7 @@ fn name_of(who: AccountId) -> &'static str {
 
 pub(super) fn ask(id: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
     Ask {
+        live: None,
         message: MessageId(id),
         thread,
         asker,

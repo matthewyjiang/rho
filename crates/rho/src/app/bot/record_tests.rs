@@ -43,6 +43,7 @@ fn set(bot: &mut Discord, account: AccountId, level: Level) {
 
 fn ask(message: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
     Ask {
+        live: None,
         message: MessageId(message),
         thread,
         asker,
@@ -73,7 +74,11 @@ fn an_ask_is_taken_with_the_lower_of_its_two_levels() {
     ] {
         let mut bot = bot();
         set(&mut bot, JOHN, then);
-        let waits = bot.notice(CHANNEL, &at(101, Option::None, JOHN));
+        let waits = bot.notice(
+            CHANNEL,
+            &at(101, /*thread*/ Option::None, JOHN),
+            /*live*/ Option::None,
+        );
         assert_eq!(waits, then > None);
         set(&mut bot, JOHN, now);
         let level = bot.next_ask(CHANNEL).map(|ask| ask.level);
@@ -89,14 +94,22 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
     let mut bot = bot();
     set(&mut bot, JOHN, Level::Ask);
     let thread = Some(ChannelId(11));
-    bot.notice(CHANNEL, &at(101, None, JOHN));
-    bot.notice(CHANNEL, &at(102, None, OWNER));
-    bot.notice(CHANNEL, &at(103, thread, JOHN));
+    bot.notice(CHANNEL, &at(101, /*thread*/ None, JOHN), /*live*/ None);
+    bot.notice(
+        CHANNEL,
+        &at(102, /*thread*/ None, OWNER),
+        /*live*/ None,
+    );
+    bot.notice(CHANNEL, &at(103, thread, JOHN), /*live*/ None);
     set(&mut bot, JOHN, Level::Work);
-    bot.notice(CHANNEL, &at(104, None, JOHN));
+    bot.notice(CHANNEL, &at(104, /*thread*/ None, JOHN), /*live*/ None);
     bot.noticed(CHANNEL, MessageId(105));
     // A channel nobody added has no one's asks.
-    assert!(!bot.notice(ChannelId(12), &at(106, None, OWNER)));
+    assert!(!bot.notice(
+        ChannelId(12),
+        &at(106, /*thread*/ None, OWNER),
+        /*live*/ None
+    ));
     let channel = &bot.channels[&CHANNEL];
     assert_eq!(channel.noticed, MessageId(105));
     assert_eq!(

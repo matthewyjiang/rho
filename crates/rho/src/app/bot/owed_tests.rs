@@ -54,7 +54,7 @@ fn turn(bot: &mut Discord, message: u64, asker: AccountId) -> bool {
         thread: None,
         asker,
     };
-    assert!(bot.notice(CHANNEL, &at));
+    assert!(bot.notice(CHANNEL, &at, /*live*/ None));
     let Some(ask) = bot.next_ask(CHANNEL) else {
         return false;
     };
@@ -99,7 +99,7 @@ fn an_ask_is_taken_only_as_it_was_looked_at() {
                 thread: None,
                 asker: JOHN,
             };
-            bot.notice(CHANNEL, &later);
+            bot.notice(CHANNEL, &later, /*live*/ None);
         },
         |bot| drop(channel(bot).accounts.remove(&JOHN)),
         |bot| channel(bot).end_talk(),
@@ -111,7 +111,7 @@ fn an_ask_is_taken_only_as_it_was_looked_at() {
             thread: None,
             asker: JOHN,
         };
-        bot.notice(CHANNEL, &at);
+        bot.notice(CHANNEL, &at, /*live*/ None);
         let ask = bot.next_ask(CHANNEL).unwrap();
         change(&mut bot);
         let before = bot.clone();

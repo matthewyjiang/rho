@@ -69,9 +69,11 @@ rho/bot/add cli: rho bot add
 rho/bot/changed cli: rho bot add discord
 rho/bot/channel/add cli: rho bot channel add
 rho/bot/channel/can_read cli: rho bot can-read
+rho/bot/channel/lead cli: rho bot lead
 rho/bot/channel/level cli: rho bot access
 rho/bot/channel/open gap: opening a channel's session with the bot
 rho/bot/channel/remove cli: rho bot channel rm
+rho/bot/channel/work_approval gap: setting whether the owner approves each work request
 rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord

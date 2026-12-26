@@ -65,6 +65,11 @@ pub const BOT_CHANNEL_WRITERS: &str = "rho/bot/channel/writers";
 /// Set what an account may do in an added channel.
 pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 
+/// Show or change the local lead designated for an added channel.
+pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
+/// Set whether the owner approves each work request in this channel.
+pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
+
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
 
@@ -273,6 +278,43 @@ impl BotServer {
     }
 }
 
+/// Whether each new work request needs its own private owner decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotWorkApproval {
+    pub required: bool,
+    /// Opaque, valid only for this bot, channel link and preference.
+    pub revision: String,
+}
+
+impl BotWorkApproval {
+    pub fn new(required: bool, revision: String) -> Self {
+        Self { required, revision }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_WORK_APPROVAL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelWorkApprovalParams {
+    pub bot_id: BotId,
+    pub channel: String,
+    /// The current revision from [`BotChannel::work_approval`].
+    pub revision: String,
+    pub required: bool,
+}
+
+impl BotChannelWorkApprovalParams {
+    pub fn new(bot_id: BotId, channel: String, revision: String, required: bool) -> Self {
+        Self {
+            bot_id,
+            channel,
+            revision,
+            required,
+        }
+    }
+}
+
 /// A channel the bot answers in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -282,6 +324,9 @@ pub struct BotChannel {
     pub server: BotServer,
     /// The channel's own folder on the daemon's machine.
     pub folder: PathBuf,
+    /// Absent on older daemons: approval is required and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_approval: Option<BotWorkApproval>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -314,6 +359,7 @@ impl BotChannel {
             name: name.into(),
             server,
             folder,
+            work_approval: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,
@@ -667,8 +713,7 @@ impl BotRemoveParams {
     }
 }
 
-/// Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes
-/// something.
+/// Empty result of bot removals, channel additions and access changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChangeResponse {}
@@ -813,6 +858,40 @@ impl BotChannelLevelParams {
             account: account.into(),
             level,
         }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_LEAD`]. Only the owner may see the destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotChannelLeadParams {
+    Status {
+        bot_id: BotId,
+        channel: String,
+    },
+    Set {
+        bot_id: BotId,
+        channel: String,
+        session: SessionId,
+    },
+    Remove {
+        bot_id: BotId,
+        channel: String,
+    },
+}
+
+/// The designated lead after [`BOT_CHANNEL_LEAD`], if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelLeadResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl BotChannelLeadResponse {
+    pub fn new(session: Option<SessionId>) -> Self {
+        Self { session }
     }
 }
 

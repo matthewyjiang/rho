@@ -10,11 +10,11 @@ use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
     methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
-    BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
-    BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder, BotGetParams, BotId, BotLevel,
-    BotOpenParams, BotPart, BotRemoval, BotRemovalParams, BotRemoveParams, BotSetParams, BotState,
-    BotVisibleChannel, Client, ClientError, DaemonFeature, DaemonIdentity, DaemonNotification,
-    MeshListParams, Notifications, SecretValue, SessionId,
+    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelsParams,
+    BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder,
+    BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval, BotRemovalParams,
+    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
+    DaemonIdentity, DaemonNotification, MeshListParams, Notifications, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
@@ -58,7 +58,7 @@ fn of_an_agent() -> bool {
 
 /// What `command` does that only a person may: it lets the bot reach more, or
 /// others reach it, or removes what was said. An agent could be talked into
-/// it by what it reads. Showing and taking access away stay open.
+/// it by what it reads. Only the owner may even see a designated lead.
 fn for_a_person(command: &BotCommand) -> Option<&'static str> {
     match command {
         BotCommand::Add { service: None, .. } => Some("add a bot"),
@@ -81,6 +81,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             level: Some(BotLevelName::Ask | BotLevelName::Work),
             ..
         } => Some("give someone access"),
+        BotCommand::Lead { .. } => Some("see or change a channel's lead"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
         BotCommand::Access {
             level: Some(BotLevelName::None) | None,
@@ -285,6 +286,31 @@ async fn ask(
                         println!("{}  {}  {}", account.name, access(&account), account.id);
                     }
                 }
+            }
+        }
+        BotCommand::Lead {
+            channel,
+            session,
+            rm,
+        } => {
+            let channel = added(client, &channel).await?.id;
+            let bot_id = client.id.clone().context(RESTART)?;
+            let params = match session {
+                Some(session) => BotChannelLeadParams::Set {
+                    bot_id,
+                    channel,
+                    session: SessionId::new(session),
+                },
+                None if rm => BotChannelLeadParams::Remove { bot_id, channel },
+                None => BotChannelLeadParams::Status { bot_id, channel },
+            };
+            let lead = client
+                .rpc
+                .request::<methods::BotChannelLead>(&params)
+                .await?;
+            match lead.session {
+                Some(session) => println!("{}", session.as_str()),
+                None => println!("No lead designated"),
             }
         }
         BotCommand::CanRead {

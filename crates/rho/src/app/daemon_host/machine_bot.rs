@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams,
-    BotChannelOpenResponse, BotChannelParams, BotChannelWritersResponse, BotChannelsParams,
-    BotChannelsResponse, BotDiscordAddParams, BotDiscordRemoveParams, BotEntry, BotGetParams,
-    BotId, BotOpenParams, BotOpenResponse, BotRemoval, BotRemovalParams, BotRemoveParams,
-    BotService, BotSetParams, BotSetResponse, BotState, BotWatch, RpcError,
+    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLeadParams,
+    BotChannelLeadResponse, BotChannelLevelParams, BotChannelOpenResponse, BotChannelParams,
+    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
+    BotDiscordRemoveParams, BotEntry, BotGetParams, BotId, BotOpenParams, BotOpenResponse,
+    BotRemoval, BotRemovalParams, BotRemoveParams, BotService, BotSetParams, BotSetResponse,
+    BotState, BotWatch, ErrorCode, RpcError,
 };
 
 use super::machine::Machine;
@@ -215,6 +216,13 @@ impl BotService for Machine {
         Ok(BotChannelWritersResponse::new(accounts))
     }
 
+    async fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> Result<BotChannelLeadResponse, RpcError> {
+        self.sessions()?.channel_lead(params).await
+    }
+
     async fn set_level(
         &self,
         params: BotChannelLevelParams,
@@ -224,6 +232,16 @@ impl BotService for Machine {
         let (channel, account) = (id(&params.channel)?, id(&params.account)?);
         let setting = bot.set_level(channel, account, params.level);
         sessions.answer_on_bot(setting).await?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn set_work_approval(
+        &self,
+        params: rho_protocol::BotChannelWorkApprovalParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        bot.set_work_approval(id(&params.channel)?, &params.revision, params.required)?;
         Ok(BotChangeResponse::default())
     }
 
@@ -243,5 +261,41 @@ impl BotService for Machine {
             }
         }
         Ok(BotChangeResponse::default())
+    }
+}
+
+impl super::sessions::Sessions {
+    pub(super) async fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> Result<BotChannelLeadResponse, RpcError> {
+        let lead = match params {
+            BotChannelLeadParams::Status { bot_id, channel } => {
+                target(self.bots(), Some(bot_id))?.lead(id(&channel)?)?
+            }
+            BotChannelLeadParams::Set {
+                bot_id,
+                channel,
+                session,
+            } => {
+                let bot = target(self.bots(), Some(bot_id))?;
+                let channel = id(&channel)?;
+                self.check_lead(&session).await?;
+                bot.set_lead(channel, Some(session.clone()))?;
+                Some(session)
+            }
+            BotChannelLeadParams::Remove { bot_id, channel } => {
+                let bot = target(self.bots(), Some(bot_id))?;
+                bot.set_lead(id(&channel)?, /*lead*/ None)?;
+                None
+            }
+            _ => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "unknown lead action",
+                ))
+            }
+        };
+        Ok(BotChannelLeadResponse::new(lead))
     }
 }

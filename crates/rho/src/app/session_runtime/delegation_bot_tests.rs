@@ -83,7 +83,11 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
             }
             (BotSession::Channel(channel), Did::AskedForWork) => {
                 let folder = project.to_str().unwrap();
-                channel.start_work(folder, "x").await.map(drop).unwrap();
+                channel
+                    .start_work(crate::app::bot::WorkTarget::Project(folder.to_owned()), "x")
+                    .await
+                    .map(drop)
+                    .unwrap();
             }
         }
 

@@ -31,6 +31,9 @@ async fn an_agents_shell_gives_nobody_access() {
         &["access", "agents", "sam", "ask"],
         &["access", "agents", "sam", "work"],
         &["can-read", "agents", "."],
+        &["lead", "agents"],
+        &["lead", "agents", "3f2a91c0"],
+        &["lead", "agents", "--rm"],
     ];
     for args in refused {
         // Whatever the variable holds.
@@ -108,6 +111,9 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
         .unwrap()
         .id
         .clone();
+    let ambiguous = run(&["lead", "agents"]);
+    assert!(!ambiguous.status.success());
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("--id"));
     assert!(!run(&["rm", "--yes"]).status.success());
     assert!(!run(&["--id", "unknown", "rm", "--yes"]).status.success());
     let opened = legacy

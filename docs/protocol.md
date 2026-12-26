@@ -243,6 +243,8 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/bot/channel/remove` | `bot_id`?, `channel` | Removes a channel, deletes its conversations and its folder, and returns `{}`. |
 | `rho/bot/channel/open` | `bot_id`?, `channel` | `session`: the session that answers in an added channel, started if there is none yet. |
 | `rho/bot/channel/writers` | `bot_id`?, `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
+| `rho/bot/channel/work_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating the initial decision policy. Read the new revision from the bot watch. |
+| `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | Requires the selected bot’s ID, even with one bot. `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
 | `rho/bot/channel/level` | `bot_id`?, `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
 | `rho/bot/channel/can_read` | `bot_id`?, `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |
 | `rho/bot/linked/folder`, `rho/bot/linked/read` | [below](#the-bot-on-linked-machines) | What the bot of a linked machine asks of this one. Only a linked machine may call them. |
@@ -1687,7 +1689,7 @@ Discord's ids are strings. Names are other people's text, cleaned of control cha
 
 A `level` is `none`, `ask` or `work`. The owner has `work` in every channel, which can't be changed; everyone else has `none` until `rho/bot/channel/level` sets one, and an account with `none` is not listed.
 
-`rho/bot/channel/can_read` takes an absolute path of a folder, and with `machine` also one from `~`, the home there. It refuses a whole home folder or drive, and a folder that holds Rho's own or lies in it, but for a lead's own, `leads/<name>`, with symlinks followed. `rho/bot/channels` and each `rho/bot/channel/*` need a bot on Discord. Each refusal is `InvalidParams` with a message for the person, and `HostCallFailed` when Discord could not be asked.
+`rho/bot/channel/can_read` takes an absolute path of a folder, and with `machine` also one from `~`, the home there. It refuses a whole home folder or drive, and a folder that holds Rho's own or lies in it, except for an individual `leads/<name>` or `projects/<name>` folder, with symlinks followed. `rho/bot/channels` and each `rho/bot/channel/*` need a bot on Discord. Invalid settings return `InvalidParams` with a message for the person. Discord lookup failures return `HostCallFailed`. Setting a lead can also return `SessionBusy` when the session is in use.
 
 #### The bot's private chat
 
@@ -1705,9 +1707,13 @@ The session that answers in a channel reads the same way, but for three things. 
 
 #### What the bot asks for
 
-What the bot may do only once its person approved it is an `approval` in its private chat, whose `operation` is `bot`. It takes `allow_once` or `deny`, waits also over a restart of the daemon, and is withdrawn when it is impossible by now. It has an `action`, and the `asker` who had the bot ask, with the account's `id` and `name` and the `id` and `name` of its `channel`; no `asker` means nobody on Discord did.
+On each channel, `work_approval` carries `required` and an opaque `revision`. Missing means required and not editable. To change it, send the revision shown for that bot and channel. On conflict, refresh and ask the owner again. A change invalidates waiting requests. `required: false` skips only the initial decision for an eligible live human request to start local work or message a designated lead. Linked work always asks. It doesn't authorize a tool operation or outbound message. New work is always supervised; existing leads keep their own permissions.
 
-An `action` of the `kind` `start_work` starts a session in a new worktree. It has the `folder` as a person reads it, the linked `machine` it is on, absent for this one, the whole `task`, and the `mode` the session runs in. The daemon writes out whatever in these texts would hide or reorder some of them, so a client shows them as they are. For a `kind` a client doesn't know, the approval's `reason` says all of it.
+What the bot may do only once its person approved it is an `approval` in its private chat, whose `operation` is `bot`. It takes `allow_once` or `deny` and is withdrawn when it is impossible by now. It has an `action`, and the `asker` who had the bot ask, with the account's `id` and `name` and the `id` and `name` of its `channel`; no `asker` means nobody on Discord did.
+
+An `action` of the `kind` `start_work` waits across daemon restarts and starts a session in a new worktree. It has the `folder` as a person reads it, the linked `machine` it is on, absent for this one, the whole `task`, and the `mode` the session runs in. The daemon writes out whatever in these texts would hide or reorder some of them, so a client shows them as they are. For a `kind` a client doesn't know, the approval's `reason` says all of it.
+
+An `action` of the `kind` `handoff` names the `bot_id`, existing local `lead` session ID, Discord `message` ID, original `request` and proposed `task`. Both texts are quoted and escaped. Show the full reason before accepting an answer. Approval forwards only the proposed task once, not the lead’s output. Changing the destination or revoking access cancels pending handoffs. A busy recipient waits for settlement. Rho does not resend after a restart during delivery. Both actions use immutable captures; edits and deletions do not withdraw them. A questionnaire answer confirming an outbound Discord post cannot approve a handoff.
 
 A `notification` card with the subject `bot_approval` says how it ended. Another one follows if the work then stopped without an answer or never began.
 

@@ -140,6 +140,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_WRITERS)
     }
 
+    /// Handles `rho/bot/channel/lead`.
+    fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> impl Future<Output = Result<BotChannelLeadResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_LEAD)
+    }
+
     /// Handles `rho/bot/channel/level`.
     fn set_level(
         &self,
@@ -147,6 +156,15 @@ pub trait BotService: Send + Sync {
     ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_CHANNEL_LEVEL)
+    }
+
+    /// Handles `rho/bot/channel/work_approval`.
+    fn set_work_approval(
+        &self,
+        params: BotChannelWorkApprovalParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_WORK_APPROVAL)
     }
 
     /// Handles `rho/bot/channel/can_read`.
@@ -173,7 +191,9 @@ pub(crate) enum BotCall {
     ChannelOpen(BotChannelParams),
     ChannelRemove(BotChannelParams),
     ChannelWriters(BotChannelParams),
+    ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
+    ChannelWorkApproval(BotChannelWorkApprovalParams),
     ChannelCanRead(BotChannelCanReadParams),
     /// A linked machine's, which [`crate::LinkedService`] answers.
     LinkedFolder(BotLinkedFolderParams),
@@ -216,8 +236,12 @@ impl BotCall {
             BOT_CHANNEL_WRITERS => {
                 decode_params::<BotChannelWriters>(params).map(Self::ChannelWriters)
             }
+            BOT_CHANNEL_LEAD => decode_params::<BotChannelLead>(params).map(Self::ChannelLead),
             BOT_CHANNEL_LEVEL => {
                 decode_params::<BotChannelSetLevel>(params).map(Self::ChannelLevel)
+            }
+            BOT_CHANNEL_WORK_APPROVAL => {
+                decode_params::<BotChannelSetWorkApproval>(params).map(Self::ChannelWorkApproval)
             }
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
@@ -256,8 +280,14 @@ impl BotCall {
             Self::ChannelWriters(params) => {
                 answer::<BotChannelWriters, _>(|| service.writers(params))
             }
+            Self::ChannelLead(params) => {
+                answer::<BotChannelLead, _>(|| service.channel_lead(params))
+            }
             Self::ChannelLevel(params) => {
                 answer::<BotChannelSetLevel, _>(|| service.set_level(params))
+            }
+            Self::ChannelWorkApproval(params) => {
+                answer::<BotChannelSetWorkApproval, _>(|| service.set_work_approval(params))
             }
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))

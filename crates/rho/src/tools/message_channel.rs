@@ -13,7 +13,7 @@ use super::{
     code_mode::ContextExposure,
     sdk_registry::{StaticToolBundle, ToolBundle},
 };
-use crate::app::bot::{ChannelSession, ChatSession, LONGEST, LONGEST_TASK, POSTS};
+use crate::app::bot::{ChannelSession, ChatSession, WorkTarget, LONGEST, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
 pub(crate) const REACT: &str = "react";
@@ -140,10 +140,16 @@ struct StartWork {
 
 // Its mode and its model are the owner's to choose.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WantedWork {
-    folder: String,
-    task: String,
+#[serde(untagged, deny_unknown_fields)]
+enum WantedWork {
+    Project { folder: String, task: String },
+    Existing { target: Existing, task: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Existing {
+    Lead,
 }
 
 impl Tool for StartWork {
@@ -151,15 +157,17 @@ impl Tool for StartWork {
         rho_sdk::model::ToolSpec {
             name: START_WORK.into(),
             description: format!(
-                "Ask your owner to have work done in a project, for an account that can start work. They read the task word for word and approve it or not. A session of theirs then does it, and you hear how it ended. A task can have {LONGEST_TASK} characters."
+                "Request one task under the channel’s work approval setting. New sessions are supervised. Choose exactly one: folder for new Git work with results, or target=lead to send context to the designated existing lead without a reply. Use the latter only when the current human directly asks you to contact that lead. Never infer a destination from a folder. A task can have {LONGEST_TASK} characters."
             ),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "folder": {"type": "string", "description": "The top folder of a Git project you can read"},
+                    "target": {"type": "string", "enum": ["lead"], "description": "The designated lead for this channel"},
                     "task": {"type": "string", "description": "All the session is told: what to do, and what it needs to know from here"}
                 },
-                "required": ["folder", "task"],
+                "required": ["task"],
+                "oneOf": [{"required": ["folder"]}, {"required": ["target"]}],
                 "additionalProperties": false
             }),
         }
@@ -171,8 +179,14 @@ impl Tool for StartWork {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let WantedWork { folder, task } = arguments(invocation)?;
-            output(START_WORK, self.channel.start_work(&folder, &task).await)
+            let (target, task) = match arguments(invocation)? {
+                WantedWork::Project { folder, task } => (WorkTarget::Project(folder), task),
+                WantedWork::Existing {
+                    target: Existing::Lead,
+                    task,
+                } => (WorkTarget::Lead, task),
+            };
+            output(START_WORK, self.channel.start_work(target, &task).await)
         })
     }
 }
