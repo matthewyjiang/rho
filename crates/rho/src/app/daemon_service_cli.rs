@@ -72,10 +72,7 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                 None => None,
             };
             // One that answered closed its addresses before it did.
-            let closed = match answered {
-                Some(_) => daemon::lock_holder(paths).record().map(|record| record.pid),
-                None => None,
-            };
+            let closed = answered.is_some();
             let stopped_listening = match answered {
                 Some(answer) => answer.stopped_listening,
                 None => {
@@ -87,33 +84,37 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                     // Tries both, as the daemon does.
                     let stopped = here(paths, |paths, _| stop_listening(paths)).await;
                     here(paths, old_servers::decline).await?;
-                    let stopped = stopped?;
-                    if stopped && daemon::lock_holder(paths) != LockHolder::Nobody {
-                        anyhow::bail!(
-                            "service off, but rho still accepts connections until you run `rho daemon restart`"
-                        );
-                    }
-                    stopped
+                    stopped?
                 }
             };
-            let still = here(paths, move |paths, _| {
-                Ok(old_servers::still_serving(paths, under_way, closed))
+            let (still, daemon_runs) = here(paths, move |paths, _| {
+                let holder = daemon::lock_holder(paths);
+                let runs = holder != LockHolder::Nobody;
+                let pid = holder.record().map(|record| record.pid);
+                let still = old_servers::still_serving(paths, under_way, pid);
+                Ok((still, runs))
             })
             .await?;
-            say_off(stopped_listening, &still);
+            if !closed && (still.daemon || (stopped_listening && daemon_runs)) {
+                say_who_serves(&still);
+                anyhow::bail!(
+                    "service off, but rho still accepts connections until you run `rho daemon restart`"
+                );
+            }
+            let bridge = still.servers.iter().any(|server| server.bridge);
+            if stopped_listening && !bridge && still.unsure.is_empty() {
+                println!("service off; paired devices and linked machines can no longer connect");
+            } else {
+                println!("service off");
+            }
+            say_who_serves(&still);
         }
     }
     Ok(())
 }
 
-/// Says that the service is off, and who can still connect all the same.
-fn say_off(stopped_listening: bool, still: &StillServing) {
-    let bridge = still.servers.iter().any(|server| server.bridge);
-    if stopped_listening && !bridge && still.unsure.is_none() {
-        println!("service off; paired devices and linked machines can no longer connect");
-    } else {
-        println!("service off");
-    }
+/// Names each server of its own that still accepts connections.
+fn say_who_serves(still: &StillServing) {
     for server in &still.servers {
         match server.address {
             Some(address) => {
@@ -122,7 +123,7 @@ fn say_off(stopped_listening: bool, still: &StillServing) {
             None => println!("{} still accepts connections", server.name),
         }
     }
-    if let Some(error) = &still.unsure {
+    for error in &still.unsure {
         println!("could not check for older servers: {error:#}");
     }
 }

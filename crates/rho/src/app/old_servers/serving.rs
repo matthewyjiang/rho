@@ -8,8 +8,6 @@
 
 use std::{net::SocketAddr, path::Path};
 
-use anyhow::Context as _;
-
 use super::find::served_at;
 use crate::{
     app::{
@@ -19,7 +17,7 @@ use crate::{
     daemon::{
         own_service::{NoService, OwnService},
         replaced_services::{self, Move},
-        DaemonPaths, LAUNCHD_LABEL, SYSTEMD_UNIT,
+        DaemonPaths, ServiceFiles,
     },
 };
 
@@ -28,7 +26,7 @@ use crate::{
 pub(in crate::app) struct Serving {
     /// Its service's, or its command where no known service runs it.
     pub(in crate::app) name: String,
-    /// `None` for an older rho's, which recorded only that it runs.
+    /// `None` where its record does not say, as an older rho's.
     pub(in crate::app) address: Option<SocketAddr>,
     /// Whether devices and linked machines connect to it, not MCP clients.
     pub(in crate::app) bridge: bool,
@@ -39,8 +37,10 @@ pub(in crate::app) struct Serving {
 #[derive(Debug, Default)]
 pub(in crate::app) struct StillServing {
     pub(in crate::app) servers: Vec<Serving>,
+    /// Whether the daemon recorded that it listens, too.
+    pub(in crate::app) daemon: bool,
     /// Why there may be more.
-    pub(in crate::app) unsure: Option<anyhow::Error>,
+    pub(in crate::app) unsure: Vec<anyhow::Error>,
 }
 
 /// The moves under way, whose services run on their own again once
@@ -53,81 +53,103 @@ pub(in crate::app) fn under_way(paths: &DaemonPaths) -> anyhow::Result<Vec<Move>
 }
 
 /// The servers of their own that accept connections for this rho home, after
-/// the moves `under_way` before were given back. `daemon` is the pid of a
-/// daemon that stopped listening, whose records may not say so yet. Changes
-/// nothing. Blocking.
+/// the moves `under_way` before were given back. `daemon` is the pid of the
+/// daemon that runs. Changes nothing. Blocking.
 pub(in crate::app) fn still_serving(
     paths: &DaemonPaths,
     under_way: anyhow::Result<Vec<Move>>,
     daemon: Option<u32>,
 ) -> StillServing {
     let mut found = StillServing::default();
-    found.add(bridges(&paths.state_dir));
-    found.add(mcp_servers(&paths.home.join(mcp_server::watch::DIR)));
-    found
-        .servers
-        .retain(|server| daemon.is_none() || server.pid != daemon);
     let under_way = under_way.unwrap_or_else(|error| {
-        found.unsure = Some(error);
+        found.unsure.push(error);
         Vec::new()
     });
+    let bridges = bridges(&paths.state_dir).unwrap_or_else(|error| {
+        found.unsure.push(error);
+        Vec::new()
+    });
+    let mcp_servers = found.mcp_servers(&paths.home.join(mcp_server::watch::DIR));
+    let (own, servers): (Vec<Serving>, Vec<Serving>) = bridges
+        .into_iter()
+        .chain(mcp_servers)
+        .partition(|server| daemon.is_some() && server.pid == daemon);
+    found.daemon = !own.is_empty();
+    found.servers = servers;
     match OwnService::of(paths) {
-        Ok(own) => found.name_services(&own, &under_way),
+        Ok(own) => {
+            for files in own.old_services() {
+                let given_back = under_way.iter().find(|there| there.service == files.unit);
+                found.name_service(files, given_back);
+            }
+        }
         // No old service that rho knows of runs there.
         Err(NoService::OtherHome | NoService::NoManager(_)) => {}
         #[cfg(debug_assertions)]
         Err(NoService::DebugBuild) => {}
-        Err(error @ NoService::NoAccount(_)) => found.unsure = Some(error.into()),
+        Err(error @ NoService::NoAccount(_)) => found.unsure.push(error.into()),
     }
     found
 }
 
 impl StillServing {
-    fn add(&mut self, servers: anyhow::Result<Vec<Serving>>) {
-        match servers {
-            Ok(servers) => self.servers.extend(servers),
-            Err(error) => self.unsure = Some(error),
+    /// The MCP servers over HTTP that run, as they recorded themselves in
+    /// `dir`.
+    fn mcp_servers(&mut self, dir: &Path) -> Vec<Serving> {
+        let running = match mcp_server::running_http(dir) {
+            Ok(running) => running,
+            Err(error) => {
+                self.unsure.push(error);
+                return Vec::new();
+            }
+        };
+        if running.unread > 0 {
+            self.unsure.push(anyhow::anyhow!(
+                "could not read the record of a running MCP server"
+            ));
         }
+        let servers = running.servers.into_iter().map(|server| Serving {
+            name: "rho mcp serve --http".to_owned(),
+            address: served_at(&server.url),
+            bridge: false,
+            pid: Some(server.pid),
+        });
+        servers.collect()
     }
 
-    /// Names each server that a service of `own`'s account runs, and adds the
-    /// ones that recorded nothing yet, as they just started.
-    fn name_services(&mut self, own: &OwnService, under_way: &[Move]) {
-        for files in own.old_services() {
-            let bridge = ![SYSTEMD_UNIT, LAUNCHD_LABEL].contains(&files.unit.as_str());
-            let given_back = under_way.iter().find(|there| there.service == files.unit);
-            let set_up_on = || setup_listens_on(&files).ok().flatten();
-            let running = match files.running() {
-                Ok(running) => running,
-                Err(error) => {
-                    self.unsure = Some(
-                        anyhow::Error::new(error)
-                            .context(format!("could not check {}", files.unit)),
-                    );
-                    None
-                }
-            };
-            let pid = running.as_ref().and_then(|running| running.pid);
-            let recorded = self.servers.iter_mut().find(|server| match pid {
+    /// Has the server that the service of `files` runs go by its name. One
+    /// that just started and recorded nothing yet is `given_back`, or serves
+    /// nobody knows where.
+    fn name_service(&mut self, files: ServiceFiles, given_back: Option<&Move>) {
+        let set_up_on = setup_listens_on(&files).ok().flatten();
+        let running = files.running().unwrap_or_else(|error| {
+            let error = anyhow::Error::new(error);
+            self.unsure
+                .push(error.context(format!("could not check {}", files.unit)));
+            None
+        });
+        let recorded = running.as_ref().and_then(|running| {
+            self.servers.iter_mut().find(|server| match running.pid {
                 Some(pid) => server.pid == Some(pid),
-                None => server.bridge && server.address.is_some() && server.address == set_up_on(),
+                // Task Scheduler names no process.
+                None => server.bridge && server.address.is_some() && server.address == set_up_on,
+            })
+        });
+        if let Some(server) = recorded {
+            server.address = server.address.or(set_up_on);
+            server.name = files.unit;
+        } else if let Some(there) = given_back {
+            self.servers.push(Serving {
+                bridge: !files.runs_mcp_server(),
+                name: files.unit,
+                address: Some(there.address),
+                pid: None,
             });
-            if let Some(server) = recorded {
-                server.address = server.address.or_else(set_up_on);
-                server.name = files.unit;
-            } else if let Some(there) = given_back {
-                self.servers.push(Serving {
-                    name: files.unit,
-                    address: Some(there.address),
-                    bridge,
-                    pid,
-                });
-            } else if pid.is_some() {
-                self.unsure = Some(anyhow::anyhow!(
-                    "{} runs, but rho doesn't know where it listens",
-                    files.unit
-                ));
-            }
+        } else if running.is_some_and(|running| running.pid.is_some()) {
+            self.unsure.push(anyhow::anyhow!(
+                "{} runs, but rho doesn't know where it listens",
+                files.unit
+            ));
         }
     }
 }
@@ -148,23 +170,4 @@ fn bridges(state_dir: &Path) -> anyhow::Result<Vec<Serving>> {
         .map(|listener| bridge(listener.pid, Some(listener.address)));
     let earlier = recorded.running_earlier().map(|pid| bridge(pid, None));
     Ok(listening.chain(earlier).collect())
-}
-
-/// The MCP servers over HTTP that run, as they recorded themselves in `dir`.
-fn mcp_servers(dir: &Path) -> anyhow::Result<Vec<Serving>> {
-    let running = mcp_server::running_http(dir)?;
-    anyhow::ensure!(
-        running.unread == 0,
-        "could not read the record of a running MCP server"
-    );
-    let servers = running.servers.into_iter().map(|server| {
-        let address = served_at(&server.url).context("could not read an MCP server's address")?;
-        Ok(Serving {
-            name: "rho mcp serve --http".to_owned(),
-            address: Some(address),
-            bridge: false,
-            pid: Some(server.pid),
-        })
-    });
-    servers.collect()
 }
