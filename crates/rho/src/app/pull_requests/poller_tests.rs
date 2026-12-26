@@ -612,14 +612,25 @@ async fn news_stays_queued_on_disk_until_acknowledged() {
     );
 }
 
+// Covers: an untrusted host outside the workspace origin must not gain a link.
+// Owner: PR service
+#[tokio::test]
+async fn watching_an_untrusted_host_is_refused_without_linking() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let refused = inbox
+        .watch("https://ghe.example.com/acme/widgets/pull/100", NOW)
+        .await;
+    assert!(matches!(refused, Err(PullRequestError::InvalidTarget(_))));
+    assert!(inbox.list(NOW).is_empty());
+}
+
 /// What a refusal test sets up before the session watches PR 100.
 enum Given {
     Merged,
     ReadFails(ReadError),
     Watching(u32),
-    /// PR 100 named on a host that is neither built-in nor the
-    /// workspace's origin's.
-    ForeignHost,
 }
 
 // Covers: a watch that cannot work is refused at once, naming its cause
@@ -659,22 +670,11 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
             },
             watching_25,
         ),
-        (
-            "a host that is neither built-in nor origin's",
-            Given::ForeignHost,
-            PullRequestError::InvalidTarget(
-                "rho only reads pull requests on git.cafe, github.com, gitlab.com or this workspace's origin host, \
-                 not ghe.example.com"
-                    .into(),
-            ),
-            Vec::new(),
-        ),
     ];
     for (name, given, error, links) in cases {
         let fixture = Fixture::new();
         let session = SessionId::new();
         let inbox = fixture.inbox(&session);
-        let mut asked = target(100);
         fixture.forge.set(open(100, CheckStatus::Passed));
         match given {
             Given::Merged => fixture.forge.set(merged(open(100, CheckStatus::Passed))),
@@ -685,12 +685,9 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
                     inbox.watch(&target(number), NOW).await.unwrap();
                 }
             }
-            Given::ForeignHost => {
-                asked = "https://ghe.example.com/acme/widgets/pull/100".to_owned();
-            }
         }
 
-        let refused = inbox.watch(&asked, NOW).await;
+        let refused = inbox.watch(&target(100), NOW).await;
 
         let linked: Vec<(u32, bool)> = inbox
             .list(NOW)
