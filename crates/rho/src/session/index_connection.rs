@@ -24,6 +24,9 @@ pub(in crate::session) fn database_path(session_root: &Path) -> PathBuf {
 #[derive(Clone)]
 pub(super) struct OpenIndex {
     pub(super) db: Arc<Mutex<Connection>>,
+    /// Reads what `db` committed without waiting for the saves that hold it.
+    /// Keep its transactions short: one held open keeps the WAL growing.
+    pub(super) reader: Arc<Mutex<Connection>>,
     /// Resolved at open, not after a home symlink might have moved.
     pub(super) spelling: Arc<RootSpelling>,
 }
@@ -147,8 +150,17 @@ pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
+    // Opened now, not when first read, so both are on one file even if
+    // another process replaces the index later.
+    let reader = database
+        .open_write_connection()
+        .map_err(IndexOpenError::Sqlite)?;
+    reader
+        .pragma_update(None, "query_only", true)
+        .map_err(IndexOpenError::Sqlite)?;
     let opened = OpenIndex {
         db: Arc::new(Mutex::new(database.into_connection())),
+        reader: Arc::new(Mutex::new(reader)),
         // Opening made the root if it was missing, so it resolves by now.
         spelling: Arc::new(RootSpelling::of(session_root)),
     };
