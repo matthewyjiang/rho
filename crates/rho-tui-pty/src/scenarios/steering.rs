@@ -114,7 +114,7 @@ pub(super) const CANCEL_KEEPS_DELIVERED_STEER_SCENARIO: Scenario = Scenario::new
 
 pub(super) const QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO: Scenario = Scenario::new(
     "queue_follow_up_during_turn",
-    "Alt+Enter and Ctrl+Enter queue follow-ups during a turn, not steers",
+    "Alt+Enter and Ctrl+Enter queue messages during a turn, not steers",
     DEFAULT_SIZE,
     QUEUE_FOLLOW_UP_DURING_TURN_STEPS,
     false,
@@ -356,14 +356,14 @@ const QUEUE_FOLLOW_UP_DURING_TURN_STEPS: &[Step] = &[
     Step::TypeText("first follow-up"),
     Step::Key(Key::AltEnter),
     Step::WaitText {
-        text: "1 follow-up",
+        text: "1  first follow-up",
         timeout: STREAM,
     },
     Step::Phase("queue_ctrl_enter"),
     Step::TypeText("second follow-up"),
     Step::Key(Key::CtrlEnter),
     Step::WaitText {
-        text: "2 follow-ups",
+        text: "2  second follow-up",
         timeout: STREAM,
     },
     Step::WaitTextGone {

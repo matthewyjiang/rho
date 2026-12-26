@@ -4,12 +4,12 @@
 
 use rho_protocol::{
     methods::{
-        SessionAnswer, SessionCancel, SessionHold, SessionSteerQueried, SessionSurfaceAction,
-        SessionUnsteer,
+        SessionAnswer, SessionCancelQueried, SessionHold, SessionSteerQueried,
+        SessionSurfaceAction, SessionUnsteer,
     },
     ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
-    SessionHoldParams, SessionSteerParams, SessionSteerQuery, SessionSurfaceActionParams,
-    SessionUnsteerParams, SteerId, UnsteerOutcome,
+    SessionCancelQuery, SessionHoldParams, SessionSteerParams, SessionSteerQuery,
+    SessionSurfaceActionParams, SessionUnsteerParams, SteerId, TurnId, UnsteerOutcome,
 };
 use rho_sdk::SteeringId;
 
@@ -20,17 +20,38 @@ use crate::tui::{
 };
 
 impl DaemonSession {
-    /// Asks the turn under way, if any, to stop. A closed connection
-    /// has already ended what the TUI followed, so it asks nothing.
-    pub(in crate::tui) async fn cancel(&self) -> anyhow::Result<()> {
+    /// Asks the turn under way, as last shown, to stop: never the next one,
+    /// when that ended meanwhile. A closed connection has already ended what
+    /// the TUI followed, so it asks nothing.
+    pub(in crate::tui) async fn cancel(&mut self) -> anyhow::Result<()> {
         // Only on the connection the session is attached on: one the
         // TUI reconnects on has no turn of its to cancel yet.
         let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
             return Ok(());
         };
-        link.ask::<SessionCancel>(&SessionCancelParams { session })
-            .await?;
+        let params = SessionCancelParams { session };
+        link.ask::<SessionCancelQueried>(&match self.shown_turn() {
+            Some(turn) => SessionCancelQuery::of_turn(params, turn),
+            None => params.into(),
+        })
+        .await?;
+        if let Following::Attached(attachment) = &mut self.following {
+            attachment.events.shown_turn.stop_asked();
+        }
         Ok(())
+    }
+
+    /// The turn under way, as last shown, when the daemon named it.
+    fn shown_turn(&self) -> Option<TurnId> {
+        self.attachment()?.events.shown_turn.id().cloned()
+    }
+
+    /// Forgets that this terminal stopped the turn under way: what the person
+    /// wants next is not what waits.
+    pub(in crate::tui) fn forget_stop(&mut self) {
+        if let Following::Attached(attachment) = &mut self.following {
+            attachment.events.shown_turn.forget_stop();
+        }
     }
 
     /// Hands `text` and `media` to the running turn's next model request;
@@ -47,7 +68,11 @@ impl DaemonSession {
         if !attachments.is_empty() && !link.steers_attachments() {
             anyhow::bail!("this rho daemon steers with text alone");
         }
-        let query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
+        let mut query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
+        // Not the next turn, which a queued message may have started already.
+        if let Some(turn) = self.shown_turn().filter(|_| link.guards_steers()) {
+            query = query.with_expected_turn(turn);
+        }
         let steered = link.ask::<SessionSteerQueried>(&query).await;
         let id = match steered {
             Ok(response) => response.id,

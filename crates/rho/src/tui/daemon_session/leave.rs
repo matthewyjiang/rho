@@ -1,6 +1,6 @@
 //! Letting go of a session the TUI follows no longer.
 
-use rho_protocol::{methods::SessionDetach, SessionDetachParams};
+use rho_protocol::{methods::SessionDetach, DaemonFeature, SessionDetachParams};
 
 use super::{DaemonSession, Target};
 
@@ -13,16 +13,21 @@ impl DaemonSession {
     }
 
     /// Whether leaving now would drop a settings change the daemon does not
-    /// have yet: it has only the first of those waiting for the turn, and
-    /// none while it restarts.
+    /// have yet: it has none while it restarts, and one from before the
+    /// message queue only the first of those waiting for the turn.
     pub(in crate::tui) fn leaving_drops_a_change(&self) -> bool {
-        let reached = matches!(
-            &*self.target.borrow(),
-            Target::Attached { link, .. } if link.is_alive()
-        );
+        let reached = match &*self.target.borrow() {
+            Target::Attached { link, .. } if link.is_alive() => {
+                if link.names(DaemonFeature::PromptQueue) {
+                    return false;
+                }
+                1
+            }
+            _ => 0,
+        };
         self.requests
             .as_ref()
-            .is_some_and(|requests| requests.unanswered_changes() > usize::from(reached))
+            .is_some_and(|requests| requests.unanswered_changes() > reached)
     }
 
     /// Detaches the session, whose turn goes on. Closing the connection

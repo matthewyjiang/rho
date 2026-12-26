@@ -1,7 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::drafts::{DraftStore, Fingerprint};
+use crate::{
+    drafts::{DraftStore, Fingerprint},
+    tui::composer_buffer::ComposerEditKey,
+};
 
 fn paste(start: usize, content: &str) -> DraftPaste {
     DraftPaste {
@@ -11,13 +14,13 @@ fn paste(start: usize, content: &str) -> DraftPaste {
     }
 }
 
-// Covers: queued messages come back above the message box as one text: each
+// Covers: steers come back above the message box as one text: each
 // paste marker and the cursor still sit where they did in their message, and
 // a `!` command below messages stays text instead of making them its command.
 // Owner: composer drafts
 #[test]
-fn queued_messages_join_the_draft_above_the_message_box() {
-    let queued = QueuedPrompt {
+fn unread_steers_join_the_draft_above_the_message_box() {
+    let steer = QueuedPrompt {
         prompt: "é body".into(),
         display_prompt: "é [1]".into(),
         paste_segments: vec![PasteSegment {
@@ -33,18 +36,20 @@ fn queued_messages_join_the_draft_above_the_message_box() {
             cursor: 2,
             pastes: vec![paste(3, "dir")],
             shell: Some(DraftShell::InContext),
+            copies: Default::default(),
         },
         attachments: Arc::default(),
     };
 
-    assert_eq!(with_queued([], [], &message, &message), message);
+    assert_eq!(with_unsent([], [], &message, &message), message);
     assert_eq!(
-        with_queued([], [&queued], &message, &message).message,
+        with_unsent([], [&steer], &message, &message).message,
         DraftMessage {
             text: "é [1]\n\n!ls [2]".into(),
             cursor: 10,
             pastes: vec![paste(2, "body"), paste(11, "dir")],
             shell: None,
+            copies: Default::default(),
         }
     );
 }
@@ -233,5 +238,48 @@ fn surface_input_waits_for_a_file_that_can_take_it() {
                 kept
             );
         }
+    }
+}
+
+// Covers: with history recalled over a message the daemon may have too,
+// sending the recalled one takes that message out of the queue, and its text
+// is gone; or it runs twice once its text is back, or once Up put the same
+// text from history in its place.
+// Owner: composer drafts
+#[test]
+fn a_message_keeps_its_copies_while_history_is_recalled_over_it() {
+    let copies = DaemonCopies {
+        taken: vec![rho_protocol::TurnId::new("waits")],
+        unanswered: vec![rho_protocol::IdempotencyKey::new("sent")],
+    };
+    let mut app = crate::tui::tests::test_app();
+    for sent in ["earlier", "typed"] {
+        app.input_ui.push_history_if_new(sent);
+    }
+    let mut draft = unsent("typed", &[], &[]);
+    draft.message.copies = copies.clone();
+    app.show_draft(draft);
+
+    app.apply_input_edit_key(ComposerEditKey::Up);
+    assert_eq!(
+        (app.input_ui.text(), &app.drafts.copies),
+        ("earlier", &DaemonCopies::default())
+    );
+    // A crash now finds them with the text.
+    let saved = app.message_box().message;
+    assert_eq!((saved.text.as_str(), &saved.copies), ("typed", &copies));
+
+    // Back with Down, or by picking the same text in the history's search.
+    for back in [
+        |app: &mut App| app.apply_input_edit_key(ComposerEditKey::Down),
+        |app: &mut App| app.recall_history_entry(1),
+    ] {
+        back(&mut app);
+        assert_eq!(
+            (app.input_ui.text(), &app.drafts.copies),
+            ("typed", &copies)
+        );
+        app.apply_input_edit_key(ComposerEditKey::Up);
+        assert_eq!(app.input_ui.text(), "earlier");
     }
 }

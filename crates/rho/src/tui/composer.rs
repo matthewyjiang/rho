@@ -2,7 +2,10 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keybindings::{EditingMode, ReservedComposerKey};
+use crate::{
+    drafts::DaemonCopies,
+    keybindings::{EditingMode, ReservedComposerKey},
+};
 
 use super::{
     commands,
@@ -12,9 +15,9 @@ use super::{
     composer_vim::{TextChange, VimMode, VimOutcome},
     daemon_gate::{command_route, CommandRoute},
     login::SecretInput,
-    paste_burst::{collapsed_paste_for, normalize_paste},
+    paste_burst::{collapsed_paste_for, expand_paste_segments, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
-    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
+    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment, RecalledOver,
 };
 
 impl App {
@@ -184,43 +187,97 @@ impl App {
         }
     }
 
+    /// Steps past an entry that is the typed text itself: see
+    /// [`Self::recall_history_entry`].
     fn recall_input_history(&mut self, direction: HistoryDirection) -> bool {
-        let Some(step) = history_step(
-            direction,
-            self.input_ui.history().len(),
-            self.input_ui.history_cursor(),
-        ) else {
-            return false;
+        let typed = self.typed_message();
+        let history = self.input_ui.history();
+        let mut cursor = self.input_ui.history_cursor();
+        let step = loop {
+            match history_step(direction, history.len(), cursor) {
+                Some(HistoryStep::Recall { index, .. })
+                    if typed.as_ref() == Some(&history[index]) =>
+                {
+                    if cursor == Some(index) {
+                        // The oldest one.
+                        return false;
+                    }
+                    cursor = Some(index);
+                }
+                Some(step) => break step,
+                None => return false,
+            }
         };
         match step {
             HistoryStep::Recall { index, .. } => self.recall_history_entry(index),
-            HistoryStep::RestoreDraft => {
-                let draft = self.input_ui.take_history_draft().unwrap_or(InputDraft {
-                    input: String::new(),
-                    paste_segments: Vec::new(),
-                    submission_mode: InputSubmissionMode::ParseCommands,
-                    shell_mode: None,
-                });
-                self.input_ui.apply_input_draft(draft);
-                self.input_ui.set_history_cursor(None);
-                // The draft was live typed text, so palettes reopen if it
-                // still looks like a command or file mention.
-                self.input_changed();
-            }
+            HistoryStep::RestoreDraft => self.restore_typed_text(),
         }
         true
     }
 
+    /// The message the typed text would send, also while history is recalled
+    /// over it.
+    fn typed_message(&self) -> Option<String> {
+        let (text, shell_mode) = match self.input_ui.history_draft() {
+            Some(RecalledOver { draft, .. }) => (
+                expand_paste_segments(&draft.input, &draft.paste_segments),
+                draft.shell_mode,
+            ),
+            None if self.input_ui.history_cursor().is_some() => return None,
+            None => (self.expanded_input(), self.input_ui.shell_mode()),
+        };
+        shell_mode.is_none().then(|| text.trim().to_owned())
+    }
+
+    /// Shows the text typed before history was recalled over it.
+    fn restore_typed_text(&mut self) {
+        let draft = match self.input_ui.take_history_draft() {
+            Some(RecalledOver { draft, copies }) => {
+                self.drafts.ask_for_taken |= !copies.taken.is_empty();
+                self.drafts.copies.extend(copies);
+                draft
+            }
+            None => InputDraft {
+                input: String::new(),
+                paste_segments: Vec::new(),
+                submission_mode: InputSubmissionMode::ParseCommands,
+                shell_mode: None,
+            },
+        };
+        self.input_ui.apply_input_draft(draft);
+        self.input_ui.set_history_cursor(None);
+        // The draft was live typed text, so palettes reopen if it
+        // still looks like a command or file mention.
+        self.input_changed();
+    }
+
     /// Shows history entry `index` in the composer, as Up/Down would. Leaving
     /// the live draft saves it so stepping past the newest entry restores it.
+    /// An entry that is the typed text itself shows that: the entry alone does
+    /// not say that the daemon may have the message, which would run twice.
     pub(super) fn recall_history_entry(&mut self, index: usize) {
+        if self.typed_message().as_ref() == Some(&self.input_ui.history()[index]) {
+            if self.input_ui.history_cursor().is_some() {
+                self.restore_typed_text();
+            }
+            return;
+        }
         if self.input_ui.history_cursor().is_none() {
-            self.input_ui.set_history_draft(Some(InputDraft {
+            let draft = InputDraft {
                 input: self.input_ui.text().to_string(),
                 paste_segments: self.input_ui.paste_segments().to_vec(),
                 submission_mode: self.input_ui.submission_mode(),
                 shell_mode: self.input_ui.shell_mode(),
-            }));
+            };
+            // Attachments alone stay in the message box, and go with what is
+            // sent from it.
+            let copies = if draft.input.is_empty() {
+                DaemonCopies::default()
+            } else {
+                std::mem::take(&mut self.drafts.copies)
+            };
+            self.input_ui
+                .set_history_draft(Some(RecalledOver { draft, copies }));
         }
         self.apply_composer_text(
             self.input_ui.history()[index].clone(),

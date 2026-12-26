@@ -31,14 +31,16 @@ use std::{
 use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
-    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, ToolKind,
-    TurnId, TurnOutcome,
+    MessageOrigin, Replay, SessionEvent, SessionId, SessionQueue, SteerId, ToolCallUpdate,
+    ToolContent, ToolKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
 mod open_cards;
+mod shown_turn;
 
 use open_cards::OpenCards;
+use shown_turn::ShownTurn;
 
 use super::{
     activity::ProviderRetryHint,
@@ -164,6 +166,8 @@ pub(super) enum DaemonView {
     /// The turn a `/compact` prompt started is over, live or replayed:
     /// what follows shows as any turn's does.
     CompactTurnOver,
+    /// The turn that just rested did so because this terminal stopped it.
+    StoppedHere,
     /// The launch asked for another model than a saved session runs, which
     /// the TUI switches to, asking first when that hands conversation off.
     LaunchSwitch(LaunchSwitch),
@@ -229,6 +233,8 @@ pub(super) enum DaemonView {
     },
     /// The session's background work, for `/background`.
     Background(BackgroundUpdate),
+    /// The messages that wait in the session's queue, all of them.
+    Queue(SessionQueue),
     /// The daemon's settings, read once the session attached and again on
     /// each reconnect, or why they could not be read.
     SettingsLoaded(Result<Box<super::daemon_settings::DaemonSettings>, String>),
@@ -381,8 +387,7 @@ pub(super) struct DaemonEvents {
     /// Whether the last replay is a reset: history, where a tail holds
     /// only events the TUI has yet to see.
     reset: bool,
-    /// Whether the job's state, as last shown, has a turn under way.
-    turn_under_way: bool,
+    pub(super) shown_turn: ShownTurn,
     /// The live title a turn under way holds back. The daemon names a
     /// session seconds into its first turn; saying so then would put the
     /// notice amid the turn's rows, so it follows the turn's rest.
@@ -428,6 +433,7 @@ impl DaemonEvents {
                 // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
+                    shown_turn: self.shown_turn.across_reset(),
                     talk: self.talk.as_ref().map(BotTalk::again),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
@@ -505,7 +511,12 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                past.into_iter().chain([rest]).chain(over).chain(since)
+                let stopped_here = self.shown_turn.rested(state, turn.as_ref());
+                past.into_iter()
+                    .chain([rest])
+                    .chain(over)
+                    .chain(since)
+                    .chain(stopped_here)
             })
             .into_iter()
             .flatten()
@@ -700,7 +711,7 @@ impl DaemonEvents {
                 }
                 vec![DaemonView::Title(title)]
             }
-            SessionEvent::TitleChanged { title } if self.turn_under_way => {
+            SessionEvent::TitleChanged { title } if self.shown_turn.is_under_way() => {
                 self.held_title = Some(title.clone());
                 vec![DaemonView::Title(title)]
             }
@@ -726,6 +737,7 @@ impl DaemonEvents {
                     }
                     Some(_) | None => vec![self.turn(state, turn.as_ref())],
                 };
+                let shown = !views.is_empty();
                 if !state.in_progress() && self.compact_turn == CompactTurn::UnderWay {
                     if views.is_empty() {
                         self.compact_turn = CompactTurn::RestedUnshown;
@@ -735,8 +747,11 @@ impl DaemonEvents {
                         views.extend(self.compact_turn_over());
                     }
                 }
-                if !self.turn_under_way {
+                if !self.shown_turn.is_under_way() {
                     views.extend(self.held_title.take().as_deref().map(title_notice));
+                }
+                if shown {
+                    views.extend(self.shown_turn.rested(state, turn.as_ref()));
                 }
                 views
             }
@@ -779,6 +794,9 @@ impl DaemonEvents {
             SessionEvent::Background { work } => {
                 vec![DaemonView::Background(BackgroundUpdate::Work(work))]
             }
+            // Nor what waits.
+            SessionEvent::Queue(_) if self.replay_end.is_some() => Vec::new(),
+            SessionEvent::Queue(queue) => vec![DaemonView::Queue(*queue)],
             // The TUI shows the turn's state and the background rail; the
             // daemon's own wake turns arrive as turns.
             SessionEvent::Activity { .. } => Vec::new(),
@@ -835,7 +853,7 @@ impl DaemonEvents {
             let end = self.ends.rested(&rest, turn);
             TurnState::Resting(rest, end)
         };
-        let turn = match state {
+        let shown = match state {
             JobState::Queued => TurnState::Queued,
             JobState::Running => TurnState::Running,
             JobState::WaitingForInput => TurnState::WaitingForInput,
@@ -852,11 +870,8 @@ impl DaemonEvents {
             // rather than as a turn that never ends.
             _ => resting(Rest::Ready),
         };
-        self.turn_under_way = match turn {
-            TurnState::Queued | TurnState::Running | TurnState::WaitingForInput => true,
-            TurnState::Resting(..) => false,
-        };
-        DaemonView::Turn(turn)
+        self.shown_turn.show(&shown, turn);
+        DaemonView::Turn(shown)
     }
 
     fn text(&mut self, kind: StreamKind, message: MessageId, text: String) -> DaemonView {

@@ -1,6 +1,6 @@
 //! Input and command handling while a model turn is running.
 //!
-//! Owns key routing, steering/follow-up queues, during-turn slash commands,
+//! Owns key routing, what Enter and the queue key send, during-turn slash commands,
 //! running picker/config overlays, and terminal event routing for the live
 //! turn loop.
 
@@ -16,7 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt, StreamControl,
+    App, ComposerMode, InputSubmissionMode, QueuedPrompt, StreamControl,
 };
 
 /// What Esc does in the live TUI.
@@ -221,7 +221,7 @@ impl App {
         delivery: Delivery,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
+        if self.submission_waits_for_attachments() || !self.may_send_message_box(terminal).await? {
             return Ok(());
         }
         let prompt = self.expanded_input().trim().to_string();
@@ -234,7 +234,12 @@ impl App {
             self.clear_submitted_input();
             return Ok(());
         }
-        if let (Delivery::Steer, Some((mode, command))) = (delivery, self.shell_submission()) {
+        if let Some((mode, command)) = self.shell_submission() {
+            // Queued, it would reach the model as text.
+            if delivery == Delivery::AfterTurn {
+                self.notify_status("! commands can't be queued; Enter runs them now");
+                return Ok(());
+            }
             if !self.input_ui.paste_segments().is_empty() {
                 return self.block_pasted_inline_shell();
             }
@@ -270,11 +275,21 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
+        // Now rather than once the turn reads it: a crash may come first, and
+        // Up should still bring the text back.
+        self.push_input_history(&prompt);
+        let prompt = QueuedPrompt {
+            prompt,
+            display_prompt,
+            paste_segments,
+            media,
+        };
         match delivery {
             Delivery::Steer => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)
+                self.queue_steering_prompt(prompt);
+                Ok(())
             }
-            Delivery::AfterTurn => self.queue_prompt(prompt, display_prompt, paste_segments, media),
+            Delivery::AfterTurn => self.queue_prompt(prompt, terminal).await,
         }
     }
 
@@ -300,51 +315,14 @@ impl App {
             .map(|unsent| unsent.notice.as_str())
     }
 
-    pub(super) fn queue_steering_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
+    fn queue_steering_prompt(&mut self, prompt: QueuedPrompt) {
         self.clear_submitted_input();
-        self.pending.steering_prompts_mut().push_back(QueuedPrompt {
-            prompt,
-            display_prompt,
-            paste_segments,
-            media,
-        });
+        self.pending.steering_prompts_mut().push_back(prompt);
         self.select_pending_recall_target();
         self.set_status(format!(
             "queued steer {} for after the current assistant turn",
             self.pending.steering_prompts().len()
         ));
-        Ok(())
-    }
-
-    pub(super) fn queue_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
-        self.clear_submitted_input();
-        self.pending.push_follow_up(QueuedPrompt {
-            prompt,
-            display_prompt,
-            paste_segments,
-            media,
-        });
-        self.select_pending_recall_target();
-        self.pending_input_changed();
-        self.set_status(format!(
-            "queued message {} for after the current turn",
-            self.pending.queued_prompts().len()
-        ));
-        Ok(())
     }
 
     /// Says why `invocation` cannot run while a turn does; false when it can.

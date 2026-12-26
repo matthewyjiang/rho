@@ -1,0 +1,41 @@
+use pretty_assertions::assert_eq;
+use rho_protocol::{MessageOrigin, QueuedMessage, TurnId};
+
+use super::*;
+use crate::tui::{pending_input::PendingInputAction, tests::test_app};
+
+fn message(turn: &str, from: Option<MessageOrigin>) -> QueuedMessage {
+    QueuedMessage::new(TurnId::new(turn), turn, /*attachments*/ 0, from)
+}
+
+fn queue(held: bool, turns: &[&str]) -> SessionQueue {
+    let messages = turns.iter().map(|turn| message(turn, /*from*/ None));
+    SessionQueue::new(held, messages.collect(), /*problem*/ None)
+}
+
+/// The message the edit key takes back.
+fn edited(app: &mut App) -> Option<String> {
+    app.recall_latest_pending_input();
+    match app.pending.take_input_action() {
+        Some(PendingInputAction::EditQueued(turn)) => Some(turn.as_str().to_owned()),
+        _ => None,
+    }
+}
+
+// Covers: the edit key takes the last of the messages that wait for the
+// person, which would run ahead of the others once sent again, or another
+// session's message instead of the person's own.
+// Owner: which queued message the edit key takes
+#[test]
+fn the_edit_key_takes_the_message_to_go_on_with() {
+    let mut app = test_app();
+    app.show_queue(queue(/*held*/ true, &["first", "last"]));
+    assert_eq!(edited(&mut app).as_deref(), Some("first"));
+
+    let session =
+        MessageOrigin::session(rho_protocol::SessionId::new("other"), /*title*/ None);
+    let mut runs_on = queue(/*held*/ false, &["first", "last"]);
+    runs_on.messages.push(message("theirs", Some(session)));
+    app.show_queue(runs_on);
+    assert_eq!(edited(&mut app).as_deref(), Some("last"));
+}

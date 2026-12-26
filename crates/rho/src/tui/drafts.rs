@@ -1,7 +1,9 @@
 //! What the person typed and did not send, kept for each session: the
-//! message box's text, cursor, pastes and attachments, and the messages
-//! still queued ahead of it. A message the running turn has not read is one
-//! of those once the session is left ([`App::take_back_unread`]).
+//! message box's text, cursor, pastes and attachments, and above it the
+//! messages that never left this TUI: a first one held for MCP servers, and
+//! what the running turn has not read once the session is left
+//! ([`App::take_back_unread`]). Those that wait in the session's queue are the
+//! daemon's (`message_queue`).
 //!
 //! The draft is saved after each frame that shows a change, so a crash loses
 //! at most the last key, unless two rhos show the same draft: the file has
@@ -18,30 +20,22 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{mpsc::Receiver, Arc},
-    time::Duration,
 };
-
-use rho_protocol::UnsteerOutcome;
-use tokio::time::{timeout_at, Instant};
 
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
-    PasteSegment, QueuedPrompt,
+    PasteSegment, QueuedPrompt, RecalledOver,
 };
 use crate::drafts::{
-    Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell, InputChanges,
-    InputPlace, SurfaceInput,
+    DaemonCopies, Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell,
+    InputChanges, InputPlace, SurfaceInput,
 };
 use crate::presentation::label::plural;
 
 mod writer;
 
 use writer::DraftWriter;
-
-/// How long leaving a session or quitting waits for the end of a turn that is
-/// ending: far longer than one takes, and short enough to sit through.
-const TURN_END_WAIT: Duration = Duration::from_secs(1);
 
 /// The draft on screen, and where it is saved.
 pub(super) struct Drafts {
@@ -51,16 +45,24 @@ pub(super) struct Drafts {
     owner: Option<DraftOwner>,
     /// The message box as last saved.
     message: Draft,
-    /// The draft as last saved: the queue, then `message`.
+    /// The draft as last saved: what is unsent, then `message`.
     saved: Draft,
     /// What the message box held, while the launch's prompt is in it.
     pub(super) aside: Option<Draft>,
+    /// The message box's [`DraftMessage::copies`].
+    pub(super) copies: DaemonCopies,
+    /// Whether the daemon is to be asked again for the taken ones, once
+    /// connected.
+    pub(super) ask_for_taken: bool,
+    /// Whether drafts have a file.
+    saves: bool,
     errors: Receiver<String>,
 }
 
 impl Drafts {
     /// Keeps drafts in the file `path`, or in memory alone without one.
     pub(super) fn new(path: Option<PathBuf>) -> Self {
+        let saves = path.is_some();
         let (writer, errors) = DraftWriter::spawn(path);
         Self {
             writer,
@@ -68,6 +70,9 @@ impl Drafts {
             message: Draft::default(),
             saved: Draft::default(),
             aside: None,
+            copies: DaemonCopies::default(),
+            ask_for_taken: false,
+            saves,
             errors,
         }
     }
@@ -83,24 +88,16 @@ impl Drafts {
     }
 }
 
-/// What became drafts: messages that were `queued`, and ones that were
-/// `unsent` in the list of sessions. `None` when none did.
-pub(super) fn kept_as_draft(queued: usize, unsent: usize) -> Option<String> {
-    let queued = (queued > 0).then(|| plural(queued, "queued message"));
-    let unsent = (unsent > 0).then(|| plural(unsent, "unsent message"));
-    let kept = match (queued, unsent) {
-        (Some(queued), Some(unsent)) => format!("{queued} and {unsent}"),
-        (Some(one), None) | (None, Some(one)) => one,
-        (None, None) => return None,
-    };
-    Some(format!("{kept} kept as draft"))
+/// Says how many messages that were not sent became drafts; `None` for none.
+pub(super) fn kept_as_draft(unsent: usize) -> Option<String> {
+    (unsent > 0).then(|| format!("{} kept as draft", plural(unsent, "unsent message")))
 }
 
-/// `held`, then `queued`, then `message`, as one draft. It shares `known`'s
+/// `held`, then `steers`, then `message`, as one draft. It shares `known`'s
 /// attachments when they are the same ones.
-fn with_queued<'a>(
+fn with_unsent<'a>(
     held: impl IntoIterator<Item = &'a HeldTurn>,
-    queued: impl IntoIterator<Item = &'a QueuedPrompt>,
+    steers: impl IntoIterator<Item = &'a QueuedPrompt>,
     message: &Draft,
     known: &Draft,
 ) -> Draft {
@@ -110,7 +107,7 @@ fn with_queued<'a>(
         parts.push(typed(&held.turn.display, &held.paste_segments));
         media.extend(&held.media);
     }
-    for prompt in queued {
+    for prompt in steers {
         parts.push(typed(&prompt.display_prompt, &prompt.paste_segments));
         media.extend(&prompt.media);
     }
@@ -123,9 +120,9 @@ fn with_queued<'a>(
     } else if known
         .attachments
         .split_at_checked(media.len())
-        .is_some_and(|(queued, rest)| {
+        .is_some_and(|(unsent, rest)| {
             rest == message.attachments.as_slice()
-                && queued
+                && unsent
                     .iter()
                     .zip(&media)
                     .all(|(known, media)| known.is(media))
@@ -133,8 +130,8 @@ fn with_queued<'a>(
     {
         Arc::clone(&known.attachments)
     } else {
-        let queued = media.into_iter().map(DraftAttachment::from);
-        Arc::new(queued.chain(message.attachments.iter().cloned()).collect())
+        let unsent = media.into_iter().map(DraftAttachment::from);
+        Arc::new(unsent.chain(message.attachments.iter().cloned()).collect())
     };
     Draft {
         message: joined(parts),
@@ -187,6 +184,7 @@ fn typed(text: &str, pastes: &[PasteSegment]) -> DraftMessage {
         cursor: text.chars().count(),
         pastes: pastes.iter().map(DraftPaste::from).collect(),
         shell: None,
+        copies: DaemonCopies::default(),
     }
 }
 
@@ -207,6 +205,7 @@ fn joined(parts: Vec<DraftMessage>) -> DraftMessage {
                 ..paste
             }));
         whole.text.push_str(&part.text);
+        whole.copies.extend(part.copies);
     }
     whole
 }
@@ -226,15 +225,17 @@ impl App {
         let input = &self.input_ui;
         let message = match input
             .history_draft()
-            .filter(|draft| !draft.input.is_empty())
+            .filter(|over| !over.draft.input.is_empty())
         {
-            Some(draft) => DraftMessage {
+            Some(RecalledOver { draft, copies }) => DraftMessage {
                 shell: draft.shell_mode.map(DraftShell::from),
+                copies: copies.clone(),
                 ..typed(&draft.input, &draft.paste_segments)
             },
             None => DraftMessage {
                 cursor: input.cursor(),
                 shell: input.shell_mode().map(DraftShell::from),
+                copies: self.drafts.copies.clone(),
                 ..typed(input.text(), input.paste_segments())
             },
         };
@@ -282,7 +283,7 @@ impl App {
     pub(super) fn settle_draft(&mut self) {
         self.join_folder_draft();
         let unsent = self.keep_leftovers();
-        if let Some(kept) = kept_as_draft(/*queued*/ 0, unsent) {
+        if let Some(kept) = kept_as_draft(unsent) {
             self.set_status(kept);
         }
         if self.drafts.aside.is_some() && self.input_ui.text().is_empty() {
@@ -302,6 +303,8 @@ impl App {
             // A frame may have saved it again after the daemon deleted it.
             self.drafts.writer.save(deleted.clone(), Draft::default());
             self.forget_surface_input(deleted);
+            // Their queue went with the session.
+            self.drafts.copies = DaemonCopies::default();
             self.restore_draft();
         }
     }
@@ -319,12 +322,19 @@ impl App {
         let owner = self.draft_owner();
         // The new session was saved.
         let moved = *current != owner;
-        let shown = self.message_box();
+        let mut shown = self.message_box();
+        if shown.is_empty() && !self.drafts.copies.is_empty() {
+            // The person cleared it: what still waits stays in the queue. An
+            // undo would bring the text back as if it did not.
+            self.input_ui.clear_text();
+            self.drafts.copies = DaemonCopies::default();
+            shown.message.copies = DaemonCopies::default();
+        }
         let message = match &self.drafts.aside {
             Some(aside) => stacked(aside.clone(), shown.clone()),
             None => shown.clone(),
         };
-        let draft = with_queued(
+        let draft = with_unsent(
             &self.held_turns,
             self.pending.unsent(),
             &message,
@@ -335,6 +345,34 @@ impl App {
             self.drafts.saved = draft;
             self.save_draft_as(owner);
         }
+    }
+
+    /// Saves the draft on screen and waits until its file has it. Returns
+    /// whether it does, or needs not: a `--no-save` TUI has none.
+    pub(super) fn save_draft_now(&mut self) -> bool {
+        self.keep_draft();
+        !self.drafts.saves || (self.drafts.owner.is_some() && self.drafts.writer.flush())
+    }
+
+    /// Leaves the draft's file as it is until the draft on screen changes
+    /// again: another rho may have saved the same text there as its own.
+    pub(super) fn leave_draft_file_alone(&mut self) {
+        self.drafts.message = self.message_box();
+        self.drafts.saved = self.drafts.message.clone();
+    }
+
+    /// Sets what the message box holds aside, for the launch's prompt.
+    pub(super) fn set_message_box_aside(&mut self) {
+        self.drafts.aside = Some(self.message_box());
+        self.drafts.copies = DaemonCopies::default();
+        self.clear_message_box();
+    }
+
+    /// Has the message box hold `draft` alone.
+    pub(super) fn replace_message_box(&mut self, draft: Draft) {
+        self.clear_message_box();
+        self.drafts.copies = DaemonCopies::default();
+        self.show_draft(draft);
     }
 
     /// Saves the draft as `owner`'s, and no longer as whose it was.
@@ -392,52 +430,8 @@ impl App {
     }
 
     /// The messages that still wait to be sent, which are part of the draft.
-    pub(super) fn queued_messages(&self) -> usize {
+    pub(super) fn unsent_messages(&self) -> usize {
         self.held_turns.len() + self.pending.unsent().count()
-    }
-
-    /// Takes back the messages the running turn has not read, so they are
-    /// unsent again; one the model took is sent. A turn that is just ending
-    /// answers for neither, but its end does. Returns whether each is settled:
-    /// not when the daemon refused to say, and that end takes longer than
-    /// [`TURN_END_WAIT`].
-    pub(super) async fn take_back_unread(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        let accepted = self.pending.accepted_steering().iter();
-        let accepted: Vec<_> = accepted.map(|steer| steer.id.clone()).collect();
-        let mut refused = false;
-        // Each goes ahead of those taken back before it.
-        for id in accepted.into_iter().rev() {
-            match self.info.session.daemon.unsteer(&id).await {
-                Ok(UnsteerOutcome::Withdrawn) => {
-                    for prompt in self.take_accepted_steering(&[id]) {
-                        self.pending.steering_prompts_mut().push_front(prompt);
-                    }
-                }
-                Ok(UnsteerOutcome::Delivered | UnsteerOutcome::Applied) => {
-                    self.take_accepted_steering(&[id]);
-                }
-                // Not the running turn's: one that ended just now, or that a
-                // daemon restart cut off.
-                Ok(_) => {}
-                Err(_) => refused = true,
-            }
-        }
-        let deadline = Instant::now() + TURN_END_WAIT;
-        while !self.pending.accepted_steering().is_empty() {
-            let views = self.info.session.daemon.next_views();
-            let Ok(views) = timeout_at(deadline, views).await else {
-                if !refused {
-                    // No turn has them, and none said it applied them.
-                    self.preserve_unapplied_steering_as_follow_ups();
-                }
-                return Ok(!refused);
-            };
-            self.show_daemon_views(views, terminal).await?;
-        }
-        Ok(true)
     }
 
     /// Saves the draft as the TUI quits. Returns what became drafts, as
@@ -449,7 +443,7 @@ impl App {
         }
         // Quitting cannot wait on: what no turn said it applied is unsent, as
         // it is once a turn ended.
-        self.preserve_unapplied_steering_as_follow_ups();
+        self.pending.take_back_accepted_steering();
         // An open list of sessions leaves its text too.
         if self.sessions_view_open() {
             drop(self.input_ui.take_composer());
@@ -459,9 +453,9 @@ impl App {
         let unsent = self.keep_leftovers();
         self.keep_draft();
         self.leave_draft();
-        let queued = self.queued_messages();
+        let unsent = unsent + self.unsent_messages();
         let saved = self.drafts.writer.flush();
-        kept_as_draft(queued, unsent).filter(|_| saved)
+        kept_as_draft(unsent).filter(|_| saved)
     }
 
     /// Puts `draft` in the message box, ahead of what it holds.
@@ -473,6 +467,8 @@ impl App {
         let whole = stacked(draft, self.message_box());
         self.drafts.message = whole.clone();
         let message = whole.message;
+        self.drafts.ask_for_taken |= !message.copies.taken.is_empty();
+        self.drafts.copies = message.copies;
         self.input_ui.apply_input_draft(InputDraft {
             input: message.text,
             paste_segments: message.pastes.into_iter().map(PasteSegment::from).collect(),

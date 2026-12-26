@@ -6,8 +6,8 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rho_protocol::{
     methods::SessionAttachQueried, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
-    SessionAttachAnswer, SessionAttachParams, SessionChange, SessionId, SessionNewParams,
-    SessionOptions, SetupModel,
+    SessionAttachAnswer, SessionAttachParams, SessionAttachQuery, SessionChange, SessionId,
+    SessionNewParams, SessionOptions, SetupModel,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::mpsc;
@@ -84,7 +84,7 @@ pub(super) fn refused(error: &anyhow::Error) -> bool {
 pub(super) struct Relink {
     pub(super) daemon: Arc<Daemon>,
     /// The attach, after the session's cursor.
-    pub(super) params: SessionAttachParams,
+    pub(super) params: SessionAttachQuery,
     /// What opened the session, when it had saved nothing yet, and
     /// the options it ran with, which a new session in its place takes.
     pub(super) opened: Option<(SessionNewParams, Option<SessionOptions>)>,
@@ -173,20 +173,18 @@ impl Relink {
             params,
             opened,
         } = self;
-        let routed = daemon.route_channel(&params.session);
+        let id = &params.params.session;
+        let routed = daemon.route_channel(id);
         let settings_changes = route_settings(daemon);
         let settings = load_settings(&link).await;
-        match link
-            .ask::<SessionAttachQueried>(&params.clone().into())
-            .await
-        {
+        match link.ask::<SessionAttachQueried>(params).await {
             Ok(answer) => Ok(Reattached {
                 answer,
                 relinked: Some(Relinked {
-                    tool_sources: ToolSources::read(&link, &params.session).await,
+                    tool_sources: ToolSources::read(&link, id).await,
                     link,
                     routed,
-                    session: params.session.clone(),
+                    session: id.clone(),
                     settings_changes,
                     settings,
                     lost_model: None,
@@ -196,7 +194,7 @@ impl Relink {
                 Some((mut opened, carried))
                     if error.error_code() == Some(ErrorCode::SessionNotFound) =>
                 {
-                    daemon.unroute(&params.session);
+                    daemon.unroute(id);
                     opened.environment = ClientEnvironment::of_this_process();
                     let model = carried.as_ref().map(|carried| {
                         SetupModel::new(carried.model.current.clone())
@@ -229,12 +227,12 @@ impl Relink {
                     let refused = carry(&link, &session, changes).await;
                     let lost_model = lost_model(&refused, &created.options.model);
                     let routed = daemon.route_channel(&session);
-                    let attach = SessionAttachParams {
+                    let attach = SessionAttachQuery::new(SessionAttachParams {
                         session: session.clone(),
                         after: None,
-                        ..params.clone()
-                    };
-                    let answer = link.ask::<SessionAttachQueried>(&attach.into()).await?;
+                        ..params.params.clone()
+                    });
+                    let answer = link.ask::<SessionAttachQueried>(&attach).await?;
                     Ok(Reattached {
                         answer,
                         relinked: Some(Relinked {

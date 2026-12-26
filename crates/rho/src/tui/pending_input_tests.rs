@@ -2,11 +2,10 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use ratatui::text::Line;
+use rho_protocol::{QueuedMessage, SessionQueue};
 
 use super::*;
-use crate::tui::{
-    tests::test_app, ChatMedia, ChatTextDocument, ComposerAttachment, Entry, StreamKind,
-};
+use crate::tui::{tests::test_app, Entry, StreamKind};
 
 fn prompt(text: &str) -> QueuedPrompt {
     QueuedPrompt {
@@ -21,31 +20,20 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
 }
 
-// Covers: cancelling a gated or compact-start-failed send restores owned media
-// with its text instead of silently dropping the attachment.
-// Owner: pending prompt restoration
-#[test]
-fn restoring_owned_prompt_restores_ready_media() {
-    let mut app = test_app();
-    let media = ChatMedia::TextDocument(ChatTextDocument {
-        name: "notes.txt".into(),
-        mime: "text/plain".into(),
-        body: "owned attachment".into(),
-        truncated: false,
-        warnings: Vec::new(),
+fn queue(turns: &[&str]) -> SessionQueue {
+    let messages = turns.iter().map(|text| {
+        QueuedMessage::new(
+            TurnId::new(*text),
+            *text,
+            /*attachments*/ 0,
+            /*from*/ None,
+        )
     });
-    app.restore_pending_prompt(QueuedPrompt {
-        prompt: "model text".into(),
-        display_prompt: "display text".into(),
-        paste_segments: Vec::new(),
-        media: vec![media.clone()],
-    });
-
-    assert_eq!(app.input_ui.text(), "display text");
-    assert_eq!(
-        app.input_ui.attachments(),
-        vec![ComposerAttachment::Ready(media)]
-    );
+    SessionQueue::new(
+        /*held*/ false,
+        messages.collect(),
+        /*problem*/ None,
+    )
 }
 
 fn line_text(line: &Line<'_>) -> String {
@@ -56,9 +44,10 @@ fn line_text(line: &Line<'_>) -> String {
 }
 
 #[test]
-fn alt_up_prioritizes_latest_local_steer_over_follow_up() {
+fn alt_up_takes_the_latest_steer_first_and_keeps_what_is_typed() {
     let mut app = test_app();
-    app.pending.push_follow_up(prompt("future turn"));
+    app.input_ui.set_text("draft".to_string());
+    app.pending.set_queue(queue(&["future turn"]));
     app.pending
         .steering_prompts_mut()
         .push_back(prompt("first steer"));
@@ -68,15 +57,12 @@ fn alt_up_prioritizes_latest_local_steer_over_follow_up() {
 
     assert!(app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::ALT)));
 
-    assert_eq!(app.input_ui.text(), "latest steer");
+    assert_eq!(app.input_ui.text(), "latest steer\n\ndraft");
     assert_eq!(
         *app.pending.steering_prompts(),
         VecDeque::from([prompt("first steer")])
     );
-    assert_eq!(
-        *app.pending.queued_prompts(),
-        VecDeque::from([prompt("future turn")])
-    );
+    assert!(app.pending.input_action().is_none());
 }
 
 #[test]
@@ -105,22 +91,6 @@ fn alt_up_requests_retraction_for_accepted_steer() {
 }
 
 #[test]
-fn alt_up_preserves_nonempty_composer() {
-    let mut app = test_app();
-    app.input_ui.set_text("draft".to_string());
-    app.input_ui.set_cursor(app.input_char_len());
-    app.pending.push_follow_up(prompt("future turn"));
-
-    app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::ALT));
-
-    assert_eq!(app.input_ui.text(), "draft");
-    assert_eq!(
-        *app.pending.queued_prompts(),
-        VecDeque::from([prompt("future turn")])
-    );
-}
-
-#[test]
 fn applied_event_preserves_selection_of_a_later_pending_item() {
     let mut app = test_app();
     let applied = rho_sdk::SteeringId::new();
@@ -138,14 +108,21 @@ fn applied_event_preserves_selection_of_a_later_pending_item() {
             prompt: prompt("second steer"),
             delivered: false,
         });
-    app.pending.push_follow_up(prompt("future turn"));
-    app.pending.input_panel_mut().selected = 2;
+    app.pending.set_queue(queue(&["next turn", "future turn"]));
+    app.pending.input_panel_mut().focused = true;
+    app.pending.input_panel_mut().selected = 3;
 
     app.record_applied_steering(&[applied]);
+    app.show_queue(queue(&["future turn"]));
 
-    assert_eq!(app.pending.input_panel().selected, 1);
-    let lines = app.pending_input_lines(80);
-    assert!(line_text(&lines[2]).contains("▸ NEXT"));
+    let selected: Vec<_> = app
+        .pending_input_lines(80)
+        .iter()
+        .map(line_text)
+        .filter(|line| line.contains('▸'))
+        .collect();
+    assert_eq!(selected.len(), 1);
+    assert!(selected[0].contains("future turn"), "{selected:?}");
     assert!(matches!(
         app.history.entries(),
         [Entry::User(text)] if text == "first steer"
@@ -153,20 +130,18 @@ fn applied_event_preserves_selection_of_a_later_pending_item() {
 }
 
 #[test]
-fn backspace_removes_the_selected_follow_up() {
+fn backspace_removes_the_selected_message() {
     let mut app = test_app();
-    app.pending.push_follow_up(prompt("first"));
-    app.pending.push_follow_up(prompt("second"));
-    app.select_pending_recall_target();
+    app.pending.set_queue(queue(&["first", "second"]));
 
     app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
     app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::NONE));
     app.handle_pending_input_key(key(KeyCode::Backspace, KeyModifiers::NONE));
 
-    assert_eq!(
-        *app.pending.queued_prompts(),
-        VecDeque::from([prompt("second")])
-    );
+    assert!(matches!(
+        app.pending.input_action(),
+        Some(PendingInputAction::RemoveQueued(turn)) if *turn == TurnId::new("first")
+    ));
 }
 
 // Covers: Del in the list of sessions, opened with Ctrl+T while the queue had
@@ -175,16 +150,13 @@ fn backspace_removes_the_selected_follow_up() {
 #[tokio::test]
 async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
     let mut app = test_app();
-    app.pending.push_follow_up(prompt("queued"));
+    app.pending.set_queue(queue(&["queued"]));
     app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
     assert!(app.handle_sessions_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL)));
 
     assert!(!app.handle_pending_input_key(key(KeyCode::Delete, KeyModifiers::NONE)));
 
-    assert_eq!(
-        *app.pending.queued_prompts(),
-        VecDeque::from([prompt("queued")])
-    );
+    assert!(app.pending.input_action().is_none());
 }
 
 // Covers: a rejected retraction must wait for SteeringApplied before changing the transcript.
@@ -204,7 +176,8 @@ fn already_applied_retraction_keeps_the_live_stream_intact() {
     app.streams
         .push_delta(StreamKind::Assistant, "held assistant tail", Instant::now());
     app.finish_steering_retraction(
-        PendingInputAction::DiscardAccepted { id },
+        id,
+        /*edit_prompt*/ None,
         Ok(rho_sdk::SteeringRetraction::AlreadyApplied),
     );
 
@@ -230,7 +203,7 @@ fn late_applied_event_does_not_cut_a_live_stream() {
     assert_eq!(app.streams.current_stream_kind, Some(StreamKind::Assistant));
 }
 
-// Covers: with a subagent, a live process, and a queued follow-up all on screen,
+// Covers: with a subagent, a live process, and a queued message all on screen,
 // the rendered frame must place pending input *below* both activity rails so a
 // queued prompt sits next to the composer it will feed. This walks the real
 // frame, so it fails if the paint order and the layout geometry ever disagree.
@@ -268,7 +241,7 @@ fn pending_input_renders_below_subagent_and_process_rails() {
         quiet_seconds: None,
         exit_code: None,
     }]);
-    app.pending.push_follow_up(prompt("queued follow up"));
+    app.pending.set_queue(queue(&["queued follow up"]));
 
     let rendered = app
         .active_lines_at_for_height(80, 24, Instant::now())

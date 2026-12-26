@@ -12,8 +12,7 @@ fn opening_limits_does_not_queue_model_context() {
     app.begin_provider_turn_ui();
     app.start_limits_command();
 
-    assert!(app.pending.steering_prompts().is_empty());
-    assert!(app.pending.queued_prompts().is_empty());
+    assert!(app.pending.is_empty());
     assert!(matches!(
         app.input_ui.composer(),
         super::super::ComposerMode::Panel(super::super::PanelOverlay::Limits(_))

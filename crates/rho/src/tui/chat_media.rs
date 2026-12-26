@@ -116,6 +116,32 @@ impl ChatTextDocument {
         }
         format!("{header}\n<<<\n{}\n>>>", self.body)
     }
+
+    /// The document whose [`Self::model_text`] is `text`, if it is one's.
+    pub(super) fn of_model_text(text: &str) -> Option<Self> {
+        let (header, body) = text.split_once("\n<<<\n")?;
+        let mut lines = header.lines();
+        let (name, mime) = lines
+            .next()?
+            .strip_prefix("Attached file: ")?
+            .strip_suffix(')')?
+            .rsplit_once(" (")?;
+        let mut document = Self {
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            body: body.strip_suffix("\n>>>")?.to_owned(),
+            truncated: false,
+            warnings: Vec::new(),
+        };
+        for line in lines {
+            match line.strip_prefix("Extraction warnings: ") {
+                Some(warnings) => document.warnings = vec![warnings.to_owned()],
+                None => document.truncated = true,
+            }
+        }
+        // Else a line of the header says something else.
+        (document.clone().model_text() == text).then_some(document)
+    }
 }
 
 impl From<rho_tools::document::ExtractedDocument> for ChatTextDocument {

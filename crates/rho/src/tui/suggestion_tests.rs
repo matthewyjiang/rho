@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use crossterm::event::KeyModifiers;
 use pretty_assertions::assert_eq;
+use rho_protocol::{QueuedMessage, SessionQueue, TurnId};
 use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
 
 use super::*;
@@ -12,7 +13,7 @@ use crate::tui::{
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     request_focus::KEY_HOLD,
     tests::test_app,
-    ChatMedia, ChatTextDocument, QueuedPrompt, TurnPrompt,
+    ChatMedia, ChatTextDocument, TurnPrompt,
 };
 
 const SUGGESTION: &str = "commit it, then read @src/main.rs";
@@ -84,12 +85,10 @@ fn a_suggestion_waits_for_an_empty_box_and_an_idle_session() {
         }),
         ("a running turn", App::begin_provider_turn_ui),
         ("a queued message", |app| {
-            app.pending.push_follow_up(QueuedPrompt {
-                prompt: "next".into(),
-                display_prompt: "next".into(),
-                paste_segments: Vec::new(),
-                media: Vec::new(),
-            });
+            let next =
+                QueuedMessage::new(TurnId::new("next"), "next", /*attachments*/ 0, None);
+            let queue = SessionQueue::new(/*held*/ true, vec![next], /*problem*/ None);
+            app.pending.set_queue(queue);
         }),
         ("a held message", |app| {
             app.held_turns.push_back(HeldTurn {

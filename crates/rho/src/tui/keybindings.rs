@@ -16,7 +16,7 @@ pub(super) enum RunningKey {
     /// The key is bound to nothing here.
     Unbound,
     Handled,
-    /// The caller is to queue what the composer holds.
+    /// The caller is to queue what the message box holds.
     QueuePrompt,
     /// The caller is to open a new session, as `/new` does.
     NewSession,

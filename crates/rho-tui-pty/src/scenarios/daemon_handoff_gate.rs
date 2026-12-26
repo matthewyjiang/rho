@@ -4,7 +4,7 @@ use super::*;
 // its model cannot read, hands the conversation off before the first
 // prompt's turn: the TUI follows the turn while the summary is written,
 // shows the compaction, then the answer. Esc during that handoff cancels the
-// turn, and the TUI stays live.
+// turn, and the prompt comes back into the composer.
 // Owner: interactive TUI as a daemon client
 pub(super) const SCENARIO: crate::scenario::Scenario = crate::scenario::Scenario::new(
     "daemon_handoff_gate",
@@ -120,8 +120,11 @@ pub(super) fn run_handoff_gate(
             harness.wait_for_text("writing the summary…", SETTLE)?;
             harness.set_phase("esc_cancels_the_handoff");
             harness.inject_key(&Key::Esc)?;
-            // The handoff's card ends cancelled, and the composer is free.
+            // The handoff's card ends cancelled, and the prompt that waited
+            // for it is back in the composer.
             harness.wait_for_text("└ cancelled", SETTLE)?;
+            super::assert_helpers::wait_for_composer(harness, CANCELLED_PROMPT)?;
+            harness.inject_key(&Key::Ctrl('c'))?;
             harness.wait_for_text("Type a message", SETTLE)?;
             Ok(())
         })

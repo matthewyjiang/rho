@@ -6,18 +6,9 @@ use crate::tui::{
     inline_shell::{InlineShellMode, PendingShellTask},
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     tests::test_app,
-    App, PickerItem, QueuedPrompt, UiPicker,
+    App, PickerItem, UiPicker,
 };
 use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
-
-fn follow_up(text: &str) -> QueuedPrompt {
-    QueuedPrompt {
-        prompt: text.into(),
-        display_prompt: text.into(),
-        paste_segments: Vec::new(),
-        media: Vec::new(),
-    }
-}
 
 async fn open_approval(app: &mut App) {
     let prompt = crate::tui::approval::ApprovalPrompt::of_daemon_ask(&rho_protocol::ApprovalAsk {
@@ -63,7 +54,16 @@ fn questionnaire_composer() -> QuestionnaireComposer {
 }
 
 fn focus_pending_input(app: &mut App) {
-    app.pending.push_follow_up(follow_up("queued"));
+    app.pending.set_queue(rho_protocol::SessionQueue::new(
+        /*held*/ false,
+        vec![rho_protocol::QueuedMessage::new(
+            rho_protocol::TurnId::new("next"),
+            "queued",
+            /*attachments*/ 0,
+            /*from*/ None,
+        )],
+        /*problem*/ None,
+    ));
     assert!(app.handle_pending_input_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT,)));
 }
 

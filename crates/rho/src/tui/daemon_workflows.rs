@@ -13,6 +13,7 @@ use rho_protocol::{JobState, JobSummary, PromptAuthor, TurnOutcome};
 
 use super::{
     daemon_jobs::may_still_change,
+    daemon_session::PromptNotSent,
     idle_input::{HeldOrigin, HeldTurn},
     turn_prompt::TurnPrompt,
     App, DefaultTerminal, Entry,
@@ -70,7 +71,7 @@ impl App {
             .await;
         // Why the prompt found no attachment shows first.
         self.show_taken_daemon_views(terminal).await?;
-        let Err(error) = sent else {
+        let Err(PromptNotSent { error, .. }) = sent else {
             return Ok(());
         };
         let ended = error

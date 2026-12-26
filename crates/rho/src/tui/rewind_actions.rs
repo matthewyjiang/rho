@@ -107,7 +107,8 @@ impl App {
     /// `moved` says why, closing the confirmation on screen meanwhile so
     /// its stale plan cannot be confirmed. Only where the answer may open
     /// (see [`Self::can_show_rewind_preview`]); elsewhere it says to run
-    /// `/rewind` again.
+    /// `/rewind` again, as it does during a turn, whose end moves the
+    /// session once more.
     pub(super) fn preview_rewind_again(&mut self, checkpoint: TreeNodeId, moved: Moved) {
         let why = moved.why();
         if !self.can_show_rewind_preview(&checkpoint, PreviewAsked::Again(moved)) {
@@ -115,6 +116,10 @@ impl App {
             return;
         }
         self.input_ui.set_composer(ComposerMode::Input);
+        if self.daemon_turn_runs() {
+            self.set_status(format!("{why}; run /rewind again"));
+            return;
+        }
         match self
             .info
             .session

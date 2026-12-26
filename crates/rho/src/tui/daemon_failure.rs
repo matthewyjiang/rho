@@ -63,6 +63,17 @@ impl DaemonFailure {
         self.request().is_some() && !self.was_refused()
     }
 
+    /// Whether the daemon refused the request and goes on running, so it did
+    /// not do what was asked. One that stops may have done it first.
+    pub(super) fn refused_for_good(&self) -> bool {
+        self.was_refused() && self.error_code() != Some(ErrorCode::DaemonStopping)
+    }
+
+    /// Whether the daemon may have done what was asked all the same.
+    pub(super) fn may_have_applied(&self) -> bool {
+        self.request().is_some() && !self.refused_for_good()
+    }
+
     /// How the turn ended, when the daemon refused a prompt because its
     /// turn ended before it began.
     pub(super) fn turn_ended(&self) -> Option<TurnOutcome> {
