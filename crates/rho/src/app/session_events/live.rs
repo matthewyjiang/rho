@@ -444,6 +444,11 @@ impl LiveEvents {
     /// open. A run's end applies steers before it closes such calls, and the
     /// conversation has them after the calls.
     fn due_steers(&mut self) -> Vec<FeedEvent> {
+        // Asked twice for every streamed piece, and a turn can have thousands
+        // of calls.
+        if !self.steers.any_applied() {
+            return Vec::new();
+        }
         let waits = |call: &AnnouncedCall| call.attached && call.state != CallState::Finished;
         if self.announced.values().any(waits) {
             return Vec::new();

@@ -50,6 +50,11 @@ impl Steers {
         }
     }
 
+    /// Whether [`Self::take_applied`] has any to give.
+    pub(super) fn any_applied(&self) -> bool {
+        !self.applied.is_empty()
+    }
+
     pub(super) fn take_applied(&mut self) -> Vec<FeedEvent> {
         std::mem::take(&mut self.applied)
     }

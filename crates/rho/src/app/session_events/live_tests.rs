@@ -628,6 +628,66 @@ fn an_applied_steer_follows_the_calls_the_run_waits_for() {
     }
 }
 
+// Covers: with several calls open, a steer shows at the first one's result
+// or between the pieces of a reply; it follows the result of the last call
+// the run waits for, once.
+// Owner: session event live mapping
+#[test]
+fn an_applied_steer_follows_the_last_open_calls_result() {
+    #[derive(Debug, PartialEq)]
+    enum Shown {
+        Finished,
+        Text,
+        Steer,
+    }
+    let tool_set = AppToolSet::disabled();
+    let mut live = live(&tool_set);
+    let started = |id| started(id, ToolMetadata::new());
+    let result = |id| finished(id, ToolCompletion::Completed(ToolOutput::text("ok")));
+    let id = rho_sdk::SteeringId::new();
+    live.steered(
+        id.clone(),
+        &UserInput::text("use tabs"),
+        /*origin*/ None,
+    );
+    let events = [
+        started("done"),
+        result("done"),
+        started("first"),
+        started("last"),
+        SessionEvent::Run(RunEvent::SteeringApplied { ids: vec![id] }),
+        delta("piece"),
+        result("first"),
+        delta("piece"),
+        result("last"),
+        delta("piece"),
+    ];
+    let shown: Vec<_> = events
+        .iter()
+        .flat_map(|event| map(&mut live, event))
+        .filter_map(|event| match event {
+            WireEvent::UserMessage { .. } => Some(Shown::Steer),
+            WireEvent::AgentMessageChunk { .. } => Some(Shown::Text),
+            WireEvent::ToolCall(call) if call.status == Some(ToolStatus::Completed) => {
+                Some(Shown::Finished)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            Shown::Finished,
+            Shown::Text,
+            Shown::Finished,
+            Shown::Text,
+            Shown::Finished,
+            Shown::Steer,
+            Shown::Text,
+        ]
+    );
+}
+
 // Covers: live, the prompt and each applied steer carry who wrote them
 // beside their user message, a steer applied before the daemon recorded it
 // too, and the person's carry nothing.
