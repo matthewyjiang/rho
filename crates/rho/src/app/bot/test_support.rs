@@ -282,24 +282,36 @@ impl Fake {
     /// A live human mention answered through the real channel tool with a
     /// scripted provider, not by constructing a pending approval.
     pub(in crate::app) async fn propose(&self, bots: &Bots, id: u64, task: &str) {
+        self.work_request(
+            bots,
+            id,
+            "Please ask our lead to check the shipment.",
+            json!({"target":"lead","task":task}),
+        )
+        .await;
+    }
+
+    pub(in crate::app) async fn work_request(
+        &self,
+        bots: &Bots,
+        id: u64,
+        request: &str,
+        arguments: Value,
+    ) {
         use rho_sdk::{
             model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall},
             provider::{ScriptedProvider, ScriptedTurn},
             Rho, SessionOptions,
         };
         let account = bots.state().record.discord().unwrap().account;
-        let text = format!("<@{account}> Please ask our lead to check the shipment.");
+        let text = format!("<@{account}> {request}");
         let session = rho_sdk::SessionId::from_string("channel").unwrap();
         let ask = self.turn_on(bots, self.wrote(id, JOHN, CHANNEL, &text), session.as_str());
         let channel = bots.channel_session(CHANNEL, &session);
         channel.turn_began(super::Asker::At(ask.clone()));
         let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
         tools.add_channel_tools(&channel, 64 * 1024);
-        let call = ToolCall::new(
-            "proposal".into(),
-            "start_work".into(),
-            json!({"target":"lead", "task":task}),
-        );
+        let call = ToolCall::new("proposal".into(), "start_work".into(), arguments);
         let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
         let provider = ScriptedProvider::new(
             ModelIdentity::new("scripted", "test", "model"),
@@ -320,7 +332,14 @@ impl Fake {
         let model = runtime.session(SessionOptions::new()).await.unwrap();
         model.complete(text).await.unwrap();
         bots.answered(CHANNEL, &ask);
-        bots.turn_was(CHANNEL, super::TurnWas::Finished);
+        bots.turn_with_work_was(
+            CHANNEL,
+            super::TurnWas::Finished,
+            Some(super::Modes {
+                chosen: None,
+                otherwise: PermissionMode::Bypass,
+            }),
+        );
     }
 
     pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {
