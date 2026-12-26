@@ -220,11 +220,13 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
     assert_eq!(competing(), Err(Refused::OtherWork));
     assert!(first.has_work_of(session) && !second.has_work_of(session));
     let replacement = "reopened";
-    registry.start_work(replacement, || {
-        let overlap = registry.start_work(replacement, || two.started(replacement));
-        assert_eq!(overlap, Err(Refused::OtherWork));
-        first.work_moved(session, replacement)
-    }).unwrap();
+    registry
+        .start_work(replacement, || {
+            let overlap = registry.start_work(replacement, || two.started(replacement));
+            assert_eq!(overlap, Err(Refused::OtherWork));
+            first.work_moved(session, replacement)
+        })
+        .unwrap();
     let gone = rho_sdk::SessionId::new();
     first.set_chat(&gone).unwrap();
     first.begin_removal(Part::Whole).await.unwrap();
