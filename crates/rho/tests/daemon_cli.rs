@@ -32,7 +32,8 @@
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
 //! open files is in [`open_files`], and one that listens on the network
 //! itself in [`network`]; the job of a session only looked at is in
-//! [`unused_jobs`].
+//! [`unused_jobs`]; the messages a session keeps while a turn runs are in
+//! [`queue`].
 
 use std::{
     fs::File,
@@ -149,6 +150,8 @@ mod steer_retries;
 #[cfg(unix)]
 #[path = "support/daemon_linked_bot.rs"]
 mod linked_bot;
+#[path = "support/daemon_queue.rs"]
+mod queue;
 
 #[path = "support/git_repo.rs"]
 mod git_repo;

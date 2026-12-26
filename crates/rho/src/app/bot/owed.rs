@@ -243,14 +243,16 @@ impl Discord {
     pub(super) fn next_ask(&mut self, channel: ChannelId) -> Option<Ask> {
         loop {
             let added = self.channels.get(&channel)?;
-            let ask = added.waiting.first()?.clone();
+            let waiting = added.waiting.iter().enumerate();
+            let (at, ask) = waiting.min_by_key(|(_, ask)| ask.message)?;
+            let ask = ask.clone();
             let level = ask.level.min(self.level(channel, ask.asker));
             let is_over = self.is_bot(added, ask.asker) && added.limits.bot_turns >= BOT_TURNS;
             if level > Level::None && !is_over {
                 return Some(Ask { level, ..ask });
             }
             let added = self.channels.get_mut(&channel)?;
-            added.waiting.remove(0);
+            added.waiting.remove(at);
             if level > Level::None && !std::mem::replace(&mut added.limits.told_bots, true) {
                 let what = Sentence::BotTurns;
                 added.to_say.push(Say::new(ask, what));

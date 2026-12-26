@@ -116,7 +116,8 @@ impl Sessions {
             Ok(_) => Ok(()),
             // Nothing of it is saved but what someone left unsent there.
             Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {
-                self.forget_session(&id);
+                self.try_forget_session(&id)
+                    .map_err(|error| format!("conversation {session}: {error}"))?;
                 self.on_store(move |root| clearing::clear_drafts(root, id.as_str()))
                     .await
                     .map_err(|error| format!("conversation {session}: {error:#}"))

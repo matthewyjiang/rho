@@ -296,7 +296,7 @@ pub(super) async fn opened(
 /// already records, and which keeps what it opened with, as the daemon's
 /// `add` has it.
 fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
-    let session = LoadedSession::new(
+    let mut session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
         opened,
@@ -304,6 +304,7 @@ fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSe
         &sessions.wakes,
         &sessions.settings,
     );
+    session.queue = sessions.queues.of(&session.id, session.persistence);
     sessions.jobs.set_opening(job, SavedOpening::of(&session));
     session
 }
@@ -477,6 +478,21 @@ pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
         .iter()
         .filter(|event| matches!(event, wire::SessionEvent::UserMessage { .. }))
         .count()
+}
+
+/// The prompts clients of `session` were shown, in order.
+pub(super) fn shown(session: &LoadedSession) -> Vec<String> {
+    let events = session.feed.buffered_for_tests().into_iter();
+    events
+        .filter_map(|event| match event {
+            wire::SessionEvent::UserMessage { content, .. } => content.into_iter().next(),
+            _ => None,
+        })
+        .filter_map(|block| match block {
+            wire::ContentBlock::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Every file under `dir` by its path there, with what it holds, or where

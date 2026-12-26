@@ -18,6 +18,7 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
 use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
+use uuid::Uuid;
 
 use super::{
     super::{
@@ -27,9 +28,9 @@ use super::{
     errors::stopping,
     grant::OpenWith,
     hold::Hold,
-    marks,
     new::Opener,
-    prompt_keys::PromptMessage,
+    prompt_keys::{KeyDigest, PromptMessage},
+    queue::{busy, Message, Owner},
     reopen::parse_session,
     start::Entered,
     turn::DAEMON_COMMANDS,
@@ -38,8 +39,9 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, OverWork, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
         prompt_content::Prompt,
+        pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
     config::searches_x,
@@ -66,13 +68,7 @@ const CHANNEL_COMMANDS: CommandSet = CommandSet {
     sessions_label: "sessions that answer in a Discord channel",
 };
 
-/// What the next turn in a channel is for.
-enum Next {
-    Ask(Ask),
-    Over(OverWork),
-}
-
-impl Next {
+impl NextTurn {
     /// No turn can be for it: it waits no more, and Rho says so.
     fn give_up(&self, bot: &Bots, channel: ChannelId) {
         match self {
@@ -89,6 +85,13 @@ impl LoadedSession {
             Some(_) => CHANNEL_COMMANDS,
             None => DAEMON_COMMANDS,
         }
+    }
+
+    /// Whether what waits in the channel this session answers came before
+    /// `message`, which so runs after it.
+    pub(super) fn bot_goes_before(&self, message: &Message) -> bool {
+        let channel = self.channel();
+        channel.is_some_and(|channel| channel.goes_before(message.sent_ms))
     }
 
     /// Refuses a model of `provider` to a session that answers in a channel,
@@ -194,7 +197,12 @@ impl Sessions {
                 Some(done) = tasks.join_next() => match done {
                     Ok(channel) => drop(answered.remove(&channel)),
                     // Its channel is not tried again before Rho restarts.
-                    Err(error) => tracing::error!(%error, "a bot channel's task panicked"),
+                    Err(error) => {
+                        tracing::error!(%error, "a bot channel's task panicked");
+                        for channel in &answered {
+                            self.look_at_queue_of(bot, *channel);
+                        }
+                    }
                 },
             }
         }
@@ -203,16 +211,35 @@ impl Sessions {
     /// Answers in `channel`, which it returns, until nothing waits there.
     async fn answer_channel(self: Arc<Self>, bot: Bots, channel: ChannelId) -> ChannelId {
         let mut pause = MIN_PAUSE;
+        let mut attending = bot.attend(channel);
         loop {
             match self.answer_next(&bot, channel).await {
                 Ok(true) => pause = MIN_PAUSE,
-                Ok(false) => return channel,
+                Ok(false) => {
+                    drop(attending);
+                    self.look_at_queue_of(&bot, channel);
+                    return channel;
+                }
                 Err(error) => {
+                    // What was sent to its session doesn't wait for Discord.
+                    drop(attending);
+                    self.look_at_queue_of(&bot, channel);
                     tracing::warn!(%channel, %error, ?pause, "could not answer in a channel, which is tried again");
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(MAX_PAUSE);
+                    attending = bot.attend(channel);
                 }
             }
+        }
+    }
+
+    /// Nothing in `channel` goes before the messages to its session any more.
+    fn look_at_queue_of(&self, bot: &Bots, channel: ChannelId) {
+        let session = bot.session_of(channel).ok().flatten();
+        let id = session.and_then(|id| parse_session(&wire::SessionId::new(id)).ok());
+        let session = id.and_then(|id| self.loaded().get(&id).cloned());
+        if let Some(session) = session {
+            session.look_at_queue();
         }
     }
 
@@ -221,17 +248,14 @@ impl Sessions {
     async fn answer_next(&self, bot: &Bots, channel: ChannelId) -> Result<bool, RpcError> {
         let place = channel.place();
         // First, as an @ over a limit gives Rho something to say.
-        let next = match bot.next_over(channel)? {
-            Some(over) => Some(Next::Over(over)),
-            None => bot.next_ask(channel)?.map(Next::Ask),
-        };
+        let next = bot.next_turn(channel)?;
         bot.say_owed(channel).await?;
         let Some(mut next) = next else {
             return Ok(false);
         };
         let ask = match &next {
-            Next::Ask(ask) => ask.clone(),
-            Next::Over(over) => over.ask.clone(),
+            NextTurn::Ask(ask) => ask.clone(),
+            NextTurn::Over(over) => over.ask.clone(),
         };
         let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
@@ -245,8 +269,8 @@ impl Sessions {
         // Once a turn under way, or a compaction, let go of it.
         drop(session.engine.lock().await);
         let read = match &mut next {
-            Next::Over(over) => bot.read_over(channel, over).await.map(Some),
-            Next::Ask(ask) => bot.read_ask(channel, ask).await,
+            NextTurn::Over(over) => bot.read_over(channel, over).await.map(Some),
+            NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
         };
         let asked = match read {
             Ok(Some(asked)) => asked,
@@ -258,12 +282,13 @@ impl Sessions {
             }
             Err(error) => return Err(error.into()),
         };
+        let (moved, changed) = (session.queue.moved(), bot.changed());
         let started =
             self.start_bot_turn(&session, Asker::At(ask.clone()), /*key*/ None, || {
                 let answers = session.id.as_str();
                 let taken = match &next {
-                    Next::Ask(ask) => bot.take_ask(channel, ask, answers)?,
-                    Next::Over(over) => bot.take_over_work(channel, over, answers)?,
+                    NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                    NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
                 };
                 Ok(taken.then_some(asked))
             });
@@ -272,6 +297,19 @@ impl Sessions {
             not_started => {
                 // Should it have been taken by then.
                 bot.turn_was(channel, TurnWas::Unread);
+                let busy = Some(ErrorCode::SessionBusy);
+                if not_started.as_ref().err().and_then(RpcError::error_code) == busy {
+                    // A turn, or a message sent before this, goes first. It
+                    // may wait for an @ that is gone or was written anew.
+                    session.run_what_waits();
+                    // An older @ may be found meanwhile too.
+                    tokio::select! {
+                        () = moved => {}
+                        () = changed => {}
+                        () = tokio::time::sleep(MAX_PAUSE) => {}
+                    }
+                    return Ok(true);
+                }
                 return not_started.map(|_| true);
             }
         };
@@ -315,7 +353,7 @@ impl Sessions {
     ) -> Result<Option<(JoinHandle<TurnEnd>, PromptMessage)>, RpcError> {
         let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
         let with = OpenWith::of_open(session, grant);
-        let (turn, asked) = {
+        let (turn, message, prompt) = {
             let Some(mut turn) = session.enter() else {
                 return Ok(None);
             };
@@ -324,21 +362,59 @@ impl Sessions {
             if let SessionJob::Busy(job) = self.jobs.session_job(&session.id) {
                 return Err(super::writing(&job, &session.id));
             }
+            let next = session.queue.next();
+            let goes_first = next.is_some_and(|next| session.bot_goes_before(&next));
+            if self.queue_due(session) && !goes_first {
+                return Err(busy());
+            }
             let Some(asked) = take()? else {
                 return Ok(None);
             };
             let by = Some(PromptedBy::Agent);
-            match self.start_turn(session, &mut turn, &with, key, /*limit*/ None, by)? {
+            let AskedTurn { prompt, origin } = asked;
+            let message = Arc::new(Message {
+                turn: wire::TurnId::new(Uuid::new_v4().hyphenated().to_string()),
+                earlier: Vec::new(),
+                key: key
+                    .as_ref()
+                    .map_or_else(KeyDigest::random, |key| KeyDigest::of(&session.id, key)),
+                content: vec![wire::ContentBlock::Text {
+                    text: prompt.clone(),
+                }],
+                author: wire::PromptAuthor::Person,
+                owner: Owner::Bot,
+                shell_of: None,
+                triggered: false,
+                written_by: Some(origin),
+                grant: with.grant.clone(),
+                timeout_ms: None,
+                answers: false,
+                unattended: false,
+                kept: false,
+                owed: false,
+                sent_ms: unix_ms(),
+                brought: None,
+                claim: None,
+            });
+            match self.start_turn(
+                session,
+                &mut turn,
+                &with,
+                Some(&message),
+                /*limit*/ None,
+                by,
+            )? {
                 Entered::Started(turn) => {
                     self.background_history.prompted(&session.id);
-                    (turn, asked)
+                    (turn, message, prompt)
                 }
                 // Sent before with its key. There is no wake wait.
-                Entered::SentAgain(_) | Entered::BehindWakeWait => return Ok(None),
+                Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait => {
+                    return Ok(None)
+                }
             }
         };
-        let AskedTurn { prompt, origin } = asked;
-        let message = turn.message.clone();
+        let began = turn.message.clone();
         let turn = TurnTask {
             session: Arc::clone(session),
             turn,
@@ -350,12 +426,10 @@ impl Sessions {
                 person: UserInput::text(prompt),
                 context: Default::default(),
             },
-            wire::PromptAuthor::Person,
-            marks::Sender::SessionControl,
-            Some(origin),
+            message,
             asker,
         );
-        Ok(Some((turn, message)))
+        Ok(Some((turn, began)))
     }
 
     /// Shows that the bot writes until `turn`, which answers `ask`, ended,

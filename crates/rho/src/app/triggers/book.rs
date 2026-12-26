@@ -584,6 +584,16 @@ impl Book {
         }
     }
 
+    /// Whether what `session` does goes back to a trigger's run.
+    pub(super) fn is_triggered(&self, session: &SessionId) -> bool {
+        self.triggered.contains(session)
+    }
+
+    /// `session` reads what goes back to a trigger's run.
+    pub(super) fn reads_triggered(&mut self, session: &SessionId) {
+        self.triggered.insert(session.clone());
+    }
+
     /// `session` was deleted: the triggers that run in it, and those its
     /// agent added, go with it.
     pub(super) fn forget(&mut self, session: &SessionId) {

@@ -13,6 +13,7 @@ use super::{
         inputs::{Asker, Inputs},
         options::available_auths,
         prompt_keys::PromptMessage,
+        queue::Message,
         titling, LoadedSession,
     },
     failed, PromptStart, UNEXPECTED_STOP,
@@ -26,6 +27,15 @@ use crate::{
     },
     config::Config,
 };
+
+/// Why a turn that must wait did not accept its prompt first
+/// ([`DaemonView::accept`]).
+pub(in crate::app::daemon_host::sessions) enum NotAccepted {
+    /// It was cancelled, or the daemon stops: it ends so.
+    Cancelled,
+    /// Its prompt could not be saved, which fails the turn.
+    Unsaved(anyhow::Error),
+}
 
 /// Shows a session's turn to its clients and its job: the session's input
 /// requests follow the turn's, and the request that sent the prompt learns
@@ -46,12 +56,17 @@ pub(in crate::app::daemon_host::sessions) struct DaemonView {
     /// Cancelled once the daemon stops, which refuses a prompt not answered
     /// yet.
     stopping: CancellationToken,
+    /// The prompt the turn runs; none for a turn the daemon starts.
+    prompt: Option<Arc<Message>>,
+    /// Whether the prompt waited in the queue, so that no request hears how
+    /// its turn began.
+    waited: bool,
     /// Whether the turn's end is recorded.
     ended: bool,
 }
 
 impl DaemonView {
-    pub(super) fn new(
+    pub(in crate::app::daemon_host::sessions) fn new(
         session: Arc<LoadedSession>,
         turn: wire::TurnId,
         start: watch::Sender<PromptStart>,
@@ -64,8 +79,16 @@ impl DaemonView {
             start,
             message,
             stopping,
+            prompt: None,
+            waited: false,
             ended: false,
         }
+    }
+
+    /// The turn runs `prompt`. Call before the turn begins it.
+    pub(in crate::app::daemon_host::sessions) fn runs(&mut self, prompt: Arc<Message>) {
+        self.waited = self.session.queue_holds(&prompt.turn);
+        self.prompt = Some(prompt);
     }
 
     /// Runs `title`, the request for the session's name, beside the turn.
@@ -144,14 +167,17 @@ impl DaemonView {
             turn.active = None;
             // A turn that ends before it began answers its prompt with that
             // end, so the session whose call sent it hears it there alone.
+            // One of a message that waited has no request to answer.
             if matches!(start, Some(PromptStart::Ended(_)))
                 && *self.start.borrow() == PromptStart::Pending
+                && !self.waited
             {
                 self.session.peer_wake.forget();
                 self.session
                     .jobs
                     .forget_prompter(&self.session.job, &self.turn);
             }
+            self.session.queue_turn_ends(&mut turn, &self.turn, &end);
             self.session.end_turn(self.turn.clone(), outcome, end);
         }
         self.ended = true;
@@ -167,6 +193,7 @@ impl DaemonView {
             Some(start @ PromptStart::Ended(_)) => self.tell_start(start),
             Some(PromptStart::Pending) | None => {}
         }
+        self.session.look_at_queue();
     }
 
     /// Tells the request that sent the prompt, if it still waits, that the
@@ -184,31 +211,60 @@ impl DaemonView {
         self.session
             .jobs
             .turn_began(&self.session.job, &self.turn, message);
+        self.session.leave_queue(&self.turn);
         self.tell_start(PromptStart::Began);
+    }
+
+    /// Records that the turn began, on its job and in the session's queue,
+    /// without telling the request that sent the prompt, which still waits
+    /// for the message the turn inserts. For work that outlives the turn, as
+    /// a workflow run: recorded before the turn starts it, a daemon that
+    /// ends right after starts it no second time.
+    pub(in crate::app::daemon_host::sessions) fn runs_from_now(&self) {
+        self.session
+            .jobs
+            .turn_began(&self.session.job, &self.turn, /*message*/ None);
+        self.session.leave_queue(&self.turn);
     }
 
     /// Tells the request that sent the prompt that the turn began, though
     /// it only waits for capacity: it has run nothing, so the job does not
-    /// record it begun until it does ([`Self::began`]), or a stop saves its
-    /// prompt first. Returns whether it is accepted: not once the daemon stops,
-    /// which refuses it. Decided under the watch's lock, so the request and
-    /// the turn always agree on the answer.
-    #[must_use]
-    pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> bool {
-        self.start.send_if_modified(|told| {
+    /// record it begun until it does ([`Self::began`]), and its prompt waits
+    /// in the session's queue, saved before the request hears yes. Once
+    /// accepted, it stays so.
+    ///
+    /// Decided under the turn lock, so a stop either came first, and the
+    /// prompt is refused, or finds it in the queue and holds it; and under
+    /// the watch's lock, so the request and the turn agree on the answer.
+    pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> Result<(), NotAccepted> {
+        let turn = self.session.turn();
+        if *self.start.borrow() == PromptStart::Began {
+            return Ok(());
+        }
+        if turn.cancel.is_cancelled() {
+            return Err(NotAccepted::Cancelled);
+        }
+        let joined = match &self.prompt {
+            Some(prompt) => self.session.queue_accepted(prompt).map_err(|error| {
+                NotAccepted::Unsaved(anyhow::anyhow!("could not save the message: {error}"))
+            })?,
+            None => false,
+        };
+        let accepted = self.start.send_if_modified(|told| {
             let accepts = *told == PromptStart::Pending && !self.stopping.is_cancelled();
             if accepts {
                 *told = PromptStart::Began;
             }
             accepts
         });
-        *self.start.borrow() == PromptStart::Began
-    }
-
-    /// Whether the turn's prompt was accepted ([`Self::accept`]) and the
-    /// turn has yet to begin it ([`Self::began`]), so nothing of it is saved.
-    pub(super) fn owes_prompt(&self) -> bool {
-        *self.start.borrow() == PromptStart::Began && self.message.is_pending()
+        if accepted {
+            return Ok(());
+        }
+        if joined {
+            // Its request hears no, and its client sends it again.
+            self.session.leave_queue(&self.turn);
+        }
+        Err(NotAccepted::Cancelled)
     }
 
     /// Takes the model turn's events until it drops its sender, opening
@@ -340,7 +396,12 @@ impl TurnView for DaemonView {
             PlanReport::Switched => {
                 // Before the implementation turn starts, so a change queued
                 // during it still applies afterwards.
-                session.turn().plan_switches += 1;
+                // Both under the turn's lock, so a mode chosen after the
+                // approval is not dropped with those before it.
+                let mut turn = session.turn();
+                turn.plan_switches += 1;
+                session.queue.mode_overtaken();
+                drop(turn);
                 None
             }
         };

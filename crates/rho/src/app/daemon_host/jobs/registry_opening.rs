@@ -10,7 +10,7 @@ use super::{persist, prompted, starter::latest_session_jobs, JobRegistry, WorkLe
 use crate::{
     app::daemon_host::{
         jobs::{JobEvent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
-        sessions::SavedOpening,
+        sessions::{OpenedFor, SavedOpening},
     },
     permission::PermissionMode,
 };
@@ -53,12 +53,14 @@ impl JobRegistry {
     ) -> HashSet<SessionId> {
         let last: Vec<(SessionId, JobRecord)> = latest_session_jobs(&self.lock())
             .into_iter()
-            .filter(|(_, record)| SavedOpening::of_job(record).is_ok())
+            .filter(|(_, record)| SavedOpening::of_job(record, OpenedFor::DaemonTurn).is_ok())
             .map(|(session, record)| (session.clone(), record.clone()))
             .collect();
         // Off the lock: it may read each project's hooks file.
         last.into_iter()
-            .filter(|(_, record)| SavedOpening::of_job_under(record, hooks_setting).is_ok())
+            .filter(|(_, record)| {
+                SavedOpening::of_job_under(record, OpenedFor::DaemonTurn, hooks_setting).is_ok()
+            })
             .map(|(session, _)| session)
             .collect()
     }

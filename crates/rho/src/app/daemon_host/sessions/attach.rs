@@ -76,18 +76,21 @@ impl Sessions {
                             .surfaces()
                             .map(|surfaces| surfaces.viewer()),
                     };
-                    Ok((
-                        resumed,
-                        session.feed.attach_viewer(
-                            ResumeFrom {
-                                after: params.after.as_ref(),
-                                entry: after_entry.as_ref(),
-                                window,
-                                deferral: defer_tool_output,
-                            },
-                            viewer,
-                        ),
-                    ))
+                    let attached = session.feed.attach_viewer(
+                        ResumeFrom {
+                            after: params.after.as_ref(),
+                            entry: after_entry.as_ref(),
+                            window,
+                            deferral: defer_tool_output,
+                        },
+                        viewer,
+                    );
+                    // No client follows it once the daemon stops: the next
+                    // one tells.
+                    if !unattended && session.feed.followed() {
+                        self.queues.tell_set_aside(session);
+                    }
+                    Ok((resumed, attached))
                 },
             )
             .await?;
@@ -103,6 +106,9 @@ impl Sessions {
                 pull_requests: self.pull_requests.at_turn_end(),
             }
             .spawn_daemon(restart_resume::resume_turn());
+        } else {
+            // It waited while that turn might continue.
+            session.look_at_queue();
         }
         Ok(session.attach_response(attached))
     }

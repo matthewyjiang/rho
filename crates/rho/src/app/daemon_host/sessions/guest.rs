@@ -6,7 +6,7 @@ mod server;
 
 use rho_protocol::{
     Caller, ContentBlock, ErrorCode, GuestAccess, GuestCreateParams, GuestCreateResponse,
-    GuestGrant, GuestStatusResponse, IdempotencyKey, PromptAuthor, PromptedBy, RpcError,
+    GuestGrant, GuestStatusResponse, PromptAuthor, PromptedBy, RpcError, TurnId,
 };
 use rho_sdk::CancellationToken;
 use std::{
@@ -18,13 +18,17 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
 use uuid::Uuid;
 
 use super::{
-    marks, mode_cap, reopen::parse_session, Entered, LoadedSession, OpenWith, Sessions, TurnTask,
+    mode_cap,
+    queue::{Message, Owner},
+    reopen::parse_session,
+    Entered, KeyDigest, LoadedSession, OpenWith, Sessions, TurnTask,
 };
 use crate::app::{
     bot::Asker,
     daemon_http::{bridge_store, tokens::DaemonTokenSet},
     http_guard::sha256_hex,
     prompt_content::Prompt,
+    pull_requests::unix_ms,
 };
 pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
@@ -279,11 +283,12 @@ impl Grant {
         let prompt = Prompt::parse(&content).map_err(|_| Busy)?;
         let sessions = self.sessions.upgrade().ok_or(Closed)?;
         let session = self.session.upgrade().ok_or(Closed)?;
-        let started = {
+        let (started, message) = {
             let mut turn = session.enter().ok_or(Closed)?;
             if turn.hold.is_some()
                 || turn.active.is_some()
                 || !session.feed.live().inputs.is_empty()
+                || session.queue.runs_on()
                 || session.engine.try_lock().is_err()
             {
                 return Err(Busy);
@@ -296,7 +301,26 @@ impl Grant {
                 mode_cap::refuse_above(&session, &turn, cap).map_err(|_| Busy)?;
             }
             let with = OpenWith::of_open(&session, job.grant);
-            let key = IdempotencyKey::new(Uuid::new_v4().to_string());
+            let message = Arc::new(Message {
+                turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
+                earlier: Vec::new(),
+                key: KeyDigest::random(),
+                content: content.to_vec(),
+                author: PromptAuthor::Person,
+                owner: Owner::Person,
+                shell_of: None,
+                triggered: false,
+                written_by: None,
+                grant: with.grant.clone(),
+                timeout_ms: None,
+                answers: false,
+                unattended: false,
+                kept: false,
+                owed: false,
+                sent_ms: unix_ms(),
+                brought: None,
+                claim: None,
+            });
             // Revoke takes this same lock before cancellation. Never wait on it:
             // it may be joining this very connection.
             let _admission = sessions.sharing.active.try_lock().map_err(|_| Busy)?;
@@ -309,7 +333,7 @@ impl Grant {
                     &session,
                     &mut turn,
                     &with,
-                    Some(key),
+                    Some(&message),
                     /*limit*/ None,
                     Some(PromptedBy::Person),
                 )
@@ -320,7 +344,7 @@ impl Grant {
             sessions.background_history.prompted(&session.id);
             session.show_until_titled(&content);
             session.feed.person_prompt(&content);
-            started
+            (started, message)
         };
         let sent = started.receipt();
         TurnTask {
@@ -329,14 +353,8 @@ impl Grant {
             stopping: sessions.stopping.clone(),
             pull_requests: sessions.pull_requests.at_turn_end(),
         }
-        .spawn(
-            prompt,
-            PromptAuthor::Person,
-            marks::Sender::Person,
-            /*written_by*/ None,
-            // A guest is not the owner.
-            Asker::Other,
-        );
+        // A guest is not the owner.
+        .spawn(prompt, message, Asker::Other);
         sessions
             .answer_prompt(sent, /*sent_again*/ false)
             .await

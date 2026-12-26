@@ -42,10 +42,18 @@ fn suggestions(events: Vec<wire::SessionEvent>) -> Vec<wire::SessionEvent> {
         .collect()
 }
 
+/// A queue with one message.
+fn waiting() -> wire::SessionQueue {
+    let message = wire::QueuedMessage::new(turn("next"), "next", 0, /*from*/ None);
+    wire::SessionQueue::new(/*held*/ true, vec![message], None)
+}
+
 /// What moves a session on from a suggestion.
 #[derive(Clone, Copy, Debug)]
 enum Moves {
     Turn,
+    /// A message came into the queue, as one that a stop held.
+    Queued,
     Compaction,
     Rewind,
     FilesRewound,
@@ -61,6 +69,7 @@ enum Moves {
 fn a_session_that_moves_on_withdraws_its_suggestion() {
     for moves in [
         Moves::Turn,
+        Moves::Queued,
         Moves::Compaction,
         Moves::Rewind,
         Moves::FilesRewound,
@@ -76,6 +85,7 @@ fn a_session_that_moves_on_withdraws_its_suggestion() {
             let before = feed.buffered_for_tests().len();
             match moves {
                 Moves::Turn => feed.publish([state(wire::JobState::Running, "next")]),
+                Moves::Queued => feed.update_queue(|| ((), waiting())),
                 Moves::Compaction => feed.publish([wire::SessionEvent::Compaction {
                     id: wire::CompactionId::new("c"),
                     status: wire::CompactionStatus::Started { trigger: None },

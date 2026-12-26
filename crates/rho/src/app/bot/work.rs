@@ -24,7 +24,7 @@ use super::{
     service::{Bots, Refused},
 };
 use crate::{
-    app::{machines_cli::shown_folder, prompt_content::fence_context},
+    app::{machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms},
     caller_context::ModeCap,
     control_chars::{escape_controls, LineBreaks},
     paths::{home_dir, is_within},
@@ -118,6 +118,9 @@ impl Told {
 struct Over {
     /// What it ended with; `None` if it failed or was stopped.
     answer: Option<String>,
+    /// When, in unix milliseconds.
+    #[serde(default)]
+    at_ms: u64,
 }
 
 /// Work that is over, for a turn that tells of it.
@@ -129,6 +132,8 @@ pub(crate) struct OverWork {
     pub(crate) session: String,
     task: String,
     answer: Option<String>,
+    /// See [`Over::at_ms`].
+    pub(super) at_ms: u64,
     /// As [`Say::after`], once [`Bots::read_over`] found it.
     after: Option<MessageId>,
 }
@@ -230,6 +235,15 @@ impl OverWork {
 impl Channel {
     pub(super) fn has_work_to_tell(&self) -> bool {
         self.works.iter().any(|started| started.over.is_some())
+    }
+
+    /// When each work that is still to be told of ended.
+    pub(super) fn work_over_since(&self) -> impl Iterator<Item = u64> + '_ {
+        let over = self
+            .works
+            .iter()
+            .filter_map(|started| started.over.as_ref());
+        over.map(|over| over.at_ms)
     }
 
     /// The turn that answered `ask` ended. What it wanted is asked for now,
@@ -588,7 +602,9 @@ impl Bots {
         answer: Option<String>,
     ) -> Result<(), Refused> {
         let answer = answer.map(shortened);
-        self.change_work(session, |started| started.over = Some(Over { answer }))
+        let at_ms = unix_ms();
+        let over = Over { answer, at_ms };
+        self.change_work(session, |started| started.over = Some(over))
             .map(drop)
     }
 
@@ -613,7 +629,7 @@ impl Bots {
 
     /// The first work in `channel` that is over and whose asker may still
     /// hear of it. It waits on; those before it whose asker may not, don't.
-    pub(crate) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
+    pub(super) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             let Some(discord) = discord else {
@@ -632,18 +648,19 @@ impl Bots {
             };
             let works = &mut added.works;
             works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
-            let next = works.iter().find_map(|started| {
-                let Over { answer } = started.over.clone()?;
+            let over = works.iter().filter_map(|started| {
+                let Over { answer, at_ms } = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
                     machine: started.work.there.clone().map(|there| there.machine),
                     session: started.session.clone(),
                     task: started.work.task.clone(),
                     answer,
+                    at_ms,
                     after: None,
                 })
             });
-            Ok(next)
+            Ok(over.min_by_key(|over| over.at_ms))
         })
     }
 

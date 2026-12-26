@@ -285,6 +285,12 @@ pub struct SessionAttachAnswer {
     /// beginning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<EntryId>,
+    /// The session's queue; absent when nothing waits, as from a daemon
+    /// that does not name [`super::DaemonFeature::PromptQueue`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<super::SessionQueue>,
     /// What the session runs without because a hooks file is wrong, as its
     /// hooks report lists it ([`super::SessionHooksReport::missing`]), which
     /// a daemon refuses during a turn. A client that shows it tells the
@@ -303,8 +309,16 @@ impl SessionAttachAnswer {
             response,
             resumed_after: None,
             earlier: None,
+            queue: None,
             missing: Vec::new(),
         }
+    }
+
+    /// What waits in the session's queue (see [`Self::queue`]).
+    #[must_use]
+    pub fn with_queue(mut self, queue: super::SessionQueue) -> Self {
+        self.queue = Some(queue);
+        self
     }
 
     /// The session runs without `missing` (see [`Self::missing`]).

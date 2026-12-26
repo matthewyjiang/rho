@@ -31,6 +31,7 @@ mod index;
 mod instructions;
 mod layout;
 mod lease;
+mod left_on_disk;
 mod loaded_history;
 mod mark;
 mod persistence;

@@ -352,6 +352,11 @@ pub(super) struct JobRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) opening: Option<SavedOpening>,
+    /// Every turn that named a message of the session's queue which began
+    /// (see [`TurnRecord::waited_as`]). A client that asks to remove one
+    /// hears that it ran, however long ago, and does not send it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) queue_ran: Vec<rho_protocol::TurnId>,
     /// Whether a session job's session is there, which decides whether
     /// clients are shown the job and the runs under it. Other jobs keep
     /// [`Presence::There`].
@@ -392,6 +397,10 @@ pub(super) enum Keeping {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TurnRecord {
     pub(super) id: rho_protocol::TurnId,
+    /// The turns its message waited in the queue as, this one included,
+    /// until this one begins; none for a message that did not wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) waited_as: Vec<rho_protocol::TurnId>,
     /// The digest of the key the prompt that started the turn named, if it
     /// named one; never the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,11 +476,20 @@ pub(in crate::app::daemon_host) struct SentSteer {
 }
 
 impl TurnRecord {
+    /// Turn `id`, about to start for the prompt whose key `key_digest` is of.
+    pub(super) fn of_prompt(id: rho_protocol::TurnId, key_digest: KeyDigest) -> Self {
+        Self {
+            id,
+            ..Self::starting(Some(key_digest))
+        }
+    }
+
     /// A turn about to start, under a new id, for a prompt that named the
     /// key `key_digest` is of, which no restart continues.
     pub(super) fn starting(key_digest: Option<KeyDigest>) -> Self {
         Self {
             id: rho_protocol::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+            waited_as: Vec::new(),
             key_digest,
             began: false,
             message: None,
@@ -719,6 +737,7 @@ impl JobRecord {
             waiting: WaitingOnSurfaces::default(),
             peer_hops: Vec::new(),
             opening: None,
+            queue_ran: Vec::new(),
             presence: Presence::There,
             keeping: Keeping::Stored,
         }

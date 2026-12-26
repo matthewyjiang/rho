@@ -870,13 +870,15 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
 }
 
 // Covers: a message one session sends another, which the daemon accepted
-// while its turn waits for a slot, is in that session once after the daemon
-// stopped or restarted, though nothing of the session was saved before. A
-// restart also continues its turn, where a client takes the daemon's turns.
+// while its turn waits for a slot, outlives the daemon, though nothing of
+// the session was saved before. A restart runs it. After a stop it is held,
+// with nothing of it in the conversation, until a person's next message,
+// which runs first.
 // Owner: daemon session turns and the shared agent budget.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
     const MESSAGE: &str = "look at the parser next";
+    const NEXT: &str = "go on";
     let taking_turns = || SessionSetup {
         idle_wake: IdleWake::Turn,
         ..SessionSetup::default()
@@ -929,7 +931,7 @@ async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
         }
 
         let client = sandbox.connect().await;
-        // Its client comes back, which a restart waits for to go on.
+        // Its client comes back, which a restart need not wait for.
         let _attached = Follower::attach_with_setup(
             &sandbox,
             &receiver,
@@ -939,18 +941,42 @@ async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
         )
         .await;
         let ended_as = settled_job(&sandbox, &client, &receiver).await.state;
-        let (_client, _notifications, shown) = replayed_user_messages(&sandbox, &receiver).await;
-        let senders: Vec<_> = shown
+        let received = async || {
+            let (_client, _notifications, shown) =
+                replayed_user_messages(&sandbox, &receiver).await;
+            shown
+        };
+        if ending == "stop" {
+            assert_eq!(
+                received().await,
+                vec![],
+                "nothing of a held message is saved"
+            );
+            sandbox.prompt_text(&client, &receiver, NEXT).await.unwrap();
+        }
+        let shown = sandbox
+            .poll_until("the message to run", async || {
+                let shown = received().await;
+                shown
+                    .iter()
+                    .any(|(text, _)| text == MESSAGE)
+                    .then_some(shown)
+            })
+            .await;
+        let shown: Vec<_> = shown
             .into_iter()
-            .filter(|(text, _)| text == MESSAGE)
-            .map(|(_, origin)| match origin {
-                Some(MessageOrigin::Session { id, .. }) => Some(id),
-                _ => None,
+            .map(|(text, origin)| match origin {
+                Some(MessageOrigin::Session { id, .. }) => (text, Some(id)),
+                _ => (text, None),
             })
             .collect();
+        let mut expected = vec![(MESSAGE.to_owned(), Some(sender))];
+        if ending == "stop" {
+            expected.insert(0, (NEXT.to_owned(), None));
+        }
         assert_eq!(
-            (ended_as, senders),
-            (state, vec![Some(sender)]),
+            (ended_as, shown),
+            (state, expected),
             "{ending}, log:\n{}",
             sandbox.isolated.daemon_log()
         );

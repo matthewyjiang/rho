@@ -8,12 +8,17 @@ use rho_sdk::{
 };
 use tempfile::TempDir;
 
-use super::{super::reopen::FirstTurn, *};
+use super::{
+    super::{engine::Engine, queue::tests::message, reopen::FirstTurn},
+    *,
+};
 use crate::app::{
     bot::test_support::{Fake, CHANNEL, JOHN},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{insert, isolated_delete_home, opened, until, Load, TEST_BUDGET},
+        sessions::test_sessions::{
+            insert, isolated_delete_home, opened, shown, until, Load, TEST_BUDGET,
+        },
     },
     pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
@@ -66,6 +71,22 @@ impl Answers {
             fake,
             _folder: root,
         }
+    }
+
+    /// With the session knowing that it is the channel's, as one that was
+    /// opened there does.
+    async fn in_its_channel(self) -> Self {
+        let id = self.session.id.clone();
+        self.sessions.loaded().remove(&id);
+        let session = Arc::into_inner(self.session).unwrap();
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
+            runtime.leave_prompt_out_for_tests();
+        }
+        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let session = insert(&self.sessions, LoadedSession { bot, ..session });
+        Self { session, ..self }
     }
 
     /// Runs the daemon's loop until `done`.
@@ -153,11 +174,12 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
         }
         let with = OpenWith::of_open(&session, CallerContext::ROOT);
         let by = Some(PromptedBy::Person);
+        let message = message(question, Owner::Person);
         let Ok(Entered::Started(turn)) = sessions.start_turn(
             &session,
             &mut session.turn(),
             &with,
-            /*key*/ None,
+            Some(&message),
             /*limit*/ None,
             by,
         ) else {
@@ -173,16 +195,7 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
             person: UserInput::text(question),
             context: Default::default(),
         };
-        let end = task
-            .spawn(
-                input,
-                wire::PromptAuthor::Person,
-                marks::Sender::Person,
-                /*written_by*/ None,
-                asker,
-            )
-            .await
-            .unwrap();
+        let end = task.spawn(input, message, asker).await.unwrap();
         assert_eq!(end, TurnEnd::Completed);
     }
     let requests = provider.recorded_requests();
@@ -244,6 +257,38 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     answers.until(taken).await;
     assert_eq!(answers.bots.channels_to_answer(), []);
     assert_eq!(answers.fake.said(), [""; 0]);
+}
+
+// Covers: an @ and what its owner sent to the channel's session, both
+// waiting, answered in the order they came, and at once
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
+    const LONG_AGO: u64 = 201;
+    const IN_2084: u64 = 1 << 63;
+    // An @ written anew counts from then on.
+    for (asks, owner_first) in [
+        (&[LONG_AGO][..], false),
+        (&[IN_2084][..], true),
+        (&[LONG_AGO, IN_2084][..], true),
+    ] {
+        // One more for the reminder that the asker has no answer.
+        let said = ["One.", "Two.", "Three."].map(text);
+        let answers = Answers::on(scripted(said)).await;
+        let answers = answers.in_its_channel().await;
+        let session = &answers.session;
+        let owners = message("owner's", Owner::Person);
+        session.queue_message(&owners).unwrap();
+        for ask in asks {
+            answers.fake.asks(&answers.bots, *ask);
+        }
+
+        let both = || shown(session).len() == 2;
+        answers.until(until(both, "one was not answered")).await;
+
+        let first = shown(session).remove(0);
+        assert_eq!(first == "owner's", owner_first, "{first}");
+    }
 }
 
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in

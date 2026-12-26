@@ -28,7 +28,7 @@ use super::{
     open::config_for_new,
     reopen::{parse_session, saved_file},
     triggers::untrusting,
-    unattended::cannot_open,
+    unattended::{cannot_open, OpenedFor},
     worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
     LoadedSession, Sessions,
 };
@@ -386,7 +386,7 @@ impl Sessions {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
-        let loaded = self.session_unattended(&id).await?;
+        let loaded = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
         if bot.work_of(session)?.told != Told::Yes {
             *loaded.works_for() = Some(bot.clone());
         }
@@ -448,6 +448,20 @@ impl Sessions {
             SessionJob::Last(job) => job.turn.map(|turn| turn.id),
             SessionJob::New | SessionJob::Busy(_) => None,
         }
+    }
+
+    /// Whether `session` has work of the bot whose turn is yet to begin, as
+    /// while it waits for a slot. Until then only the bot's record holds the
+    /// work, so no message is kept that would run in its place after a
+    /// restart, or that would end the record.
+    pub(super) fn work_waits_to_begin(&self, session: &LoadedSession) -> bool {
+        let has_work = self
+            .bots
+            .all()
+            .iter()
+            .any(|bot| bot.has_work_of(session.id.as_str()));
+        let turn = || self.jobs.get(&session.job)?.turn;
+        has_work && !turn().is_some_and(|turn| turn.began)
     }
 
     /// A person wrote in `session`: how it ends is theirs to tell, if it is

@@ -447,6 +447,12 @@ impl SessionRuntime {
         self.restore_child_choice(super::ChildChoice::Own(saved));
     }
 
+    /// Leaves Rho's prompt out, as a channel's session does, which has only
+    /// its host's.
+    pub(in crate::app) fn leave_prompt_out_for_tests(&mut self) {
+        self.build.launch.left_out.system_prompt = true;
+    }
+
     /// The session's choice for the sessions it starts as its file keeps
     /// it, byte for byte.
     pub(in crate::app) fn saved_started_sessions_record_for_tests(&self) -> Option<String> {

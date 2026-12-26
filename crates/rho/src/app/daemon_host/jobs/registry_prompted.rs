@@ -51,7 +51,9 @@ impl PersonWaits {
 }
 
 /// `record`'s new turn started. A person who prompted it waits on it, and
-/// one who acted since the last turn is behind it, whoever started it.
+/// one who acted since the last turn is behind it, whoever started it. One
+/// whose message waited in the queue was there as they sent it, not now (see
+/// [`JobRegistry::person_queued`]).
 pub(super) fn turn_started(record: &mut JobRecord) {
     let Some(turn) = &mut record.turn else {
         return;
@@ -60,7 +62,9 @@ pub(super) fn turn_started(record: &mut JobRecord) {
         turn.prompted_by = Some(PromptedBy::Person);
     }
     if turn.prompted_by == Some(PromptedBy::Person) {
-        record.waiting.person_came();
+        if turn.waited_as.is_empty() {
+            record.waiting.person_came();
+        }
         record.person_waits = PersonWaits::Result;
     }
 }

@@ -539,7 +539,7 @@ impl Service for DaemonHost {
         &self,
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        self.sessions.cancel(params).await
+        self.sessions.cancel(params.into()).await
     }
 
     async fn steer_session_query(

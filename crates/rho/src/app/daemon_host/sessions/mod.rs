@@ -39,7 +39,7 @@ use std::{
     sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOutcome};
+use rho_protocol::{RpcError, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
@@ -157,6 +157,7 @@ mod prompt_keys;
 mod pull_request_wake;
 mod pull_requests;
 mod push;
+mod queue;
 mod queued;
 mod remote_notices;
 mod reopen;
@@ -181,6 +182,8 @@ mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
+mod test_connection;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_push;
@@ -193,6 +196,7 @@ mod transcript;
 mod tree;
 mod triggers;
 mod turn;
+mod turn_slot;
 mod unattended;
 mod unload;
 mod unloaded;
@@ -224,7 +228,7 @@ use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
-use prompt_keys::PromptKeys;
+pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;
 use reopen::ReopenLocks;
@@ -236,7 +240,8 @@ use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
-pub(super) use unattended::SavedOpening;
+use turn_slot::{TurnKind, TurnSlot};
+pub(super) use unattended::{OpenedFor, SavedOpening};
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
@@ -302,6 +307,8 @@ pub(super) struct Sessions {
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
+    /// The messages that wait in each session (see [`queue`]).
+    queues: queue::Queues,
     bots: crate::app::bot::BotRegistry,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
@@ -375,6 +382,9 @@ struct LoadedSession {
     /// attach, a turn's end, a cancel, and the idle unload are ordered by
     /// this lock.
     turn: Mutex<TurnSlot>,
+    /// The messages that wait for a turn; the daemon's own once it adds the
+    /// session (see [`queue`]).
+    queue: Arc<queue::Queue>,
     /// The session's events, as attached clients follow them.
     feed: Feed,
     /// The session's way to the daemon's browser, when the daemon has one,
@@ -459,57 +469,6 @@ struct LoadedSession {
     /// Where its waiting spells go to push, set once the
     /// daemon loads it; a test's session has none (see [`push`]).
     push: std::sync::OnceLock<push::SessionPush>,
-}
-
-/// The state a session's turn lock guards.
-struct TurnSlot {
-    guest: Option<CancellationToken>,
-    /// The turn a guarded steer can reach, from start through finish.
-    active: Option<rho_protocol::TurnId>,
-    /// The cancel of the session's current or last turn. A prompt replaces
-    /// it as its turn starts, and a cancel trips it and the session's
-    /// handle, so a cancel never reaches a turn it did not see start. A
-    /// turn that arms a T3 wake watcher replaces it once more as its run
-    /// ends, so a later cancel still reaches its host calls.
-    cancel: CancellationToken,
-    /// The last turn's end, while a lookup may still mark the session for it.
-    settling: Option<marks::Settling>,
-    /// What the session's current or last turn runs, which decides what a
-    /// prompt sent while it runs does. A prompt sets it as its turn starts.
-    kind: TurnKind,
-    /// The turns prompts naming a key started, which a prompt sent again
-    /// with the key answers as (see [`prompt_keys`]).
-    keys: PromptKeys,
-    /// Whether the session is in use, idle, or unloaded, as the idle unload
-    /// tracks it.
-    residency: Residency,
-    /// What keeps it loaded, as the idle unload's sweeps found it.
-    kept: kept_loaded::KeptLoaded,
-    /// What holds the session, if anything: neither a delete nor the idle
-    /// unload takes a held session. Set and freed by [`Held`].
-    hold: Option<Hold>,
-    /// How many approved plans have switched the session's permission mode.
-    /// The approval names the implementation turn's mode, so a mode change
-    /// still waiting for the runtime when one lands is dropped (see
-    /// `configure`).
-    plan_switches: u64,
-    /// How many turns prompts have started.
-    prompts: u64,
-    /// The prompted turn, as `prompts` counted it, whose `/compact` last
-    /// reduced the conversation, which a
-    /// [`rho_protocol::SessionChange::ModelAfterCompaction`] waits for.
-    compacted_prompt: Option<u64>,
-}
-
-/// What a session's turn runs, as far as a prompt sent meanwhile goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TurnKind {
-    /// A prompt: one sent meanwhile is refused as busy.
-    Prompt,
-    /// A T3 wake watcher's wait (see [`t3_wake`]), which the watch sets: one
-    /// sent meanwhile, as T3 Code sends once restarted after its `rho acp`
-    /// was killed, cancels the wait and runs once it ended, resuming it.
-    WakeWait,
 }
 
 /// Whether a session being added is new to the daemon or one it reopened,
@@ -613,6 +572,7 @@ impl LoadedSession {
             mcp: Mutex::new(mcp),
             command_menu: Mutex::new(command_menu),
             background,
+            queue: queue::Queue::detached(),
             feed,
             browser,
             model_slot,
@@ -629,6 +589,7 @@ impl LoadedSession {
                 guest: None,
                 active: None,
                 cancel: CancellationToken::new(),
+                stopped: false,
                 settling: None,
                 kind: TurnKind::Prompt,
                 keys,
@@ -788,6 +749,7 @@ impl Sessions {
             myself: Weak::clone(myself),
             settings,
             subagents,
+            queues: queue::Queues::open(&rho_home.join("daemon"), &jobs, Weak::clone(myself)),
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),
@@ -887,6 +849,8 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        entry.queue = self.queues.of(&session, entry.persistence);
+        entry.forget_begun_messages(&self.jobs, job.job());
         entry.feed.seed_spend(spend);
         // Before its idle watcher starts.
         self.let_lost_wake(&entry).await;
@@ -914,6 +878,7 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    self.apply_settings_left(&entry);
                     let _ = entry.push.set(push::SessionPush::new(
                         Arc::clone(&self.push),
                         self.push_context(),
@@ -942,6 +907,8 @@ impl Sessions {
                     // Once `loaded` is free: it takes other sessions' turn
                     // locks.
                     self.tell_untold_ends(&entry);
+                    entry.show_queue();
+                    entry.look_at_queue();
                     return Ok(entry);
                 }
                 Err(error) => break 'added error,
@@ -957,18 +924,6 @@ impl Sessions {
             }
         }
         Err(refused)
-    }
-
-    /// Cancels a session's turn, if one is under way, even one that has not
-    /// begun its prompt yet.
-    pub(super) async fn cancel(
-        &self,
-        params: SessionCancelParams,
-    ) -> Result<SessionCancelResponse, RpcError> {
-        if let Some(session) = self.loaded_session(&params.session).await? {
-            session.cancel_turn();
-        }
-        Ok(SessionCancelResponse {})
     }
 
     fn loaded(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<LoadedSession>>> {

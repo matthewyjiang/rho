@@ -514,6 +514,7 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::Sync(_)
+            | Self::Queue(_)
             | Self::Browser(_)
             | Self::Mesh(_)
             | Self::Host(_) => return,

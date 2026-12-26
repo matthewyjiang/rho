@@ -51,7 +51,9 @@
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
-//! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
+//! | [`SESSION_QUEUE_READ`] | [`SessionQueueMessageParams`] | [`SessionQueueReadResponse`] |
+//! | [`SESSION_QUEUE_REMOVE`] | [`SessionQueueMessageParams`] | [`SessionQueueRemoveResponse`] |
+//! | [`SESSION_CANCEL`] | [`SessionCancelQuery`]: [`SessionCancelParams`], with the turn it is for beside it | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerQuery`]: [`SessionAnswerParams`], with a push's fingerprint beside it | [`SessionAnswerResponse`] |
@@ -261,6 +263,7 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_feature;
 mod daemon_stopping;
 mod daemon_update;
 mod device;
@@ -316,11 +319,13 @@ mod providers;
 mod pull_request;
 mod pull_request_custom;
 mod pull_request_detail;
+mod queue;
 mod runtime;
 mod runtime_login;
 mod seen;
 mod session;
 mod session_address;
+mod session_cancel;
 mod session_commands;
 mod session_control;
 mod session_evidence;
@@ -357,6 +362,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_feature::*;
 pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
@@ -412,11 +418,13 @@ pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_custom::*;
 pub use pull_request_detail::*;
+pub use queue::*;
 pub use runtime::*;
 pub use runtime_login::*;
 pub use seen::*;
 pub use session::*;
 pub use session_address::*;
+pub use session_cancel::*;
 pub use session_commands::*;
 pub use session_control::*;
 pub use session_evidence::*;
@@ -578,7 +586,10 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
-        SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
+        SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
+        SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
+        // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
+        SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,

@@ -51,7 +51,7 @@ impl UnsentPrompt {
     /// fatal.
     pub(super) fn track(&self, save: &PromptSave, sent: &CliPrompt) {
         let written = match save {
-            PromptSave::First(_) => serde_json::to_vec(sent)
+            PromptSave::First(..) => serde_json::to_vec(sent)
                 .map_err(std::io::Error::other)
                 .and_then(|bytes| crate::config_writer::write_bytes_atomically(&self.path, &bytes))
                 .and_then(|()| remove_if_present(&self.legacy_path)),

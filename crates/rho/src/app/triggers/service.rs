@@ -611,6 +611,18 @@ impl Triggers {
         self.record(|book| book.spoke(by, session));
     }
 
+    /// Whether what `session` does goes back to a trigger's run, which no
+    /// person's message ended since.
+    pub(crate) fn is_triggered(&self, session: &SessionId) -> bool {
+        self.book().is_triggered(session)
+    }
+
+    /// `session` reads a message that [went back](Self::is_triggered) to a
+    /// trigger's run as it was sent, whatever its sender did since.
+    pub(crate) fn reads_triggered(&self, session: &SessionId) {
+        self.record(|book| book.reads_triggered(session));
+    }
+
     /// `session` was deleted, and its triggers go with it.
     pub(crate) fn forget(&self, session: &SessionId) {
         self.record(|book| book.forget(session));

@@ -168,6 +168,9 @@ struct FeedState {
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
+    /// The messages that wait in its queue, as the last queue event sent
+    /// them.
+    queue: wire::SessionQueue,
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
@@ -246,6 +249,8 @@ pub(super) struct Attached {
     pub(super) options: wire::SessionOptions,
     /// The session's background work as of the attach.
     pub(super) background: Vec<wire::BackgroundWork>,
+    /// What waits in its queue as of the attach.
+    pub(super) queue: wire::SessionQueue,
     pub(super) subscription: Subscription,
 }
 
@@ -268,6 +273,7 @@ pub(super) fn attach_response(
         title,
         options,
         background,
+        queue,
         subscription,
     } = attached;
     let response = wire::SessionAttachResponse {
@@ -287,6 +293,9 @@ pub(super) fn attach_response(
     };
     let mut answer = wire::SessionAttachAnswer::new(response);
     from.answer(&mut answer);
+    if !queue.messages.is_empty() {
+        answer = answer.with_queue(queue);
+    }
     (answer.with_missing(missing), subscription)
 }
 
@@ -333,6 +342,7 @@ impl Feed {
                 engine: None,
                 runtime_options: None,
                 background: Vec::new(),
+                queue: wire::SessionQueue::default(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: Default::default(),
                 saved_usage: Default::default(),
@@ -677,6 +687,7 @@ impl Feed {
             title: state.title.clone(),
             options: state.options.clone(),
             background: state.background.clone(),
+            queue: state.queue.clone(),
             subscription,
         }
     }
@@ -914,6 +925,7 @@ impl FeedState {
                 self.runtime_options = Some(options.clone());
             }
             wire::SessionEvent::Background { work } => self.background.clone_from(work),
+            wire::SessionEvent::Queue(queue) => self.queue = (**queue).clone(),
             wire::SessionEvent::PullRequests { pull_requests } => {
                 self.pull_requests = (**pull_requests).clone();
             }
@@ -953,6 +965,8 @@ impl FeedState {
 mod guest;
 #[path = "feed_history.rs"]
 mod history;
+#[path = "feed_queue.rs"]
+mod queue;
 #[path = "feed_replay.rs"]
 mod replay;
 #[path = "feed_settled.rs"]

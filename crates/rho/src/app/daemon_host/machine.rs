@@ -22,7 +22,8 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionQueueMessageParams,
+    SessionQueueReadResponse, SessionQueueRemoveResponse, ShellService, SlowClose,
     TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
     TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
     TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
@@ -38,7 +39,7 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    sessions::{session_environment, GuestInstalls},
+    sessions::{session_environment, Asker, GuestInstalls},
 };
 use crate::{
     app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
@@ -350,6 +351,49 @@ impl rho_protocol::TriggerService for Machine {
     }
 }
 
+impl rho_protocol::QueueService for Machine {
+    async fn read(
+        &self,
+        params: SessionQueueMessageParams,
+    ) -> Result<SessionQueueReadResponse, RpcError> {
+        let asker = asker_of(&params)?;
+        self.sessions()?
+            .read_queued(&params.session, &params.turn, &asker)
+    }
+
+    async fn remove(
+        &self,
+        params: SessionQueueMessageParams,
+    ) -> Result<SessionQueueRemoveResponse, RpcError> {
+        let asker = asker_of(&params)?;
+        self.sessions()?
+            .remove_queued(&params.session, &params.turn, &asker)
+    }
+
+    async fn stop_turn(
+        &self,
+        params: rho_protocol::SessionCancelParams,
+        turn: rho_protocol::TurnId,
+    ) -> Result<rho_protocol::SessionCancelResponse, RpcError> {
+        let query = rho_protocol::SessionCancelQuery::of_turn(params, turn);
+        self.sessions()?.cancel(query).await
+    }
+}
+
+/// Who asks for one queued message: the session it names, else a person's
+/// client, else an agent's.
+fn asker_of(params: &SessionQueueMessageParams) -> Result<Asker, RpcError> {
+    match &params.from {
+        Some(session) => Ok(Asker::Session(
+            super::wire::session_from_wire(session).map_err(|_| {
+                RpcError::new(rho_protocol::ErrorCode::InvalidParams, "not a session id")
+            })?,
+        )),
+        None if params.from_person() => Ok(Asker::Person),
+        None => Ok(Asker::Agent),
+    }
+}
+
 impl HostService for Machine {
     async fn guest_create(
         &self,
@@ -598,6 +642,10 @@ impl HostService for Machine {
     }
 
     fn triggers(&self) -> &impl rho_protocol::TriggerService {
+        self
+    }
+
+    fn queue(&self) -> &impl rho_protocol::QueueService {
         self
     }
 

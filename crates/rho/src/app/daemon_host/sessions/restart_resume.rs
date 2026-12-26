@@ -9,9 +9,8 @@
 //! to continue: a prompt still waiting for its turn to begin is refused as
 //! stopping, which a client such as the TUI sends again to the restarted
 //! daemon. A prompt answered before its turn began, as one queued for
-//! capacity or waiting on a handoff (`DaemonView::accept`), is saved as its
-//! turn ends, which then counts as begun; a session on another runtime loses
-//! it. A continuing turn counts as begun from its start,
+//! capacity or waiting on a handoff (`DaemonView::accept`), waits in the
+//! session's `queue`, which the restarted daemon runs on. A continuing turn counts as begun from its start,
 //! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
@@ -56,10 +55,12 @@ use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
+    queue::CutOff,
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
 use crate::app::{
+    daemon_host::jobs::JobId,
     session_events::{RESUME_NOTE, RESUME_NOTICE},
     session_runtime::{Turn, TurnStart},
 };
@@ -88,6 +89,12 @@ impl RestartResumes {
 }
 
 impl Sessions {
+    /// Whether the interrupted turn continues on its own, either as a
+    /// resumed turn or by running its queued message again.
+    pub(super) fn goes_on(&self, id: &SessionId) -> bool {
+        self.restart_resumes.waits(id) || self.queues.cut_off(id) == Some(CutOff::RunsOn)
+    }
+
     /// Continues the turns of `sessions`, which the restart that ran this
     /// daemon interrupted, as clients attach to them. Call once, as the
     /// daemon starts.
@@ -124,7 +131,8 @@ impl Sessions {
         }
         let started = self.continue_interrupted(session, turn);
         if started.is_none() {
-            self.tell_owed_it_stays(session);
+            session.hand_over_remote();
+            self.tell_starter_it_stays(&session.job);
         }
         started
     }
@@ -142,6 +150,9 @@ impl Sessions {
                 pull_requests: self.pull_requests.at_turn_end(),
             }
             .spawn_daemon(resume_turn());
+        } else {
+            // It waited while that turn might continue.
+            session.look_at_queue();
         }
     }
 
@@ -176,7 +187,7 @@ impl Sessions {
             session,
             turn,
             &with,
-            /*key*/ None,
+            /*message*/ None,
             /*limit*/ None,
             prompted_by,
         ) {
@@ -201,9 +212,9 @@ impl Sessions {
                 );
                 Some(started)
             }
-            // Neither comes of a turn that names no key in a session that
+            // None comes of a turn that names no key in a session that
             // takes the daemon's turns, which never runs a wake wait.
-            Ok(Entered::SentAgain { .. } | Entered::BehindWakeWait) => None,
+            Ok(Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait) => None,
             Err(error) => {
                 tracing::warn!(
                     session = %session.id,
@@ -218,19 +229,19 @@ impl Sessions {
 }
 
 impl Sessions {
-    /// Tells each session `session`'s interrupted turn, which no turn
-    /// continues after all, owes its end that it stays interrupted, if that
-    /// session is loaded: it was told nothing as it loaded, since the
-    /// turn waited to continue then (see `peer_wake`). One that loads later
-    /// is told as it loads. One on another machine is handed the end now,
-    /// as the stop that interrupted the turn left it (see `remote_notices`).
-    fn tell_owed_it_stays(&self, session: &LoadedSession) {
-        session.hand_over_remote();
-        for (_, to) in self.jobs.owed_of(&session.job) {
+    /// Tells the sessions that wait for the end of job `job`'s interrupted
+    /// turn, which does not go on by itself after all, that it stays so, if
+    /// they are loaded: they were told nothing as they loaded, since the turn
+    /// was to go on then (see `peer_wake`). One that loads later is told as
+    /// it loads. One on another machine is handed the end now, as the stop
+    /// that interrupted the turn left it (see `remote_notices`).
+    pub(super) fn tell_starter_it_stays(&self, job: &JobId) {
+        self.hand_over_end(job);
+        for (_, to) in self.jobs.owed_of(job) {
             let loaded = self.loaded_at(&to);
             let inbox = loaded.as_ref().and_then(|to| to.peer_wake.inbox());
             if let Some(inbox) = inbox {
-                if let Some(untold) = self.jobs.untold_end(&session.job, &to) {
+                if let Some(untold) = self.jobs.untold_end(job, &to) {
                     self.tell_untold(inbox, &to, untold);
                 }
             }

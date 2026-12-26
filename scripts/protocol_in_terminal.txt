@@ -35,6 +35,7 @@ event/plan tui
 event/provider_request tui
 event/provider_retry tui
 event/pull_requests tui
+event/queue gap: seeing the messages that wait in Rho
 event/response_discarded tui
 event/runtime_options gap: seeing and changing a runtime's own options
 event/started_session_defaults gap: choosing what a session's child sessions run with
@@ -258,6 +259,8 @@ rho/session/pull_request/link tui
 rho/session/pull_request/list tui
 rho/session/pull_request/show tui
 rho/session/pull_request/unlink tui
+rho/session/queue/read gap: taking a waiting message back in full
+rho/session/queue/remove gap: removing a waiting message
 rho/session/rename tui
 rho/session/report no: the TUI reads rho/session/inspect
 rho/session/rewind tui

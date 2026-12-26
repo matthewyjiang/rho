@@ -218,6 +218,9 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                                 crate::app::peer_sessions::Stop::Asking { ask } => {
                                     panic!("{name}: asks {ask:?}, which no step does")
                                 }
+                                crate::app::peer_sessions::Stop::Held => {
+                                    panic!("{name}: holds a message, which no step queues")
+                                }
                             });
                     stops.push(stop);
                 }

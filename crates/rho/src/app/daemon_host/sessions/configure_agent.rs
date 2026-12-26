@@ -27,7 +27,7 @@ pub(super) async fn agent_change(
         session.require(needs)?;
     }
     let changed = match change {
-        Change::PermissionMode(mode) => turns.set_permission_mode(mode),
+        Change::PermissionMode(mode) => session.set_agent_mode(turns, mode).await,
         Change::Model { model, .. } if needs == wire::SessionCapability::SwitchModel => {
             turns.set_model(model.model)
         }

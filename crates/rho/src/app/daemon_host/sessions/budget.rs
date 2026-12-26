@@ -89,17 +89,13 @@ use super::{
         wire::state_event,
     },
     agent_activity::AgentActivity,
-    turn::DaemonView,
+    turn::{DaemonView, NotAccepted},
     LoadedSession,
 };
 use crate::{
     acp_runtime::agent_tools::AgentRequest,
     app::agent_concurrency::{Budget, RuntimePermits},
 };
-
-/// A turn cancelled, or stopped by the daemon's stop, while it waited for
-/// its first slot.
-pub(super) struct Withdrawn;
 
 /// What a turn runs with in the budget.
 pub(super) enum Slot {
@@ -122,7 +118,7 @@ pub(super) async fn admit(
     budget: Option<Box<TurnBudget>>,
     cancel: &CancellationToken,
     stopping: &CancellationToken,
-) -> Result<Slot, Withdrawn> {
+) -> Result<Slot, NotAccepted> {
     let Some(budget) = budget else {
         return Ok(Slot::Unbudgeted);
     };
@@ -137,9 +133,7 @@ pub(super) async fn admit(
         Some(permits) => permits,
         None => {
             // Answered as begun, but not recorded so: nothing ran yet.
-            if !view.accept() {
-                return Err(Withdrawn);
-            }
+            view.accept()?;
             tokio::select! {
                 biased;
                 () = stopping.cancelled() => None,
@@ -147,7 +141,7 @@ pub(super) async fn admit(
             }
         }
     }
-    .ok_or(Withdrawn)?;
+    .ok_or(NotAccepted::Cancelled)?;
     view.session.admitted();
     Ok(Slot::Budgeted { permits, line })
 }

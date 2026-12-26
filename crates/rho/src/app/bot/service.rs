@@ -212,6 +212,9 @@ pub(super) struct Live {
     /// The permission to write that the bot lacks in an added channel or its
     /// threads, as Discord calls it.
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
+    /// The channels a task of the daemon answers in now (see
+    /// [`Bots::attend`]).
+    pub(super) attended: BTreeSet<ChannelId>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
     pub(super) refreshing: Option<ServerId>,
@@ -307,6 +310,7 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            attended: BTreeSet::new(),
             refreshing: None,
             removal_failed: None,
         }

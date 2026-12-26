@@ -65,15 +65,13 @@ impl PersonTurn {
         turn: &wire::TurnId,
         input: &TurnInput,
     ) -> Option<Self> {
-        let TurnInput::Prompt {
-            input,
-            author: wire::PromptAuthor::Person,
-            sender: marks::Sender::Person,
-            ..
-        } = input
-        else {
+        let TurnInput::Prompt { input, message, .. } = input else {
             return None;
         };
+        if message.author != wire::PromptAuthor::Person || message.sender() != marks::Sender::Person
+        {
+            return None;
+        }
         let saves = session.persistence == SessionPersistence::Saved;
         if !saves
             || session.bot.is_some()

@@ -547,6 +547,11 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<super::TurnError>,
     },
+    /// The session's queue changed: all of it, replacing the last one this
+    /// stream or the attach answer ([`super::SessionAttachAnswer::queue`])
+    /// gave.
+    // Boxed so the largest event stays small on every queue.
+    Queue(Box<super::SessionQueue>),
     /// The tokens the session has used so far, over the same requests as
     /// [`Self::Usage`]'s cost: every purpose (turns, compaction, titles,
     /// prompt suggestions, keep-warm pings, advisor, permission classifier)

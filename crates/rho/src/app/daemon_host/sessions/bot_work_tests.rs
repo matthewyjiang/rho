@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
-    SessionAnswerQuery, SessionPromptParams,
+    methods::SessionPromptQueried, BotLevel, ClientEnvironment, ContentBlock, InputAnswer,
+    PromptAuthor, SessionAnswerParams, SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
 };
 
 use super::*;
@@ -9,17 +9,19 @@ use crate::{
     app::{
         bot::test_support::{Fake, CHANNEL, JOHN},
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
-                test_sessions::{isolated_delete_home, load, prompts_shown, until, Load},
+                test_connection::connect_person,
+                test_sessions::{isolated_delete_home, load, load_on, prompts_shown, until, Load},
             },
         },
         pull_requests::ScriptedForge,
+        session_runtime::HangUntilCancel,
     },
-    caller_context::Workspaces,
+    caller_context::{CallerContext, Workspaces},
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
@@ -211,6 +213,61 @@ async fn a_prompt_of_a_linked_machine_that_names_no_session_takes_work_over() {
         }
         () = taken_over => {}
     }
+}
+
+/// A message to `session`, which may wait.
+fn may_wait(session: &LoadedSession) -> SessionPromptQuery {
+    SessionPromptQuery::from(SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: session_to_wire(session.id.clone()),
+        content: vec![ContentBlock::Text { text: "hi".into() }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    })
+    .queued()
+}
+
+// Covers: the channel told what a session answers its person, whose message
+// waits there for the end of the work; and work that is lost with a restart,
+// since a message was kept, which ends its record, before it began
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_message_waits_for_work_only_once_that_began() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+    let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bots.clone());
+    let hangs = Arc::new(HangUntilCancel);
+    let session = load_on(&sessions, &root, Load::Saved, hangs).await;
+    let level = BotLevel::Work;
+    bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+    fake.asks_for_work(&bots, "Fix the door");
+    let (question, _) = bots.open_approvals().remove(0);
+    let deciding = bots.decide(&question).unwrap();
+    assert!(deciding.started(session.id.as_str()).unwrap());
+    drop(deciding);
+    let turn = TurnRecord::starting(/*key*/ None);
+    let id = turn.id.clone();
+    let jobs = &sessions.jobs;
+    jobs.start_turn(&session.job, turn, CallerContext::ROOT)
+        .unwrap();
+
+    let person = connect_person(&sessions).await;
+    let message = may_wait(&session);
+    let early = person.request::<SessionPromptQueried>(&message).await;
+    let refused = early.err().and_then(|error| error.error_code());
+    assert_eq!(
+        (refused, bots.works().len()),
+        (Some(ErrorCode::SessionBusy), 1)
+    );
+
+    jobs.turn_began(&session.job, &id, /*message*/ None);
+    let sent = person.request::<SessionPromptQueried>(&message).await;
+    let sent = sent.unwrap();
+    assert_eq!((sent.queued, bots.works()), (true, vec![]));
 }
 
 // Covers: work lost, or started twice, when Rho ends right after the yes: the
