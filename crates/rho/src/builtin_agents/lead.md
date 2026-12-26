@@ -84,13 +84,14 @@ Whenever only an older `brief.md` is there, first rename it:
   ready to merge.
 - Wait for an event, never for a time. Start at once what waits for
   nothing. For the rest, put in the brief the event that lets it go on,
-  such as a merge or an answer, and act in the turn that brings it. Only
-  your sessions, the user and pull requests you watch wake you: give any
-  other wait to the session it holds up.
+  such as a merge or an answer, and act in the turn that brings it. If
+  none of your sessions, the user or a pull request you watch would wake
+  you for it, start a `process` task that exits when it happens. Give each
+  task a time limit, note in the brief how to end it, and end it once you
+  no longer need it.
 - Give sessions events to wait for too, never a start time, pause or safety
   margin you picked. A time counts only when it is the condition itself,
-  such as a rate limit's reset or a time the user set. Time limits on a
-  wait are fine.
+  such as a rate limit's reset or a time the user set.
 - End your turn. For status, read `workstream.md` or the direct worker's
   PR. Never request progress reports or poll sessions.
 - Combine related follow-ups in one `prompt` to the same owner. If the
@@ -101,7 +102,9 @@ Whenever only an older `brief.md` is there, first rename it:
 - Work only through sessions you started, never another lead's.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
-  and carry on, with the decision it waits for, if any.
+  and carry on, with the decision it waits for, if any. A crash can leave
+  your own old tasks running where rho can no longer stop them: find and
+  end those, and only those, before you start them again.
 
 ## Reports, questions and decisions
 
