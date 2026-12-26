@@ -25,8 +25,9 @@
 //! turn is told so (see `peer_wake`). A turn of a session a prompt
 //! reopened, with the setup of a client that had closed it, stays interrupted
 //! too, unless a client followed the session as the turn started. A
-//! continuing turn tells the session that started the interrupted one of its
-//! end, as that turn would have.
+//! continuing turn tells each session the interrupted one owed its end, the
+//! one that started it and one whose message joined it, as that turn would
+//! have.
 //!
 //! A session's idle watcher, which starts as the attach adds the session,
 //! can find a result waiting before the attach takes the turn lock, such as
@@ -123,7 +124,7 @@ impl Sessions {
         }
         let started = self.continue_interrupted(session, turn);
         if started.is_none() {
-            self.tell_starter_it_stays(session);
+            self.tell_owed_it_stays(session);
         }
         started
     }
@@ -167,7 +168,7 @@ impl Sessions {
             return None;
         };
         // The interrupted turn's, read before the continuing turn replaces it.
-        let starter = self.jobs.starter_of(&session.job);
+        let owed = self.jobs.owed_of(&session.job);
         let prompted_by = self.jobs.prompted_by(&session.job);
         let interrupted = self.jobs.interrupted_turn(&session.job);
         let with = OpenWith::of_open(session, grant);
@@ -180,8 +181,8 @@ impl Sessions {
             prompted_by,
         ) {
             Ok(Entered::Started(started)) => {
-                if let Some(starter) = starter {
-                    self.carry_starter(session, &started.id, starter);
+                for (owed_as, to) in owed {
+                    self.carry_owed(session, &started.id, owed_as, to);
                 }
                 if let Some(interrupted) = interrupted {
                     self.triggers.continued(&interrupted);
@@ -217,24 +218,21 @@ impl Sessions {
 }
 
 impl Sessions {
-    /// Tells the session whose call started `session`'s interrupted turn,
-    /// which no turn continues after all, that it stays interrupted, if
-    /// that session is loaded: it was told nothing as it loaded, since the
+    /// Tells each session `session`'s interrupted turn, which no turn
+    /// continues after all, owes its end that it stays interrupted, if that
+    /// session is loaded: it was told nothing as it loaded, since the
     /// turn waited to continue then (see `peer_wake`). One that loads later
     /// is told as it loads. One on another machine is handed the end now,
     /// as the stop that interrupted the turn left it (see `remote_notices`).
-    fn tell_starter_it_stays(&self, session: &LoadedSession) {
+    fn tell_owed_it_stays(&self, session: &LoadedSession) {
         session.hand_over_remote();
-        let Some(starter) = self.jobs.starter_of(&session.job) else {
-            return;
-        };
-        let loaded = self.loaded_at(&starter);
-        if let Some(inbox) = loaded
-            .as_ref()
-            .and_then(|starter| starter.peer_wake.inbox())
-        {
-            if let Some(untold) = self.jobs.untold_end(&session.job, &starter) {
-                self.tell_untold(inbox, &starter, untold);
+        for (_, to) in self.jobs.owed_of(&session.job) {
+            let loaded = self.loaded_at(&to);
+            let inbox = loaded.as_ref().and_then(|to| to.peer_wake.inbox());
+            if let Some(inbox) = inbox {
+                if let Some(untold) = self.jobs.untold_end(&session.job, &to) {
+                    self.tell_untold(inbox, &to, untold);
+                }
             }
         }
     }

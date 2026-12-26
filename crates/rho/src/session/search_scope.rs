@@ -28,6 +28,13 @@ pub(crate) enum Scope {
     Current,
 }
 
+impl Scope {
+    /// What a read that names no scope sees.
+    pub(super) fn every_session() -> Self {
+        Self::All
+    }
+}
+
 /// The session that searches.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Caller<'a> {

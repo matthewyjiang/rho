@@ -1,0 +1,182 @@
+//! `prompt` and `steer`: a message to a session. `prompt` starts the
+//! session's next turn or joins the running one, whichever the daemon takes:
+//! it prompts, steers once the daemon refuses that as busy, and starts over
+//! once no turn takes the steer, as when the turn just ended or has yet to
+//! begin. The message goes in once, since it is sent again only after the
+//! daemon refused it; an answer that was lost fails the call, which then
+//! says that the message may have arrived ([`ControlError::MaybeSent`]).
+
+use std::time::Duration;
+
+use rho_protocol::{
+    methods::SessionSteerQueried, ErrorCode, IdempotencyKey, SessionSteerParams, SessionSteerQuery,
+    SteerId,
+};
+
+use super::{
+    error_code, prompt_content, remote_hop,
+    router::{Reached, Routed, Sender},
+    Caller, ControlError, News, PromptParams, PromptedTurn, Refusal, SessionControl, SteerParams,
+    SteerResult,
+};
+use crate::app::{peer_sessions::Registration, session_commands::may_be_command};
+
+/// How long `prompt` waits before each further try while the session is busy
+/// and its turn takes no input: 30 s in all, `wait`'s default. A turn that
+/// starts or ends does so in milliseconds, one that reopens its session's MCP
+/// servers in seconds, and `/compact` takes up to a minute.
+const PAUSES: [Duration; 8] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(7),
+    Duration::from_secs(7),
+    Duration::from_secs(8),
+];
+
+impl SessionControl {
+    /// Sends the session a message, which starts its next turn or joins the
+    /// running one, and says what the caller hears of that turn.
+    ///
+    /// The holder's session cap counts turns it starts, so at the cap the
+    /// message may still join one. A session's own turn is the one it runs,
+    /// so a prompt of itself is refused as busy, not joined. A command, such
+    /// as `/compact`, joins none either: a turn under way reads any message
+    /// as text. At the cap the daemon is not asked to start a turn, so it
+    /// does not say whether the caller's permission mode reaches the
+    /// session: a caller held to one joins nothing then.
+    pub(super) async fn prompt(
+        &self,
+        caller: &Caller,
+        at: &Routed,
+        params: PromptParams,
+    ) -> Result<(PromptedTurn, News), ControlError> {
+        let content = prompt_content(&params.prompt)?;
+        let own = at.address().is_none() && caller.session.as_ref() == Some(&at.session);
+        let joins = !may_be_command(&params.prompt);
+        let held_to_mode = caller.child_context().scope.max_mode.is_some();
+        let mut pauses = PAUSES.into_iter();
+        loop {
+            let started = async {
+                // Held for this try alone, so the holder's other starts
+                // never wait out the pauses.
+                let _admitted = self.admit(caller, Some(at)).await?;
+                let reached = self.reached(&at.target)?;
+                self.start_turn(&caller.on(&at.target), at, &reached, content.clone())
+                    .await
+            };
+            let refused = match started.await {
+                Ok(()) => return Ok((PromptedTurn::Started, News::started(caller, &at.target))),
+                Err(error) if own => return Err(error),
+                Err(error) => error,
+            };
+            let capped = matches!(refused, ControlError::Refused(Refusal::Sessions { .. }));
+            if !capped && error_code(&refused) != Some(ErrorCode::SessionBusy) {
+                return Err(refused);
+            }
+            if joins && !(capped && held_to_mode) {
+                match self.join(caller, at, &params.prompt).await {
+                    Ok(news) => return Ok((PromptedTurn::Joined, news)),
+                    Err(ControlError::NotSteerable(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if capped {
+                return Err(refused);
+            }
+            let Some(pause) = pauses.next() else {
+                return Err(ControlError::NotTaken {
+                    session: at.shown(),
+                    why: match refused {
+                        ControlError::Daemon(super::DaemonError::Request(
+                            rho_protocol::ClientError::Rpc { error, .. },
+                        )) => error.message,
+                        other => other.to_string(),
+                    },
+                });
+            };
+            tracing::debug!(
+                session = %at.shown(),
+                error = %refused,
+                ?pause,
+                "a prompt found neither a free session nor a turn taking input; waiting to send its message again"
+            );
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    /// Adds `text` to the running turn of the session `at` names, and says
+    /// what the caller hears of that turn.
+    async fn join(&self, caller: &Caller, at: &Routed, text: &str) -> Result<News, ControlError> {
+        let registration = match (&caller.told, at.addressed()) {
+            (Some(inbox), Some(session)) if at.address().is_none() => Some(inbox.register(session)),
+            _ => None,
+        };
+        let key = registration.as_ref().map(Registration::key);
+        self.send_steer(caller, at, text.to_owned(), key).await?;
+        Ok(match (registration, &caller.told) {
+            (Some(registration), _) if registration.claimed() => News::Joined,
+            (_, Some(_)) => News::JoinedUntold,
+            (_, None) => News::None,
+        })
+    }
+
+    /// Stages text for the running turn's next model request, as sent by
+    /// the calling session. The daemon answers as soon as the turn staged
+    /// it, and refuses at once a session with no turn taking input.
+    pub(super) async fn steer(
+        &self,
+        caller: &Caller,
+        at: &Routed,
+        params: SteerParams,
+    ) -> Result<SteerResult, ControlError> {
+        let id = self
+            .send_steer(caller, at, params.prompt, /*key*/ None)
+            .await?;
+        Ok(SteerResult {
+            id,
+            session: at.shown(),
+        })
+    }
+
+    /// Steers the session `at` names with `text`, under `key`. One to
+    /// another machine's session is held to the calling session's
+    /// peer-conversation budget here, as a prompt is (see `start_turn`).
+    async fn send_steer(
+        &self,
+        caller: &Caller,
+        at: &Routed,
+        text: String,
+        key: Option<IdempotencyKey>,
+    ) -> Result<SteerId, ControlError> {
+        let reached: Reached<'_> = self.reached(&at.target)?;
+        let hop = remote_hop(caller, at, &reached)?;
+        let mut query = SessionSteerQuery::from(SessionSteerParams {
+            session: at.session.clone(),
+            text,
+        });
+        query.idempotency_key = key;
+        match reached.sender(caller) {
+            Sender::Here(from) => query.from = from,
+            Sender::There(from) => query = query.sent_from(from),
+            // The other machine takes it as this machine's: it names no
+            // session there to tell of the turn.
+            Sender::Machine { .. } | Sender::Nobody => {}
+        }
+        // Unbounded but by the link, as a prompt is: a message given up on
+        // here might still go in there, and be sent again.
+        let steered = reached
+            .request_unbounded::<SessionSteerQueried>(&query, "took the message")
+            .await
+            .map_err(|error| match error_code(&error) {
+                Some(ErrorCode::NotSteerable) => ControlError::NotSteerable(at.shown()),
+                _ => at.message_error(error),
+            })?;
+        if let Some(count) = hop {
+            count();
+        }
+        Ok(steered.id)
+    }
+}

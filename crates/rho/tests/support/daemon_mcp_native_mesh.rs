@@ -361,15 +361,9 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     let prompted = linked
         .ask(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}))
         .await;
-    // Steerable once its turn reads input, past its start.
-    let steered = linked
-        .a
-        .poll_until("the worker's turn to take a steer", async || {
-            linked
-                .ask(json!({"action": "steer", "session": worker, "prompt": "hurry"}))
-                .await
-                .ok()
-        })
+    // Its turn starts or runs by now, so this one joins it.
+    let joined = linked
+        .ask(json!({"action": "prompt", "session": worker, "prompt": "hurry"}))
         .await;
     let cancelled = linked
         .ask(json!({"action": "cancel", "session": worker}))
@@ -422,13 +416,13 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     assert_eq!(
         (
             prompted.map(|prompted| prompted["session"].clone()),
-            steered["session"].clone(),
+            joined.map(|joined| (joined["session"].clone(), joined["turn"].clone())),
             cancelled.map(|cancelled| cancelled["session"].clone()),
             ended["state"].clone(),
         ),
         (
             Ok(json!(worker)),
-            json!(worker),
+            Ok((json!(worker), json!("joined"))),
             Ok(json!(worker)),
             json!("cancelled"),
         )
