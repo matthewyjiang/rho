@@ -180,7 +180,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     assert!(bots.open_approvals().is_empty());
     bots.set_lead(CHANNEL, /*lead*/ None).unwrap();
     sessions.show_bot_approvals_now(&bots).await;
-    assert!(bots.requests(/*required*/ false).is_empty());
+    assert!(bots.requests(/*waiting*/ false).is_empty());
     assert_eq!(status(first.clone()).await.unwrap().session, None);
     assert_eq!(prompts_shown(&recipient), 1);
     assert_eq!(prompts_shown(&other_lead), 0);

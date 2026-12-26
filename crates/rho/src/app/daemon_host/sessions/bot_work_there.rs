@@ -316,7 +316,7 @@ impl Sessions {
         let id = wire::SessionId::new(session);
         let look_from = |cursor| look(machine.name.clone(), link.clone(), id.clone(), cursor);
         if on.told != Told::Yes {
-            let look = match look_from(None).await {
+            let look = match look_from(/*cursor*/ None).await {
                 Ok(look) => look,
                 Err(error) if error.is_unknown_session() => {
                     return match on.told {
@@ -358,7 +358,9 @@ impl Sessions {
                     Ok(_) => {}
                     Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
                         // Its person may have been first by a moment.
-                        let look = look_from(None).await.map_err(|error| error.to_string())?;
+                        let look = look_from(/*cursor*/ None)
+                            .await
+                            .map_err(|error| error.to_string())?;
                         if look.person_wrote {
                             return Ok(taken_over(bot, session));
                         }
@@ -381,7 +383,9 @@ impl Sessions {
         }
         if let (JobState::Queued, Err(why)) = (look.at.state, bot.still_allowed(session)) {
             // Work that began goes on, so this one looks at all of it.
-            let whole = look_from(None).await.map_err(|error| error.to_string())?;
+            let whole = look_from(/*cursor*/ None)
+                .await
+                .map_err(|error| error.to_string())?;
             if waits_to_begin(&whole) {
                 cancel_there(&link, session).await?;
                 return Ok(Looked::Over(WorkEnd::no_longer(&why)));

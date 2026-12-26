@@ -375,7 +375,7 @@ fn line(approval: &BotApproval, how: &str, here: &str) -> String {
 impl Bots {
     /// What waits for a yes, as a client shows it.
     pub(crate) fn open_approvals(&self) -> Vec<(QuestionId, BotApproval)> {
-        self.requests(/*required*/ true)
+        self.requests(/*waiting*/ true)
     }
 
     pub(crate) fn requests(&self, waiting: bool) -> Vec<(QuestionId, BotApproval)> {
@@ -514,7 +514,7 @@ impl Deciding<'_> {
     }
 
     pub(crate) fn queued(&self) -> Result<bool, Refused> {
-        self.update(None, |channel, at| {
+        self.update(/*session*/ None, |channel, at| {
             let item = &mut channel.pending[at];
             let queued = State::Ready { queued: true };
             if item.state != queued {
@@ -528,7 +528,7 @@ impl Deciding<'_> {
 
     pub(crate) fn sending(&self) -> Result<String, Refused> {
         let mut prompt = None;
-        self.update(None, |channel, at| {
+        self.update(/*session*/ None, |channel, at| {
             let item = &mut channel.pending[at];
             let Target::Lead { task, .. } = &item.target else {
                 return Err(Refused::NotAsked);
@@ -547,7 +547,7 @@ impl Deciding<'_> {
     }
 
     pub(crate) fn finish(&self, end: Ended) -> Result<bool, Refused> {
-        self.update(None, |channel, at| {
+        self.update(/*session*/ None, |channel, at| {
             let item = channel.pending.remove(at);
             let what = match end {
                 Ended::Allowed => Sentence::Delivered,

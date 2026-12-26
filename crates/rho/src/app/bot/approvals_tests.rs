@@ -185,7 +185,7 @@ async fn upgrade_expires_published_requests_once() {
 
 impl super::Bots {
     pub(crate) fn decide(&self, id: &QuestionId) -> Result<super::Deciding<'_>, Refused> {
-        self.claim_request(id, true, self.chat()?)
+        self.claim_request(id, /*waiting*/ true, self.chat()?)
     }
 }
 
