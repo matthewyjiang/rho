@@ -114,6 +114,7 @@ impl Sessions {
             );
             Ok(Some(AskedTurn {
                 prompt: request,
+                images: Vec::new(),
                 origin,
             }))
         })?;

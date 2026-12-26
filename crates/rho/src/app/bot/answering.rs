@@ -1,7 +1,7 @@
 //! The record and Discord as the daemon's turns use them: which @ is next,
 //! what its turn reads, and what Rho itself says.
 
-use rho_protocol::MessageOrigin;
+use rho_protocol::{ContentBlock, MessageOrigin};
 use tokio::sync::MutexGuard;
 
 use super::{
@@ -10,6 +10,7 @@ use super::{
         api::{Api, ApiError},
         wire::Message,
     },
+    files::Files,
     ids::{AccountId, ChannelId, MessageId},
     owed::{Say, Sentence, Talk, TurnWas},
     post::{Place, Post},
@@ -21,6 +22,8 @@ use super::{
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
     pub(crate) prompt: String,
+    /// What follows the prompt, which numbers them.
+    pub(crate) images: Vec<ContentBlock>,
     pub(crate) origin: MessageOrigin,
 }
 
@@ -309,27 +312,41 @@ impl Bots {
                 message => message?,
             }
         };
-        let asked = Asked::read(&api, &message, me, &avatars, ask.thread.is_some()).await;
+        let mut files = Files::new(&api);
+        let asked = Asked::read(&mut files, &message, me, &avatars, ask.thread.is_some()).await;
+        if let Some(to) = &message.referenced_message {
+            // Before those of the backlog, which can use up the limit.
+            for image in to.attachments.iter().filter(|file| file.is_image()) {
+                files.show(image).await;
+            }
+        }
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&api, &span, me, avatars, asked.bytes()).await?;
+        let mut backlog = Backlog::read(&mut files, &span, me, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
-            backlog.add_unless_there(&api, to, me).await;
+            backlog.add_unless_there(&mut files, to, me).await;
         }
         if let (Some(thread), None) = (ask.thread, read) {
             // A thread started from a message has its id, and doesn't hold
             // it; one started from none has nothing there.
             match api.message(channel, MessageId(thread.0)).await {
                 Err(ApiError::NotShown) => {}
-                started_from => backlog.add_unless_there(&api, &started_from?, me).await,
+                started_from => {
+                    let started_from = started_from?;
+                    backlog
+                        .add_unless_there(&mut files, &started_from, me)
+                        .await;
+                }
             }
         }
         self.read_question(channel, ask, &message);
+        let images = files.into_shown();
         Ok(Some(AskedTurn {
-            prompt: backlog.prompt(&asked),
+            prompt: backlog.prompt(&asked, !images.is_empty()),
+            images,
             origin: backlog.origin(asked, channel_name, role, &my_name),
         }))
     }

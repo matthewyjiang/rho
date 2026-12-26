@@ -17,7 +17,7 @@
 //! - [`shown`]: the bot as clients see it.
 //! - [`owed`]: what turns leave in the record, and their limits.
 //! - [`answering`]: the record and Discord as the daemon's turns use them.
-//! - [`backlog`]: what a turn reads.
+//! - [`backlog`]: what a turn reads, and [`files`]: the images with it.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
@@ -43,6 +43,7 @@ mod chat;
 mod connection;
 mod continuity;
 mod discord;
+mod files;
 mod folders;
 mod handoff;
 mod history;
