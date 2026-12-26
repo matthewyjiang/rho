@@ -47,20 +47,24 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
     let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
     let notes = tempfile::tempdir().unwrap();
-    let opened = sessions
-        .open_new(SessionNewQuery::from(SessionNewParams {
+    let open = |idle_wake| {
+        sessions.open_new(SessionNewQuery::from(SessionNewParams {
             cwd: notes.path().to_owned(),
             environment: Default::default(),
             agent: Some(LEAD_AGENT_ID.to_owned()),
-            setup: Default::default(),
+            setup: rho_protocol::SessionSetup {
+                idle_wake,
+                ..Default::default()
+            },
             parent: None,
             grant: None,
             worktree: false,
         }))
-        .await
-        .unwrap();
-    let lead = opened.session;
-    sessions.check_lead(&lead).unwrap();
+    };
+    let opted_out = open(rho_protocol::IdleWake::Never).await.unwrap();
+    assert!(sessions.check_lead(&opted_out.session).await.is_err());
+    let lead = open(rho_protocol::IdleWake::Turn).await.unwrap().session;
+    sessions.check_lead(&lead).await.unwrap();
     let id = parse_session(&lead).unwrap();
     let recipient = sessions.loaded().get(&id).cloned().unwrap();
     bots.set_lead(CHANNEL, Some(lead)).unwrap();
@@ -68,7 +72,8 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     let request = "/compact investigate the missing shipment";
     for (id, decision) in [
         (201, InputAnswer::Deny { reason: None }),
-        (202, InputAnswer::AllowOnce),
+        // The fake assigns 202 to the bot's reply to the first request.
+        (203, InputAnswer::AllowOnce),
     ] {
         fake.handoff(&bots, id, request);
         let chat = || {
@@ -111,7 +116,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
         .iter()
         .any(|block| matches!(block, ContentBlock::Text { text } if text.contains(request))));
     assert_eq!(prompts.next(), None);
-    assert_eq!(sessions.loaded().len(), 2);
+    assert_eq!(sessions.loaded().len(), 3);
     assert!(bots.works().is_empty());
     recipient.cancel_turn();
 }

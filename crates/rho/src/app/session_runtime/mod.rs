@@ -362,7 +362,16 @@ impl SessionRuntime {
 
     /// Whether this session runs the built-in lead, not a namesake.
     pub(in crate::app) fn builtin_lead(&self) -> bool {
+        let Some(saved) = self.saved_file() else {
+            return false;
+        };
         self.agent.builtin_lead()
+            && crate::agent::builtin_definition(crate::agent::LEAD_AGENT_ID).is_some_and(
+                |builtin| {
+                    builtin.accepts_stored_fingerprint(&saved.agent().fingerprint)
+                        && self.agent.definition().prompt == builtin.prompt
+                },
+            )
     }
 
     /// The id of the agent the session runs as now, which an `/agent:`

@@ -107,7 +107,7 @@ impl BotService for Machine {
             BotChannelLeadParams::Status { channel } => bot.lead(id(&channel)?)?,
             BotChannelLeadParams::Set { channel, session } => {
                 let channel = id(&channel)?;
-                sessions.check_lead(&session)?;
+                sessions.check_lead(&session).await?;
                 bot.set_lead(channel, Some(session.clone()))?;
                 Some(session)
             }

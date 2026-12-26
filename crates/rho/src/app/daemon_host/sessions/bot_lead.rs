@@ -36,7 +36,17 @@ impl LoadedSession {
 }
 
 impl Sessions {
-    pub(in crate::app::daemon_host) fn check_lead(&self, lead: &SessionId) -> Result<(), RpcError> {
+    pub(in crate::app::daemon_host) async fn check_lead(
+        &self,
+        lead: &SessionId,
+    ) -> Result<(), RpcError> {
+        self.lead_recipient(lead).await.map(drop)
+    }
+
+    async fn lead_recipient(
+        &self,
+        lead: &SessionId,
+    ) -> Result<std::sync::Arc<LoadedSession>, RpcError> {
         let id = parse_session(lead)?;
         let job = match self.jobs.session_job(&id) {
             SessionJob::Last(job) => job,
@@ -50,10 +60,12 @@ impl Sessions {
         {
             return Err(not_lead());
         }
-        if let Some(session) = self.loaded().get(&id).cloned() {
-            session.check_builtin_lead()?;
+        if self.takes_no_daemon_turns(&id) {
+            return Err(not_lead());
         }
-        Ok(())
+        let session = self.session_unattended(&id).await?;
+        session.check_builtin_lead()?;
+        Ok(session)
     }
 
     /// Called after consuming the approval. Reopen only with the lead's
@@ -63,9 +75,7 @@ impl Sessions {
         lead: &SessionId,
         request: String,
     ) -> Result<(), RpcError> {
-        self.check_lead(lead)?;
-        let id = parse_session(lead)?;
-        let session = self.session_unattended(&id).await?;
+        let session = self.lead_recipient(lead).await?;
         // Discord origin keeps the prompt out of slash command resolution.
         // The framed request itself carries the attribution.
         let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
@@ -78,6 +88,9 @@ impl Sessions {
         );
         let started = self.start_bot_turn(&session, Asker::Other, /*key*/ None, || {
             // Under the turn lock, after any reopen or agent change.
+            if self.takes_no_daemon_turns(&session.id) {
+                return Err(not_lead());
+            }
             session.check_builtin_lead()?;
             Ok(Some(AskedTurn {
                 prompt: request,

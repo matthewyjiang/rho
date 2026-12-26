@@ -315,6 +315,9 @@ impl Bots {
     /// Why a question like `approval` was withdrawn.
     pub(crate) fn why_withdrawn(&self, approval: &BotApproval) -> String {
         let state = self.state();
+        if matches!(approval.action, BotAction::Handoff { .. }) {
+            return "the channel, its access or the designated lead changed".to_owned();
+        }
         let is_there = |asker: &BotAsker| {
             let id = asker.channel.id.parse::<ChannelId>().ok()?;
             state.record.discord().ok()?.channels.get(&id)

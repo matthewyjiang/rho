@@ -95,7 +95,7 @@ impl Sessions {
         let bot = &self.bot;
         if let rho_protocol::BotAction::Handoff { lead, .. } = &answered.approval.action {
             let text = if answered.allowed {
-                bot.handoff_text(&answered.approval).await.ok()
+                Some(bot.handoff_text(&answered.approval).await)
             } else {
                 None
             };
@@ -108,11 +108,19 @@ impl Sessions {
                 })
                 .map_err(not_counted)?;
             let ended = match text {
-                Some(text) if self.deliver_to_lead(lead, text.clone()).await.is_ok() => {
-                    Ended::Allowed
-                }
-                _ if !answered.allowed => Ended::Refused,
-                _ => Ended::Closed("could not deliver the original message".to_owned()),
+                None => Ended::Refused,
+                Some(Err(_)) => Ended::Closed(
+                    "the original Discord message changed or is unavailable".to_owned(),
+                ),
+                Some(Ok(text)) => match self.deliver_to_lead(lead, text).await {
+                    Ok(()) => Ended::Allowed,
+                    Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
+                        Ended::Closed("the lead is busy; ask again when idle".to_owned())
+                    }
+                    Err(_) => {
+                        Ended::Closed("unable to deliver; check the designated lead".to_owned())
+                    }
+                },
             };
             bot.handoff_outcome(channel, ask, ended == Ended::Allowed);
             let line = bot::ended_line(&answered.approval, &ended, &machine_name());
