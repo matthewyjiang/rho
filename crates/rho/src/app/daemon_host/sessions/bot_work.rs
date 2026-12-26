@@ -2,8 +2,9 @@
 //! `crate::app::bot`): an ordinary session of the person's, in a new worktree,
 //! started by the private chat and in the mode the question named. The
 //! channel's session can't reach it. The one thing that comes back is its
-//! last answer, once the session is settled (see `settle`): what is over for
-//! its clients is over for the channel.
+//! last answer, or of what kind its end was without one, once the session is
+//! settled (see `settle`): what is over for its clients is over for the
+//! channel.
 //!
 //! The record has each until its asker heard of the end, so a restart loses
 //! none: a turn it interrupted goes on here, with no client needed.
@@ -17,7 +18,7 @@ use std::{
 
 use rho_protocol::{
     self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
-    SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
+    SessionNewQuery, SessionSetup, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::task::JoinSet;
@@ -36,8 +37,11 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, Bots, Had, Modes, Refused, Told, Work},
-        daemon_host::{jobs::SessionJob, wire::session_to_wire},
+        bot::{Asker, Bots, Had, Modes, Refused, Told, Work, WorkStop},
+        daemon_host::{
+            jobs::{JobState, SessionJob, TurnEnd},
+            wire::session_to_wire,
+        },
         daemon_http::device_pair::machine_name,
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
@@ -47,19 +51,6 @@ use crate::{
 
 /// The wait before a session that is busy elsewhere is tried again.
 const PAUSE: Duration = Duration::from_secs(30);
-
-/// What a turn that ended with `outcome` answered. One that was stopped, by a
-/// limit or a refusal too, has no answer, whatever it wrote before.
-pub(super) fn answered(outcome: TurnOutcome) -> Option<String> {
-    let TurnOutcome::Answered {
-        text,
-        stop: AnswerStop::EndTurn,
-    } = outcome
-    else {
-        return None;
-    };
-    Some(text).filter(|text| !text.trim().is_empty())
-}
 
 /// What may cost work in `folder`, whose own hooks have `trust`, a blocking
 /// hook, for which it doesn't start with nobody there.
@@ -83,19 +74,46 @@ pub(super) enum NotOpened {
 }
 
 /// How work ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
     Unknown,
     Answered(String),
-    /// It failed or was stopped, and its session shows why.
-    Stopped,
+    /// It failed or was stopped, and its session shows more of why.
+    Stopped(WorkStop),
     /// It never began, for this reason, which is for its person alone.
     NotStarted(String),
 }
 
-impl From<Option<String>> for WorkEnd {
-    fn from(answer: Option<String>) -> Self {
-        answer.map_or(Self::Stopped, Self::Answered)
+impl From<TurnOutcome> for WorkEnd {
+    /// How work ended whose last turn ended with `outcome`. One that was
+    /// stopped, by a limit or a refusal too, has no answer, whatever it wrote
+    /// before: that wasn't meant for the channel. Nor is an error's message.
+    fn from(outcome: TurnOutcome) -> Self {
+        Self::Stopped(match outcome {
+            TurnOutcome::Answered { text, stop } => match stop {
+                AnswerStop::EndTurn if text.trim().is_empty() => WorkStop::NoAnswer,
+                AnswerStop::EndTurn => return Self::Answered(text),
+                AnswerStop::MaxTokens => WorkStop::OutputLimit,
+                AnswerStop::Refusal => WorkStop::Refused,
+                // As a wake that found nothing left to tell.
+                AnswerStop::Command => WorkStop::NoAnswer,
+                AnswerStop::Unknown | _ => WorkStop::Unknown,
+            },
+            TurnOutcome::MaxSteps { .. } => WorkStop::StepLimit,
+            TurnOutcome::Cancelled => WorkStop::Cancelled,
+            TurnOutcome::TimedOut { .. } => WorkStop::TimedOut,
+            TurnOutcome::Failed { error } => match error.kind {
+                TurnErrorKind::Authentication => WorkStop::SignIn,
+                TurnErrorKind::Provider => WorkStop::Provider,
+                TurnErrorKind::Configuration => WorkStop::Configuration,
+                TurnErrorKind::ToolHost
+                | TurnErrorKind::ConversationNotRestored
+                | TurnErrorKind::Other
+                | TurnErrorKind::Unknown
+                | _ => WorkStop::Failed,
+            },
+            TurnOutcome::Unknown | _ => WorkStop::Unknown,
+        })
     }
 }
 
@@ -278,7 +296,7 @@ impl Sessions {
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                WorkEnd::Stopped
+                WorkEnd::Stopped(WorkStop::Unknown)
             }
             end => end?,
         };
@@ -297,15 +315,15 @@ impl Sessions {
         session: &str,
         end: WorkEnd,
     ) -> Result<(), Refused> {
-        let (had, why) = match end {
+        let (had, why, stop) = match end {
             WorkEnd::Unknown => return bot.delivery_unknown(session),
-            WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
-            WorkEnd::Stopped => (Had::Begun, None),
-            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
+            WorkEnd::Answered(answer) => return bot.work_is_over(session, Ok(answer)),
+            WorkEnd::Stopped(stop) => (Had::Begun, None, stop),
+            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why), WorkStop::NotStarted),
         };
         // Read before it is over.
         let stopped = bot.stopped_work(session, had, &machine_name());
-        bot.work_is_over(session, /*answer*/ None)?;
+        bot.work_is_over(session, Err(stop))?;
         let Some((line, work)) = stopped else {
             return Ok(());
         };
@@ -359,7 +377,8 @@ impl Sessions {
         }
         if bot.work_of(session)?.told != Told::Not {
             // It may have run there, and been deleted since.
-            return Ok(self.end_work(bot, session, WorkEnd::Stopped).await?);
+            let end = WorkEnd::Stopped(WorkStop::Unknown);
+            return Ok(self.end_work(bot, session, end).await?);
         }
         self.open_work_again(bot, session).await
     }
@@ -448,11 +467,15 @@ impl Sessions {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
-        let answer = match settled && !is_left() {
-            true => self.answer_of_work(&id, earlier),
-            false => None,
-        };
-        Ok(answer.into())
+        Ok(match self.end_of_work(&id, earlier) {
+            // More of it was still to come.
+            WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
+                if !settled || is_left() =>
+            {
+                WorkEnd::Stopped(WorkStop::Unknown)
+            }
+            end => end,
+        })
     }
 
     /// Whether session `id` had a turn. By its turns, as one on another
@@ -465,16 +488,18 @@ impl Sessions {
         }
     }
 
-    /// What the last turn of `session` answered. The `earlier` daemon's last
-    /// doesn't count: more of the work may have run as that ended.
-    fn answer_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> Option<String> {
+    /// How the last turn of session `id` ended. The `earlier` daemon's last
+    /// doesn't count: more of the work may have run as that daemon ended.
+    fn end_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> WorkEnd {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
-            return None;
+            return WorkEnd::Stopped(WorkStop::Unknown);
         };
-        if job.turn.as_ref().map(|turn| &turn.id) == earlier {
-            return None;
+        let is_earlier = job.turn.as_ref().map(|turn| &turn.id) == earlier;
+        if is_earlier || job.state == JobState::Ended(TurnEnd::Interrupted) {
+            return WorkEnd::Stopped(WorkStop::Interrupted);
         }
-        answered(job.outcome?)
+        job.outcome
+            .map_or(WorkEnd::Stopped(WorkStop::Unknown), WorkEnd::from)
     }
 
     fn last_turn(&self, session: &str) -> Option<TurnId> {

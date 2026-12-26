@@ -19,7 +19,7 @@ use rho_protocol::{
 };
 
 use super::{
-    bot_work::{answered, NotOpened, WorkEnd},
+    bot_work::{NotOpened, WorkEnd},
     reopen::parse_session,
     unattended::cannot_open,
     unload::UNLOAD_IDLE_AFTER,
@@ -32,7 +32,7 @@ use crate::{
     app::{
         bot::{
             link_for_work, link_to, refused, said_there, Bots, NoAnswer, NoStart, Refused, There,
-            Told, Work, FOLDER_ELSE,
+            Told, Work, WorkStop, FOLDER_ELSE,
         },
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
@@ -264,7 +264,7 @@ impl Sessions {
                 return end;
             }
             tokio::select! {
-                () = self.stopping.cancelled() => return WorkEnd::Stopped,
+                () = self.stopping.cancelled() => return WorkEnd::Stopped(WorkStop::Unknown),
                 () = tokio::time::sleep(LOOK_EVERY) => {}
                 () = access_lost(bot, session) => {}
             }
@@ -277,7 +277,7 @@ impl Sessions {
         let link = match link_to(&machine.id) {
             Ok(link) => link,
             Err(NoAnswer::Unlinked | NoAnswer::TooOld) => {
-                return Ok(Looked::Over(WorkEnd::Stopped))
+                return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
             }
             Err(why) => return Err(refused(why, &machine.name).to_string()),
         };
@@ -290,7 +290,7 @@ impl Sessions {
             Err(error) if error.is_unknown_session() => {}
             Err(error) => return Err(error.to_string()),
         }
-        Ok(Looked::Over(WorkEnd::Stopped))
+        Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
     }
 
     async fn look_there(
@@ -310,7 +310,9 @@ impl Sessions {
                 let why = format!("{}.", refused(why, &machine.name));
                 return Ok(Looked::Over(WorkEnd::NotStarted(why)));
             }
-            Err(NoAnswer::Unlinked) => return Ok(Looked::Over(WorkEnd::Stopped)),
+            Err(NoAnswer::Unlinked) => {
+                return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
+            }
             Err(why) => return Err(refused(why, &machine.name).to_string()),
         };
         let id = wire::SessionId::new(session);
@@ -324,11 +326,11 @@ impl Sessions {
                         Told::Not => self
                             .open_work_again(bot, session)
                             .await
-                            .map(|()| Looked::Over(WorkEnd::Stopped))
+                            .map(|()| Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
                             .map_err(|error| error.to_string()),
                         // It may have run there, and been deleted since.
                         Told::Sending => Ok(Looked::Over(WorkEnd::Unknown)),
-                        Told::Yes => Ok(Looked::Over(WorkEnd::Stopped)),
+                        Told::Yes => Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown))),
                     };
                 }
                 Err(error) => return Err(error.to_string()),
@@ -375,7 +377,9 @@ impl Sessions {
         }
         let look = match look_from(last.cursor.as_deref()).await {
             Ok(look) => look,
-            Err(error) if error.is_unknown_session() => return Ok(Looked::Over(WorkEnd::Stopped)),
+            Err(error) if error.is_unknown_session() => {
+                return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
+            }
             Err(error) => return Err(error.to_string()),
         };
         if look.person_wrote {
@@ -410,7 +414,8 @@ impl Sessions {
 
 /// What `at` says of the work. `went_on_after` is the turn that ended last
 /// while more of the work ran: if nothing runs now and there is no later one,
-/// the rest was stopped with that machine's Rho.
+/// the rest was cut off, by that machine's Rho as it stopped or by a client,
+/// and how that turn ended doesn't say why.
 fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
     if at.state.in_progress() {
         return Looked::Goes;
@@ -420,10 +425,15 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
     let turn = at.turn.as_ref().map(ToString::to_string);
     let is_old = turn.is_some() && turn.as_deref() == went_on_after;
     match (is_over, turn) {
-        (true, _) if is_old || at.state == JobState::Interrupted => {
-            Looked::Unsure(WorkEnd::Stopped)
+        (true, _) if at.state == JobState::Interrupted => {
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Interrupted))
         }
-        (true, _) => Looked::Over(at.outcome.clone().and_then(answered).into()),
+        (true, _) if is_old => Looked::Unsure(WorkEnd::Stopped(WorkStop::Unknown)),
+        (true, _) => Looked::Over(
+            at.outcome
+                .clone()
+                .map_or(WorkEnd::Stopped(WorkStop::Unknown), WorkEnd::from),
+        ),
         (false, Some(turn)) if at.outcome.is_some() && !is_old => Looked::GoesOnAfter(turn),
         (false, _) => Looked::Goes,
     }
@@ -433,7 +443,7 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
 /// else hears how it ends.
 fn taken_over(bot: &Bots, session: &str) -> Looked {
     bot.person_wrote_in(session);
-    Looked::Over(WorkEnd::Stopped)
+    Looked::Over(WorkEnd::Stopped(WorkStop::Unknown))
 }
 
 /// Whether the first turn of the session waits for others to end, as a `look`

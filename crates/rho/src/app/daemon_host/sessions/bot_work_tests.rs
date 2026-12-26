@@ -25,7 +25,8 @@ use crate::{
     session::Session as StoredSession,
 };
 
-// Covers: work stopped by a limit or a refusal told as done
+// Covers: work stopped by a limit or a refusal told as done, or an end told as
+// another kind than it was
 // Owner: daemon bot work
 #[test]
 fn only_a_whole_answer_is_one() {
@@ -33,15 +34,39 @@ fn only_a_whole_answer_is_one() {
         text: text.to_owned(),
         stop,
     };
-    for (outcome, answer) in [
-        (said("Done.", AnswerStop::EndTurn), Some("Done.")),
-        (said(" ", AnswerStop::EndTurn), None),
-        (said("Half", AnswerStop::MaxTokens), None),
-        (said("I can't", AnswerStop::Refusal), None),
-        (TurnOutcome::Cancelled, None),
+    let failed = |kind| TurnOutcome::Failed {
+        error: wire::TurnError {
+            kind,
+            message: "no key in /home/matt".to_owned(),
+        },
+    };
+    for (outcome, stop) in [
+        (said(" ", AnswerStop::EndTurn), WorkStop::NoAnswer),
+        (said("Half", AnswerStop::MaxTokens), WorkStop::OutputLimit),
+        (said("I can't", AnswerStop::Refusal), WorkStop::Refused),
+        (said("", AnswerStop::Command), WorkStop::NoAnswer),
+        (said("Hm", AnswerStop::Unknown), WorkStop::Unknown),
+        (
+            TurnOutcome::MaxSteps {
+                text: "Half".to_owned(),
+            },
+            WorkStop::StepLimit,
+        ),
+        (TurnOutcome::Cancelled, WorkStop::Cancelled),
+        (TurnOutcome::TimedOut { timeout_ms: 1 }, WorkStop::TimedOut),
+        (failed(TurnErrorKind::Authentication), WorkStop::SignIn),
+        (failed(TurnErrorKind::Provider), WorkStop::Provider),
+        (
+            failed(TurnErrorKind::Configuration),
+            WorkStop::Configuration,
+        ),
+        (failed(TurnErrorKind::ToolHost), WorkStop::Failed),
+        (TurnOutcome::Unknown, WorkStop::Unknown),
     ] {
-        assert_eq!(answered(outcome).as_deref(), answer);
+        assert_eq!(WorkEnd::from(outcome), WorkEnd::Stopped(stop));
     }
+    let done = WorkEnd::from(said("Done.", AnswerStop::EndTurn));
+    assert_eq!(done, WorkEnd::Answered("Done.".to_owned()));
 }
 
 /// Work in a project of its own, approved, that session `id` is to do.
@@ -140,7 +165,7 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
             Taken::Nothing => {
                 until(|| prompts_shown(&session) == 1, "it was told nothing").await;
                 let later = bots.first_message(id).unwrap();
-                bots.work_is_over(id, /*answer*/ None).unwrap();
+                bots.work_is_over(id, Err(WorkStop::Unknown)).unwrap();
                 session.cancel_turn();
                 turn.await.unwrap();
                 let again =

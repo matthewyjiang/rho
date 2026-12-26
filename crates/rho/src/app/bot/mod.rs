@@ -23,7 +23,8 @@
 //! - [`memory`]: its `MEMORY.md`.
 //! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
-//! - [`work`]: the work that was approved.
+//! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
+//!   without an answer.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -64,6 +65,7 @@ mod shown;
 pub(crate) mod test_support;
 mod there;
 mod work;
+mod work_stop;
 
 pub(crate) use answering::AskedTurn;
 pub(crate) use approvals::{
@@ -83,3 +85,4 @@ pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
 pub(crate) use work::{FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work_stop::WorkStop;

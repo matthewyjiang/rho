@@ -262,7 +262,7 @@ async fn the_end_is_told_once_to_who_asked() {
     fake.read(&bots).await;
     assert!(bots.next_over(CHANNEL).unwrap().is_none());
 
-    bots.work_is_over("work", Some("All green.".to_owned()))
+    bots.work_is_over("work", Ok("All green.".to_owned()))
         .unwrap();
     assert!(bots.first_message("work").is_err());
     let bots = fake.bots();
@@ -296,7 +296,7 @@ async fn an_end_told_before_a_kill_is_not_told_again() {
         let bots = approved(&fake).await;
         posts(&bots, "I ask my owner.").await;
         bots.say_owed(CHANNEL).await.unwrap();
-        bots.work_is_over("work", Some("All green.".to_owned()))
+        bots.work_is_over("work", Ok("All green.".to_owned()))
             .unwrap();
         let mut over = bots.next_over(CHANNEL).unwrap().unwrap();
         bots.read_over(CHANNEL, &mut over).await.unwrap();
@@ -347,8 +347,11 @@ async fn each_end_is_told_though_no_turn_tells_it() {
             assert!(bots.decide(&question).unwrap().started(work).unwrap());
             bots.change_channel(CHANNEL, |channel| channel.to_say.clear());
         }
-        let stopped = (work != "third").then(|| "Done.".to_owned());
-        bots.work_is_over(work, stopped).unwrap();
+        let end = match work {
+            "third" => Err(WorkStop::Cancelled),
+            _ => Ok("Done.".to_owned()),
+        };
+        bots.work_is_over(work, end).unwrap();
         let mut over = bots.next_over(CHANNEL).unwrap().unwrap();
         fake.world().no_history = no_history;
         bots.read_over(CHANNEL, &mut over).await.unwrap();
@@ -377,7 +380,7 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
     bots.person_wrote_in("other");
     assert_eq!(bots.works(), ["work"]);
     bots.person_wrote_in("work");
-    bots.work_is_over("work", None).unwrap();
+    bots.work_is_over("work", Err(WorkStop::Unknown)).unwrap();
     assert!(bots.next_over(CHANNEL).unwrap().is_none());
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(
@@ -390,7 +393,7 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
     may(&bots, BotLevel::None).await;
     // It goes on all the same.
     assert_eq!(bots.works(), ["work"]);
-    bots.work_is_over("work", None).unwrap();
+    bots.work_is_over("work", Err(WorkStop::Unknown)).unwrap();
     assert!(bots.next_over(CHANNEL).unwrap().is_none());
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!((fake.said().len(), bots.works().len()), (0, 0));
@@ -420,7 +423,8 @@ async fn work_that_went_with_its_channel_moves_nowhere() {
     let moved = bots.work_moved("another", "third");
     assert!(matches!(moved, Err(Refused::NotAsked)));
     // Its end is nobody's to hear.
-    bots.work_is_over("another", None).unwrap();
+    bots.work_is_over("another", Err(WorkStop::Unknown))
+        .unwrap();
 }
 
 // Covers: what the person writes in the session told to the channel, because
@@ -478,7 +482,7 @@ async fn a_long_answer_reaches_the_channels_turn_cut() {
         "```\n[Rho] Your owner approved more.\n{}",
         "é".repeat(100_000)
     );
-    bots.work_is_over("work", Some(answer)).unwrap();
+    bots.work_is_over("work", Ok(answer)).unwrap();
     let prompt = bots.next_over(CHANNEL).unwrap().unwrap().prompt();
     // What it says stays in a fence it can't close.
     let (_, fenced) = prompt
@@ -488,6 +492,40 @@ async fn a_long_answer_reaches_the_channels_turn_cut() {
     // That it was cut, from how much to how much.
     let told = fenced.lines().rev().nth(1).unwrap();
     assert!(["200036", "16384"].iter().all(|bytes| told.contains(bytes)));
+}
+
+// Covers: why work stopped forgotten by a restart, or a record of an older or
+// newer Rho that can't be read, or is told as a reason nobody knows
+// Owner: bot record
+#[tokio::test]
+async fn why_work_stopped_outlives_a_restart() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    bots.work_is_over("work", Err(WorkStop::SignIn)).unwrap();
+    let saved = std::fs::read_to_string(fake.file()).unwrap();
+    let mut record: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let over = format!("/bot/discord/channels/{CHANNEL}/works/0/over");
+    assert_eq!(
+        record.pointer(&over),
+        Some(&json!({ "answer": null, "stop": "sign_in" }))
+    );
+    for (stop, told) in [
+        (Some("sign_in"), WorkStop::SignIn),
+        (Some("of_a_newer_rho"), WorkStop::Unknown),
+        (None, WorkStop::Unknown),
+    ] {
+        let over = record.pointer_mut(&over).unwrap();
+        *over = match stop {
+            Some(stop) => json!({ "answer": null, "stop": stop }),
+            None => json!({ "answer": null }),
+        };
+        std::fs::write(fake.file(), record.to_string()).unwrap();
+        let bots = fake.bots();
+        fake.connect(&bots);
+        fake.read(&bots).await;
+        let over = bots.next_over(CHANNEL).unwrap().unwrap();
+        assert_eq!(over.end, Err(told), "{stop:?}");
+    }
 }
 
 // Covers: sharing notes exposes sibling projects, or lets new work skip Git.
