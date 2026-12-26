@@ -474,3 +474,60 @@ async fn a_long_answer_reaches_the_channels_turn_cut() {
     let told = fenced.lines().rev().nth(1).unwrap();
     assert!(["200036", "16384"].iter().all(|bytes| told.contains(bytes)));
 }
+
+// Covers: sharing notes exposes sibling projects, or lets new work skip Git.
+// Owner: the channel tool host and live bot grants
+#[tokio::test]
+async fn project_reads_are_independent_of_lead_notes_and_new_work() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let home = crate::paths::canonicalize(fake.home()).unwrap();
+    let notes = home.join("leads/old");
+    let project = home.join("projects/shop");
+    let sibling = home.join("projects/other");
+    for folder in [&notes, &project, &sibling] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("proof.txt"), folder.to_str().unwrap()).unwrap();
+    }
+    bots.set_can_read(CHANNEL, &notes, /*allowed*/ true)
+        .unwrap();
+    may(&bots, BotLevel::Work).await;
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
+    session.turn_began(crate::app::bot::Asker::At(ask));
+    let read = |folder: &Path| {
+        call(
+            &host,
+            "read_file",
+            json!({"path": folder.join("proof.txt")}),
+        )
+    };
+    assert!(read(&notes).await.unwrap().contains("old"));
+    assert!(read(&project).await.is_err());
+    let error = call(
+        &host,
+        "start_work",
+        json!({"folder": notes, "task": "check"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains("not the top folder of a Git project"),
+        "{error}"
+    );
+    assert!(!bots.wants_work(CHANNEL));
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ true)
+        .unwrap();
+    assert!(read(&project).await.unwrap().contains("shop"));
+    assert!(read(&sibling).await.is_err());
+    let path = project.join("new.txt");
+    assert!(
+        call(&host, "write", json!({"path": path, "content": "changed"}))
+            .await
+            .is_err()
+    );
+    assert!(!path.exists());
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ false)
+        .unwrap();
+    assert!(read(&project).await.is_err());
+}
