@@ -28,6 +28,7 @@ pub(super) struct Recent(BTreeMap<MessageId, Exchange>);
 
 struct Exchange {
     expires_ms: i64,
+    deadline: tokio::time::Instant,
     application: ApplicationId,
     account: AccountId,
     server: ServerId,
@@ -51,6 +52,10 @@ fn excerpt(text: &str) -> String {
 }
 
 impl Exchange {
+    fn fresh(&self) -> bool {
+        self.expires_ms > now_ms() && self.deadline > tokio::time::Instant::now()
+    }
+
     fn linked(&self, record: &Record) -> bool {
         let Ok(discord) = record.discord() else {
             return false;
@@ -103,7 +108,7 @@ impl Recent {
 
     pub(super) fn retain_linked(&mut self, record: &Record) {
         self.0
-            .retain(|_, exchange| exchange.expires_ms > now_ms() && exchange.linked(record));
+            .retain(|_, exchange| exchange.fresh() && exchange.linked(record));
     }
 }
 
@@ -113,15 +118,14 @@ impl Bots {
             let next = {
                 let mut state = self.state();
                 let recent = &mut state.live.recent.0;
-                recent.retain(|_, exchange| exchange.expires_ms > now_ms());
-                recent.values().map(|exchange| exchange.expires_ms).min()
+                recent.retain(|_, exchange| exchange.fresh());
+                recent.values().map(|exchange| exchange.deadline).min()
             };
             let changed = self.0.question_read.notified();
             if let Some(at) = next {
-                let ms = (at - now_ms()).max(0);
                 tokio::select! {
                     () = changed => {},
-                    () = tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())) => {},
+                    () = tokio::time::sleep_until(at) => {},
                 }
             } else {
                 changed.await;
@@ -157,10 +161,12 @@ impl Bots {
         {
             return;
         }
+        let expires_ms = message.id.at_ms().min(now) + MAX_AGE_MS;
         let recent = &mut live.recent.0;
         recent.entry(message.id).or_insert_with(|| Exchange {
             // A clock behind Discord must not extend the window beyond first receipt.
-            expires_ms: message.id.at_ms().min(now) + MAX_AGE_MS,
+            expires_ms,
+            deadline: tokio::time::Instant::now() + Duration::from_millis(expires_ms.abs_diff(now)),
             application: discord.application,
             account: discord.account,
             server: added.server.id,
@@ -192,7 +198,7 @@ impl Bots {
                 turn.tells.is_none() && turn.ask == *ask && turn.session == exchange.talk
             })
             && exchange.linked(record)
-            && exchange.expires_ms > now_ms()
+            && exchange.fresh()
             && exchange.question.is_some()
         {
             let reply = excerpt(text);
