@@ -428,19 +428,18 @@ impl TurnTask {
             }
             _ => None,
         };
+        // Before the end is told: from then on a prompt may start a turn.
+        let settling = settle.map(|settle| settle.begin(&session));
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
-        // Its forge lookup delays no client's news of the end; still under
-        // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(settle), Some(engine)) = (settle, &*runtime) {
-            let marked = marks::Marked::of(engine);
-            tokio::select! {
-                () = settle.settle(&session, marked, &pull_requests) => {}
-                () = stopping.cancelled() => {}
-            }
+        // Its forge lookup may wait for minutes, so it delays neither the
+        // news of the end nor whoever waits for the runtime.
+        drop(runtime);
+        if let Some(settling) = settling {
+            settling.run(&session, &pull_requests, &stopping).await;
         }
         end
     }

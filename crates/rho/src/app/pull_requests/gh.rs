@@ -23,7 +23,7 @@ use rho_protocol::{
 use tokio::process::Command;
 
 use super::{
-    adapter::run::AdapterFailed,
+    adapter::run::{AdapterFailed, FailedAs},
     forge::Forge,
     gh_query,
     model::{Batch, FetchPlan},
@@ -55,6 +55,30 @@ pub(crate) enum ReadError {
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),
+}
+
+impl ReadError {
+    /// Why asking again gets no answer either, until someone installs or
+    /// signs in what is missing; `None` when the next try may get one.
+    pub(crate) fn definite(&self) -> Option<&str> {
+        match self {
+            Self::NotInstalled(why) | Self::SignedOut(why) | Self::NoForge(why) => Some(why),
+            Self::Adapter(AdapterFailed {
+                kind:
+                    FailedAs::NoProgram
+                    | FailedAs::NoVariable
+                    | FailedAs::SignedOut
+                    | FailedAs::NotFound,
+                message,
+            }) => Some(message),
+            Self::Failed(_)
+            | Self::Adapter(AdapterFailed {
+                kind:
+                    FailedAs::NotStarted | FailedAs::TimedOut | FailedAs::BadAnswer | FailedAs::Failed,
+                ..
+            }) => None,
+        }
+    }
 }
 
 /// How a `gh` run failed to give an answer that reads, for [`classify`].

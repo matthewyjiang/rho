@@ -125,6 +125,11 @@ pub(super) enum DetailError {
     Failed(ReadError),
 }
 
+/// A lookup the forge gave no answer to, which the next try may get: its
+/// host is paused, or the read failed for no [`ReadError::definite`] cause.
+#[derive(Debug)]
+pub(super) struct NoAnswer;
+
 impl Shared {
     /// One poll pass at `now` (unix milliseconds); see the module docs. Each
     /// host is read, and what it answered applied, on its own, so one that
@@ -249,6 +254,7 @@ impl Shared {
     /// anew in a second: a client's show of a session's branch, which `read`
     /// made due. Returns the detail it read of the PR the lookup found; what
     /// it could not read is kept as trouble, and a paused host reads nothing.
+    /// [`NoAnswer`] is about this lookup alone, not what an earlier one kept.
     ///
     /// A `checkout` with a commit drops it when its host's adapter goes by
     /// branch. It is then read only if that branch is due for `read` too,
@@ -258,19 +264,24 @@ impl Shared {
         checkout: &mut Checkout,
         read: ShowRead,
         now: u64,
-    ) -> Option<Detailed> {
-        let mut reader = self.readers.turn(&checkout.branch()?.repo.host).await;
+    ) -> Result<Option<Detailed>, NoAnswer> {
+        let Some(branch) = checkout.branch() else {
+            return Ok(None);
+        };
+        let mut reader = self.readers.turn(&branch.repo.host).await;
         if reader.paused(now).is_some() {
-            return None;
+            return Err(NoAnswer);
         }
         if checkout.by_commit_on().is_some() {
             match reader.goes_by_branch().await {
                 Ok(false) => {}
                 Ok(true) => {
                     checkout.go_by_branch(reader.host());
-                    let of = ShowOf::Branch(checkout.branch()?);
-                    if !due::show_reads(&self.state(), of, read, now) {
-                        return None;
+                    let due = checkout.branch().is_some_and(|branch| {
+                        due::show_reads(&self.state(), ShowOf::Branch(branch), read, now)
+                    });
+                    if !due {
+                        return Ok(None);
                     }
                 }
                 Err(error) => {
@@ -281,11 +292,13 @@ impl Shared {
                     let mut reads = Reads::default();
                     reads.fail(reader.host(), &plan, &error);
                     self.keep_unjudged(reads, now);
-                    return None;
+                    return error.definite().map(|_| None).ok_or(NoAnswer);
                 }
             }
         }
-        let branch = checkout.branch()?;
+        let Some(branch) = checkout.branch() else {
+            return Ok(None);
+        };
         let known = self.state().found(branch).cloned();
         let plan = FetchPlan {
             branches: vec![branch.clone()],
@@ -294,9 +307,11 @@ impl Shared {
         };
         let mut reads = Reads::default();
         read_into(&mut reader, plan, now, &mut reads).await;
-        let found = match reads.branches.get(branch) {
-            Some(Ok(Found::Pr(summary))) => Some(summary.id.clone()),
-            Some(Ok(Found::None | Found::OnlyForks(_)) | Err(_)) | None => None,
+        let (found, answered) = match reads.branches.get(branch) {
+            Some(Ok(Found::Pr(summary))) => (Some(summary.id.clone()), true),
+            Some(Ok(Found::None | Found::OnlyForks(_)) | Err(Trouble::Refused(_))) => (None, true),
+            Some(Err(Trouble::Failed(error))) => (None, error.definite().is_some()),
+            None => (None, false),
         };
         if let Some(pr) = found.as_ref().filter(|pr| Some(*pr) != known.as_ref()) {
             let plan = FetchPlan {
@@ -314,7 +329,11 @@ impl Shared {
         });
         self.keep_unjudged(reads, now);
         drop(reader);
-        detail
+        if answered {
+            Ok(detail)
+        } else {
+            Err(NoAnswer)
+        }
     }
 
     /// Keeps what a read outside a tick learned. A tick tells a watch's
@@ -599,17 +618,19 @@ impl Shared {
     /// ends, so a pull request the turn opened counts before the session is
     /// marked done again, though no client lists it. One found open is kept
     /// as read open, so its merge settles the session even when no tick
-    /// reads it open first.
+    /// reads it open first. [`NoAnswer`] when the branch may have one the
+    /// forge didn't tell of.
     pub(super) async fn look_up_own_branch(
         &self,
         session: &SessionId,
         mut checkout: Checkout,
         added_at: u64,
         now: u64,
-    ) {
-        self.read_branch(&mut checkout, ShowRead::Fresh, now).await;
+    ) -> Result<(), NoAnswer> {
+        self.read_branch(&mut checkout, ShowRead::Fresh, now)
+            .await?;
         let Some(branch) = checkout.branch() else {
-            return;
+            return Ok(());
         };
         self.update(|state| {
             let Some(found) = own_branch_pr(state, branch, added_at, now) else {
@@ -626,6 +647,7 @@ impl Shared {
                 let _ = self.save(session, record);
             }
         });
+        Ok(())
     }
 }
 
