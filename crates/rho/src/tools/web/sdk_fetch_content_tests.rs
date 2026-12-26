@@ -477,3 +477,57 @@ fn only_the_owner_reads_github_signed_in() {
     assert_eq!(token(Audience::Owner).as_deref(), Some("secret"));
     assert_eq!(token(Audience::Channel), None);
 }
+
+// Covers: web access taken from a channel while a call reads several pages
+// Owner: fetch_content
+#[tokio::test]
+async fn a_channel_that_loses_the_web_reads_no_further_page() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct While(Arc<AtomicBool>);
+    impl WorkspacePolicy for While {
+        fn evaluate(&self, _: &CapabilityRequest) -> PolicyDecision {
+            if self.0.load(Ordering::SeqCst) {
+                PolicyDecision::Allow
+            } else {
+                PolicyDecision::Deny {
+                    reason: "off".into(),
+                }
+            }
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let allowed = Arc::new(AtomicBool::new(true));
+    let policy = While(allowed.clone());
+    // Serves one page, and web access is off before it is read.
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.read(&mut [0; 4096]).await.unwrap();
+        allowed.store(false, Ordering::SeqCst);
+        let page = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        stream.write_all(page.as_bytes()).await.unwrap();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let mut tool = tool_storing_in(root.path());
+    tool.audience = Audience::Channel;
+    tool.allow_ranges_override =
+        Some(vec![super::super::ssrf::Cidr::parse("127.0.0.0/8").unwrap()]);
+
+    let pages = ["a", "b"].map(|page| format!("http://{address}/{page}"));
+    let completion = run_fetch_with_tool(
+        Workspace::new(root.path()).unwrap(),
+        policy,
+        json!({ "urls": pages }),
+        tool,
+    )
+    .await;
+    server.await.unwrap();
+
+    let ToolCompletion::Failure(failure) = completion else {
+        panic!("the second page must not be read");
+    };
+    assert_eq!(failure.kind(), ToolErrorKind::PolicyDenied);
+}

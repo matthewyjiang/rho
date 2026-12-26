@@ -486,4 +486,8 @@ async fn its_web_tools_touch_nothing_of_the_machine() {
         refusals.insert(call(&host, "fetch_content", arguments).await.unwrap_err());
     }
     assert_eq!(refusals.len(), 1, "{refusals:?}");
+    // Nor does it learn what a name on the owner's network leads to.
+    let private = json!({ "urls": ["http://127.0.0.1:9/"] });
+    let refused = call(&host, "fetch_content", private).await.unwrap_err();
+    assert!(!refused.contains("127.0.0.1"), "{refused}");
 }
