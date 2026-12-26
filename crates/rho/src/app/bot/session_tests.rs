@@ -230,6 +230,59 @@ async fn it_posts_five_messages_where_it_was_asked() {
     assert_eq!(posted[0].1["allowed_mentions"], mentions);
 }
 
+// Covers: a later recipient's ping appears before someone else's answer
+// Owner: channel tool through the Discord request
+#[tokio::test]
+async fn it_mentions_verified_accounts_where_addressed() {
+    let fake = Fake::start().await;
+    let (_, _, host) = obeying(&fake).await;
+    fake.wrote(202, AccountId(42), CHANNEL, "hi");
+    fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["author"]["username"] = json!("Matt Lee");
+    let raw = "@John <@3> <@!3> <@&9> @everyone @here <@1>";
+    let line = "a".repeat(1500);
+    let long = format!("{line}\n{} @Matt", "b".repeat(500));
+    let short = format!("<@1> {line}\n…");
+    let cases = [
+        (
+            "John, thanks. @Matt, ready?",
+            vec!["Matt"],
+            "John, thanks. <@1>, ready?",
+            vec![OWNER],
+        ),
+        (
+            "@Matthew? @Matt.smith",
+            vec!["Matt"],
+            "<@1> @Matthew? @Matt.smith",
+            vec![OWNER],
+        ),
+        (
+            "@Matt Lee, thanks. @Matt Lee, one more thing. @Matt, ready?",
+            vec!["Matt", "Matt Lee"],
+            "<@42>, thanks. <@42>, one more thing. <@1>, ready?",
+            vec![OWNER, AccountId(42)],
+        ),
+        (raw, vec!["Matt"], raw, vec![OWNER]),
+        (&long, vec!["Matt"], &short, vec![OWNER]),
+    ];
+    for (text, mention, expected, users) in cases {
+        call(
+            &host,
+            "message_channel",
+            json!({"text": text, "mention": mention}),
+        )
+        .await
+        .unwrap();
+        let world = fake.world();
+        let (_, body) = world.posted.last().unwrap();
+        assert_eq!(body["content"], expected);
+        assert_eq!(
+            body["allowed_mentions"],
+            json!({"parse":[], "users":users, "replied_user":false})
+        );
+    }
+    assert_eq!(fake.world().file, Some(long));
+}
+
 // Covers: an obeying model that reacts to another message, more than once or
 // where nobody asked, an emoji that changes the address, and no other try
 // after Discord refused one

@@ -32,6 +32,15 @@ pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
     ])
 }
 
+/// Match a whole name around an @, not an email, a longer username or a Discord ID.
+pub(crate) fn whole_name(before: &str, after: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let ends_name = |rest: &str| !rest.strip_prefix('.').unwrap_or(rest).starts_with(word);
+    !before.ends_with(word)
+        && !before.ends_with('<')
+        && after.strip_prefix(name).is_some_and(ends_name)
+}
+
 struct MessageChannel {
     channel: ChannelSession,
 }
@@ -82,7 +91,7 @@ impl Tool for MessageChannel {
                     "mention": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Accounts to @, by id or name. Nothing in the text @s anyone. It starts a turn of a bot, so @ one only when you need something from it, once a turn."
+                        "description": "Accounts to notify by id or name. Only for clarity or a needed notification, write @name where their part starts and list the same name here. Text alone never pings. It starts a turn of a bot, so @ one only when you need something from it, once a turn."
                     }
                 },
                 "required": ["text"],

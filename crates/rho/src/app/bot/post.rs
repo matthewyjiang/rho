@@ -95,6 +95,22 @@ pub(super) fn name(account: AccountId) -> String {
     format!("<@{account}> ")
 }
 
+pub(super) fn place_names(mut text: &str, names: &[(&str, AccountId)]) -> String {
+    let mut out = String::new();
+    while let Some((before, after)) = text.split_once('@') {
+        out.push_str(before);
+        let matches = |name: &str| crate::tools::message_channel::whole_name(before, after, name);
+        if let Some((name, id)) = names.iter().find(|(name, _)| matches(name)) {
+            out += &format!("<@{id}>");
+            text = &after[name.len()..];
+        } else {
+            out.push('@');
+            text = after;
+        }
+    }
+    out + text
+}
+
 fn with_names(text: &str, mention: &[AccountId]) -> String {
     let missing = mention
         .iter()

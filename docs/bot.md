@@ -99,6 +99,8 @@ The @s written while Rho was off count once it is back, up to the last 1,000 mes
 
 Each channel has one session that goes on from @ to @, and each @ gets a turn of its own, one after the other. The turn reads what was written in the channel since the bot last read there, with text files, up to the newest 64,000 bytes of the last 1,000 messages. An @ in a thread reads that thread and is answered there.
 
+Most replies need no mention. To notify Matt without putting his name before John's answer, the bot can send `{"text":"John, thanks. @Matt, ready?","mention":["Matt"]}` with `message_channel`. Each whole `@Matt` becomes a mention. If two listed names overlap, the longer match wins. If the name is missing or cut off in a long reply, the mention goes at the start. Text alone never notifies anyone.
+
 In a channel, the bot can only:
 
 - read the folders you added, and the channel's own in `~/.rho/bot`

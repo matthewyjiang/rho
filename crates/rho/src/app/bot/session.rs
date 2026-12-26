@@ -364,9 +364,10 @@ impl ChannelSession {
         let ask = asker.ask();
         let api = bots.api().await.map_err(not_sent)?;
         let place = ask.and_then(|ask| ask.thread).unwrap_or(*channel);
+        let mut addressed = text.to_owned();
         let called = match mention {
             [] => BTreeMap::new(),
-            mention => self.named(&api, place, mention).await?,
+            mention => self.named(&api, place, mention, &mut addressed).await?,
         };
         let bots_called: Vec<_> = called
             .iter()
@@ -385,11 +386,12 @@ impl ChannelSession {
             turn.called.extend(&bots_called);
             turn.posts == 1
         };
-        let post = Post::new(
-            text,
+        let mut post = Post::new(
+            &addressed,
             called.into_keys().collect(),
             format!("{:024x}", rand::random::<u128>() >> 32),
         );
+        post.whole = post.whole.map(|_| text.to_owned());
         let place = Place {
             channel: place,
             reply_to: ask.filter(|_| first).map(|ask| ask.message),
@@ -523,6 +525,7 @@ impl ChannelSession {
         api: &Api,
         place: ChannelId,
         mention: &[String],
+        text: &mut String,
     ) -> Result<BTreeMap<AccountId, Someone>, String> {
         let writers = api.messages(place, /*before*/ None).await;
         let writers = writers.map_err(not_sent)?;
@@ -553,6 +556,7 @@ impl ChannelSession {
                 .collect()
         };
         let mut named = BTreeSet::new();
+        let mut placements = Vec::new();
         for asked in mention {
             let name = asked
                 .trim()
@@ -575,6 +579,7 @@ impl ChannelSession {
                     ));
                 }
             };
+            placements.push((name, id));
             named.insert(id);
         }
         // They would leave little of a long text.
@@ -586,6 +591,8 @@ impl ChannelSession {
         {
             return Err("Those are too many accounts for one message.".to_owned());
         }
+        placements.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        *text = super::post::place_names(text, &placements);
         Ok(known
             .into_iter()
             .filter(|(id, _)| named.contains(id))
