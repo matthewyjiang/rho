@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.35.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.34.0...rho-agent-tools-v2.35.0) (2026-12-26)
+
+
+### Features
+
+* **tools:** let a long command go on in the background instead of blocking the agent ([#3054](https://github.com/matthewyjiang/rho/issues/3054)) ([49f6c9a](https://github.com/matthewyjiang/rho/commit/49f6c9ab882755833a1b26df870a907a3f12bffb))
+
+
+### Bug Fixes
+
+* **grep:** report why a named file could not be searched ([#3087](https://github.com/matthewyjiang/rho/issues/3087)) ([71de2fc](https://github.com/matthewyjiang/rho/commit/71de2fcae920efcd44ba366912caa349f78866ab))
+* **sessions:** hold steers and joined prompts to the sender's permission mode ([#3079](https://github.com/matthewyjiang/rho/issues/3079)) ([9fc86a0](https://github.com/matthewyjiang/rho/commit/9fc86a0560d86f3c2d118bfbb0a2ea234249597a))
+
+
+### Performance Improvements
+
+* **daemon:** let a client count the time of running turns itself ([#3073](https://github.com/matthewyjiang/rho/issues/3073)) ([c534fd2](https://github.com/matthewyjiang/rho/commit/c534fd2bc85819d0252c1a2877a1ee0ee060b7d5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.11.0 to 6.12.0
+
 ## [2.34.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.33.0...rho-agent-tools-v2.34.0) (2026-12-25)
 
 
