@@ -149,6 +149,32 @@ fn is_one_slip_from(name: &str, command: &str) -> bool {
 }
 
 impl App {
+    /// The built-in command `text` is, if any. A name whose built-in the
+    /// session's runtime cannot run, such as `/compact` or `/context` in a
+    /// Claude Code session, is the agent's where the session lists it, which
+    /// knows it only in the case it lists.
+    pub(super) fn parse_command(
+        &self,
+        text: &str,
+    ) -> Result<Option<CommandInvocation>, CommandParseError> {
+        let parsed = crate::commands::parse_command(text)?;
+        match parsed {
+            Some(invocation)
+                if text[1..].starts_with(&invocation.name)
+                    && self.is_the_agents(invocation.id, &invocation.name) =>
+            {
+                Err(CommandParseError::Unknown(invocation.name))
+            }
+            parsed => Ok(parsed),
+        }
+    }
+
+    /// Whether the session's agent answers `/name`, the name of the built-in
+    /// `id`, in its place.
+    pub(super) fn is_the_agents(&self, id: CommandId, name: &str) -> bool {
+        self.command_context().refusal(id).is_some() && self.daemon_prompt_command_available(name)
+    }
+
     /// Settles what the unknown command `/name` a message starts with is.
     /// A daemon sends one it does not know to the model, so only what is
     /// plainly meant as a command is refused.

@@ -47,15 +47,32 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             prompt,
             every,
             at,
+            once,
             check,
             session,
             daily_limit,
+            agent,
+            permission_mode,
         } => {
+            if once.is_some() {
+                needs(
+                    client,
+                    &DaemonFeature::TriggerOnce,
+                    "does not support one-time triggers",
+                )?;
+            }
             if daily_limit.is_some() {
                 needs(
                     client,
                     &DaemonFeature::TriggerDailyLimit,
                     "keeps no trigger's own daily limit",
+                )?;
+            }
+            if agent.is_some() || permission_mode.is_some() {
+                needs(
+                    client,
+                    &DaemonFeature::TriggerAgentAndMode,
+                    "takes no agent or permission mode for a trigger",
                 )?;
             }
             let folder = std::env::current_dir()?;
@@ -66,15 +83,21 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
                 None => TriggerTarget::Workspace { path: folder },
             };
             let mut trigger = Trigger::new(name, prompt.join(" "), target);
-            trigger.when = time_of(every.as_deref(), at.as_deref()).map_err(anyhow::Error::msg)?;
+            trigger.when = time_of(
+                every.as_deref(),
+                at.as_deref(),
+                once.as_ref().map(|at| at.as_deref()),
+            )
+            .map_err(anyhow::Error::msg)?;
             trigger.check = check;
             trigger.daily_limit = daily_limit;
-            let agent = calling_session()?;
-            if agent.is_some() {
+            (trigger.agent, trigger.permission_mode) = (agent, permission_mode);
+            let session = calling_session()?;
+            if session.is_some() {
                 // As the `trigger` tool: one a person paused stays so.
                 trigger.paused = is_paused(client, &trigger.name).await?;
             }
-            let params = TriggersSaveParams::new(trigger.clone()).asked_by(agent);
+            let params = TriggersSaveParams::new(trigger.clone()).asked_by(session);
             let saved = client.request::<methods::TriggersSave>(&params).await?;
             println!("{}", added(&trigger, saved.printed.as_deref()));
         }

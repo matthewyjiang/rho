@@ -121,8 +121,9 @@ async fn a_late_reply_still_counts_after_newer_answers_were_used() {
         serde_json::from_value(details).unwrap()
     ]));
     let first = u64::try_from(now_ms() - MessageId(0).at_ms()).unwrap() << 22;
-    let waiting = ask(first, Some(thread), OWNER, Level::Work);
     bots.hear(fake.at(first, OWNER, thread));
+    let waiting = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(waiting.live.is_none());
     bots.read_ask(CHANNEL, &waiting).await.unwrap().unwrap();
     for id in [first + 1, first + 2] {
         let newer = ask(id, /*thread*/ None, OWNER, Level::Work);
@@ -314,7 +315,12 @@ async fn buffered_mentions_cannot_spend_newer_activity() {
             bots.hear(fake.at(id + (1000 << 22), OWNER, CHANNEL));
         }
         let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+        let source = &ask.live.as_ref().unwrap().message;
+        let owners = std::sync::Arc::strong_count(source);
+        // REST no longer shows the @. Use the gateway capture without retaining it.
+        fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["content"] = json!("edited away");
         bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert_eq!(std::sync::Arc::strong_count(source), owners);
         assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
         assert_eq!(
             bots.channel_request(CHANNEL, &talk, &ask).is_some(),

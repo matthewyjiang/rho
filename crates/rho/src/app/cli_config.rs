@@ -9,7 +9,7 @@ mod draft;
 use draft::CliDraft;
 pub(super) use draft::ProviderWithoutModel;
 use {
-    crate::cli::{Cli, Command},
+    crate::cli::{Cli, Command, TriggersCommand},
     crate::config::{
         provider_auth_with_credentials, provider_auths_with_credentials, unchosen_auth, Config,
         ConversationModel, ProviderConfigs,
@@ -78,8 +78,12 @@ pub(super) fn validate(cli: &Cli) -> anyhow::Result<()> {
             "rho acp does not take {flag}: its sessions run in the rho daemon, under its own config; choose the model and mode in the ACP host"
         );
     }
-    if let Some(Command::Triggers { .. }) = &cli.command {
-        let refused = session_flags(cli);
+    if let Some(Command::Triggers { command, .. }) = &cli.command {
+        let mut refused = session_flags(cli);
+        if matches!(command, Some(TriggersCommand::Add { .. })) {
+            // It is `add`'s own too, which clap gives it from either place.
+            refused.retain(|flag| *flag != "--agent");
+        }
         if !refused.is_empty() {
             anyhow::bail!(
                 "rho triggers does not take {}: the sessions triggers open use the workspace's config",

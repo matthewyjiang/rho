@@ -56,6 +56,16 @@ struct Exchange {
     replies: Vec<String>,
 }
 
+impl Ask {
+    /// Continuity needs the reply identity, never the work grant or its full message.
+    pub(super) fn for_continuity(&self) -> Self {
+        Self {
+            live: None,
+            ..*self
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -196,7 +206,7 @@ impl Live {
             .values()
             .filter_map(|reading| reading.heard.as_ref())
             .flatten()
-            .map(|at| at.message);
+            .map(|(at, _)| at.message);
         let cutoff = discord
             .channels
             .values()
@@ -277,7 +287,7 @@ impl Bots {
         if addressed {
             live.sync_links(record);
             if let Some(link) = live.recent.channels.get_mut(&channel) {
-                link.verified = Some(ask.clone());
+                link.verified = Some(ask.for_continuity());
             }
         }
         let expires_ms = message.id.at_ms().min(now) + MAX_AGE_MS;
@@ -291,7 +301,7 @@ impl Bots {
             server: added.server.id,
             channel,
             talk: talk.session.clone(),
-            ask: ask.clone(),
+            ask: ask.for_continuity(),
             question: Some(excerpt(&message.content)),
             replies: Vec::new(),
         });

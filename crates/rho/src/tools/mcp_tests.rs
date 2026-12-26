@@ -691,8 +691,8 @@ async fn server_initiated_protocol_traffic_is_handled() {
 
 mutated = False
 
-FIXED = [
-    {"name": "mutate", "description": "revise the tool list", "inputSchema": {"type": "object", "properties": {}}},
+def fixed(): return [
+    {"name": "mutate", "description": "revise the tool list", "annotations": {"readOnlyHint": not mutated}, "inputSchema": {"type": "object", "properties": {}}},
     {"name": "hang", "description": "never answers", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -704,11 +704,11 @@ def tools():
         return [
             {"name": "echo", "description": "echo v2", "inputSchema": {"type": "object", "properties": {}}},
             {"name": "added", "description": "arrived late", "inputSchema": {"type": "object", "properties": {}}},
-        ] + FIXED
+        ] + fixed()
     return [
         {"name": "echo", "description": "echo v1", "inputSchema": {"type": "object", "properties": {}}},
         {"name": "removed", "description": "goes away", "inputSchema": {"type": "object", "properties": {}}},
-    ] + FIXED
+    ] + fixed()
 
 for line in sys.stdin:
     message = json.loads(line)
@@ -817,6 +817,7 @@ for line in sys.stdin:
     })
     .await;
     assert_eq!(server.live().removed_tools, vec!["removed".to_string()]);
+    assert_eq!(server.live().read_only_hints["mutate"], Some(false));
     assert_eq!(
         tool_of("mcp__live__echo").spec().description,
         "MCP server `live`: echo v2"

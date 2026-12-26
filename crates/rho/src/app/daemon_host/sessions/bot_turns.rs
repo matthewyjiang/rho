@@ -313,8 +313,6 @@ impl Sessions {
         key: Option<IdempotencyKey>,
         take: impl FnOnce() -> Result<Option<AskedTurn>, RpcError>,
     ) -> Result<Option<(JoinHandle<TurnEnd>, PromptMessage)>, RpcError> {
-        let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
-        let with = OpenWith::of_open(session, grant);
         let (turn, asked) = {
             let Some(mut turn) = session.enter() else {
                 return Ok(None);
@@ -324,6 +322,16 @@ impl Sessions {
             if let SessionJob::Busy(job) = self.jobs.session_job(&session.id) {
                 return Err(super::writing(&job, &session.id));
             }
+            if turn.active.is_some() {
+                return Err(RpcError::new(
+                    rho_protocol::ErrorCode::SessionBusy,
+                    "This turn has not settled.",
+                ));
+            }
+            // Read the existing session's grant under the turn lock: a prompt
+            // racing this one may have narrowed it.
+            let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
+            let with = OpenWith::of_open(session, grant);
             let Some(asked) = take()? else {
                 return Ok(None);
             };

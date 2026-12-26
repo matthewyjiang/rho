@@ -29,6 +29,16 @@ impl BotApproval {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum BotAction {
+    /// Send this task to an existing lead. Both message texts are quoted
+    /// with non-ASCII and control characters escaped for display.
+    #[non_exhaustive]
+    Handoff {
+        bot_id: super::BotId,
+        lead: crate::SessionId,
+        message: String,
+        request: String,
+        task: String,
+    },
     /// Start work in a project.
     StartWork(BotWork),
     /// A kind a newer daemon sends. The ask's `reason` still says all of it.
@@ -82,6 +92,9 @@ impl BotChannelName {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotWork {
+    /// The original human message, quoted for display on newer daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     /// The project, as a person reads it: from `~` under their home.
     pub folder: String,
     /// The linked machine `folder` is on and the session starts on; absent
@@ -102,6 +115,7 @@ impl BotWork {
         mode: super::PermissionMode,
     ) -> Self {
         Self {
+            request: None,
             folder: folder.into(),
             machine: None,
             task: task.into(),
@@ -132,5 +146,24 @@ impl BotWorkFor {
     /// Builds it from each of its fields.
     pub fn new(asker: BotAsker, task: super::DiscordMessage) -> Self {
         Self { asker, task }
+    }
+}
+
+impl BotAction {
+    /// A direct request to message one existing local lead.
+    pub fn handoff(
+        bot_id: super::BotId,
+        lead: crate::SessionId,
+        message: String,
+        request: String,
+        task: String,
+    ) -> Self {
+        Self::Handoff {
+            bot_id,
+            lead,
+            message,
+            request,
+            task,
+        }
     }
 }

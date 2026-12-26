@@ -71,3 +71,24 @@ fn only_a_user_url_server_without_its_own_authorization_signs_in() {
         );
     }
 }
+
+// Failure mode: a tool counts as one that only reads without the user having
+// said so, or a server marked whole leaves one out.
+// Owner layer: the MCP config's marks.
+#[test]
+fn only_the_marked_tools_or_a_whole_server_only_read() {
+    let marked = |list: &str| {
+        let filter = toml::from_str::<McpToolFilter>(&format!("read_only = {list}\n")).unwrap();
+        ["search", "write"].map(|name| filter.only_reads(name))
+    };
+    assert_eq!(
+        [
+            "[]",
+            r#"["search", "gone"]"#,
+            r#"["*"]"#,
+            r#"["search", "*"]"#
+        ]
+        .map(marked),
+        [[false, false], [true, false], [true, true], [true, true]]
+    );
+}

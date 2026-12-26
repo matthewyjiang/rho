@@ -12,7 +12,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use rho_protocol::{SessionId, Trigger, TriggerTarget};
+use rho_protocol::{PermissionMode, SessionId, Trigger, TriggerTarget};
 use rho_sdk::{
     model::ToolSpec,
     tool::{
@@ -49,7 +49,7 @@ and `list` shows them all.
 
 With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
 there are none. So have it print one line for each thing worth waking for, with an id in it, and \
-exit 0. `add` runs it once and returns what it printed, which counts as seen.";
+exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,9 +70,19 @@ struct Arguments {
     prompt: Option<String>,
     every: Option<String>,
     at: Option<String>,
+    once: Option<Once>,
     check: Option<String>,
     session: Option<String>,
     workspace: Option<PathBuf>,
+    agent: Option<String>,
+    permission_mode: Option<PermissionMode>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum Once {
+    First(bool),
+    Timestamp(String),
 }
 
 /// A call whose arguments hold together.
@@ -132,12 +142,19 @@ fn invalid(message: impl Into<String>) -> ToolError {
 
 fn refused(refused: Refused) -> ToolError {
     let kind = match refused {
-        Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
+        Refused::OwnSessionOnly | Refused::Rights(_) | Refused::LooserMode { .. } => {
+            ToolErrorKind::PolicyDenied
+        }
         Refused::Name
+        | Refused::Once
+        | Refused::AlreadyWaiting
         | Refused::NoPrompt
         | Refused::TooOften
         | Refused::DailyLimit
         | Refused::PersonSetsLimit
+        | Refused::KeepsItsOwn(_)
+        | Refused::UnknownMode
+        | Refused::Agent(_)
         | Refused::TimeOfDay(_)
         | Refused::UnknownKind
         | Refused::NotFound(_)
@@ -217,9 +234,16 @@ impl TriggerTool {
                 )),
             };
         let mut trigger = Trigger::new(name, arguments.prompt.unwrap_or_default(), target);
+        let once = match &arguments.once {
+            None => None,
+            Some(Once::First(true)) => Some(None),
+            Some(Once::Timestamp(at)) => Some(Some(at.as_str())),
+            Some(Once::First(false)) => return Err(invalid("use `once: true` or omit `once`")),
+        };
         trigger.when =
-            time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
+            time_of(arguments.every.as_deref(), arguments.at.as_deref(), once).map_err(invalid)?;
         trigger.check = arguments.check;
+        (trigger.agent, trigger.permission_mode) = (arguments.agent, arguments.permission_mode);
         // One a person paused stays so.
         trigger.paused = self
             .saved(&trigger.name)
@@ -232,7 +256,12 @@ impl TriggerTool {
     async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
         match call {
             Call::List => Ok(Vec::new()),
-            Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
+            Call::Add(trigger) => {
+                let (triggers, own) = (self.inbox.triggers(), self.inbox.session());
+                let admitted = triggers.admit(trigger, By::Agent(own)).await;
+                admitted.map_err(refused)?;
+                self.asks_to_run(trigger, Some(own)).await
+            }
             Call::Run(saved) | Call::Resume(saved) => {
                 self.asks_to_run(&saved.trigger, saved.added_by.as_ref())
                     .await
@@ -358,10 +387,10 @@ impl TriggerTool {
 
 /// Asks for what the `sessions` tool would to act on `to`.
 fn session_request(to: SessionControlTarget) -> CapabilityRequest {
-    CapabilityRequest::session_control(
-        to,
-        CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
-    )
+    CapabilityRequest::session_control(to, CapabilitySource::built_in_tool(NAME))
+        .with_legacy_hook_source(CapabilitySource::built_in_tool(
+            crate::session::search::TOOL_NAME,
+        ))
 }
 
 /// What a call shows as it starts.
@@ -398,9 +427,13 @@ impl Tool for TriggerTool {
                         "type": "string",
                         "description": "For `add`: what the session is told each time.",
                     },
+                    "once": {
+                        "anyOf": [{"type": "string"}, {"const": true}],
+                        "description": "For `add`: deliver once at an RFC 3339 timestamp with offset, or use true with `every` and `check` for the first nonempty result. A timestamp with both starts checks then. Not with `at`.",
+                    },
                     "every": {
                         "type": "string",
-                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With neither `every` nor `at`, it runs only by `run`.",
+                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With none of `once`, `every` or `at`, it runs only by `run`.",
                     },
                     "at": {
                         "type": "string",
@@ -417,6 +450,15 @@ impl Tool for TriggerTool {
                     "workspace": {
                         "type": "string",
                         "description": "For `add`: an absolute folder; each run gets a new session there, in place of `session`.",
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "For `add` with `workspace`: the agent the new sessions run as, by its id.",
+                    },
+                    "permission_mode": {
+                        "type": "string",
+                        "enum": ["bypass", "auto", "allow_edits", "plan", "supervised"],
+                        "description": "For `add` with `workspace`: the mode the new sessions open in, no more permissive than this session's.",
                     },
                 },
                 "required": ["action"],

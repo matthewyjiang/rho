@@ -29,6 +29,11 @@ use crate::{
 /// have opened, or a delete that failed took it out of the daemon.
 const PAUSE: Duration = Duration::from_secs(60);
 
+enum Decision {
+    Owner { id: InputRequestId, allowed: bool },
+    Direct,
+}
+
 impl Sessions {
     /// Keeps open just what waits, until the daemon starts stopping.
     pub(super) async fn show_bot_approvals(&self, bot: &Bots) {
@@ -36,16 +41,24 @@ impl Sessions {
             // Before the look, so no change after it is missed.
             let changed = bot.changed();
             tokio::pin!(changed);
-            self.show_bot_approvals_now(bot).await;
+            let waiting = self.show_bot_approvals_now(bot).await;
+            let settled = waiting
+                .iter()
+                .map(|lead| Box::pin(lead.available_for_lead()));
+            let retry_chat = !bot.open_approvals().is_empty()
+                || waiting.is_empty() && !bot.requests(/*waiting*/ false).is_empty();
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}
-                () = tokio::time::sleep(PAUSE), if !bot.open_approvals().is_empty() => {}
+                _ = async { futures_util::future::select_all(settled).await }, if !waiting.is_empty() => {}
+                () = tokio::time::sleep(PAUSE), if retry_chat => {}
             }
         }
     }
 
-    async fn show_bot_approvals_now(&self, bot: &Bots) {
+    pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) -> Vec<Arc<LoadedSession>> {
+        let mut waiting = Vec::new();
+        let direct = bot.requests(/*waiting*/ false);
         let belongs = |session: &Arc<LoadedSession>| {
             session
                 .bot
@@ -56,7 +69,9 @@ impl Sessions {
             belongs(session)
                 && matches!(&session.bot, Some(seat @ BotSession::Chat(_)) if seat.is_current())
         };
-        if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
+        if (!direct.is_empty() || !bot.open_approvals().is_empty())
+            && !self.loaded().values().any(is_chat)
+        {
             // As if they were there: a question runs nothing, and they see
             // what is wrong with a hook beside it (see `bot_hooks`).
             let opened = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
@@ -82,12 +97,21 @@ impl Sessions {
             });
             // They go on in the chat that took its place.
             if asks_here {
+                for (question, approval) in &direct {
+                    let sent = self
+                        .dispatch_request(session, question, approval, Decision::Direct)
+                        .await;
+                    if let Ok(Some(lead)) = sent {
+                        waiting.push(lead);
+                    }
+                }
                 for approval in gone {
                     let why = Ended::Closed(bot.why_withdrawn(&approval));
                     session.leave_line(bot::ended_line(&approval, &why, &here), /*work*/ None);
                 }
             }
         }
+        waiting
     }
 
     /// Carries out the person's answer to request `id` in `session`, the
@@ -101,27 +125,82 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
+        let decision = Decision::Owner {
+            id,
+            allowed: answered.allowed,
+        };
+        self.dispatch_request(session, &answered.question, &answered.approval, decision)
+            .await
+            .map(drop)
+    }
+
+    async fn dispatch_request(
+        &self,
+        session: &Arc<LoadedSession>,
+        question: &crate::app::self_questions::QuestionId,
+        approval: &rho_protocol::BotApproval,
+        decision: Decision,
+    ) -> Result<Option<Arc<LoadedSession>>, RpcError> {
+        let (mut id, denied) = match decision {
+            Decision::Owner { id, allowed } => (Some(id), !allowed),
+            Decision::Direct => (None, false),
+        };
         let seat = session
             .bot
             .as_ref()
             .filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current())
             .ok_or_else(|| not_counted(Refused::NoBot))?;
         let bot = seat.owner();
-        let deciding = bot.decide(&answered.question).map_err(not_counted)?;
-        let work = &deciding.work;
-        // Its asker had the level a moment ago, or it would be withdrawn.
-        let (ended, work) = match answered.allowed {
-            false => (Ended::Refused, None),
-            true => match bot.may_start(deciding.channel, work).await {
-                Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
-                // Another try can't help.
-                Err(why) => (Ended::Closed(why.to_string()), None),
-                Ok(()) => match self.open_work(session, work).await {
-                    Ok(opened) => (Ended::Allowed, Some(opened)),
-                    Err(NotOpened::FolderElse) => {
-                        (Ended::Closed(bot::FOLDER_ELSE.to_owned()), None)
+        let deciding = bot
+            .claim_request(question, id.is_some(), Some(session.id.as_str().to_owned()))
+            .map_err(not_counted)?;
+        let mut waiting = None;
+        let mut opened = None;
+        let ended = match &deciding.target {
+            _ if denied => Ended::Refused,
+            bot::Target::Lead { lead, .. } => {
+                let result = match self.lead_recipient(lead).await {
+                    Ok(recipient) => self.deliver_to_lead(&recipient, || {
+                        session.change_inputs(|inputs| {
+                            let prompt = deciding.sending().map_err(not_counted)?;
+                            if let Some(input) = id.take() {
+                                inputs.close_bot_approval(input, Resolution::Answered);
+                            }
+                            Ok(prompt)
+                        })
+                    }),
+                    Err(error) => Err(error),
+                };
+                match result {
+                    Ok(()) => Ended::Allowed,
+                    Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
+                        let recipient = super::reopen::parse_session(lead)?;
+                        waiting = self.loaded().get(&recipient).cloned();
+                        if waiting.as_ref().is_some_and(|lead| !lead.feed.is_closed()) {
+                            Ended::Allowed
+                        } else {
+                            waiting = None;
+                            Ended::Closed(error.message)
+                        }
                     }
-                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
+                    Err(_) => {
+                        Ended::Closed("unable to deliver; check the designated lead".to_owned())
+                    }
+                }
+            }
+            bot::Target::Project(work) => match bot.may_start(deciding.channel, work).await {
+                Err(why @ Refused::FolderAway(_)) if id.is_some() => return Err(not_counted(why)),
+                Err(why) => Ended::Closed(why.to_string()),
+                Ok(()) => match self.open_work(session, work).await {
+                    Ok(worker) => {
+                        opened = Some((work, worker));
+                        Ended::Allowed
+                    }
+                    Err(NotOpened::FolderElse) => Ended::Closed(bot::FOLDER_ELSE.to_owned()),
+                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) if id.is_some() => {
+                        return Err(error)
+                    }
+                    Err(_) => Ended::Closed("could not open the project".to_owned()),
                 },
             },
         };
@@ -129,30 +208,36 @@ impl Sessions {
             Ended::Closed(_) => Resolution::Withdrawn,
             Ended::Allowed | Ended::Refused => Resolution::Answered,
         };
-        let waited = session.change_inputs(|inputs| {
-            let waited = match &work {
-                Some(work) => self
-                    .bots
-                    .start_work(work.as_str(), || deciding.started(work.as_str())),
-                None => deciding.refused(),
+        let counted = session.change_inputs(|inputs| {
+            let counted = if let Some((_, worker)) = &opened {
+                self.bots
+                    .start_work(worker.as_str(), || deciding.started(worker.as_str()))
+            } else if waiting.is_some() {
+                deciding.queued()
+            } else {
+                deciding.finish(ended.clone())
             }?;
-            if waited {
+            if let Some(id) = id.filter(|_| counted) {
                 inputs.close_bot_approval(id, resolution);
             }
-            Ok::<_, Refused>(waited)
+            Ok::<_, Refused>(counted)
         });
-        if !matches!(waited, Ok(true)) {
-            if let Some(opened) = &work {
-                self.discard_work(&deciding.work, opened).await;
+        if !matches!(counted, Ok(true)) {
+            if let Some((work, worker)) = &opened {
+                self.discard_work(work, worker).await;
+            }
+            return Err(not_counted(counted.err().unwrap_or(Refused::NotAsked)));
+        }
+        if matches!(decision, Decision::Owner { .. }) {
+            let work = opened.map(|(work, worker)| work.done_in(worker.as_str()));
+            session.leave_line(bot::ended_line(approval, &ended, &machine_name()), work);
+            if waiting.is_some() {
+                // A refresh racing the answer could see Ready before it could claim it.
+                drop(deciding);
+                bot.tell_changed();
             }
         }
-        if !waited.map_err(not_counted)? {
-            return Err(not_counted(Refused::NotAsked));
-        }
-        let work = work.map(|opened| deciding.work.done_in(opened.as_str()));
-        let line = bot::ended_line(&answered.approval, &ended, &machine_name());
-        session.leave_line(line, work);
-        Ok(())
+        Ok(waiting)
     }
 }
 

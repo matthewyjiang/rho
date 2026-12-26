@@ -114,7 +114,7 @@ async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
     may(&bots, BotLevel::Ask).await;
     assert!(!bots.wants_work(CHANNEL));
     bots.say_owed(CHANNEL).await.unwrap();
-    assert!(fake.said().contains(&"Not approved.".to_owned()));
+    assert!(fake.said().contains(&"Request withdrawn.".to_owned()));
     assert!(wants(&project, "x").await.is_err());
 }
 
@@ -401,7 +401,13 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
 #[tokio::test]
 async fn work_that_went_with_its_channel_moves_nowhere() {
     let fake = Fake::start().await;
-    let bots = approved(&fake).await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = project(&bots, &folder);
+    fake.asks_for_work_in(&bots, &path, "move");
+    let question = bots.open_approvals().remove(0).0;
+    assert!(bots.decide(&question).unwrap().started("work").unwrap());
     bots.work_moved("work", "another").unwrap();
     assert_eq!(bots.works(), ["another"]);
     // Also the next daemon knows that this one may have it already.
@@ -434,11 +440,6 @@ async fn work_is_its_persons_though_that_cannot_be_saved() {
 #[test]
 fn work_there_runs_in_the_lower_of_both_modes() {
     use PermissionMode::{Auto, Bypass, Plan};
-    let there = |mode| Project {
-        folder: "/code/shop".into(),
-        there: None,
-        mode,
-    };
     for (chosen, on_it, runs_in) in [
         (None, None, Auto),
         (Some(Plan), None, Plan),
@@ -448,7 +449,7 @@ fn work_there_runs_in_the_lower_of_both_modes() {
     ] {
         let otherwise = Auto;
         let modes = Modes { chosen, otherwise };
-        assert_eq!(modes.of(&there(on_it)), runs_in);
+        assert_eq!(modes.for_machine(on_it), runs_in);
     }
 }
 
@@ -473,4 +474,124 @@ async fn a_long_answer_reaches_the_channels_turn_cut() {
     // That it was cut, from how much to how much.
     let told = fenced.lines().rev().nth(1).unwrap();
     assert!(["200036", "16384"].iter().all(|bytes| told.contains(bytes)));
+}
+
+// Covers: sharing notes exposes sibling projects, or lets new work skip Git.
+// Owner: the channel tool host and live bot grants
+#[tokio::test]
+async fn project_reads_are_independent_of_lead_notes_and_new_work() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let home = crate::paths::canonicalize(fake.home()).unwrap();
+    let notes = home.join("leads/old");
+    let project = home.join("projects/shop");
+    let sibling = home.join("projects/other");
+    for folder in [&notes, &project, &sibling] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("proof.txt"), folder.to_str().unwrap()).unwrap();
+    }
+    bots.set_can_read(CHANNEL, &notes, /*allowed*/ true)
+        .unwrap();
+    may(&bots, BotLevel::Work).await;
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
+    session.turn_began(crate::app::bot::Asker::At(ask));
+    let read = |folder: &Path| {
+        call(
+            &host,
+            "read_file",
+            json!({"path": folder.join("proof.txt")}),
+        )
+    };
+    assert!(read(&notes).await.unwrap().contains("old"));
+    assert!(read(&project).await.is_err());
+    let error = call(
+        &host,
+        "start_work",
+        json!({"folder": notes, "task": "check"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains("not the top folder of a Git project"),
+        "{error}"
+    );
+    assert!(!bots.wants_work(CHANNEL));
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ true)
+        .unwrap();
+    assert!(read(&project).await.unwrap().contains("shop"));
+    assert!(read(&sibling).await.is_err());
+    let path = project.join("new.txt");
+    assert!(
+        call(&host, "write", json!({"path": path, "content": "changed"}))
+            .await
+            .is_err()
+    );
+    assert!(!path.exists());
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ false)
+        .unwrap();
+    assert!(read(&project).await.is_err());
+}
+
+// Covers: switching off local approval silently dispatching work to an older linked peer.
+// Owner: bot admission before the daemon opens any worker
+#[tokio::test]
+async fn linked_projects_always_wait_for_one_owner_decision() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    fake.require_work_approval(&bots, /*required*/ false);
+    let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    let id = rho_protocol::DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let project = Project {
+        folder: "/code/shop".into(),
+        there: Some(There {
+            machine: DaemonIdentity::new(id, "workstation"),
+            shown: "/code/shop".to_owned(),
+        }),
+        mode: Some(PermissionMode::Bypass),
+    };
+    assert!(bots
+        .propose(CHANNEL, &ask, Some(project), "fix the shop")
+        .unwrap());
+    bots.answered(CHANNEL, &ask);
+    bots.turn_with_work_was(
+        CHANNEL,
+        TurnWas::Finished,
+        Some(Modes {
+            chosen: None,
+            otherwise: PermissionMode::Bypass,
+        }),
+    );
+    assert_eq!(bots.open_approvals().len(), 1);
+    assert!(bots.requests(/*waiting*/ false).is_empty());
+    assert!(bots.works().is_empty());
+}
+
+// Covers: a revoked grant resurrecting a prepared first prompt, or cancelling an unrelated project.
+// Owner: bot record at first-prompt admission
+#[tokio::test]
+async fn a_prepared_worker_needs_its_own_uninterrupted_grant() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    let left = tempfile::tempdir().unwrap();
+    let right = tempfile::tempdir().unwrap();
+    for (folder, session) in [(&left, "left"), (&right, "right")] {
+        let path = project(&bots, folder);
+        fake.asks_for_work_in(&bots, &path, session);
+        let question = bots.open_approvals().remove(0).0;
+        assert!(bots.decide(&question).unwrap().started(session).unwrap());
+        bots.may_still_start(session).await.unwrap();
+        bots.first_message(session).unwrap();
+    }
+    for allowed in [false, true] {
+        bots.set_can_read(CHANNEL, left.path(), allowed).unwrap();
+    }
+    assert!(matches!(
+        bots.telling_work("left"),
+        Err(Refused::MayNotStart)
+    ));
+    bots.telling_work("right").unwrap();
+    assert!(bots.telling_work("right").is_err());
 }

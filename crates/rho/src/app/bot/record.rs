@@ -1,5 +1,5 @@
 //! What the daemon keeps of the bot: its channels, what each account may do
-//! in them, and the @s no turn took yet. No one's messages are in it.
+//! in them, and the @s no turn took yet. Only pending work retains a requester’s captured text.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,9 +11,9 @@ use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    approvals::Approval,
+    approvals::Pending,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
-    owed::{Answering, Limits, Say, Talk},
+    owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,
     service::{At, Refused},
     there::FolderThere,
@@ -111,13 +111,24 @@ fn load(path: &Path, root: BotRoot) -> anyhow::Result<(Option<Uuid>, Record)> {
         }
         Err(error) => return Err(error.into()),
     }
-    let Stored { id, record }: Stored<Record> = serde_json::from_slice(&fs::read(path)?)?;
+    let Stored { id, mut record }: Stored<Record> = serde_json::from_slice(&fs::read(path)?)?;
     let id = id.as_deref().map(canonical_id).transpose()?;
     if let BotRoot::Named(expected) = root {
         anyhow::ensure!(id == Some(expected), "bot record has the wrong ID");
     }
     if let Some(removal) = &record.removal {
         anyhow::ensure!(removal.whole == record.bot.is_none(), "invalid bot removal");
+    }
+    // v3.35.0 stored no live source. Only the requester survives the upgrade.
+    if let Ok(discord) = record.discord_mut() {
+        for channel in discord.channels.values_mut() {
+            for expired in std::mem::take(&mut channel.expired) {
+                channel.say(expired.ask, Sentence::Expired);
+            }
+            if let Some(turn) = channel.answering.take_if(|turn| !turn.legacy.is_empty()) {
+                channel.say(turn.ask, Sentence::Expired);
+            }
+        }
     }
     Ok((id, record))
 }
@@ -210,6 +221,7 @@ impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
     pub(super) fn new(name: String, server: Server, noticed: MessageId) -> Self {
         Self {
+            work_approval: WorkApproval::default(),
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -223,7 +235,9 @@ impl Channel {
             answering: None,
             to_say: Vec::new(),
             limits: Limits::default(),
-            approvals: Vec::new(),
+            lead: None,
+            expired: Vec::new(),
+            pending: Vec::new(),
             works: Vec::new(),
         }
     }
@@ -344,9 +358,33 @@ pub(super) struct Server {
     pub(super) name: String,
 }
 
+/// The revision changes even when a channel is removed and linked again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct WorkApproval {
+    pub(super) required: bool,
+    pub(super) revision: String,
+}
+
+impl WorkApproval {
+    pub(super) fn new(required: bool) -> Self {
+        Self {
+            required,
+            revision: Uuid::new_v4().to_string(),
+        }
+    }
+}
+
+impl Default for WorkApproval {
+    fn default() -> Self {
+        Self::new(/*required*/ true)
+    }
+}
+
 /// A channel a person added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Channel {
+    #[serde(default)]
+    pub(super) work_approval: WorkApproval,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -374,12 +412,20 @@ pub(super) struct Channel {
     /// What Rho itself has yet to say here.
     pub(super) to_say: Vec<Say>,
     pub(super) limits: Limits,
-    /// The work asked for here that waits for a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lead: Option<rho_protocol::SessionId>,
     #[serde(default)]
-    pub(super) approvals: Vec<Approval>,
+    pub(super) pending: Vec<Pending>,
+    #[serde(default, skip_serializing, rename = "approvals")]
+    expired: Vec<Expired>,
     /// The work that was approved.
     #[serde(default)]
     pub(super) works: Vec<Started>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Expired {
+    ask: Ask,
 }
 
 /// An account someone gave a level.
@@ -393,8 +439,10 @@ pub(super) struct Account {
 
 /// An account with a level @ the bot. There is one for each asker and place
 /// at a time, so nobody can make the list long by asking again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Ask {
+    #[serde(skip)]
+    pub(super) live: Option<super::handoff::LiveRequest>,
     /// The latest message that @s it there.
     pub(crate) message: MessageId,
     /// The thread it was written in; `None` for the channel itself.
@@ -403,6 +451,15 @@ pub(crate) struct Ask {
     pub(crate) asker: AccountId,
     /// What the asker might do when he wrote it.
     pub(crate) level: Level,
+}
+
+// Losing permission to request work does not change which message a reply answers.
+impl Eq for Ask {}
+impl PartialEq for Ask {
+    fn eq(&self, other: &Self) -> bool {
+        (self.message, self.thread, self.asker, self.level)
+            == (other.message, other.thread, other.asker, other.level)
+    }
 }
 
 impl Discord {
@@ -424,6 +481,8 @@ impl Discord {
         for channel in self.channels.values_mut() {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
+                channel.invalidate_requests();
+                channel.work_approval = WorkApproval::default();
                 channel.owes_nobody(before);
                 channel.end_talk();
             }
@@ -445,7 +504,12 @@ impl Discord {
     }
 
     /// Someone @s the bot in `channel`. Returns whether that waits now.
-    pub(super) fn notice(&mut self, channel: ChannelId, at: &At) -> bool {
+    pub(super) fn notice(
+        &mut self,
+        channel: ChannelId,
+        at: &At,
+        live: Option<super::handoff::LiveRequest>,
+    ) -> bool {
         self.noticed(channel, at.message);
         let level = self.level(channel, at.asker);
         let Some(channel) = self
@@ -456,6 +520,7 @@ impl Discord {
             return false;
         };
         let ask = Ask {
+            live,
             message: at.message,
             thread: at.thread,
             asker: at.asker,

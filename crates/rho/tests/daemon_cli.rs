@@ -184,6 +184,11 @@ mod session_secrets;
 #[path = "support/daemon_mcp_probe.rs"]
 mod mcp_probe;
 
+// Unix: its MCP server is a Python script run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_marks.rs"]
+mod mcp_marks;
+
 // Unix: it starts `mcp_reload`'s probe MCP server.
 #[cfg(unix)]
 #[path = "support/daemon_mcp_seen.rs"]

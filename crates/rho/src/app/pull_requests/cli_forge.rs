@@ -1,4 +1,7 @@
-//! GitCafe's read-only REST provider. Public repositories need no login.
+//! Read-only PR tracking via cafe and tea, using each CLI's saved login.
+mod client;
+mod tea;
+use client::Api;
 
 use std::{collections::HashMap, sync::Arc};
 use tokio::time::{timeout_at, Instant};
@@ -7,15 +10,15 @@ use futures_util::{
     future::{join_all, BoxFuture},
     FutureExt,
 };
-use reqwest::{Client, RequestBuilder, StatusCode};
+
 use rho_protocol::{
     methods::{
-        ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, HostPath, ListedForge,
-        PullRequestId,
+        ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, GhAccount, GhAuth, HostPath,
+        ListedForge, PullRequestId,
     },
     ErrorCode, RpcError,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::Deserialize;
 
 use super::{
     adapter::{
@@ -33,8 +36,59 @@ use super::{
 };
 use crate::daemon::user_login::UserLogin;
 
-pub(super) const GITCAFE: &str = "git.cafe";
-pub(super) struct GitCafeForge(pub(super) Arc<UserLogin>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    GitCafe,
+    Gitea,
+    Codeberg,
+}
+impl Site {
+    pub(super) fn host(self) -> &'static str {
+        match self {
+            Self::GitCafe => "git.cafe",
+            Self::Gitea => "gitea.com",
+            Self::Codeberg => "codeberg.org",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::GitCafe => "GitCafe",
+            Self::Gitea => "Gitea",
+            Self::Codeberg => "Forgejo",
+        }
+    }
+    fn program(self) -> &'static str {
+        match self {
+            Self::GitCafe => "cafe",
+            Self::Gitea | Self::Codeberg => "tea",
+        }
+    }
+    fn login_help(self) -> &'static str {
+        match self {
+            Self::GitCafe => "Run `cafe auth login` on the daemon machine.",
+            Self::Gitea => "Run `tea login add` for https://gitea.com on the daemon machine.",
+            Self::Codeberg => "Run `tea login add` for https://codeberg.org on the daemon machine.",
+        }
+    }
+    fn signed_out(self) -> ReadError {
+        ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::SignedOut,
+            message: self.login_help().into(),
+        })
+    }
+    fn invalid(self) -> ReadError {
+        ReadError::Failed(format!("Unexpected response from {}.", self.program()))
+    }
+}
+pub(super) struct CliForge(pub(super) Site, pub(super) Arc<UserLogin>);
+fn page(id: &PrId) -> String {
+    if id.repo.host == Site::GitCafe.host() {
+        id.url()
+    } else {
+        let RepoId { host, owner, name } = &id.repo;
+        format!("https://{host}/{owner}/{name}/pulls/{}", id.number)
+    }
+}
 
 #[derive(Deserialize)]
 struct Author {
@@ -83,7 +137,7 @@ impl Pull {
             number: self.number,
         };
         PrSummary {
-            url: id.url(),
+            url: page(&id),
             id,
             title: self.title.clone(),
             state: match self.state {
@@ -133,42 +187,18 @@ impl Pull {
     }
 }
 
-struct Api<'a> {
-    client: Client,
-    token: Option<&'a str>,
-}
-
-impl Api<'_> {
-    fn request(&self, repo: &RepoId, suffix: &str) -> Result<RequestBuilder, ReadError> {
-        let valid = |part: &str| {
-            !matches!(part, "" | "." | "..")
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        };
-        if repo.host != GITCAFE || !valid(&repo.owner) || !valid(&repo.name) {
-            return Err(ReadError::Failed("Invalid GitCafe repository.".into()));
-        }
-        let request = self.client.get(format!(
-            "https://git.cafe/api/repos/{}/{}{suffix}",
-            repo.owner, repo.name
-        ));
-        Ok(match self.token {
-            Some(token) => request.bearer_auth(token),
-            None => request,
-        })
-    }
-
+impl Api {
     async fn default_branch(&self, repo: &RepoId) -> Result<String, ReadError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Repository {
+            #[serde(alias = "default_branch")]
             default_branch: String,
         }
-        get::<Repository>(self.request(repo, "")?)
+        self.get::<Repository>(repo, "")
             .await?
             .map(|repo| repo.default_branch)
-            .ok_or_else(|| ReadError::Failed("Check repository access and GITCAFE_TOKEN.".into()))
+            .ok_or_else(|| ReadError::Failed("Check repository access on the forge.".into()))
     }
 
     async fn branch(&self, branch: &BranchId, default: &str) -> Result<Found, ReadError> {
@@ -179,26 +209,31 @@ impl Api<'_> {
         let Some(name) = branch.head.branch().filter(|name| *name != default) else {
             return Ok(Found::None);
         };
+        if self.site() != Site::GitCafe {
+            return tea::branch(self, &branch.repo, name).await;
+        }
         // The list omits source repository identity. Exclude forks on the server.
         let names = serde_json::json!([name]).to_string();
         for state in [Some("open"), None] {
-            let request = self.request(&branch.repo, "/pulls")?.query(&[
-                ("sourceBranches", names.as_str()),
-                ("crossForkValues", "[false]"),
-                ("sort", "newest"),
-                ("limit", "1"),
-            ]);
-            let request = if let Some(state) = state {
-                request.query(&[("state", state)])
-            } else {
-                request
+            let path = {
+                let mut query = url::form_urlencoded::Serializer::new(String::new());
+                query
+                    .append_pair("sourceBranches", &names)
+                    .append_pair("crossForkValues", "[false]")
+                    .append_pair("sort", "newest")
+                    .append_pair("limit", "1");
+                if let Some(state) = state {
+                    query.append_pair("state", state);
+                }
+                format!("/pulls?{}", query.finish())
             };
-            let page = get::<Page>(request).await?.ok_or_else(|| {
-                ReadError::Failed("Check repository access and GITCAFE_TOKEN.".into())
-            })?;
+            let page = self
+                .get::<Page>(&branch.repo, &path)
+                .await?
+                .ok_or_else(|| ReadError::Failed("Check repository access on the forge.".into()))?;
             if let Some(pr) = page.items.first() {
                 if pr.source_branch != name || pr.number == 0 {
-                    return Err(invalid());
+                    return Err(self.site().invalid());
                 }
                 return Ok(Found::Pr(Box::new(pr.summary(&branch.repo))));
             }
@@ -207,59 +242,35 @@ impl Api<'_> {
     }
 
     async fn pull(&self, id: &PrId) -> Result<Option<Pull>, ReadError> {
-        let pr = get::<Pull>(self.request(&id.repo, &format!("/pulls/{}", id.number))?).await?;
+        let pr = match self.site() {
+            Site::GitCafe => {
+                self.get::<Pull>(&id.repo, &format!("/pulls/{}", id.number))
+                    .await?
+            }
+            Site::Gitea | Site::Codeberg => tea::pull(self, id).await?,
+        };
         if pr.as_ref().is_some_and(|pr| pr.number != id.number) {
-            return Err(invalid());
+            return Err(self.site().invalid());
         }
         Ok(pr)
     }
 }
 
-fn invalid() -> ReadError {
-    ReadError::Failed("Unexpected GitCafe response.".into())
-}
-
-async fn get<T: DeserializeOwned>(request: RequestBuilder) -> Result<Option<T>, ReadError> {
-    let unavailable = |_| ReadError::Failed("Could not reach GitCafe.".into());
-    let mut response = request.send().await.map_err(unavailable)?;
-    match response.status() {
-        StatusCode::OK => {}
-        StatusCode::NOT_FOUND => return Ok(None),
-        StatusCode::UNAUTHORIZED => {
-            return Err(ReadError::Adapter(AdapterFailed {
-                kind: FailedAs::SignedOut,
-                message: "Check GITCAFE_TOKEN on the daemon machine.".into(),
-            }))
-        }
-        status => {
-            return Err(ReadError::Failed(format!(
-                "GitCafe returned HTTP {status}."
-            )))
-        }
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(unavailable)? {
-        let size = body.len() + chunk.len();
-        if size > ANSWER_MAX_BYTES {
-            return Err(ReadError::Failed(format!(
-                "GitCafe returned at least {size} bytes (limit {ANSWER_MAX_BYTES})."
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&body)
-        .map(Some)
-        .map_err(|_| invalid())
-}
-
-impl Forge for GitCafeForge {
+impl Forge for CliForge {
     fn reference(
         &self,
         text: &str,
         origin: Option<&RepoId>,
     ) -> Result<super::target::Named, &'static str> {
-        let pr = PrId::parse(text, origin)?;
-        Ok(super::target::Named { url: pr.url(), pr })
+        let pr = match (self.0, origin) {
+            (Site::Gitea | Site::Codeberg, None) => {
+                super::target::adapter_url(text)
+                    .ok_or("Give the pull request URL.")?
+                    .pr
+            }
+            _ => PrId::parse(text, origin)?,
+        };
+        Ok(super::target::Named { url: page(&pr), pr })
     }
 
     fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
@@ -272,27 +283,37 @@ impl Forge for GitCafeForge {
         plan: &'a FetchPlan,
     ) -> BoxFuture<'a, Result<Batch, ReadError>> {
         Box::pin(async move {
-            if host != GITCAFE {
+            if host != self.0.host() {
                 return Err(ReadError::NoForge(super::registry::no_forge(host)));
             }
-            let env = self.0.environment().await;
-            let token = env
-                .iter()
-                .find(|(key, _)| {
-                    *key == "GITCAFE_TOKEN"
-                        || (cfg!(windows) && key.eq_ignore_ascii_case("GITCAFE_TOKEN"))
-                })
-                .map(|(_, value)| value)
-                .filter(|value| !value.is_empty());
-            let api = Api {
-                client: crate::web_client::no_redirect_builder()
-                    .build()
-                    .map_err(|_| {
-                        ReadError::Failed("Could not start GitCafe HTTP client.".into())
-                    })?,
-                token,
-            };
-            Ok(read(&api, plan).await)
+            let (env, _) = self
+                .1
+                .environment_finding(|env| client::program(self.0, env).is_some())
+                .await;
+            let started = Instant::now();
+            match lookup(started + DEADLINE, Api::new(self.0, env)).await {
+                Ok(api) => Ok(read(&api, plan, started).await),
+                Err(error) if error.definite().is_none() && started.elapsed() >= SLOW_FAILURE => {
+                    Ok(Batch {
+                        failed_branches: plan
+                            .branches
+                            .iter()
+                            .cloned()
+                            .map(|branch| (branch, error.clone()))
+                            .collect(),
+                        failed_prs: plan
+                            .links
+                            .iter()
+                            .chain(&plan.details)
+                            .cloned()
+                            .map(|id| (id, error.clone()))
+                            .collect(),
+                        out_of_reach: Some(error),
+                        ..Batch::default()
+                    })
+                }
+                Err(error) => Err(error),
+            }
         })
     }
 
@@ -307,14 +328,13 @@ async fn lookup<T>(
 ) -> Result<T, ReadError> {
     timeout_at(end, request).await.map_err(|_| {
         ReadError::Failed(format!(
-            "GitCafe did not answer within {} seconds.",
+            "The forge did not answer within {} seconds.",
             DEADLINE.as_secs()
         ))
     })?
 }
 
-async fn read(api: &Api<'_>, plan: &FetchPlan) -> Batch {
-    let started = Instant::now();
+async fn read(api: &Api, plan: &FetchPlan, started: Instant) -> Batch {
     let end = started + DEADLINE;
     let mut batch = Batch::default();
     let mut defaults = HashMap::new();
@@ -385,10 +405,10 @@ async fn read(api: &Api<'_>, plan: &FetchPlan) -> Batch {
 }
 
 #[cfg(test)]
-#[path = "gitcafe_tests.rs"]
+#[path = "cli_forge_tests.rs"]
 mod tests;
 
-impl MachineForge for GitCafeForge {
+impl MachineForge for CliForge {
     fn act<'a>(
         &'a self,
         _login: &'a ForgeLogin,
@@ -399,7 +419,7 @@ impl MachineForge for GitCafeForge {
         Box::pin(async {
             Err(RpcError::new(
                 ErrorCode::HostCallFailed,
-                "GitCafe is read-only.",
+                "This forge is read-only.",
             ))
         })
     }
@@ -415,20 +435,51 @@ impl MachineForge for GitCafeForge {
 
     fn list<'a>(
         &'a self,
-        _listing: &'a ForgeListing<'_>,
+        listing: &'a ForgeListing<'_>,
         host: &'a str,
         source: ForgeSource,
     ) -> BoxFuture<'a, ListedForge> {
         Box::pin(async move {
-            ListedForge::new(
-                host,
-                "GitCafe",
-                ForgeKind::Adapter {
-                    program: HostPath::new("rho"),
-                },
-                source,
-                ForgeState::Ready { version: None },
-            )
+            let site = self.0;
+            let listed = |state| {
+                ListedForge::new(
+                    host,
+                    site.name(),
+                    ForgeKind::Adapter {
+                        program: HostPath::new(site.program()),
+                    },
+                    source,
+                    state,
+                )
+            };
+            if client::program(site, listing.environment).is_none() {
+                return listed(ForgeState::Missing);
+            }
+            let result = lookup(listing.deadline, async {
+                Api::new(site, listing.environment.clone())
+                    .await?
+                    .account()
+                    .await
+            })
+            .await;
+            let account = match result {
+                Ok(login) => GhAccount::new(host, login, /*active*/ true, GhAuth::SignedIn),
+                Err(ReadError::Adapter(AdapterFailed {
+                    kind: FailedAs::SignedOut,
+                    message,
+                })) => GhAccount::new(
+                    host,
+                    "",
+                    /*active*/ true,
+                    GhAuth::Refused { why: message },
+                ),
+                Err(error) => {
+                    return listed(ForgeState::Broken {
+                        why: error.to_string(),
+                    })
+                }
+            };
+            listed(ForgeState::Ready { version: None }).with_accounts(vec![account])
         })
     }
 }

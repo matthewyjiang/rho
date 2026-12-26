@@ -499,6 +499,15 @@ async fn turns<P: AcpAgentPolicy>(
     let mut after_compaction = after_compaction;
     let session_id = session.session_id().to_string();
     fenced.check(&session_id)?;
+    // Those named since the session's setup was answered come again as the
+    // turn reads its updates.
+    if let Some(commands) = fenced.latest.commands() {
+        render(
+            renderer,
+            sink,
+            SessionUpdate::AvailableCommandsUpdate(commands).into(),
+        );
+    }
     sink.mark_running();
     let prompt_results = std::mem::take(prompt_results);
     session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(

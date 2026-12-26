@@ -186,7 +186,9 @@ impl BotCall {
             | Self::ChannelAdd(_)
             | Self::ChannelOpen(_)
             | Self::ChannelRemove(_)
+            | Self::ChannelLead(_)
             | Self::ChannelLevel(_)
+            | Self::ChannelWorkApproval(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
         }
     }

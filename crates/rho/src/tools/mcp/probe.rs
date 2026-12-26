@@ -16,7 +16,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use rho_protocol::McpProbeOutcome;
+use rho_protocol::{McpProbeOutcome, McpProbeResponse, McpToolInfo};
 use rho_providers::credentials::CredentialStore;
 use rmcp::service::ClientInitializeError;
 
@@ -67,7 +67,7 @@ pub(crate) async fn probe(
     server: &McpServerConfig,
     options: McpSessionOptions,
     secrets: McpProbeSecrets,
-) -> McpProbeOutcome {
+) -> McpProbeResponse {
     let served = Served::default();
     for value in given_values(&server.transport, &options.environment.current()) {
         served.hide(&value, Origin::Config);
@@ -102,7 +102,7 @@ pub(crate) async fn probe(
     )
     .await;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    match result {
+    let outcome = match result {
         ConnectResult::Ready(connected) => {
             // A server may echo a value it started with in what it says
             // about itself.
@@ -117,20 +117,27 @@ pub(crate) async fn probe(
                     )
                 })
                 .unwrap_or_default();
-            let tools = connected
+            let tools: Vec<_> = connected
                 .discovered
                 .definitions
                 .iter()
-                .map(|(name, _)| served.redact(name))
+                .map(|(name, definition)| {
+                    McpToolInfo::new(
+                        served.redact(name),
+                        /*read_only*/ Some(server.tools.only_reads(name)),
+                        /*read_only_hint*/ definition.read_only_hint,
+                    )
+                })
                 .collect();
             session::close_session(connected.session).await;
             watch.finish().await;
-            McpProbeOutcome::Connected {
+            return McpProbeResponse::new(McpProbeOutcome::Connected {
                 server_name,
                 server_version,
-                tools,
+                tools: tools.iter().map(|tool| tool.name.clone()).collect(),
                 elapsed_ms,
-            }
+            })
+            .with_tools(tools);
         }
         ConnectResult::NeedsSecrets { missing } => McpProbeOutcome::NeedsSecret { missing },
         ConnectResult::NeedsLogin { error } => McpProbeOutcome::NeedsLogin {
@@ -141,7 +148,8 @@ pub(crate) async fn probe(
             stderr_tail: stderr_tail(&watch.finish().await, &served),
         },
         ConnectResult::Failed { error } => failed(&error, &watch, &served).await,
-    }
+    };
+    McpProbeResponse::new(outcome)
 }
 
 /// What a start that failed with `error` tells a person. The error decides

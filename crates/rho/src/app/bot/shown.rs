@@ -94,6 +94,10 @@ impl Bots {
                 let server = BotServer::new(channel.server.id.to_string(), &channel.server.name);
                 let mut shown =
                     BotChannel::new(id.to_string(), &channel.name, server, self.folder(*id));
+                shown.work_approval = Some(rho_protocol::BotWorkApproval::new(
+                    channel.work_approval.required,
+                    channel.work_approval.revision.clone(),
+                ));
                 shown.accounts = discord.accounts(channel);
                 shown.can_read = channel
                     .can_read

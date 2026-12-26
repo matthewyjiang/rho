@@ -32,7 +32,7 @@
 //! prompts or closes the session, so a cancel that arrives while a prompt
 //! is still starting cancels its run once it exists.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use rho_providers::model::models_dev;
 
@@ -371,6 +371,16 @@ impl SessionRuntime {
         }
     }
 
+    /// Whether this session runs the built-in lead, not a namesake.
+    pub(in crate::app) fn builtin_lead(&self) -> bool {
+        // Reopening can restore a saved custom prompt under today's catalog
+        // origin. Check the effective binding, not just the catalog entry.
+        self.agent.builtin_lead()
+            && crate::agent::builtin_definition(crate::agent::LEAD_AGENT_ID).is_some_and(
+                |builtin| self.agent.definition().fingerprint() == builtin.fingerprint(),
+            )
+    }
+
     /// The id of the agent the session runs as now, which an `/agent:`
     /// rebind changes.
     pub(crate) fn agent_id(&self) -> &crate::agent::AgentId {
@@ -393,6 +403,18 @@ impl SessionRuntime {
     /// The configuration file this session was opened with.
     pub(crate) fn config_path(&self) -> &Path {
         &self.build.launch.config_path
+    }
+
+    /// The names of the MCP servers the session's client brought, which may
+    /// replace the user's of the same name.
+    pub(crate) fn host_mcp_servers(&self) -> BTreeSet<String> {
+        let invalid = self.host_mcp.invalid_servers.iter();
+        self.host_mcp
+            .servers
+            .keys()
+            .chain(invalid.map(|server| &server.identity))
+            .cloned()
+            .collect()
     }
 
     /// The context window the session's current model is configured with,

@@ -326,6 +326,16 @@ impl JobRegistry {
         jobs
     }
 
+    /// Jobs working in `path` or a subdirectory, in no particular order.
+    /// Prune checks each folder afresh without copying and sorting unrelated jobs.
+    pub(in crate::app::daemon_host) fn list_in(&self, path: &Path) -> Vec<JobRecord> {
+        self.lock()
+            .values()
+            .filter(|job| job.workspace.starts_with(path))
+            .cloned()
+            .collect()
+    }
+
     /// What the registry knows of `session`: the job writing it, if one is
     /// under way, else the latest job of its turns.
     pub(in crate::app::daemon_host) fn session_job(

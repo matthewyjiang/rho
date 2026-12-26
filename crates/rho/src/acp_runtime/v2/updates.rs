@@ -6,7 +6,8 @@
 //! one kind of update, become v1's call and its updates ([`ToolCalls`]).
 //! A checklist plan (`plan_update` with items, as claude-agent-acp 0.114.0
 //! sends TodoWrite's) becomes v1's `plan`, and its removal an empty one; v1
-//! has no shape for a markdown plan. The rest are not rendered on v2: the session's state ends turns
+//! has no shape for a markdown plan. The agent's slash commands become v1's
+//! ([`commands`]). The rest are not rendered on v2: the session's state ends turns
 //! ([`TurnEnd`]), its config options are checked against the mode fence
 //! ([`super::setup::check_mode`]), the agent's own subagents are recorded as
 //! runs of their own ([`super::children`]), and its compactions as notices
@@ -36,8 +37,37 @@ pub(super) fn rendered(
         v2::SessionUpdate::PlanRemoved(_) => {
             Some(Ok(v1::SessionUpdate::Plan(v1::Plan::new(Vec::new()))))
         }
+        v2::SessionUpdate::AvailableCommandsUpdate(update) => {
+            Some(Ok(commands(&update.available_commands)))
+        }
         _ => None,
     }
+}
+
+/// The v1 update that names `available`, the agent's slash commands. An
+/// entry of another kind is left out: v2 says not to take one for a slash
+/// command.
+fn commands(available: &[v2::AvailableCommand]) -> v1::SessionUpdate {
+    let commands = available
+        .iter()
+        .filter_map(|command| match command {
+            v2::AvailableCommand::Command(command) => Some(command),
+            _ => None,
+        })
+        .map(|command| {
+            let input = match &command.input {
+                Some(v2::AvailableCommandInput::Text(input)) => {
+                    Some(v1::AvailableCommandInput::Unstructured(
+                        v1::UnstructuredCommandInput::new(input.hint.clone()),
+                    ))
+                }
+                _ => None,
+            };
+            v1::AvailableCommand::new(command.name.clone(), command.description.clone())
+                .input(input)
+        })
+        .collect();
+    v1::SessionUpdate::AvailableCommandsUpdate(v1::AvailableCommandsUpdate::new(commands))
 }
 
 /// How a v2 turn ended: the `idle` state that closed foreground work the

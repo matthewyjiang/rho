@@ -90,6 +90,7 @@ use crate::{
         subagent_pool::SubagentPool,
         workflow_cli::workflow_tool_service,
     },
+    cli_runtime::PromptKind,
     config::Config,
     diagnostics::RuntimeDiagnostics,
     hooks::{BlockingHookMissing, HookPipeline},
@@ -753,12 +754,13 @@ impl ServedTools {
     /// Starts delivering the tools' background results into a turn,
     /// resuming the children's notices the last turn kept; give what the
     /// turn's run left back with [`Self::keep_notices`], or the whole of it
-    /// with [`Self::put_back`] when the turn never ran.
-    pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
+    /// with [`Self::put_back`] when the turn never ran. A turn whose prompt is
+    /// a command (`prompt`) carries none of what waits.
+    pub(super) fn deliver_into_turn(&mut self, prompt: PromptKind) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
         let activity = self.model_slot.activity().clone();
-        TurnDelivery::start(delivery, activity, self.report.clone())
+        TurnDelivery::start(delivery, activity, self.report.clone(), prompt)
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

@@ -1,89 +1,180 @@
 //! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
 
+use std::sync::Arc;
+
 use rho_protocol::{
-    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams,
-    BotChannelOpenResponse, BotChannelParams, BotChannelWritersResponse, BotChannelsParams,
-    BotChannelsResponse, BotDiscordAddParams, BotDiscordRemoveParams, BotGetParams, BotOpenParams,
-    BotOpenResponse, BotRemoval, BotRemovalParams, BotRemoveParams, BotService, BotSetParams,
-    BotSetResponse, BotState, BotWatch, RpcError,
+    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLeadParams,
+    BotChannelLeadResponse, BotChannelLevelParams, BotChannelOpenResponse, BotChannelParams,
+    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
+    BotDiscordRemoveParams, BotEntry, BotGetParams, BotId, BotOpenParams, BotOpenResponse,
+    BotRemoval, BotRemovalParams, BotRemoveParams, BotService, BotSetParams, BotSetResponse,
+    BotState, BotWatch, ErrorCode, RpcError,
 };
 
 use super::machine::Machine;
-use crate::app::bot::{id, Part};
+use crate::app::bot::{id, BotRegistry, Bots, Part, Refused};
+
+fn target(bots: &BotRegistry, id: Option<BotId>) -> Result<Bots, Refused> {
+    let Some(id) = id else {
+        return bots.single().cloned();
+    };
+    let parsed = crate::app::bot::canonical_id(id.as_str()).map_err(|_| Refused::UnknownBot)?;
+    bots.get(parsed)
+}
+
+fn entry(bot: &Bots, state: BotState) -> BotEntry {
+    BotEntry::new(
+        BotId::new(bot.id().to_string()),
+        state.bot,
+        state.removal_waits,
+    )
+}
+
+fn added(bot: &Bots, state: BotState, legacy: bool) -> BotState {
+    let mut answer = if legacy {
+        state.clone()
+    } else {
+        BotState::default()
+    };
+    answer.bots.push(entry(bot, state));
+    answer
+}
+
+// A change between enumerating and reading the handles can make two bots
+// look like one. Never offer that singleton to an unqualified command.
+async fn roster(
+    bots: &BotRegistry,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+) -> Result<BotState, Refused> {
+    loop {
+        changes.borrow_and_update();
+        let snapshot = snapshot(bots)?;
+        if !changes.has_changed().unwrap_or(false) {
+            return Ok(snapshot);
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+fn snapshot(bots: &BotRegistry) -> Result<BotState, Refused> {
+    let mut answer = BotState::default();
+    for bot in bots.all() {
+        let snapshot = bot.follow()?;
+        let state = snapshot.borrow();
+        if state.bot.is_some() || state.removal_waits.is_some() {
+            answer.bots.push(entry(&bot, BotState::clone(&state)));
+        }
+    }
+    // Never project a surviving namesake to a client that knew the first bot.
+    match bots.single() {
+        Ok(_) => {
+            if let [only] = answer.bots.as_slice() {
+                answer.bot.clone_from(&only.bot);
+                answer.removal_waits.clone_from(&only.removal_waits);
+            }
+        }
+        Err(Refused::ChooseBot) => {}
+        Err(error) => return Err(error),
+    }
+    Ok(answer)
+}
 
 impl BotService for Machine {
     async fn get(&self, _: BotGetParams) -> Result<BotWatch, RpcError> {
-        Ok(BotWatch::new(self.sessions()?.bots().single()?.follow()?))
+        let bots = self.sessions()?.bots().clone();
+        let mut changes = bots.subscribe();
+        let (sender, receiver) =
+            tokio::sync::watch::channel(Arc::new(roster(&bots, &mut changes).await?));
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = sender.closed() => break,
+                    changed = changes.changed() => {
+                        if changed.is_err() { break; }
+                        let Ok(next) = roster(&bots, &mut changes).await else { break; };
+                        sender.send_replace(Arc::new(next));
+                    }
+                }
+            }
+        });
+        Ok(BotWatch::new(receiver))
     }
 
     async fn add(&self, params: BotAddParams) -> Result<BotState, RpcError> {
-        let bot =
-            self.sessions()?
-                .bots()
-                .create(&params.name, params.face, /*additional*/ false)?;
-        Ok(bot.shown())
+        let bot = self
+            .sessions()?
+            .bots()
+            .create(&params.name, params.face, params.additional)?;
+        let legacy = !params.additional;
+        Ok(added(&bot, bot.shown(), legacy))
     }
 
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bots().single()?;
+        let bot = target(sessions.bots(), params.bot_id)?;
         bot.set(params.name.as_deref(), params.face)?;
-        sessions.name_bot_chat(bot).await;
+        sessions.name_bot_chat(&bot).await;
         Ok(BotSetResponse::default())
     }
 
-    async fn open(&self, _: BotOpenParams) -> Result<BotOpenResponse, RpcError> {
+    async fn open(&self, params: BotOpenParams) -> Result<BotOpenResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bots().single()?;
-        let session = sessions.open_bot_chat(bot).await?;
+        let bot = target(sessions.bots(), params.bot_id)?;
+        let session = sessions.open_bot_chat(&bot).await?;
         Ok(BotOpenResponse::new(session, bot.chat_folder()))
     }
 
     async fn add_discord(&self, params: BotDiscordAddParams) -> Result<BotState, RpcError> {
         let sessions = self.sessions()?;
         let bots = sessions.bots();
-        let bot = bots.single()?;
-        if bot.shown().bot.is_none() {
-            return Ok(bots.create_discord(&params.token).await?.shown());
+        let legacy = !params.create_only && params.bot_id.is_none();
+        if params.create_only || (legacy && bots.single()?.shown().bot.is_none()) {
+            let bot = bots.create_discord(&params.token).await?;
+            return Ok(added(&bot, bot.shown(), legacy));
         }
-        Ok(bot.add_discord(&params.token).await?)
+        let bot = target(bots, params.bot_id)?;
+        let state = bot.add_discord(&params.token).await?;
+        Ok(added(&bot, state, legacy))
     }
 
     async fn removal(&self, params: BotRemovalParams) -> Result<BotRemoval, RpcError> {
         let part = Part::try_from(&params.part)?;
-        Ok(self.sessions()?.bots().single()?.would_remove(part).await?)
+        Ok(target(self.sessions()?.bots(), params.bot_id)?
+            .would_remove(part)
+            .await?)
     }
 
     async fn remove_discord(
         &self,
-        _: BotDiscordRemoveParams,
+        params: BotDiscordRemoveParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         sessions
-            .remove_of_bot(sessions.bots().single()?, Part::Discord)
+            .remove_of_bot(&target(sessions.bots(), params.bot_id)?, Part::Discord)
             .await?;
         Ok(BotChangeResponse::default())
     }
 
-    async fn remove(&self, _: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
+    async fn remove(&self, params: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
         sessions
-            .remove_of_bot(sessions.bots().single()?, Part::Whole)
+            .remove_of_bot(&target(sessions.bots(), params.bot_id)?, Part::Whole)
             .await?;
         Ok(BotChangeResponse::default())
     }
 
-    async fn channels(&self, _: BotChannelsParams) -> Result<BotChannelsResponse, RpcError> {
+    async fn channels(&self, params: BotChannelsParams) -> Result<BotChannelsResponse, RpcError> {
         let sessions = self.sessions()?;
         let channels = sessions
-            .answer_on_bot(sessions.bots().single()?.channels())
+            .answer_on_bot(target(sessions.bots(), params.bot_id)?.channels())
             .await?;
         Ok(BotChannelsResponse::new(channels))
     }
 
     async fn add_channel(&self, params: BotChannelParams) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let adding = sessions.bots().single()?.add_channel(id(&params.channel)?);
+        let bot = target(sessions.bots(), params.bot_id)?;
+        let adding = bot.add_channel(id(&params.channel)?);
         sessions.answer_on_bot(adding).await?;
         Ok(BotChangeResponse::default())
     }
@@ -95,7 +186,7 @@ impl BotService for Machine {
         let part = Part::Channel(id(&params.channel)?);
         let sessions = self.sessions()?;
         sessions
-            .remove_of_bot(sessions.bots().single()?, part)
+            .remove_of_bot(&target(sessions.bots(), params.bot_id)?, part)
             .await?;
         Ok(BotChangeResponse::default())
     }
@@ -106,7 +197,10 @@ impl BotService for Machine {
     ) -> Result<BotChannelOpenResponse, RpcError> {
         let sessions = self.sessions()?;
         let session = sessions
-            .open_bot_channel(sessions.bots().single()?, id(&params.channel)?)
+            .open_bot_channel(
+                &target(sessions.bots(), params.bot_id)?,
+                id(&params.channel)?,
+            )
             .await?;
         Ok(BotChannelOpenResponse::new(session))
     }
@@ -116,9 +210,17 @@ impl BotService for Machine {
         params: BotChannelParams,
     ) -> Result<BotChannelWritersResponse, RpcError> {
         let sessions = self.sessions()?;
-        let reading = sessions.bots().single()?.writers(id(&params.channel)?);
+        let bot = target(sessions.bots(), params.bot_id)?;
+        let reading = bot.writers(id(&params.channel)?);
         let accounts = sessions.answer_on_bot(reading).await?;
         Ok(BotChannelWritersResponse::new(accounts))
+    }
+
+    async fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> Result<BotChannelLeadResponse, RpcError> {
+        self.sessions()?.channel_lead(params).await
     }
 
     async fn set_level(
@@ -126,10 +228,20 @@ impl BotService for Machine {
         params: BotChannelLevelParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bots().single()?;
+        let bot = target(sessions.bots(), params.bot_id)?;
         let (channel, account) = (id(&params.channel)?, id(&params.account)?);
         let setting = bot.set_level(channel, account, params.level);
         sessions.answer_on_bot(setting).await?;
+        Ok(BotChangeResponse::default())
+    }
+
+    async fn set_work_approval(
+        &self,
+        params: rho_protocol::BotChannelWorkApprovalParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        bot.set_work_approval(id(&params.channel)?, &params.revision, params.required)?;
         Ok(BotChangeResponse::default())
     }
 
@@ -138,7 +250,7 @@ impl BotService for Machine {
         params: BotChannelCanReadParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bots().single()?;
+        let bot = target(sessions.bots(), params.bot_id)?;
         let channel = id(&params.channel)?;
         match &params.machine {
             None => bot.set_can_read(channel, &params.path, params.allowed)?,
@@ -149,5 +261,41 @@ impl BotService for Machine {
             }
         }
         Ok(BotChangeResponse::default())
+    }
+}
+
+impl super::sessions::Sessions {
+    pub(super) async fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> Result<BotChannelLeadResponse, RpcError> {
+        let lead = match params {
+            BotChannelLeadParams::Status { bot_id, channel } => {
+                target(self.bots(), Some(bot_id))?.lead(id(&channel)?)?
+            }
+            BotChannelLeadParams::Set {
+                bot_id,
+                channel,
+                session,
+            } => {
+                let bot = target(self.bots(), Some(bot_id))?;
+                let channel = id(&channel)?;
+                self.check_lead(&session).await?;
+                bot.set_lead(channel, Some(session.clone()))?;
+                Some(session)
+            }
+            BotChannelLeadParams::Remove { bot_id, channel } => {
+                let bot = target(self.bots(), Some(bot_id))?;
+                bot.set_lead(id(&channel)?, /*lead*/ None)?;
+                None
+            }
+            _ => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "unknown lead action",
+                ))
+            }
+        };
+        Ok(BotChannelLeadResponse::new(lead))
     }
 }

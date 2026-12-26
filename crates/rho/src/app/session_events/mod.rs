@@ -64,6 +64,7 @@ pub(crate) use deferred::{defer, Deferrables, Wanted};
 pub(crate) use external::{external_options, runtime_model, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
+pub(super) use origins::persons_blocks;
 pub(crate) use origins::{RESUME_NOTE, RESUME_NOTICE};
 pub(crate) use replay::{
     newest_fitting, past_turn_end, row_locations, row_user_message_id, Boundary, NewestTurns,

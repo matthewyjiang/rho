@@ -69,6 +69,29 @@ async fn accept_hello(reader: &mut DaemonReader, write: &mut DaemonWriter) {
     .await;
 }
 
+// Covers: a selector retained across reconnect must not reach an older daemon
+// that would silently remove its singleton instead.
+// Owner: the protocol client on the actual sending connection.
+#[tokio::test]
+async fn an_old_daemon_never_receives_a_targeted_bot_request() {
+    let (client, server) = duplex(64 * 1024);
+    let daemon = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut reader = MessageReader::new(read);
+        accept_hello(&mut reader, &mut write).await;
+        assert_eq!(read_request(&mut reader).await.method, BOT_GET);
+    });
+    let (client, _, _) = Client::handshake(client, client_hello()).await.unwrap();
+    let params = BotRemoveParams::default().for_bot(BotId::new("previous"));
+    let err = client.request::<BotRemove>(&params).await.unwrap_err();
+    assert_eq!(err.error_code(), Some(ErrorCode::InvalidParams));
+    let create = BotDiscordAddParams::new(SecretValue::new("fixture")).create_only();
+    let err = client.request::<BotDiscordAdd>(&create).await.unwrap_err();
+    assert_eq!(err.error_code(), Some(ErrorCode::InvalidParams));
+    let _ = client.request::<BotGet>(&BotGetParams::default()).await;
+    daemon.await.unwrap();
+}
+
 // Covers: the client keeps what the daemon's hello answer names it does: an
 // earlier daemon names nothing, so a client relies on no feature, and one a
 // newer daemon names that this crate does not know reads as unknown.

@@ -1,6 +1,9 @@
 //! CLI arguments for `rho triggers`.
 
 use clap::Subcommand;
+use rho_protocol::PermissionMode;
+
+use super::machines::parse_permission_mode;
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum TriggersCommand {
@@ -13,7 +16,7 @@ pub enum TriggersCommand {
     /// Add a trigger, or replace the one of its name.
     ///
     /// Each run gets a new session in the current folder, or goes to the one
-    /// --session names. Without --every or --at, it runs only by `rho
+    /// --session names. Without --every, --at or --once, it runs only by `rho
     /// triggers run`.
     Add {
         /// Names the trigger, once on this machine.
@@ -29,9 +32,13 @@ pub enum TriggersCommand {
         /// Run it each day at this time of this machine's, such as 09:00.
         #[arg(long, value_name = "HH:MM")]
         at: Option<String>,
+        /// Deliver once at a timestamp with offset, or on the first result of --check with --every.
+        /// Put the prompt before --once. A value immediately after --once is always a timestamp.
+        #[arg(long, num_args = 0..=1, value_name = "TIMESTAMP", conflicts_with_all = ["at", "daily_limit"])]
+        once: Option<Option<String>>,
         /// Run this shell command first, for up to 60 seconds. Lines it did
         /// not print before go with the prompt; without any, nothing is
-        /// sent. It runs once now, and what it prints counts as seen.
+        /// sent. Repeating checks count their first output as seen.
         #[arg(long, value_name = "COMMAND")]
         check: Option<String>,
         /// Send to this session each time: its UUID or a unique prefix.
@@ -41,6 +48,13 @@ pub enum TriggersCommand {
         /// Without this, it is 50. Only a person can set it.
         #[arg(long, value_name = "COUNT")]
         daily_limit: Option<u32>,
+        /// Run each new session as this agent, by its id.
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        /// Open each new session in this mode: bypass, auto, allow_edits,
+        /// plan, or supervised.
+        #[arg(long, value_name = "MODE", value_parser = parse_permission_mode)]
+        permission_mode: Option<PermissionMode>,
     },
     /// Run a trigger now, paused or not.
     Run {

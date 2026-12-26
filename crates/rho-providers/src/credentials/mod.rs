@@ -25,7 +25,8 @@ mod file_windows;
 #[cfg(any(test, debug_assertions))]
 mod memory;
 mod os;
-mod renewal;
+pub(crate) mod process_lock;
+pub(crate) mod renewal;
 use renewal::{gate, RenewalGate, StoreKey};
 #[cfg(all(
     unix,
@@ -174,8 +175,9 @@ pub type CredentialResult<T> = Result<T, CredentialError>;
 pub trait CredentialStore: Send + Sync {
     /// The process-local lock for renewing `account`, and the store to read and
     /// write under it if the choice of backend can change. `None` means `self`.
-    /// Hold the lock from the fresh read through the conditional save. It carries
-    /// no credentials; each waiter must read its own store again.
+    /// Hold the lock and pinned store from the fresh read through the conditional
+    /// save. Built-in stores take a process lock on the pinned store's first
+    /// fresh read and release it on drop. Do not cache it across renewals.
     ///
     /// The default coordinates users of this instance. Stores with multiple
     /// handles must share the lock across handles to the same backing account.

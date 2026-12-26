@@ -332,7 +332,8 @@ impl Bots {
             return self.change(|record, _| {
                 let discord = record.discord_mut()?;
                 let channel = discord.channels.get_mut(&channel);
-                let can_read = &mut channel.ok_or(Refused::NotAdded)?.can_read_there;
+                let added = channel.ok_or(Refused::NotAdded)?;
+                let can_read = &mut added.can_read_there;
                 let before = can_read.len();
                 can_read.retain(|folder| {
                     let is_named = [&folder.path, &folder.shown].map(Path::new).contains(&path);
@@ -340,7 +341,10 @@ impl Bots {
                 });
                 match can_read.len() == before {
                     true => Err(Refused::NotReadable),
-                    false => Ok(()),
+                    false => {
+                        added.invalidate_projects();
+                        Ok(())
+                    }
                 }
             });
         }

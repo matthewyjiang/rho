@@ -77,6 +77,15 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
         let bots = fake.in_channel().await;
         let sessions = sessions_with(&fake, &bots);
         let session = load(&sessions, &root, Load::Saved).await;
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
         let _code = approved_work(&fake, &bots, session.id.as_str()).await;
         bots.set_level(CHANNEL, JOHN, level).await.unwrap();
         if level == BotLevel::Work {
@@ -329,7 +338,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
     let fake = Fake::start_in(home.clone()).await;
     fake.in_channel().await;
     let (bypass, supervised) = (PermissionMode::Bypass, PermissionMode::Supervised);
-    for (chat_in, approved) in [(bypass, supervised), (supervised, bypass)] {
+    for chat_in in [bypass, supervised] {
         let bots = fake.bots();
         let config = format!(
             r#"
@@ -350,32 +359,26 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
         let chat = chat.await.unwrap();
         assert_eq!(sessions.loaded_mode(&chat.id), Some(chat_in));
         let work = Work {
+            approved: true,
             folder: shop.clone(),
             there: None,
             task: "Fix the door".to_owned(),
-            mode: approved,
+            mode: supervised,
         };
 
         let opened = Box::pin(sessions.open_work(&chat, &work)).await;
 
-        let runs = approved == bypass;
-        assert_eq!((opened.is_ok(), ran.exists()), (runs, runs), "{opened:?}");
-        if let Err(refused) = opened {
-            let NotOpened::Failed(refused) = refused else {
-                panic!("{refused:?}");
-            };
-            for named in [&program, "shop", "worktree add"] {
-                assert!(refused.message.contains(named), "{refused}");
-            }
-            assert_eq!((worktrees(), sessions.loaded().len()), (1, 1));
+        assert!(!ran.exists());
+        let Err(NotOpened::Failed(refused)) = opened else {
+            panic!("{opened:?}");
+        };
+        for named in [&program, "shop", "worktree add"] {
+            assert!(refused.message.contains(named), "{refused}");
         }
-        if !runs {
-            continue;
-        }
+        assert_eq!((worktrees(), sessions.loaded().len()), (1, 1));
 
         // Of what this machine lets its own sessions do, a linked one's gets
         // nothing here.
-        std::fs::remove_file(&ran).unwrap();
         let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: shop.clone(),
             environment: ClientEnvironment::default(),
@@ -400,5 +403,115 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
             assert_eq!(refused.contains(named), is_named, "{named}: {refused}");
         }
         assert_eq!((ran.exists(), worktrees()), (false, before));
+    }
+}
+
+// Covers: skipping the initial decision also permits a worker's write, or
+// the private chat's bypass default leaks into a new session.
+// Owner: daemon work dispatch and the live worker's approval input
+#[tokio::test]
+async fn both_work_policies_still_ask_before_a_worker_writes() {
+    use crate::app::daemon_host::sessions::handoff_test_support::run_on;
+    use rho_sdk::{
+        model::{ContentBlock as Block, ModelIdentity, ModelResponse, ToolCall},
+        provider::{ScriptedProvider, ScriptedTurn},
+    };
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        r#"
+        web_search.mode = "off"
+        [model]
+        provider = "fake"
+        model = "m"
+        auth = "none"
+        [providers.custom.fake]
+        base_url = "http://127.0.0.1:9/v1"
+        [behavior]
+        permission_mode = "bypass"
+    "#,
+    )
+    .unwrap();
+    let code = tempfile::tempdir().unwrap();
+    let shop = crate::paths::canonicalize(code.path()).unwrap();
+    git(&shop, &["init", "--quiet", "--initial-branch=main"]);
+    git(&shop, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
+    let fake = Fake::start_in(home.clone()).await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+    let sessions = sessions_with(&fake, &bots);
+    let chat = Box::pin(sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere))
+        .await
+        .unwrap();
+    assert_eq!(sessions.loaded_mode(&chat.id), Some(PermissionMode::Bypass));
+    for (id, required) in [(201, true), (202, false), (203, false)] {
+        if id == 202 {
+            fake.require_work_approval(&bots, /*required*/ false);
+        }
+        let before = bots.works();
+        let args = serde_json::json!({"folder":shop,"task":"Write a note"});
+        Box::pin(fake.work_request(&bots, id, "Please write a note in the shop project", args))
+            .await;
+        assert_eq!(bots.open_approvals().len(), usize::from(required));
+        Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+        let asks = chat.feed.attach(ResumeFrom::default()).inputs;
+        assert_eq!(asks.len(), usize::from(required));
+        if required {
+            assert_eq!(bots.works(), before);
+            let allow = SessionAnswerParams {
+                session: session_to_wire(chat.id.clone()),
+                request: asks[0].id,
+                answer: InputAnswer::AllowOnce,
+            };
+            Box::pin(sessions.answer(SessionAnswerQuery::from(allow)))
+                .await
+                .unwrap();
+        }
+        let work = bots
+            .works()
+            .into_iter()
+            .find(|work| !before.contains(work))
+            .expect("no new worker");
+        let first = crate::app::bot::AskedTurn::from(bots.first_message(&work).unwrap());
+        assert!(
+            matches!(first.origin,wire::MessageOrigin::Discord{approved,..} if approved==required)
+        );
+        let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
+        let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
+        assert_eq!(
+            sessions.loaded_mode(&worker.id),
+            Some(PermissionMode::Supervised)
+        );
+        let call = ToolCall::new(
+            "change".into(),
+            "write".into(),
+            serde_json::json!({"path":"note.txt","content":"changed"}),
+        );
+        let turns = [Block::ToolCall(call), Block::Text("done".into())]
+            .map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
+        let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
+        run_on(&worker, provider).await;
+        let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
+        let open = || worker.feed.attach(ResumeFrom::default()).inputs;
+        tokio::select! {
+            _ = &mut end => panic!("worker finished without approval"),
+            () = until(||!open().is_empty(),"write never asked") => {}
+        }
+        let requests = open();
+        assert!(matches!(&requests[0].ask, wire::Ask::Approval(_)));
+        let deny = SessionAnswerParams {
+            session: session_to_wire(worker.id.clone()),
+            request: requests[0].id,
+            answer: InputAnswer::Deny { reason: None },
+        };
+        Box::pin(sessions.answer(SessionAnswerQuery::from(deny)))
+            .await
+            .unwrap();
+        end.await.unwrap();
+        assert!(!worker.workspace.join("note.txt").exists());
     }
 }

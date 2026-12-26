@@ -27,6 +27,8 @@ pub(crate) struct AfterCompaction {
     owed: PathBuf,
     /// Says whether the run sent the message it last made.
     sent: Option<DeliveryReceipt>,
+    /// A command must finish without a reminder, even if it compacts.
+    pub(crate) defer_to_next_run: bool,
 }
 
 impl AfterCompaction {
@@ -36,12 +38,19 @@ impl AfterCompaction {
             text,
             owed,
             sent: None,
+            defer_to_next_run: false,
         }
     }
 
     /// Whether a compaction completed and the agent has yet to be told.
     pub(crate) fn is_owed(&self) -> bool {
         self.owed.exists()
+    }
+
+    /// Whether the run made the message to send it, and the agent has yet
+    /// to take it.
+    pub(crate) fn is_going_out(&self) -> bool {
+        self.sent.is_some()
     }
 
     /// Marks the message owed, as a compaction completes.
