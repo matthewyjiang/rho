@@ -37,16 +37,14 @@ use std::{
 use rho_protocol::{
     methods::{
         ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload,
-        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
-        SessionRewindPreview,
+        SessionInspect, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
     ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
     SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
-    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
-    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
-    SettingKey, TreeNodeId,
+    SessionInspectResponse, SessionPromptParams, SessionRenameParams, SessionReport,
+    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, SettingKey, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -61,6 +59,7 @@ use super::{
     daemon_failure::DaemonFailure,
     daemon_options::change_failure,
     daemon_reports::ReportRefusal,
+    mcp_marks::McpMark,
     missing_hooks::MissingHooksOf,
 };
 use crate::app::{
@@ -73,6 +72,7 @@ pub(super) use settle::{Settle, SyncChange};
 mod calling_sessions;
 mod counted_jobs;
 mod jobs_follow;
+mod mcp_servers;
 mod reads;
 mod settle;
 
@@ -99,7 +99,7 @@ enum Request {
 }
 
 /// Held by a change from when it is queued until it is answered.
-type Unanswered = Arc<()>;
+pub(super) type Unanswered = Arc<()>;
 
 /// Who asked for a change, which decides whether its end is reported.
 enum Asked {
@@ -274,6 +274,13 @@ enum Change {
     ChildSessions(Edit),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
+    /// Changes which tools of the MCP server `identity` the user says only
+    /// read.
+    MarkMcpTools {
+        identity: String,
+        mark: McpMark,
+        unsaved: Unanswered,
+    },
     /// Stops a piece of the session's background work.
     StopBackground(BackgroundItem),
     Rename(String),
@@ -374,6 +381,7 @@ pub(super) struct DaemonRequests {
     unanswered: Unanswered,
     /// The settings a change sent from here moved, once the daemon took it.
     picks: Arc<Mutex<SettingOrigins>>,
+    unsaved_marks: Unanswered,
 }
 
 impl DaemonRequests {
@@ -414,19 +422,18 @@ impl DaemonRequests {
                         let mut target = control_target.clone();
                         let views = control_views.clone();
                         tokio::spawn(async move {
-                            let answer = on_attachment(&mut target, |link, session| async move {
-                                link.ask::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
-                                    .await
-                            })
-                            .await;
-                            let result = match answer {
-                                Some((_, answer)) => {
-                                    answer.map(Box::new).map_err(|error| error.to_string())
-                                }
-                                None => Err(LOST.to_owned()),
-                            };
+                            let result = mcp_servers::reload(&mut target).await;
                             let _ = views.send(DaemonView::McpReloaded(result));
                         });
+                    }
+                    Change::MarkMcpTools {
+                        identity,
+                        mark,
+                        unsaved,
+                    } => {
+                        let marked =
+                            mcp_servers::mark(&mut control_target, &identity, &mark, unsaved).await;
+                        let _ = control_views.send(marked);
                     }
                     // A process has a grace to end in, so the stop runs
                     // beside the other control requests.
@@ -713,6 +720,7 @@ impl DaemonRequests {
             control_task,
             saved_rows,
             picks,
+            unsaved_marks: Unanswered::default(),
             unanswered: Unanswered::default(),
         }
     }
@@ -753,6 +761,23 @@ impl DaemonRequests {
         self.control
             .send(Control::Change(Change::ReloadMcp))
             .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Changes which tools of the MCP server `identity` the user says only
+    /// read; the servers then arrive as [`DaemonView::McpMarked`].
+    pub(super) fn mark_mcp_tools(&self, identity: String, mark: McpMark) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::MarkMcpTools {
+                identity,
+                mark,
+                unsaved: Arc::clone(&self.unsaved_marks),
+            }))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// How many marks have not arrived as [`DaemonView::McpMarked`] yet.
+    pub(super) fn unsaved_marks(&self) -> usize {
+        Arc::strong_count(&self.unsaved_marks) - 1
     }
 
     /// Reads the hooks the session runs without. Nothing is asked once

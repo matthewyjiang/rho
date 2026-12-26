@@ -25,6 +25,13 @@ Provider tasks finish renewing stored sign-ins even if a turn stops waiting;
 if you call model discovery or refresh helpers directly, run them in a task
 that can finish saving after cancellation and use `CredentialStore::renewal_gate`
 around any separate fresh read, token exchange and conditional save.
+Keep the returned pinned store for that operation only. Its fresh read can
+block while another process renews the same account, so use a blocking worker.
+The built-in stores coordinate through file locks in the credential directory
+or, for the OS keychain, `~/.rho/keychain-renewals` regardless of `RHO_HOME`.
+This requires a shared lock directory and a filesystem that enforces file
+locks across all participating processes. Older clients do not take this lock.
+
 At process shutdown, await `auth::finish_renewals()` before dropping the runtime.
 It stops new provider renewals permanently. Give it and your own refresh tasks
 one shared timeout (`auth::RENEWAL_TIMEOUT` in rho on Linux and macOS), since

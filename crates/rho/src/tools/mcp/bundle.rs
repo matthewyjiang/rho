@@ -11,7 +11,7 @@ use rho_sdk::tool::Tool;
 
 use super::{
     config::{McpConfig, McpServerConfig},
-    report::{self, LiveServerFacts, McpLiveServerState},
+    report::{self, McpLiveServerState},
     session::{self, ConnectResult, ConnectedServer, McpLaunch, McpSession, SessionMaintenance},
     stdio_watch::McpStdio,
     tool::{McpTool, McpToolSlot},
@@ -67,7 +67,7 @@ impl LiveServer {
             .await
             .as_ref()
             .is_some_and(|session| !session.peer().is_transport_closed());
-        if !connected || self.live.snapshot() != LiveServerFacts::default() {
+        if !connected || self.live.needs_restart() {
             return false;
         }
         match McpLaunch::now(identity, now, options).await {
@@ -268,9 +268,6 @@ async fn start(
     let connect_jobs = to_start.into_iter().map(|(identity, server)| {
         let identity = identity.clone();
         let server = server.clone();
-        if !server.tools.read_only.is_empty() {
-            tracing::warn!(server = %identity, "this version of Rho does not limit MCP tools by `read_only` yet");
-        }
         async move {
             let transport = McpTransportSummary::from_server(&server);
             let begun = options.sightings.begin(&identity);
@@ -419,6 +416,7 @@ impl McpBundleBuilder {
                 collision_skipped_count += 1;
                 continue;
             }
+            let read_only_hint = definition.read_only_hint;
             let slot = Arc::new(McpToolSlot::new(definition));
             slots.insert(remote_name.clone(), Arc::clone(&slot));
             tools.push(Arc::new(McpTool {
@@ -435,6 +433,7 @@ impl McpBundleBuilder {
             exported.push(McpToolReport {
                 remote_name,
                 exported_name: name,
+                read_only_hint,
             });
         }
 

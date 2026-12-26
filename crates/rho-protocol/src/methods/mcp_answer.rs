@@ -1,9 +1,10 @@
 //! What [`super::SESSION_MCP`] and [`super::SESSION_MCP_RELOAD`] answers carry beyond
-//! [`SessionMcpInventory`]: the stored secrets each server waits for.
+//! [`SessionMcpInventory`]: the stored secrets each server waits for, and its
+//! tools.
 //!
 //! # Next major
 //!
-//! NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+//! NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
 //!
 //! `SessionMcpServer` and `SessionMcpInventory` have only public fields and
 //! are not `#[non_exhaustive]`, so a field is a major change. Until then
@@ -19,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    McpSecretSlot, SessionMcpInventory, SessionMcpMode, SessionMcpReloadOutcome,
+    McpSecretSlot, McpToolInfo, SessionMcpInventory, SessionMcpMode, SessionMcpReloadOutcome,
     SessionMcpReloadResponse, SessionMcpServer,
 };
 
@@ -28,7 +29,7 @@ use super::{
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+/// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionMcpInventoryAnswer {
@@ -79,11 +80,11 @@ impl From<SessionMcpInventory> for SessionMcpInventoryAnswer {
 }
 
 /// One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],
-/// flat, and the stored secrets it waits for.
+/// flat, the stored secrets it waits for, and its tools.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+/// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionMcpServerAnswer {
@@ -99,6 +100,12 @@ pub struct SessionMcpServerAnswer {
     /// it, whose `error` alone names them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_secrets: Vec<McpSecretSlot>,
+    /// The tools a connected server exports to this session, in the order it
+    /// listed them. A mark set since the session opened shows here at once.
+    /// Absent for a server that is not connected, and from a daemon that
+    /// predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<McpToolInfo>>,
 }
 
 impl SessionMcpServerAnswer {
@@ -107,11 +114,21 @@ impl SessionMcpServerAnswer {
         Self {
             server,
             missing_secrets,
+            tools: None,
+        }
+    }
+
+    /// This server, exporting `tools`.
+    pub fn with_tools(self, tools: Vec<McpToolInfo>) -> Self {
+        Self {
+            tools: Some(tools),
+            ..self
         }
     }
 }
 
-/// A server from a daemon that does not say which secrets it waits for.
+/// A server from a daemon that says neither which secrets it waits for nor its
+/// tools.
 impl From<SessionMcpServer> for SessionMcpServerAnswer {
     fn from(server: SessionMcpServer) -> Self {
         Self::new(server, Vec::new())
@@ -123,7 +140,7 @@ impl From<SessionMcpServer> for SessionMcpServerAnswer {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+/// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionMcpReloadAnswer {
