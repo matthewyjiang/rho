@@ -411,7 +411,7 @@ pub(super) fn stop_row(view: &View) -> PickerItem {
         plural(machines.len(), "machine"),
         machines.join(", ")
     );
-    if view.can_restore() {
+    if view.restore().is_ok() {
         detail.push_str(" Stopping can restore the previous settings.");
     }
     PickerItem {

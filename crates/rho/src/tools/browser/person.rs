@@ -39,21 +39,34 @@ impl PersonTabs for SessionTabs {
         &self,
         tab: String,
         input: BrowserInput,
+        takeover: u64,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move {
             let mut held = self.person_hold(&tab).await?;
-            let takeovers = held.browser.takeovers();
+            // It may have ended while an agent's call held the tabs.
+            if !held.browser.turn_lasts(takeover) {
+                return Err(Refused::NotDriver);
+            }
             // Where the pointer went, after mouse input; the wheel, see
             // `cursor`.
             let at = match &input {
                 BrowserInput::Mouse { x, y, .. } => Some((*x, *y)),
                 _ => None,
             };
-            let command = command(input, held.tabs.person_button.under(takeovers));
+            if let BrowserInput::Mouse {
+                action: BrowserMouseAction::Released,
+                button: Some(button),
+                ..
+            } = &input
+            {
+                held.tabs
+                    .let_go_elsewhere(&tab, mouse_button(*button))
+                    .await;
+            }
             let open = held.tabs.get(Some(&tab)).map_err(|_| Refused::NoTab(tab))?;
-            let sent = match command {
-                Command::Mouse(event) => open.call(&event).await.map(drop),
-                Command::Key(event) => open.call(&event).await.map(drop),
+            let sent = match command(input, open.person_button()) {
+                Command::Mouse(event) => open.person_mouse(event, takeover).await,
+                Command::Key(event) => open.person_key(event, takeover).await,
                 Command::Text(event) => open.call(&event).await.map(drop),
             };
             sent.map_err(|error| Refused::Browser(error.message().to_owned()))?;
@@ -289,33 +302,9 @@ enum Command {
     Text(InsertText),
 }
 
-/// The command for `input`. `held` is the mouse button the person holds
-/// down, which a move drags: a press holds it and a release lets go.
-/// The mouse button a person driving the browser holds down, which their
-/// moves drag. A button pressed under an earlier takeover was let go with
-/// it, as when a client left between a press and its release.
-#[derive(Debug, Default)]
-pub(super) struct HeldButton {
-    /// The takeover, as [`SessionBrowser::takeovers`] counts them, the
-    /// button was pressed under.
-    takeover: u64,
-    button: Option<MouseButton>,
-}
-
-impl HeldButton {
-    /// The button held under takeover `takeover`.
-    pub(super) fn under(&mut self, takeover: u64) -> &mut Option<MouseButton> {
-        if self.takeover != takeover {
-            *self = Self {
-                takeover,
-                button: None,
-            };
-        }
-        &mut self.button
-    }
-}
-
-fn command(input: BrowserInput, held: &mut Option<MouseButton>) -> Command {
+/// The command for `input`, while the person holds the mouse button `held`
+/// down, which a move drags.
+fn command(input: BrowserInput, held: Option<MouseButton>) -> Command {
     match input {
         BrowserInput::Mouse {
             action,
@@ -327,16 +316,14 @@ fn command(input: BrowserInput, held: &mut Option<MouseButton>) -> Command {
         } => {
             let button = button.map(mouse_button);
             let (kind, button, click_count) = match action {
-                BrowserMouseAction::Moved => (MouseEventKind::Moved, *held, None),
+                BrowserMouseAction::Moved => (MouseEventKind::Moved, held, None),
                 BrowserMouseAction::Pressed => {
-                    *held = button;
                     (MouseEventKind::Pressed, button, Some(clicks.max(1)))
                 }
                 BrowserMouseAction::Released => {
-                    *held = None;
                     (MouseEventKind::Released, button, Some(clicks.max(1)))
                 }
-                _ => (MouseEventKind::Moved, *held, None),
+                _ => (MouseEventKind::Moved, held, None),
             };
             Command::Mouse(DispatchMouseEvent {
                 kind,

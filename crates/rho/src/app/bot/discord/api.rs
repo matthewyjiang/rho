@@ -4,14 +4,11 @@
 use std::{collections::HashMap, time::Duration};
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
+    header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
 use rho_protocol::SecretValue;
-use serde::{
-    de::{DeserializeOwned, IgnoredAny},
-    Deserialize,
-};
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
 
@@ -54,6 +51,9 @@ pub(crate) enum ApiError {
     NotShown,
     #[error("Discord asks to wait {} seconds before the next request", .0.as_secs())]
     TooSoon(Duration),
+    /// To write there. Discord says nothing so clear of what it can't read.
+    #[error("the bot has no permission for that there")]
+    NotAllowed,
     /// It would be the same again.
     #[error("Discord did not take that: {0}")]
     Refused(String),
@@ -214,18 +214,29 @@ impl Api {
                 request.header(CONTENT_TYPE, kind).body(form)
             }
         };
-        self.send::<IgnoredAny>(&format!("POST {route}"), request)
+        self.write(&format!("POST {route}"), request).await
+    }
+
+    /// Reacts to `message` in `place` with `emoji`.
+    pub(in crate::app::bot) async fn react(
+        &self,
+        place: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<(), ApiError> {
+        // One part of the path, whatever is in it.
+        let emoji: String = url::form_urlencoded::byte_serialize(emoji.as_bytes()).collect();
+        let route = format!("/channels/{place}/messages/{message}/reactions/{emoji}/@me");
+        let request = self.bodiless(Method::PUT, &route);
+        self.write("PUT /channels/messages/reactions", request)
             .await
-            .map(drop)
     }
 
     /// Shows for about ten seconds that the bot is writing in `channel`.
     pub(in crate::app::bot) async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
         let route = format!("/channels/{channel}/typing");
-        let request = self.request(Method::POST, &route, "");
-        self.send::<IgnoredAny>(&format!("POST {route}"), request)
-            .await
-            .map(drop)
+        let request = self.bodiless(Method::POST, &route);
+        self.write(&format!("POST {route}"), request).await
     }
 
     /// What `attachment` says, if it is text of at most `room` bytes. Asked
@@ -319,6 +330,47 @@ impl Api {
         route: &str,
         request: RequestBuilder,
     ) -> Result<T, ApiError> {
+        let response = self.answer(route, request).await?;
+        match response.status() {
+            status if status.is_success() => read(response).await,
+            status => Err(refused(status)),
+        }
+    }
+
+    /// A write without a body, whose length the client leaves out by itself.
+    /// A server may refuse it then with a 411.
+    fn bodiless(&self, method: Method, path: &str) -> RequestBuilder {
+        self.request(method, path, "").header(CONTENT_LENGTH, 0)
+    }
+
+    /// Sends `request`, which writes something, and tells why Discord did not
+    /// take it as far as whoever writes can act on that.
+    async fn write(&self, route: &str, request: RequestBuilder) -> Result<(), ApiError> {
+        #[derive(Deserialize)]
+        struct Problem {
+            code: u64,
+        }
+
+        let response = self.answer(route, request).await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let code = read(response).await.map_or(0, |Problem { code }| code);
+        let why = match code {
+            50013 => return Err(ApiError::NotAllowed),
+            10008 => "the message is gone",
+            10014 => "it knows no such emoji",
+            30010 => "the message has too many reactions",
+            90001 => "that account blocks the bot",
+            _ => return Err(refused(status)),
+        };
+        Err(ApiError::Refused(why.to_owned()))
+    }
+
+    /// What Discord answers `request` once its `route` is free: that it did
+    /// it, or why it never will.
+    async fn answer(&self, route: &str, request: RequestBuilder) -> Result<Response, ApiError> {
         let mut free_at = self.free_at.lock().await;
         for _ in 0..TRIES {
             let now = Instant::now();
@@ -340,7 +392,6 @@ impl Api {
             }
             match response.status() {
                 StatusCode::UNAUTHORIZED => return Err(ApiError::BadToken),
-                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => return Err(ApiError::NotShown),
                 StatusCode::TOO_MANY_REQUESTS => {
                     // What stands in front of Discord says it in its own words.
                     let slow: SlowDown = read(response)
@@ -350,10 +401,11 @@ impl Api {
                     let pause = Duration::try_from_secs_f64(slow.retry_after).unwrap_or(MAX_PAUSE);
                     free_at.insert(key.to_owned(), Instant::now() + pause);
                 }
-                StatusCode::NO_CONTENT => return parsed(b"null"),
-                status if status.is_success() => return read(response).await,
-                status if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT => {
-                    return Err(ApiError::Refused(format!("it answered {status}")))
+                status
+                    if status.is_success()
+                        || status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT =>
+                {
+                    return Ok(response)
                 }
                 status => return Err(ApiError::Unreachable(format!("it answered {status}"))),
             }
@@ -361,6 +413,13 @@ impl Api {
         Err(ApiError::Unreachable(format!(
             "it asked to slow down {TRIES} times in a row"
         )))
+    }
+}
+
+fn refused(status: StatusCode) -> ApiError {
+    match status {
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => ApiError::NotShown,
+        status => ApiError::Refused(format!("it answered {status}")),
     }
 }
 
@@ -383,12 +442,8 @@ async fn read<T: DeserializeOwned>(mut response: Response) -> Result<T, ApiError
         }
         body.extend_from_slice(&chunk);
     }
-    parsed(&body)
-}
-
-fn parsed<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     // What serde says quotes the answer, which may be someone's message.
-    serde_json::from_slice(body)
+    serde_json::from_slice(&body)
         .map_err(|_| ApiError::Refused("it answered something Rho can't read".to_owned()))
 }
 

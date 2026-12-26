@@ -14,7 +14,7 @@ use rho_protocol::{
 use rho_tui_pty::{Key, PtyHarness, PtySize, WaitTimeout};
 
 use super::{
-    machines_sync::left_bypass,
+    machines_sync::{in_bypass_beside, left_bypass, make_stricter, mode},
     mesh_join::{link, Machine},
     sessions::DEADLINE,
 };
@@ -615,15 +615,65 @@ async fn keep_threshold(machine: &Machine, percent: u64) {
 }
 
 // Covers: the choice to restore this machine's previous settings says what
-// Bypass allows when that may come back.
+// Bypass allows when that comes back.
 // Owner: the TUI over two real daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_choice_to_restore_says_that_bypass_may_come_back() {
+async fn the_choice_to_restore_says_that_bypass_comes_back() {
     let (node, _workstation) = left_bypass().await;
     let mut terminal = Terminal::open(&node, 100);
     terminal.command("/machines", "Stop syncing…");
     terminal.enter("Stop syncing", "restore previous settings");
     terminal.sees("Bypass: ");
+}
+
+// Covers: a restore chosen while it allowed nothing does nothing once another
+// machine made this one stricter. It isn't asked about again by itself, so an
+// Enter right after ends nothing; the question it opens says what is so now.
+// Owner: the TUI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_that_was_refused_is_chosen_again_with_what_is_so_now() {
+    let (node, workstation) = in_bypass_beside("bypass").await;
+    let mut terminal = Terminal::open(&node, 100);
+    terminal.command("/machines", "Stop syncing…");
+    terminal.enter("Stop syncing", "restore previous settings");
+    assert!(!terminal.0.screen().contains_text("Bypass: "));
+
+    let stricter = make_stricter(&node, &workstation).await;
+    // The page has read the setup again once it shows this name.
+    (node.client)
+        .request::<MeshRename>(&MeshRenameParams::new("laptop"))
+        .await
+        .unwrap();
+    terminal.key(Key::Char('r'));
+    terminal.sees("changed meanwhile");
+    terminal.sees("laptop");
+    terminal.key(Key::Enter);
+    terminal.sees("restore previous settings");
+    terminal.sees("Bypass: ");
+
+    let (writer, here) = mode(&node).await;
+    assert_eq!(here.local.unwrap().value, stricter);
+    assert!(writer.is_some(), "it still syncs");
+}
+
+// Covers: while what a restore allows can't be told, as when config.toml is
+// broken, the choice says why and its key does nothing; stopping without it
+// still works.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_nobody_can_judge_cannot_be_chosen() {
+    let (machine, mut terminal) = first_to_sync().await;
+    terminal.close("Config ·");
+    std::fs::write(&machine.sandbox.isolated.config_path, "not = = toml\n").unwrap();
+    wait_config(&machine, ConfigFile::Broken).await;
+    terminal.command("/machines", "Can't be read");
+    terminal.enter("Stop syncing", "Not now: ");
+    terminal.key(Key::Char('r'));
+    // Had `r` stopped it, the question would be gone and this typed elsewhere.
+    terminal.key(Key::Char('w'));
+    terminal.sees("stopped syncing on workstation");
+    terminal.gone("and restored");
+    wait_not_syncing(&machine).await;
 }
 
 // Covers: when a machine that syncs can't read its settings any more, the

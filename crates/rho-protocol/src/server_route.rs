@@ -163,13 +163,16 @@ impl Connection {
                             *environment = std::mem::take(environment).knowing_hooks_setting();
                         }
                         declared.permit_setup(&query.params.setup)?;
-                        Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
-                            Box::new(query),
-                        ))))
+                        let request = AttachRequest::Attach(Box::new(query));
+                        Ok(Route::Stream(StreamRequest::Attach(
+                            request,
+                            caller.for_call(),
+                        )))
                     }
                     SESSION_OBSERVE => {
                         decode_params::<SessionObserveQueried>(params).map(|query| {
-                            Route::Stream(StreamRequest::Attach(AttachRequest::Observe(query)))
+                            let request = AttachRequest::Observe(query);
+                            Route::Stream(StreamRequest::Attach(request, caller.for_call()))
                         })
                     }
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
@@ -229,7 +232,7 @@ impl Connection {
                         ))
                     }
                     JOB_LIST => decode_params::<JobListQueried>(params)
-                        .map(|query| Route::Stream(StreamRequest::Jobs(query))),
+                        .map(|query| Route::Stream(StreamRequest::Jobs(query, caller.for_call()))),
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
                     method => {
@@ -450,6 +453,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
             | Self::SeeSession(_)

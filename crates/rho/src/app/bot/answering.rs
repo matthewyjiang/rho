@@ -1,30 +1,27 @@
 //! The record and Discord as the daemon's turns use them: which @ is next,
 //! what its turn reads, and what Rho itself says.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rho_protocol::MessageOrigin;
 use tokio::sync::MutexGuard;
 
 use super::{
-    backlog::{Asked, Backlog, Span},
-    discord::{api::ApiError, wire::Message},
+    backlog::{Asked, Backlog, MemberAvatars, Span},
+    discord::{
+        api::{Api, ApiError},
+        wire::Message,
+    },
     ids::{AccountId, ChannelId, MessageId},
     owed::{Say, Sentence, Talk, TurnWas},
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
-    service::{Bots, Refused},
+    service::{Bots, Refused, State},
+    work::Modes,
 };
 
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
     pub(crate) prompt: String,
     pub(crate) origin: MessageOrigin,
-}
-
-fn unix_now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs())
 }
 
 impl Bots {
@@ -34,7 +31,9 @@ impl Bots {
     pub(crate) fn channels_to_answer(&self) -> Vec<ChannelId> {
         let state = self.state();
         let discord = state.record.discord().ok();
-        let waits = |channel: &Channel| !channel.waiting.is_empty() || !channel.to_say.is_empty();
+        let waits = |channel: &Channel| {
+            !channel.waiting.is_empty() || !channel.to_say.is_empty() || channel.has_work_to_tell()
+        };
         discord
             .into_iter()
             .flat_map(|discord| &discord.channels)
@@ -50,7 +49,9 @@ impl Bots {
             let channels = discord
                 .into_iter()
                 .flat_map(|discord| discord.channels.iter_mut());
-            channels.for_each(|(id, channel)| channel.turn_was(*id, TurnWas::Unread));
+            channels.for_each(|(id, channel)| {
+                channel.turn_was(*id, TurnWas::Unread, /*modes*/ None)
+            });
             Ok(())
         });
         if let Err(error) = ended {
@@ -59,7 +60,7 @@ impl Bots {
     }
 
     /// Changes `channel`'s part of the record, if it is still there.
-    fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
+    pub(super) fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
         let changed = self.change(|record, _| {
             let discord = record.discord_mut().ok();
             if let Some(added) = discord.and_then(|discord| discord.channels.get_mut(&channel)) {
@@ -73,11 +74,11 @@ impl Bots {
     }
 
     /// The @ whose turn is next in `channel`, by what its asker may do now
-    /// and the limits. It waits on until [`Self::take_ask`].
+    /// and the limit for bots. It waits on until [`Self::take_ask`].
     pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
-            Ok(discord.and_then(|discord| discord.next_ask(channel, unix_now())))
+            Ok(discord.and_then(|discord| discord.next_ask(channel)))
         })
     }
 
@@ -92,7 +93,7 @@ impl Bots {
     ) -> Result<bool, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.is_connected());
-            Ok(discord.is_some_and(|discord| discord.take_ask(channel, ask, session, unix_now())))
+            Ok(discord.is_some_and(|discord| discord.take_ask(channel, ask, session)))
         })
     }
 
@@ -105,14 +106,25 @@ impl Bots {
             let by_bot = channel.accounts.get(&ask.asker);
             if !by_bot.is_some_and(|account| account.bot) {
                 let (ask, what) = (ask.clone(), Sentence::NotAnswered);
-                channel.to_say.push(Say { ask, what });
+                channel.to_say.push(Say::new(ask, what));
             }
         });
     }
 
-    /// The turn that answered in `channel` ended.
+    /// The turn that answered in `channel` ended, and wants no work.
     pub(crate) fn turn_was(&self, channel: ChannelId, was: TurnWas) {
-        self.change_channel(channel, |added| added.turn_was(channel, was));
+        self.turn_with_work_was(channel, was, /*modes*/ None);
+    }
+
+    /// As [`Self::turn_was`]; `modes` decide what the work it wants runs in, if
+    /// they could be told.
+    pub(crate) fn turn_with_work_was(
+        &self,
+        channel: ChannelId,
+        was: TurnWas,
+        modes: Option<Modes>,
+    ) {
+        self.change_channel(channel, |added| added.turn_was(channel, was, modes));
     }
 
     /// A message was posted that answers `ask`.
@@ -144,8 +156,7 @@ impl Bots {
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
-        let talk = added.talk.as_ref().filter(|talk| !talk.renew);
-        Ok(talk.map(|talk| talk.session.clone()))
+        Ok(added.talk.as_ref().map(|talk| talk.session.clone()))
     }
 
     /// `session` answers in `channel` from now on, and has read nothing.
@@ -156,12 +167,10 @@ impl Bots {
                 .channels
                 .get_mut(&channel)
                 .ok_or(Refused::NotAdded)?;
-            let earlier = added.talk.take().map(|talk| talk.session);
-            added.earlier.extend(earlier);
+            added.end_talk();
             added.talk = Some(Talk {
                 session: session.to_owned(),
                 read: Default::default(),
-                renew: false,
             });
             Ok(())
         })
@@ -198,16 +207,27 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, read, channel_name, role, my_name) = {
+        let (me, avatars, read, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
             let talk = added.talk.as_ref();
             let read = talk.and_then(|talk| talk.read.get(&place).copied());
-            let role = state.live.servers.get(&added.server.id);
-            let role = role.and_then(|server| server.role);
+            let server = state.live.servers.get(&added.server.id);
+            let role = server.and_then(|server| server.role);
+            let avatars = server.map_or_else(
+                || MemberAvatars::new(added.server.id),
+                |s| s.avatars.clone(),
+            );
             let my_name = state.record.name()?.to_owned();
-            (discord.account, read, added.name.clone(), role, my_name)
+            (
+                discord.account,
+                avatars,
+                read,
+                added.name.clone(),
+                role,
+                my_name,
+            )
         };
         let message = match api.message(place, ask.message).await {
             // It waits on, if no message here can be read.
@@ -222,13 +242,13 @@ impl Bots {
             }
             message => message?,
         };
-        let asked = Asked::read(&api, &message, ask.thread.is_some()).await;
+        let asked = Asked::read(&api, &message, me, &avatars, ask.thread.is_some()).await;
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&api, &span, me, asked.bytes()).await?;
+        let mut backlog = Backlog::read(&api, &span, me, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&api, to, me).await;
         }
@@ -240,6 +260,7 @@ impl Bots {
                 started_from => backlog.add_unless_there(&api, &started_from?, me).await,
             }
         }
+        self.read_question(channel, ask, &message);
         Ok(Some(AskedTurn {
             prompt: backlog.prompt(&asked),
             origin: backlog.origin(asked, channel_name, role, &my_name),
@@ -296,24 +317,72 @@ impl Bots {
     }
 
     async fn say(&self, channel: ChannelId, me: AccountId, say: &Say) -> Result<(), Refused> {
-        let Say { ask, what } = say;
+        let Say { ask, what, after } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let answers = |message: &Message| {
+        let text = what.to_string();
+        let is_said = |message: &Message| {
             let to = message.referenced_message.as_ref().map(|to| to.id);
-            message.author.id == me && to == Some(ask.message)
+            message.author.id == me
+                && to == Some(ask.message)
+                && match after {
+                    Some(after) => message.id > *after,
+                    None => what.is_for_an_answer() || message.content == text,
+                }
         };
         let newest = api.messages(place, /*before*/ None).await?;
-        if newest.iter().any(answers) || !self.may_still_ask(channel, ask) {
+        if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
-        // An @ gets one sentence at most.
-        let post = Post::sentence(what.to_string(), ask.message.to_string());
+        // An @ gets one sentence for an answer at most, and each other once,
+        // but how work ended for each work whose turn began.
+        let nonce = match (what.is_for_an_answer(), after) {
+            (true, _) => ask.message.to_string(),
+            (false, None) => format!("{}-{}", ask.message, *what as u8),
+            (false, Some(after)) => format!("{after}+{}", *what as u8),
+        };
+        let post = Post::sentence(*what, nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),
         };
-        Ok(api.post(place, &post).await?)
+        Ok(self.post(&api, channel, place, &post).await?)
+    }
+
+    /// Posts `post` in `place`, which is `channel` or a thread of it, and
+    /// notes whether the bot may write there: if not, only Rho can show it.
+    pub(super) async fn post(
+        &self,
+        api: &Api,
+        channel: ChannelId,
+        place: Place,
+        post: &Post,
+    ) -> Result<(), ApiError> {
+        let sent = api.post(place, post).await;
+        let permission = match place.channel == channel {
+            true => "Send Messages",
+            false => "Send Messages in Threads",
+        };
+        {
+            let mut state = self.state();
+            let State { record, live } = &mut *state;
+            // It may have been removed meanwhile.
+            let is_added = |discord: &Discord| discord.channels.contains_key(&channel);
+            match &sent {
+                Ok(()) if live.unwritable.get(&channel) == Some(&permission) => {
+                    live.unwritable.remove(&channel);
+                }
+                // With a file, that may be what it may not send.
+                Err(ApiError::NotAllowed)
+                    if post.whole.is_none() && record.discord().is_ok_and(is_added) =>
+                {
+                    live.unwritable.insert(channel, permission);
+                }
+                Ok(()) | Err(_) => {}
+            }
+        }
+        self.publish();
+        sent
     }
 }
 

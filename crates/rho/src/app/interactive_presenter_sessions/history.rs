@@ -166,6 +166,12 @@ fn search_receipt(page: SearchResult, lines: &mut Vec<String>) -> (String, Optio
     } else {
         format!("{count} of {found} · {}", page.scope)
     };
+    if !page.not_searched.is_empty() {
+        let machines = plural(page.not_searched.len(), "machine");
+        summary.push_str(&format!(" · {machines} not searched"));
+    }
+    lines.extend(page.not_searched);
+    lines.extend(page.still_indexing);
     if let Some(offset) = page.next_offset {
         summary.push_str(" · more results available");
         lines.push(format!("next search offset: {offset}"));
@@ -197,6 +203,11 @@ struct SearchResult {
     scope: String,
     next_offset: Option<usize>,
     output_budget_bytes: Option<usize>,
+    /// The linked machines whose hits it lacks, all or some, a sentence each.
+    #[serde(default)]
+    not_searched: Vec<String>,
+    #[serde(default)]
+    still_indexing: Vec<String>,
     #[serde(flatten)]
     listing: SearchListing,
 }

@@ -1,5 +1,6 @@
 //! The daemon listening on the network itself, on the addresses a private
-//! record names ([`record`]), in place of a bridge of its own process.
+//! record names ([`record`]), in place of a bridge and an MCP server of
+//! processes of their own ([`hosted`]).
 //!
 //! Each address has a task that binds it, or takes over the socket the
 //! daemon this one restarted from listened on, and serves it until the
@@ -8,31 +9,35 @@
 //! listened on anew; neither touches the others or the daemon's own socket.
 //! `rho/daemon/status` says how each does.
 
+mod hosted;
 mod record;
+mod state;
 pub(crate) mod status_text;
 
 use std::{
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::Context as _;
-use rho_protocol::{ClientEnvironment, NetworkAddress, NetworkService, NetworkStatus};
-use rho_providers::credentials::CredentialStoreBackend;
-use tokio::{sync::watch, task::JoinSet};
+use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
+use tokio::task::JoinSet;
 
-use self::record::{ListenAddress, ListenRecord};
+pub(super) use self::state::NetworkState;
+use self::{
+    hosted::{Hosted, HostedOn},
+    record::{ListenRecord, Serves},
+    state::AddressState,
+};
 use super::{
     daemon_http::{
         bridge_store::{self, OpenedOnUse, Recording},
-        hosted::{HostedAddress, HostedBridge},
+        hosted::HostedBridge,
     },
-    http_guard::is_private,
-    http_newcomers::Newcomers,
-    mcp_server::token_store::Accounts,
-    server_log::ServerLog,
+    http_upgrade::Drain,
+    mcp_server::{self, token_store::Accounts, HttpMcp, Terms},
 };
 use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
 
@@ -44,102 +49,25 @@ use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How long a stopping daemon waits for the requests under way on the
-/// addresses it listened on, beside its sessions' own wait.
+/// addresses it listened on, and then as long again at most for the webhook
+/// watches to be given up, beside its sessions' own wait.
 //
 // A pairing, the slowest of them, took 10 ms at most with the file store and
 // 38 ms with gnome-keyring (50 each, one Linux machine), and none of 240
 // sent as the daemon restarted ran into this. It runs beside the sessions'
-// own 10 s, so it makes no restart longer that has a turn to save.
+// own 10 s, so it makes no restart longer that has a turn to save. Giving
+// the watches up waits for one write of a small file at most, and only
+// after the requests, which may still change a watch.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What the record asked for, read as the daemon starts, before it serves.
 pub(super) struct Network {
     state: Arc<NetworkState>,
     record: Option<ListenRecord>,
+    /// The MCP server's, where an address serves one.
+    terms: Option<Terms>,
     /// The sockets the daemon this one restarted from listened on.
     handed: Vec<TcpListener>,
-}
-
-/// How listening goes, for `rho/daemon/status`.
-pub(super) struct NetworkState {
-    addresses: Vec<Arc<AddressState>>,
-    /// What keeps every address from listening, known from the start.
-    problem: Option<String>,
-    /// Why the addresses that listen refuse every connection now
-    /// ([`HostedBridge::problem`]).
-    tokens: OnceLock<watch::Receiver<Option<String>>>,
-}
-
-struct AddressState {
-    asked: SocketAddr,
-    serves: Vec<NetworkService>,
-    now: Mutex<Now>,
-}
-
-/// What an address does now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Now {
-    Starting,
-    /// It takes connections at the address it was bound to.
-    Listening(SocketAddr),
-    /// It does not, for this reason.
-    Down(String),
-}
-
-impl AddressState {
-    fn now(&self) -> MutexGuard<'_, Now> {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Notes that it does not listen, for `why`, and logs that unless it
-    /// was so already.
-    fn down(&self, why: String) {
-        let mut now = self.now();
-        let down = Now::Down(why);
-        if *now != down {
-            if let Now::Down(why) = &down {
-                tracing::warn!(address = %self.asked, "not listening for other machines: {why}");
-            }
-            *now = down;
-        }
-    }
-
-    /// The address now, which refuses connections for `refusing`.
-    fn report(&self, refusing: Option<&str>) -> NetworkAddress {
-        let (address, listening, problem) = match self.now().clone() {
-            Now::Starting => (self.asked, false, None),
-            Now::Listening(bound) => {
-                let refusing = refusing.map(|why| format!("refusing connections: {why}"));
-                // One that listens for the bridge still says what it leaves
-                // out.
-                let unserved = self.serves.contains(&NetworkService::Mcp);
-                let problem = refusing.or_else(|| unserved.then(|| NO_MCP.to_owned()));
-                (bound, true, problem)
-            }
-            Now::Down(why) => (self.asked, false, Some(why)),
-        };
-        NetworkAddress::new(address.to_string(), self.serves.clone(), listening)
-            .with_problem(problem)
-    }
-}
-
-/// The problem of an address that was set to serve MCP.
-const NO_MCP: &str = "this rho's daemon does not serve MCP itself; `rho mcp serve --http` does";
-
-impl NetworkState {
-    pub(super) fn report(&self) -> NetworkStatus {
-        let refusing = self
-            .tokens
-            .get()
-            .and_then(|problem| problem.borrow().clone());
-        let addresses = self.addresses.iter();
-        NetworkStatus::new(
-            addresses
-                .map(|state| state.report(refusing.as_deref()))
-                .collect(),
-        )
-        .with_problem(self.problem.clone())
-    }
 }
 
 impl Network {
@@ -154,23 +82,15 @@ impl Network {
                 (None, Some(unread.to_string()))
             }
         };
-        let addresses = record.iter().flat_map(|record| &record.addresses);
-        let state = NetworkState {
-            addresses: addresses
-                .map(|entry| {
-                    Arc::new(AddressState {
-                        asked: entry.address,
-                        serves: entry.serves.services(),
-                        now: Mutex::new(Now::Starting),
-                    })
-                })
-                .collect(),
-            problem: unread,
-            tokens: OnceLock::new(),
-        };
+        let state = NetworkState::new(record.as_ref(), unread);
+        let terms = record
+            .as_ref()
+            .filter(|record| record.serves(Serves::mcp))
+            .map(|record| record.mcp.clone().resolve(/*config*/ None));
         Some(Self {
             state: Arc::new(state),
             record,
+            terms,
             handed,
         })
     }
@@ -193,29 +113,42 @@ impl Network {
         let Self {
             state,
             record,
+            terms,
             mut handed,
         } = self;
         let record = record?;
         let backend = record.credential_store.unwrap_or_else(own_store);
-        let store = Arc::new(OpenedOnUse::new(paths.home.clone(), backend));
-        let bridge = HostedBridge::new(pipes, Accounts::of(store), paths.state_dir.clone());
-        let _ = state.tokens.set(bridge.problem());
+        let store: Arc<dyn CredentialStore> =
+            Arc::new(OpenedOnUse::new(paths.home.clone(), backend));
+        let accounts = Accounts::of(Arc::clone(&store));
+        let drain = Arc::new(Drain::new());
+        let bridge = record.serves(Serves::bridge).then(|| {
+            HostedBridge::new(
+                pipes,
+                accounts.clone(),
+                paths.state_dir.clone(),
+                Arc::clone(&drain),
+            )
+        });
+        let mcp = terms.map(|terms| {
+            let dir = paths.home.join(mcp_server::watch::DIR);
+            Arc::new(HttpMcp::in_daemon(accounts, terms, dir))
+        });
+        if mcp.is_some() {
+            state.mcp_reads(store);
+        }
+        let hosted = Hosted::new(bridge, mcp, drain);
+        state.serves(hosted.refusing());
         let recorded = Arc::new(RecordedAddresses {
             state_dir: paths.state_dir.clone(),
             backend,
             addresses: tokio::sync::Mutex::default(),
         });
-        // One for all, so more addresses hold no more connections open.
-        let newcomers = Newcomers::new(ServerLog::Daemon);
         let asked: Vec<_> = record.addresses.iter().map(|entry| entry.address).collect();
         let mut serving = JoinSet::new();
         for (entry, state) in record.addresses.into_iter().zip(&state.addresses) {
-            if !entry.serves.bridge() {
-                state.down(NO_MCP.to_owned());
-                continue;
-            }
             let address = entry.address;
-            let served = match host(&bridge, entry) {
+            let served = match hosted.on(entry) {
                 Ok(served) => served,
                 Err(error) => {
                     state.down(format!("{error:#}"));
@@ -226,43 +159,18 @@ impl Network {
             let address = Address {
                 served,
                 state: Arc::clone(state),
-                newcomers: newcomers.clone(),
                 recorded: Arc::clone(&recorded),
                 shutdown: shutdown.clone(),
             };
             serving.spawn(address.serve(handed));
         }
-        let watching = tokio::spawn(bridge.watch_tokens());
         Some(Listening {
-            bridge,
+            watching: hosted.watch(),
+            hosted,
             recorded,
             serving,
-            watching,
         })
     }
-}
-
-/// The bridge as `entry` asks for it, unless it is on an address this
-/// machine may not serve plain HTTP on.
-fn host(bridge: &HostedBridge, entry: ListenAddress) -> anyhow::Result<HostedAddress> {
-    let ip = entry.address.ip();
-    anyhow::ensure!(is_private(ip), "not a loopback or private network address");
-    let environment = entry
-        .environment
-        .unwrap_or_else(ClientEnvironment::of_this_process);
-    // The status shows any client why, so not which, which the log says:
-    // hosts and origins are the machine's own business.
-    bridge
-        .on(
-            ip,
-            &entry.allowed_hosts,
-            &entry.allowed_origins,
-            environment,
-        )
-        .map_err(|error| {
-            tracing::warn!(address = %entry.address, "not listening for other machines: {error:#}");
-            anyhow::anyhow!("one of its allowed hosts or origins is not valid")
-        })
 }
 
 /// The socket of `handed` for `address`, one of those `asked` for: the one
@@ -286,9 +194,8 @@ fn take_over(
 
 /// One address's task.
 struct Address {
-    served: HostedAddress,
+    served: HostedOn,
     state: Arc<AddressState>,
-    newcomers: Newcomers,
     recorded: Arc<RecordedAddresses>,
     shutdown: Shutdown,
 }
@@ -330,14 +237,22 @@ impl Address {
         }
         .context("could not listen there")?;
         let bound = listener.local_addr()?;
-        // Before the first connection, as a bridge does: whatever acts on
-        // its devices reads the store it reads.
-        self.recorded.add(bound).await?;
+        if self.served.bridge() {
+            // Before the first connection, as a bridge does: whatever acts on
+            // its devices reads the store it reads.
+            self.recorded.add(bound).await?;
+        }
+        // A home that hangs, as one on a network can, must not hold the stop.
+        let _registration = tokio::select! {
+            biased;
+            () = self.shutdown.requested() => return Ok(listener),
+            registration = self.served.register(bound) => registration,
+        };
         tracing::info!(address = %bound, "listening for other machines");
-        *self.state.now() = Now::Listening(bound);
+        self.state.listening(bound);
         let served = self
             .served
-            .serve(&listener, &self.newcomers, self.shutdown.requested())
+            .serve(&listener, self.shutdown.requested())
             .await;
         if let Err(error) = served {
             self.recorded.remove(bound).await;
@@ -400,25 +315,28 @@ impl RecordedAddresses {
 
 /// A daemon listening on the network.
 pub(super) struct Listening {
-    bridge: HostedBridge,
+    hosted: Hosted,
     recorded: Arc<RecordedAddresses>,
     serving: JoinSet<Option<TcpListener>>,
-    watching: tokio::task::JoinHandle<()>,
+    /// Ends as it drops.
+    watching: JoinSet<()>,
 }
 
 impl Listening {
     /// Ends serving, once the daemon closed its connections: waits at most
     /// [`CLOSE_TIMEOUT`] for the requests under way, such as a pairing whose
-    /// code is spent. Returns the sockets of a daemon about to restart,
+    /// code is spent. An MCP call still waiting for its session then is cut
+    /// short. Then has the webhook watches given up, within as long again.
+    /// Returns the sockets of a daemon about to restart,
     /// which still hold the connections made meanwhile.
     pub(super) async fn close(self) -> Vec<TcpListener> {
         let Self {
-            bridge,
+            hosted,
             recorded,
             mut serving,
             watching,
         } = self;
-        watching.abort();
+        drop(watching);
         // Each ended as the daemon was asked to stop.
         let mut sockets = Vec::new();
         while let Some(served) = serving.join_next().await {
@@ -428,7 +346,8 @@ impl Listening {
                 Err(error) => tracing::error!(%error, "serving a network address broke off"),
             }
         }
-        let (left, ()) = tokio::join!(bridge.settle(CLOSE_TIMEOUT), recorded.withdraw());
+        let (left, ()) = tokio::join!(hosted.settle(CLOSE_TIMEOUT), recorded.withdraw());
+        hosted.give_up_watches(CLOSE_TIMEOUT).await;
         if left > 0 {
             tracing::warn!(
                 left,

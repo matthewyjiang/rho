@@ -247,6 +247,7 @@ fn tool_entry_history_cache_tracks_partial_image_placements_at_both_boundaries()
         width,
         max_tool_output_lines: 20,
         zen_mode: false,
+        only_messages: false,
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: budget,

@@ -28,10 +28,14 @@ impl Work {
     }
 
     /// What it would cut short besides jobs in progress: logins, installs of
-    /// runtimes and of the guest pack under way, and sessions with work of
-    /// their own.
+    /// runtimes and of the guest pack under way, sessions being opened, and
+    /// sessions with work of their own.
     pub(super) fn outside_jobs(&self) -> usize {
+        // Opens are read before loaded sessions: a session is loaded before
+        // its open stops being counted, so one that finishes in between is
+        // still seen.
         self.logins.under_way()
+            + self.sessions.being_opened()
             + self.sessions.upgrade_blockers()
             + self.installs.under_way()
             + self.guest_installs.under_way()

@@ -37,6 +37,14 @@ impl DaemonView {
         }
     }
 
+    /// A card that shows as its title until opened.
+    pub(super) fn on_one_line(self) -> Self {
+        match self {
+            Self::Card(card) => Self::LineCard(card),
+            other => other,
+        }
+    }
+
     /// The view of what the settings route carried.
     pub(super) fn of_settings(change: SettingsChange) -> Self {
         match change {

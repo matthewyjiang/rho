@@ -9,9 +9,9 @@
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use super::{persist, retention, JobRegistry, WaitingOnSurfaces};
+use super::{persist, retention, save, JobRegistry, WaitingOnSurfaces};
 use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobSubject},
+    app::daemon_host::jobs::{JobId, JobRecord, JobState, JobSubject, TurnEnd},
     worktree::{present, Aside},
 };
 
@@ -22,8 +22,9 @@ pub(in crate::app::daemon_host) enum Presence {
     /// It is, and clients are shown the job.
     #[default]
     There,
-    /// The daemon found nothing saved under it: it was deleted without the
-    /// daemon, or its files are away and may come back.
+    /// The daemon found nothing saved under it: its files are away and may
+    /// come back, or it was deleted without the daemon, which then forgets it
+    /// as it clears it.
     Away,
     /// It was deleted through the daemon, and its worktree is still on disk.
     Deleted,
@@ -48,24 +49,57 @@ impl JobRegistry {
     /// Forgets the jobs [`retention::of_session`] says go with `session`,
     /// which was deleted or never saved. Its own, while its worktree is on
     /// disk, is kept as [`Presence::Deleted`] until
-    /// [`Self::forget_without_worktree`]. Call under the session's reopen
+    /// [`Self::forget_without_worktree`], without the session's text. So is
+    /// one whose file can't be removed. Call under the session's reopen
     /// lock, as a check of its worktree sets that aside for a while.
-    pub(in crate::app::daemon_host) fn forget_session(&self, session: &SessionId) {
+    ///
+    /// # Errors
+    ///
+    /// When a file on disk may still hold text; call it again then.
+    pub(in crate::app::daemon_host) fn forget_session(
+        &self,
+        session: &SessionId,
+    ) -> std::io::Result<()> {
+        let mut forgotten = Ok(());
         // Under the lock every write takes, so no write of a job races this
         // and writes its record back.
         let mut jobs = self.lock();
         for id in retention::of_session(&jobs, session) {
-            match jobs.get_mut(&id) {
-                Some(record) if has_worktree(record) => {
-                    record.presence = Presence::Deleted;
-                    // Nothing of it is to be pushed any more.
-                    record.waiting = WaitingOnSurfaces::default();
-                    persist(&self.store, record);
-                }
-                Some(_) | None => self.forget(&mut jobs, &id),
+            let Some(record) = jobs.get_mut(&id) else {
+                continue;
+            };
+            if !has_worktree(record) && self.store.remove(&id).is_ok() {
+                jobs.remove(&id);
+                continue;
+            }
+            record.presence = Presence::Deleted;
+            clear_text(record);
+            forgotten = forgotten.and(save(&self.store, record));
+        }
+        self.changed.notify_waiters();
+        forgotten
+    }
+
+    /// Drops the text of the jobs that go with `session`, under which nothing
+    /// is saved. Call under the session's reopen lock.
+    ///
+    /// # Errors
+    ///
+    /// When a file on disk may still hold text.
+    pub(in crate::app::daemon_host) fn clear_text_of(
+        &self,
+        session: &SessionId,
+    ) -> std::io::Result<()> {
+        let mut cleared = Ok(());
+        let mut jobs = self.lock();
+        for id in retention::of_session(&jobs, session) {
+            if let Some(record) = jobs.get_mut(&id) {
+                clear_text(record);
+                cleared = cleared.and(save(&self.store, record));
             }
         }
         self.changed.notify_waiters();
+        cleared
     }
 
     /// Forgets job `id` if its session was deleted and its worktree is gone.
@@ -111,6 +145,21 @@ impl JobRegistry {
             }
         }
     }
+}
+
+/// Drops what `record` holds of its session's text, and with it what its
+/// session still owed others: nobody is told of a deleted session.
+fn clear_text(record: &mut JobRecord) {
+    if let JobState::Ended(TurnEnd::Failed(reason)) = &mut record.state {
+        reason.clear();
+    }
+    record.title = None;
+    record.outcome = None;
+    record.turn = None;
+    record.word = None;
+    record.reports.clear();
+    record.questions.clear();
+    record.waiting = WaitingOnSurfaces::default();
 }
 
 /// Whether the worktree the daemon added for `record`'s session is on disk,

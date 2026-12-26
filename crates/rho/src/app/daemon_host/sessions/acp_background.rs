@@ -121,6 +121,7 @@ fn sources(served: &ServedTools) -> BackgroundSources<'_> {
     BackgroundSources {
         // The answers to the questions the session passed up.
         answers: served.report().map(|report| report.questions().answers()),
+        lost_work: Some(served.lost_work()),
         ..sources_of(served.set(), served.idle(), served.peers())
     }
 }
@@ -173,6 +174,7 @@ fn of_sources(
         wait(idle),
         Sources {
             processes: sources.processes.cloned(),
+            lost_work: sources.lost_work.cloned(),
             subagents: sources.subagents.cloned(),
             surfaces: sources.surfaces.cloned(),
             pull_requests: sources.pull_requests.cloned(),
@@ -375,6 +377,9 @@ impl TurnDelivery {
             }
         }
         let Self { delivery, .. } = self;
+        // The agent keeps the conversation itself, so rho takes the turn's
+        // end for its save.
+        delivery.conversation_saved();
         delivery.hold()
     }
 

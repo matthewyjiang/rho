@@ -6,11 +6,14 @@
 //! server watches them as it does its own machine's, and tells a webhook
 //! when it no longer can.
 
+use std::collections::BTreeSet;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, MeshGrantSet, MeshUnlink, SessionListDetailed},
-    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshUnlinkParams,
-    SessionId, SessionListDetailedResponse, SessionListParams,
+    methods::{JobList, MeshGrantSet, MeshList, MeshUnlink, SessionListDetailed, SessionObserve},
+    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshListParams,
+    MeshUnlinkParams, SessionId, SessionListDetailedResponse, SessionListParams,
+    SessionObserveParams, TurnId,
 };
 use rmcp::{
     model::{
@@ -21,14 +24,21 @@ use rmcp::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    super::{job_of, native, started},
-    cut, on_b, outcome, restore, Caller, Linked,
+    super::{
+        job_of,
+        joins::{blocked, blocks, times},
+        native, started,
+    },
+    cut, on_b, outcome, restore,
+    switch::followed,
+    Caller, Linked,
 };
 use crate::mcp::{
-    bash, call, http_client, rotate,
+    bash, call, http_client, rotate, stdio_server,
     webhooks::{add_webhook, receiver},
     McpClient, Sandbox, BLOCKED, DEADLINE,
 };
+use crate::mesh::online;
 
 /// The token `a`'s outside agent holds.
 pub(super) const TOKEN: &str = "grok";
@@ -271,6 +281,262 @@ async fn an_outside_agents_sessions_wait_for_the_linked_machines_budget() {
             &json!("completed"),
         ),
         "b's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
+}
+
+// Covers: a daemon asked to stop answers a `wait` on a linked machine's
+// session, which goes on there, with where the session is, instead of
+// staying up for as long as the call may wait.
+// Owner: session control's wait over a link, through two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let running = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": bash(BLOCKED)}))
+            .await,
+    );
+
+    let (waited, ()) = tokio::join!(
+        linked.ask(json!({"action": "wait", "session": running, "timeout_secs": 50})),
+        async {
+            linked
+                .b
+                .poll_until("the wait to follow the session", async || {
+                    followed(&linked.b_client, &on_b(&running))
+                        .await
+                        .then_some(())
+                })
+                .await;
+            let stopped = tokio::process::Command::from(linked.a.rho("tool-call"))
+                .args(["daemon", "stop"])
+                .status()
+                .await
+                .unwrap();
+            // It fails once the daemon outlives it by 5 s, the call waits 50.
+            assert!(stopped.success(), "rho daemon stop");
+        }
+    );
+
+    let waited = waited.expect("the wait answers");
+    assert_eq!(
+        (&waited["state"], &waited["done"]),
+        (&json!("running"), &json!(false)),
+        "a's log:\n{}",
+        linked.a.isolated.daemon_log()
+    );
+}
+
+// Covers: a daemon asked to stop does not wait for a linked machine that went
+// quiet, as a suspended laptop, to answer a call that only reads: the call
+// says the daemon stops, not that the machine did not answer. So does a
+// prompt whose session it was still looking up. Neither that prompt nor a
+// `new` whose session cap it was still checking reaches the machine once it
+// is back, so trying again sends each once.
+// Owner: session control's reads over a link, through two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let running = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": bash(BLOCKED)}))
+            .await,
+    );
+    let ended = started(
+        &linked
+            .ask(
+                json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"}),
+            )
+            .await,
+    );
+    linked.done(&ended).await;
+    let turn = last_turn(&linked.b, &on_b(&ended)).await;
+    let sessions = job_sessions(&linked.b_client).await;
+    let bridge = libc::pid_t::try_from(linked.bridge.id().unwrap()).unwrap();
+    // SAFETY: signals this test's own child, which is not reaped yet.
+    assert_eq!(unsafe { libc::kill(bridge, libc::SIGSTOP) }, 0);
+
+    let (waited, read, listed, prompted, opened, ()) = tokio::join!(
+        linked.ask(json!({"action": "wait", "session": running, "timeout_secs": 50})),
+        linked.ask(json!({"action": "read", "session": running})),
+        linked.ask(json!({"action": "list", "machine": "b"})),
+        linked.ask(json!({"action": "prompt", "session": ended, "prompt": "again"})),
+        linked.ask(
+            json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"})
+        ),
+        async {
+            linked
+                .a
+                .poll_until("the daemon to take the calls", async || {
+                    let log = linked.a.isolated.daemon_log();
+                    // The two sessions above were `new`s too.
+                    [
+                        ("wait", 1),
+                        ("read", 1),
+                        ("list", 1),
+                        ("prompt", 1),
+                        ("new", 3),
+                    ]
+                    .into_iter()
+                    .all(|(action, calls)| {
+                        let taken = log.lines().filter(|line| {
+                            line.contains("session control for a front end")
+                                && line.contains(&format!("action=\"{action}\""))
+                        });
+                        taken.count() >= calls
+                    })
+                    .then_some(())
+                })
+                .await;
+            let stopped = tokio::process::Command::from(linked.a.rho("tool-call"))
+                .args(["daemon", "stop"])
+                .status()
+                .await
+                .unwrap();
+            assert!(stopped.success(), "rho daemon stop");
+        }
+    );
+
+    let stopping = Err("the daemon you are connected to is stopping; try again".to_owned());
+    assert_eq!(
+        [waited, read, listed, prompted],
+        [
+            stopping.clone(),
+            stopping.clone(),
+            stopping.clone(),
+            stopping
+        ],
+        "a's log:\n{}",
+        linked.a.isolated.daemon_log()
+    );
+
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::kill(bridge, libc::SIGCONT) }, 0);
+    // By then it read all that `a` sent before its link closed.
+    linked
+        .b
+        .poll_until("b to see a gone", async || {
+            let listed = linked
+                .b_client
+                .request::<MeshList>(&MeshListParams::default())
+                .await
+                .unwrap();
+            listed
+                .machines
+                .iter()
+                .all(|machine| !online(machine))
+                .then_some(())
+        })
+        .await;
+    // In other words when the stop came as it still asked `a`'s own jobs.
+    assert!(opened.is_err(), "{opened:?}");
+    assert_eq!(
+        (
+            last_turn(&linked.b, &on_b(&ended)).await,
+            job_sessions(&linked.b_client).await
+        ),
+        (turn, sessions)
+    );
+}
+
+/// The sessions `client`'s daemon has a job for.
+async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    jobs.jobs
+        .into_iter()
+        .filter_map(|job| Some(job.session?.as_str().to_owned()))
+        .collect()
+}
+
+/// The last turn of `session`, one of `sandbox`'s, on a connection of its
+/// own.
+async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
+    let client = sandbox.connect().await;
+    client
+        .request::<SessionObserve>(&SessionObserveParams {
+            session: session.clone(),
+            after: None,
+        })
+        .await
+        .unwrap()
+        .turn
+}
+
+// Covers: `b` runs a rho from before it held a steer to a permission mode,
+// and a session there has a turn that takes messages. An agent on `a` held to
+// a mode is told to update rho on `b` when it steers that turn or its prompt
+// finds the session busy, and refused for its limit on running sessions when
+// it prompts at it; none of these messages is sent. A steer of an agent held
+// to no mode joins as before. Kills: a message an earlier rho takes whatever
+// the session's mode.
+// Owner: session-control prompt and steer (the mode-cap feature gate),
+// through two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_agent_steers_only_a_linked_machine_whose_rho_checks_the_mode() {
+    let (linked, _gate) = Linked::start_gated(/*hides*/ Some("steer_mode_caps")).await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let worker = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": blocked().to_string()}))
+            .await,
+    );
+    blocks(&linked.b, &workspace).await;
+    // The worker's own mode, so only the older rho stands in the way.
+    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "bypass"}).to_string();
+    let held: &[(&str, &str)] = &[("RHO_SESSION_SCOPE", &scope)];
+    let (free, unlimited): (&[(&str, &str)], &[&str]) = (&[], &[]);
+    let at_limit: &[&str] = &["--max-sessions", "0"];
+    let calls = [
+        ("steer", unlimited, held, "held steer"),
+        ("prompt", at_limit, held, "held at limit"),
+        ("prompt", unlimited, held, "held prompt"),
+        ("steer", unlimited, free, "free steer"),
+    ];
+
+    let mut answered = Vec::new();
+    for (tool, limits, env, text) in calls {
+        let host = stdio_server(&linked.a, "tool-call", limits, env).await;
+        let message = json!({"session": worker, "prompt": text});
+        answered.push(call(&host, tool, message).await.map(|_| ()));
+    }
+    std::fs::write(workspace.join("go"), "").unwrap();
+    linked.done(&worker).await;
+    let arrived = calls.map(|(.., text)| times(&linked.b, &on_b(&worker), text));
+
+    let refusals: Vec<_> = answered
+        .iter()
+        .map(|answer| {
+            answer.as_ref().err().map(|refusal| {
+                ["update rho on b to", "concurrent sessions budget"]
+                    .map(|why| refusal.contains(why))
+            })
+        })
+        .collect();
+    assert_eq!(
+        (refusals, arrived),
+        (
+            vec![
+                Some([true, false]),
+                Some([false, true]),
+                Some([true, false]),
+                None
+            ],
+            [0, 0, 0, 1]
+        ),
+        "{answered:?}\nb's log:\n{}",
         linked.b.isolated.daemon_log()
     );
 }
@@ -521,17 +787,21 @@ impl HeldWorktree {
         let marks = sandbox.isolated.home.join("marks");
         std::fs::create_dir_all(&marks).unwrap();
         let origin = marks.join("origin.sh");
-        std::fs::write(
+        rho_tui_pty::write_program(
             &origin,
-            format!(
+            &format!(
                 "#!/bin/sh\ntouch {0}/asked\nwhile [ ! -e {0}/go ]; do sleep 0.1; done\nexec git upload-pack {1}\n",
                 marks.display(),
                 workspace.display()
             ),
+        );
+        // The person's own setting: rho fetches with no program that only a
+        // repository's settings allow.
+        std::fs::write(
+            sandbox.isolated.home.join(".gitconfig"),
+            "[protocol \"ext\"]\n\tallow = always\n",
         )
         .unwrap();
-        std::fs::set_permissions(&origin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
         for args in [
             vec!["init", "--quiet", "--initial-branch=main"],
             vec![
@@ -544,7 +814,6 @@ impl HeldWorktree {
                 "--allow-empty",
                 "--message=first",
             ],
-            vec!["config", "protocol.ext.allow", "always"],
             vec![
                 "remote",
                 "add",

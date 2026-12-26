@@ -59,7 +59,7 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: vec![MergeMethod::Squash],
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
@@ -651,6 +651,7 @@ fn remarks_by_others_are_told_once() {
         id: "t1".into(),
         path: "src/lib.rs".into(),
         line: Some(4),
+        side: None,
         state: ThreadState::Open,
         comments: vec![
             post("l1", "carol", START_S + 30),
@@ -702,6 +703,15 @@ fn remarks_by_others_are_told_once() {
                     ..watched()
                 },
             ),
+        },
+        Case {
+            name: "a failed account lookup defers remarks without advancing the watermark",
+            before: watched(),
+            read: PrDetail {
+                viewer: super::super::model::Viewer::Unavailable,
+                ..with_posts(read(vec![]), vec![post("c1", "reviewer", START_S + 10)])
+            },
+            expected: quiet(watched()),
         },
         Case {
             name: "the viewer's own",

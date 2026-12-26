@@ -1,0 +1,76 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "mode",
+        "name": "mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "default"
+          },
+          {
+            "value": "plan",
+            "name": "plan"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "bypassPermissions"
+          }
+        ]
+      }
+    ],
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "permission",
+          "title": "Ready to code?",
+          "call": {
+            "toolCallId": "toolu_plan",
+            "title": "Ready to code?",
+            "kind": "switch_mode",
+            "rawInput": {
+              "plan": "Run the command"
+            }
+          }
+        },
+        {
+          "step": "permission",
+          "title": "touch go",
+          "call": {
+            "toolCallId": "toolu_bash",
+            "title": "touch go",
+            "kind": "execute",
+            "rawInput": {
+              "command": "touch go"
+            }
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-planned"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

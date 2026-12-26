@@ -2,7 +2,10 @@ use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
 use rho_sdk::model::Message;
 
-use super::super::test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER};
+use super::super::{
+    removal::Part,
+    test_support::{Fake, CHANNEL, JOHN, OTHER},
+};
 
 use super::*;
 use crate::session::{Session, SessionMark, SessionSummary};
@@ -55,29 +58,23 @@ async fn what_was_posted_before_a_kill_is_not_said_again() {
     }
 }
 
-// Covers: an account that lost its level answered, or told that it isn't,
-// and one that gets a level reading a session from before
+// Covers: an account that lost its level answered, or told that it isn't
 // Owner: runtime contract
 #[tokio::test]
-async fn a_level_taken_ends_the_debt_and_one_given_the_session() {
+async fn a_level_taken_ends_the_debt() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), SESSION);
-    let current = || bots.session_of(CHANNEL).unwrap();
     let set = |level| bots.set_level(CHANNEL, JOHN, level);
     fake.asks(&bots, 202);
     set(BotLevel::Work).await.unwrap();
     assert!(bots.may_still_ask(CHANNEL, &ask));
-    assert_eq!(current().as_deref(), Some(SESSION));
     set(BotLevel::None).await.unwrap();
     assert!(!bots.may_still_ask(CHANNEL, &ask));
     // Nor is one that waited answered once he may ask again.
     assert_eq!(bots.next_ask(CHANNEL), Ok(None));
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     assert_eq!(bots.channels_to_answer(), []);
-    assert_eq!(current().as_deref(), Some(SESSION));
-    set(BotLevel::Ask).await.unwrap();
-    assert_eq!(current(), None);
 }
 
 // Covers: a session that goes on answering in a channel that was removed, or
@@ -92,7 +89,7 @@ async fn a_channel_added_again_has_no_session() {
     let session = bots.channel_session(CHANNEL, &id);
     assert!(session.is_current());
     assert!(!bots.channel_session(OTHER, &id).is_current());
-    bots.remove_channel(CHANNEL).unwrap();
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert!(!session.is_current());
     bots.add_channel(CHANNEL).await.unwrap();
     assert!(!session.is_current());
@@ -105,9 +102,6 @@ async fn a_channel_added_again_has_no_session() {
 // Owner: runtime contract
 #[tokio::test]
 async fn a_session_that_answers_no_more_is_listed_as_done() {
-    if !has_bot() {
-        return;
-    }
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let folder = bots.folder(CHANNEL);
@@ -132,13 +126,13 @@ async fn a_session_that_answers_no_more_is_listed_as_done() {
     bots.set_session(CHANNEL, "first").unwrap();
     bots.set_session(CHANNEL, "second").unwrap();
     assert_eq!(listed(), ["first"], "replaced");
-    bots.remove_channel(CHANNEL).unwrap();
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert_eq!(listed(), ["first", "second"], "channel removed");
     bots.add_channel(CHANNEL).await.unwrap();
     bots.set_session(CHANNEL, "second").unwrap();
     let restarted = fake.bots();
     assert_eq!(listed(), ["first"], "restarted");
-    restarted.remove().await.unwrap();
+    fake.remove(&restarted, Part::Whole).await;
     assert_eq!(listed(), ["first", "second"], "bot removed");
     std::fs::write(fake.file(), "{").unwrap();
     assert_eq!(listed(), ["first", "second"], "record unreadable");

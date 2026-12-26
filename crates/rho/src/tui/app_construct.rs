@@ -127,6 +127,7 @@ impl App {
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
             hooks_refusal_shown: None,
+            missing_hooks: Vec::new(),
             daemon_rail: Default::default(),
             pull_requests: PullRequests::launched(Instant::now()),
             pull_request_acts: Default::default(),

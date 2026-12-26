@@ -317,6 +317,7 @@ impl Grant {
             else {
                 return Err(Busy);
             };
+            sessions.background_history.prompted(&session.id);
             session.show_until_titled(&content);
             session.feed.person_prompt(&content);
             started
@@ -326,13 +327,13 @@ impl Grant {
             session,
             turn: started,
             stopping: sessions.stopping.clone(),
-            pull_requests: sessions.pull_requests.service().clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
         }
         .spawn(
             prompt,
             PromptAuthor::Person,
             marks::Sender::Person,
-            None,
+            /*written_by*/ None,
             // A guest is not the owner.
             Asker::Other,
         );

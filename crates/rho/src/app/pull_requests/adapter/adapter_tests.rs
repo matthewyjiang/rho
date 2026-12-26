@@ -26,7 +26,9 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        gh::{Forge as _, ReadError},
+        checkout::{Checkout, Worktree},
+        forge::Forge as _,
+        gh::ReadError,
         inbox::PullRequestError,
         model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
         record::LinkOrigin,
@@ -132,6 +134,7 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
     Offers {
         name: "Fake".to_owned(),
         detail,
+        diff: false,
         status: false,
         by_commit: false,
         actions: actions.to_vec(),
@@ -400,6 +403,45 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
             failed_as(FailedAs::TimedOut),
         );
         assert_eq!(ended, expected, "{first_answers}, {others:?}");
+    }
+}
+
+// Covers: two sessions' lookups that share one call each go by their own
+// checkout, one kept with a commit its adapter doesn't go by, and both hear
+// what the call said: also when it got no answer, on which neither may be
+// marked done.
+// Owner: PR poller
+#[tokio::test]
+async fn lookups_that_share_a_call_share_what_it_said() {
+    let found = format!("echo '{}'", answer(7, json!({})));
+    let failed = r#"echo '{"error":{"kind":"failed","message":"No."}}'; exit 1"#;
+    for (says, answered) in [(found.as_str(), true), (failed, false)] {
+        let fake = Fake::new("", &format!("echo $verb >> \"$dir/calls\"\n{says}"));
+        let service = PullRequests::open(&fake.dir.path().join("state"), served_by(&fake));
+        let look_up = |head: Head| {
+            let checkout = Checkout::Branch {
+                branch: BranchId { repo: repo(), head },
+                worktree: Worktree::Own { added_at: 0 },
+                builds_on: Vec::new(),
+            };
+            let inbox = service.inbox(&SessionId::new(), fake.dir.path());
+            async move {
+                let answered = inbox.look_up_own_branches(checkout, NOW).await;
+                (answered, inbox.list(NOW).len())
+            }
+        };
+
+        let by_name = look_up(Head::Branch("fix".to_owned()));
+        let by_commit = look_up(Head::Commit {
+            oid: HEAD.to_owned(),
+            branch: Some("fix".to_owned()),
+        });
+        let both = tokio::join!(by_name, by_commit);
+
+        let each = (answered, usize::from(answered));
+        assert_eq!(both, (each, each), "{says}");
+        let calls = fake.wrote("calls");
+        assert_eq!(calls.lines().filter(|verb| *verb == "branch").count(), 1);
     }
 }
 
@@ -1482,6 +1524,29 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
             ),
             (rollup, review, counts, incomplete)
         );
+    }
+}
+
+// Covers: a thread's `side` is sent as the adapter says it, and left out
+// when it doesn't, or when there is no line for it to count.
+// Owner: forge adapters
+#[test]
+fn a_threads_side_is_sent_as_the_adapter_says() {
+    use rho_protocol::PullRequestThreadSide as Side;
+    for (place, expected) in [
+        (json!({ "line": 4, "side": "old" }), Some(Side::Old)),
+        (json!({ "line": 4, "side": "new" }), Some(Side::New)),
+        (json!({ "line": 4 }), None),
+        (json!({ "side": "new" }), None),
+    ] {
+        let mut thread = json!({ "id": "1", "path": "a", "state": "open", "comments": [] });
+        let fields = place.as_object().unwrap().clone();
+        thread.as_object_mut().unwrap().extend(fields);
+        let read = answer(1, json!({ "threads": [thread] })).to_string();
+        let read = read_detail(read.as_bytes()).unwrap();
+        let detail = detail(&pr(1), read, &offers(true, &[])).unwrap();
+        let sent = PullRequestDetail::from(&Detailed { detail, at: NOW });
+        assert_eq!(sent.threads[0].side, expected, "{place}");
     }
 }
 

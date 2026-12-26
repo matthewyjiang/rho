@@ -14,19 +14,6 @@ fn item(url: &str, title: Option<&str>, content: &str) -> StoredItem {
     }
 }
 
-// Covers: search results stay as numbered lines under a responseId header
-// Owner: web output
-#[test]
-fn web_search_is_response_id_plus_summaries() {
-    assert_eq!(
-        format_web_search(
-            "0123456789abcdef0123456789abcdef",
-            &["1. [Example] https://example.com - hello".into()],
-        ),
-        "responseId: 0123456789abcdef0123456789abcdef\n1. [Example] https://example.com - hello"
-    );
-}
-
 // Covers: a single fetch that fits keeps the body and does not mark truncated
 // Owner: web output
 #[test]

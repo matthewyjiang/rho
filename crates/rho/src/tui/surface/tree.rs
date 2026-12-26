@@ -14,6 +14,8 @@ use rho_a2ui::{
 };
 use serde_json::Value;
 
+use super::search::{LongList, Search};
+
 /// How many components one surface draws. A template over a long list
 /// draws a component per item, and a surface that large is cut off here.
 pub(super) const MAX_NODES: usize = 2_000;
@@ -30,6 +32,8 @@ pub(super) struct SurfaceTree {
     /// The controls the keyboard reaches, in the order they are drawn.
     /// A [`Node`] names its control by its index here.
     pub(super) focusables: Vec<Focusable>,
+    /// The long lists, which a [`Node::LongList`] names by index.
+    pub(super) lists: Vec<LongList>,
 }
 
 /// A component instance: one component, in the scope it was resolved in.
@@ -56,6 +60,10 @@ pub(super) enum Control {
     Collapsible {
         open: bool,
     },
+    /// The search of a long list.
+    Search,
+    /// A row of a long list that has no control of its own: a place to be.
+    Row,
     /// Shows or hides a modal's content.
     Modal,
     /// Switches among this many tabs.
@@ -127,9 +135,22 @@ pub(super) enum ButtonVariant {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MediaKind {
-    Image,
+    /// With the size to draw the picture at. `None` stays a line: an icon or
+    /// an avatar, too small for a terminal to draw, and one among the actions
+    /// of a Collapsible, which show while it is closed.
+    Image(Option<PictureSize>),
     Video,
     Audio,
+}
+
+/// How large the agent wants a picture, by A2UI's `variant`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PictureSize {
+    Small,
+    Medium,
+    Large,
+    /// As wide as it can be.
+    Header,
 }
 
 /// How much a `Text` weighs among the text around it.
@@ -208,6 +229,8 @@ pub(super) enum Node {
         children: Vec<Node>,
         align: Align,
     },
+    /// A vertical list with a search, by its index in [`SurfaceTree::lists`].
+    LongList(usize),
     Card(Box<Node>),
     Tabs {
         focus: usize,
@@ -269,7 +292,69 @@ pub(super) enum Node {
     Placeholder(String),
 }
 
+impl SurfaceTree {
+    /// The address of every `Image` in it that is drawn as a picture.
+    pub(super) fn picture_urls(&self) -> Vec<&str> {
+        let mut urls = Vec::new();
+        self.root.picture_urls(&mut urls);
+        for row in self.lists.iter().flat_map(|list| &list.rows) {
+            row.node.picture_urls(&mut urls);
+        }
+        urls
+    }
+}
+
 impl Node {
+    /// Adds the address of every `Image` in it that is drawn as a picture.
+    fn picture_urls<'a>(&'a self, urls: &mut Vec<&'a str>) {
+        match self {
+            Self::Media {
+                kind: MediaKind::Image(Some(_)),
+                url,
+                ..
+            } => urls.push(url),
+            Self::Row { items, .. } => {
+                for item in items {
+                    item.node.picture_urls(urls);
+                }
+            }
+            Self::Column { children, .. } => {
+                for child in children {
+                    child.picture_urls(urls);
+                }
+            }
+            Self::Card(content)
+            | Self::Tabs {
+                body: Some(content),
+                ..
+            }
+            | Self::Modal {
+                content: Some(content),
+                ..
+            }
+            | Self::Collapsible {
+                content: Some(content),
+                ..
+            } => content.picture_urls(urls),
+            // Its rows are in the tree's lists, not in it.
+            Self::LongList(_)
+            | Self::Text { .. }
+            | Self::Icon(_)
+            | Self::Media { .. }
+            | Self::Divider
+            | Self::VerticalRule
+            | Self::Tabs { body: None, .. }
+            | Self::Modal { content: None, .. }
+            | Self::Collapsible { content: None, .. }
+            | Self::Button { .. }
+            | Self::CheckBox { .. }
+            | Self::Field { .. }
+            | Self::Choices { .. }
+            | Self::Slider { .. }
+            | Self::Placeholder(_) => {}
+        }
+    }
+
     /// The checks of its own that failed.
     pub(super) fn failures(&self) -> &[Failure] {
         match self {
@@ -285,6 +370,7 @@ impl Node {
             | Self::VerticalRule
             | Self::Row { .. }
             | Self::Column { .. }
+            | Self::LongList(_)
             | Self::Card(_)
             | Self::Tabs { .. }
             | Self::Modal { .. }
@@ -299,6 +385,8 @@ impl Node {
 pub(super) struct LocalState {
     pub(super) selections: HashMap<Target, usize>,
     pub(super) sections: HashMap<Target, bool>,
+    /// By the list each is of.
+    pub(super) searches: HashMap<Target, Search>,
     /// The button whose answer the session accepted, by group.
     pub(super) answers: HashMap<Target, Target>,
     /// The controls beside a title whose value an accepted event brought to
@@ -324,6 +412,9 @@ pub(super) fn build(
         parent: None,
         field_checks: HashSet::new(),
         focusables: Vec::new(),
+        among_actions: false,
+        lists: Vec::new(),
+        in_long_list: false,
         nodes: 0,
     };
     let root = ChildRef {
@@ -336,6 +427,7 @@ pub(super) fn build(
         root,
         field_checks: builder.field_checks,
         focusables: builder.focusables,
+        lists: builder.lists,
     })
 }
 
@@ -355,22 +447,27 @@ pub(super) fn binding(
     Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
 }
 
-struct Builder<'a> {
-    processor: &'a MessageProcessor,
-    surface: &'a str,
-    local: &'a LocalState,
+pub(super) struct Builder<'a> {
+    pub(super) processor: &'a MessageProcessor,
+    pub(super) surface: &'a str,
+    pub(super) local: &'a LocalState,
     section: Option<Target>,
     parent: Option<Target>,
     field_checks: HashSet<Failure>,
-    focusables: Vec<Focusable>,
-    nodes: usize,
+    pub(super) focusables: Vec<Focusable>,
+    /// Whether it reads the actions of a Collapsible.
+    among_actions: bool,
+    pub(super) lists: Vec<LongList>,
+    /// A list in a row of a long one is part of that row, without a search.
+    pub(super) in_long_list: bool,
+    pub(super) nodes: usize,
 }
 
 /// A resolved component's properties, read by name.
-struct Properties<'a>(&'a BTreeMap<String, Resolved>);
+pub(super) struct Properties<'a>(pub(super) &'a BTreeMap<String, Resolved>);
 
 impl<'a> Properties<'a> {
-    fn text(&self, name: &str) -> String {
+    pub(super) fn text(&self, name: &str) -> String {
         self.0
             .get(name)
             .and_then(Resolved::text)
@@ -408,7 +505,7 @@ impl<'a> Properties<'a> {
 }
 
 impl Builder<'_> {
-    fn node(&mut self, child: &ChildRef, depth: usize) -> Node {
+    pub(super) fn node(&mut self, child: &ChildRef, depth: usize) -> Node {
         self.item(child, depth).node
     }
 
@@ -446,7 +543,17 @@ impl Builder<'_> {
                 },
             },
             "Icon" => Node::Icon(properties.literal("name").unwrap_or_default().to_owned()),
-            "Image" => media(MediaKind::Image, &properties),
+            "Image" => {
+                let size = match properties.literal("variant") {
+                    _ if self.among_actions => None,
+                    Some("icon" | "avatar") => None,
+                    Some("smallFeature") => Some(PictureSize::Small),
+                    Some("largeFeature") => Some(PictureSize::Large),
+                    Some("header") => Some(PictureSize::Header),
+                    _ => Some(PictureSize::Medium),
+                };
+                media(MediaKind::Image(size), &properties)
+            }
             "Video" => media(MediaKind::Video, &properties),
             "AudioPlayer" => media(MediaKind::Audio, &properties),
             "Divider" if properties.literal("axis") == Some("vertical") => Node::VerticalRule,
@@ -479,10 +586,13 @@ impl Builder<'_> {
                         align,
                     }
                 } else {
-                    Node::Column {
+                    let long = (resolved.kind == "List")
+                        .then(|| self.long_list(&target, children, align, depth))
+                        .flatten();
+                    long.unwrap_or_else(|| Node::Column {
                         children: self.nodes_of(children, depth),
                         align,
-                    }
+                    })
                 }
             }
             "Card" => match properties.child("child") {
@@ -520,7 +630,9 @@ impl Builder<'_> {
                     .copied()
                     .unwrap_or_else(|| properties.flag("open"));
                 let focus = self.focusable(target, Control::Collapsible { open });
+                let outside = std::mem::replace(&mut self.among_actions, true);
                 let actions = self.nodes_of(properties.children("actions"), depth);
+                self.among_actions = outside;
                 let content = properties
                     .child("content")
                     .filter(|_| open)
@@ -741,7 +853,7 @@ impl Builder<'_> {
         }
     }
 
-    fn focusable(&mut self, target: Target, control: Control) -> usize {
+    pub(super) fn focusable(&mut self, target: Target, control: Control) -> usize {
         self.focusables.push(Focusable {
             locked: self.local.carried.contains_key(&target),
             target,

@@ -10,6 +10,8 @@ use tokio::{
 use crate::forward::notification;
 use crate::jsonrpc::CompressionContext;
 use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
+use crate::server_answers::Answers;
+use crate::server_backlog::{Backlog, Counted, Unread};
 use crate::server_compression::{notification_context, Compressing};
 use crate::server_connection::CLOSE_GRACE;
 use crate::server_in_flight::Unanswered;
@@ -19,28 +21,95 @@ use crate::{
 
 /// Messages queued for the connection's writer, written in queue order.
 ///
-/// Responses are unbounded: each answers a request the peer sent, so they
-/// grow only while the peer sends requests faster than it reads the answers.
-/// Only the daemon's user reaches the socket, directly or through the
-/// WebSocket bridge with their token, so only a buggy frontend does that,
-/// and it costs memory rather than correctness. Host stream reads answer
-/// at most 1 MiB each, one waiting per stream. A request's answer
-/// never waits behind events.
+/// Responses wait here however many there are, encoded, and count in the
+/// connection's [`Backlog`] until written: while too much waits there, the
+/// connection reads no more requests, and only those it already took add to
+/// it. A request's answer never waits behind events.
 ///
 /// Notifications are bounded: each holds one of the connection's
 /// [`crate::forward::NOTIFICATION_QUEUE`] permits until written, so a client
 /// that stops reading stalls its forwarders, and their publishers report
 /// the lag, instead of growing this queue. One queue for both keeps write
 /// order equal to queue order, which the forwarders' ordering rests on.
-pub(crate) type Outbox = mpsc::UnboundedSender<Outgoing>;
+#[derive(Clone)]
+pub(crate) struct Outbox {
+    queue: mpsc::UnboundedSender<Outgoing>,
+    pub(crate) backlog: Backlog,
+}
+
+/// The connection's writer is gone.
+#[derive(Debug)]
+pub(crate) struct WriterGone;
+
+impl Outbox {
+    /// A connection's queue, and what its writer takes from it.
+    pub(crate) fn new() -> (Self, mpsc::UnboundedReceiver<Outgoing>) {
+        let (queue, inbox) = mpsc::unbounded_channel();
+        let backlog = Backlog::new();
+        (Self { queue, backlog }, inbox)
+    }
+
+    pub(crate) fn send(&self, outgoing: Outgoing) -> Result<(), WriterGone> {
+        self.queue.send(outgoing).map_err(|_| WriterGone)
+    }
+
+    /// Queues `response`, which shares compression context with the rest of
+    /// the stream or not.
+    pub(crate) fn respond(
+        &self,
+        response: Response,
+        context: CompressionContext,
+    ) -> Result<(), WriterGone> {
+        self.send(Outgoing::Response(self.answer(response, context)))
+    }
+
+    /// [`Self::respond`], discarded once the connection closes; `credits`
+    /// are the producer's until it is written.
+    pub(crate) fn respond_while_connected(
+        &self,
+        response: Response,
+        context: CompressionContext,
+        credits: Vec<OwnedSemaphorePermit>,
+    ) -> Result<(), WriterGone> {
+        self.send(Outgoing::WhileConnected(
+            self.answer(response, context),
+            credits,
+        ))
+    }
+
+    /// Encoded here rather than by the writer: decoded, a small answer takes
+    /// over ten times the memory while it waits.
+    fn answer(&self, response: Response, context: CompressionContext) -> Answer {
+        let mut line = Message::Response(response).into_line();
+        line.shrink_to_fit();
+        let unread = self
+            .backlog
+            .unread(line.len() + std::mem::size_of::<Outgoing>());
+        Answer {
+            line,
+            context,
+            unread,
+        }
+    }
+
+    /// Resolves once the writer is gone.
+    pub(crate) async fn closed(&self) {
+        self.queue.closed().await;
+    }
+}
+
+/// An encoded response, counted as unread until it is written.
+pub(crate) struct Answer {
+    pub(crate) line: Vec<u8>,
+    context: CompressionContext,
+    unread: Unread,
+}
 
 /// One message for the connection's writer.
 pub(crate) enum Outgoing {
-    /// A response, which shares compression context with the rest of the
-    /// stream or not.
-    Response(Response, CompressionContext),
+    Response(Answer),
     /// Discard on shutdown; retain the producer's credits until written.
-    WhileConnected(Response, CompressionContext, Vec<OwnedSemaphorePermit>),
+    WhileConnected(Answer, Vec<OwnedSemaphorePermit>),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
@@ -69,6 +138,9 @@ pub(crate) struct Responder {
     delivery: Delivery,
     /// Dropped with the responder, once the answer is queued.
     unanswered: Unanswered,
+    /// Set when the request counts toward the connection's limit
+    /// ([`Self::counted`]); dropped once its answer is queued.
+    counted: Option<Counted>,
 }
 
 enum Delivery {
@@ -89,7 +161,18 @@ impl Responder {
             context,
             delivery: Delivery::Drain,
             unanswered,
+            counted: None,
         }
+    }
+
+    /// Counts the request toward those the connection takes at once, if it
+    /// `answers` promptly.
+    pub(crate) fn counted(mut self, answers: Answers) -> Self {
+        self.counted = match answers {
+            Answers::Promptly => Some(self.outbox.backlog.count_request()),
+            Answers::Eventually => None,
+        };
+        self
     }
 
     pub(crate) fn while_connected(mut self, permit: OwnedSemaphorePermit) -> Self {
@@ -111,13 +194,17 @@ impl Responder {
                 id: Some(id),
                 outcome,
             };
-            let outgoing = match &mut self.delivery {
-                Delivery::Drain => Outgoing::Response(response, self.context),
-                Delivery::WhileConnected(credits) => {
-                    Outgoing::WhileConnected(response, self.context, std::mem::take(credits))
-                }
+            let _ = match &mut self.delivery {
+                Delivery::Drain => self.outbox.respond(response, self.context),
+                Delivery::WhileConnected(credits) => self.outbox.respond_while_connected(
+                    response,
+                    self.context,
+                    std::mem::take(credits),
+                ),
             };
-            let _ = self.outbox.send(outgoing);
+            // After the answer counts as unread, so the reader never sees
+            // the request count as neither.
+            self.counted = None;
         }
     }
 }
@@ -142,33 +229,45 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
         // The permit returns to the queue once the line is written.
         let mut _permit = None;
         let _credits;
+        // Unread until the line is written.
+        let _unread;
         let mut compressing = None;
-        let (message, context) = match outgoing {
+        let (line, context) = match outgoing {
             Outgoing::Hello {
                 answer,
                 compressing: slot,
             } => {
                 compressing = slot;
-                (Message::Response(answer), CompressionContext::Shared)
+                (
+                    Message::Response(answer).into_line(),
+                    CompressionContext::Shared,
+                )
             }
-            Outgoing::Response(response, context) => (Message::Response(response), context),
-            Outgoing::WhileConnected(response, context, credits) => {
+            Outgoing::Response(answer) => {
+                _unread = answer.unread;
+                (answer.line, answer.context)
+            }
+            Outgoing::WhileConnected(answer, credits) => {
                 if *closing.borrow() {
                     continue;
                 }
                 _credits = credits;
-                (Message::Response(response), context)
+                _unread = answer.unread;
+                (answer.line, answer.context)
             }
             Outgoing::Notification(notification, permit) => {
                 _permit = Some(permit);
                 let context = notification_context(&notification.method);
-                (Message::Notification(notification), context)
+                (Message::Notification(notification).into_line(), context)
             }
             Outgoing::Stopping(ending) => {
                 let params = DaemonStoppingParams::new(ending);
                 let notice = notification::<DaemonStoppingNotification>(&params)
                     .expect("a stopping notice holds only JSON data");
-                (Message::Notification(notice), CompressionContext::Shared)
+                (
+                    Message::Notification(notice).into_line(),
+                    CompressionContext::Shared,
+                )
             }
         };
         let mut closing = closing.clone();
@@ -178,7 +277,7 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
             tokio::time::sleep(CLOSE_GRACE).await;
         };
         tokio::select! {
-            written = writer.write_in(&message, context) => written?,
+            written = writer.write_line(line, context) => written?,
             () = stalled => return Err(FrameError::Stalled { grace: CLOSE_GRACE }),
         }
         // What follows the hello answer's line is compressed.

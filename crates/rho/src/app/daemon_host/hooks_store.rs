@@ -84,7 +84,15 @@ impl HooksStore {
     /// project's `.rho` links to the Rho home: edited as a project's, the
     /// user's file would be held to the project rules.
     pub(super) fn project(&self, workspace: &Path) -> Result<HooksTarget, RpcError> {
-        let root = crate::hooks::project_root(workspace);
+        let root = crate::workspace::known_project_root(workspace).ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "{}: rho does not know the folder these worktrees were made for, so no project's hooks run here",
+                    workspace.display()
+                ),
+            )
+        })?;
         let path = crate::hooks::project_hooks_path(&root);
         let shared = matches!(
             (path.parent(), self.user.parent()),

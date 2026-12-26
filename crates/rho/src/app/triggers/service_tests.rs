@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, Trigger, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
 use tempfile::TempDir;
 
 use super::{super::test_support::triggers_in, By, Refused, Triggers};
@@ -55,7 +55,7 @@ async fn a_new_check_runs_first_and_its_lines_count_as_seen() {
     let saved = triggers.save(trigger(Some("cat lines")), By::Person).await;
     assert_eq!(saved.unwrap().unwrap().trim_end(), "one");
     let quiet = std::fs::metadata(daemon.state_file()).unwrap().modified();
-    let run = triggers.run("ci", None).await;
+    let run = triggers.run("ci", None, By::Person).await;
     assert_eq!(run, Ok(TriggerRunAnswer::NothingNew));
     let after = std::fs::metadata(daemon.state_file()).unwrap().modified();
     assert_eq!(
@@ -65,7 +65,7 @@ async fn a_new_check_runs_first_and_its_lines_count_as_seen() {
     );
 
     std::fs::write(&lines, "one\ntwo\n").unwrap();
-    assert_eq!(triggers.run("ci", None).await, started());
+    assert_eq!(triggers.run("ci", None, By::Person).await, started());
 }
 
 // Covers: a run lost, or delivered again, when Rho stops
@@ -75,7 +75,10 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     let daemon = Daemon::new();
     let triggers = daemon.start();
     triggers.save(trigger(None), By::Person).await.unwrap();
-    assert_eq!(triggers.run("ci", Some("from a person")).await, started());
+    assert_eq!(
+        triggers.run("ci", Some("from a person"), By::Person).await,
+        started()
+    );
     drop(triggers.inbox(home()).take());
 
     let inbox = daemon.start().inbox(home());
@@ -96,9 +99,47 @@ async fn a_run_wakes_only_its_own_session() {
     triggers.save(trigger(None), By::Person).await.unwrap();
     let mut own = Box::pin(triggers.inbox(home()).arrived_owned());
     let mut other = Box::pin(triggers.inbox(SessionId::new("other")).arrived_owned());
-    assert_eq!(triggers.run("ci", None).await, started());
+    assert_eq!(triggers.run("ci", None, By::Person).await, started());
     assert!(futures_util::poll!(&mut own).is_ready());
     assert!(futures_util::poll!(&mut other).is_pending());
+}
+
+// Covers: a problem told again after a restart as what was told is not saved
+// first, by a check that failed or as Rho starts with a run given up
+// Owner: service
+#[tokio::test]
+async fn what_was_told_is_saved_before_a_hook_hears_it() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let change_saved = |change: fn(&mut serde_json::Value)| {
+        let saved = std::fs::read(daemon.state_file()).unwrap();
+        let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        change(&mut state["triggers"][0]);
+        std::fs::write(daemon.state_file(), state.to_string()).unwrap();
+    };
+    // A check that fails can't be added, only fail later.
+    change_saved(|saved| saved["trigger"]["check"] = "exit 1".into());
+    for told in [1, 0] {
+        let triggers = daemon.start();
+        let failed = triggers.run("ci", None, By::Person).await;
+        assert!(matches!(failed, Err(Refused::Check(_))), "{failed:?}");
+        assert_eq!(triggers.take_held().len(), told);
+    }
+
+    // It was handed over three times, and Rho stopped each time.
+    change_saved(|saved| saved["pending"] = serde_json::json!({"text": "one", "tries": 3}));
+    let starts = || {
+        let triggers = daemon.start();
+        triggers.look();
+        triggers.take_held()
+    };
+    let told = starts();
+    assert!(
+        matches!(&told[..], [told] if matches!(told.held, TriggerHold::NotOpened { .. })),
+        "{told:?}"
+    );
+    assert_eq!(starts(), []);
 }
 
 // Covers: a state file this Rho can't read overwritten with nothing, or shown
@@ -111,7 +152,7 @@ async fn an_unreadable_state_file_is_left_alone() {
     let triggers = daemon.start();
     let saved = triggers.save(trigger(None), By::Person).await;
     assert!(matches!(saved, Err(Refused::Unreadable(_))), "{saved:?}");
-    let ran = triggers.run("ci", None).await;
+    let ran = triggers.run("ci", None, By::Person).await;
     assert!(matches!(ran, Err(Refused::Unreadable(_))), "{ran:?}");
     assert!(triggers.follow().is_err(), "it looks like no triggers");
     let kept = std::fs::read_to_string(daemon.state_file()).unwrap();

@@ -1,5 +1,5 @@
-//! The requests `rho mcp serve --http` refuses, said on stderr, which a
-//! service's journal keeps. Without them, a host stuck on an MCP session
+//! The requests an HTTP MCP server refuses, said in its log, which for `rho
+//! mcp serve --http` is stderr, which a service's journal keeps. Without them, a host stuck on an MCP session
 //! the server no longer knows fails every call, and nothing on the server
 //! says why.
 //!
@@ -22,7 +22,6 @@
 
 use std::{
     collections::HashMap,
-    io::Write as _,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -36,6 +35,7 @@ use super::{sessions::Owner, Body, ENDPOINT};
 use crate::app::{
     http_guard::bearer_token,
     mcp_server::status::{self, UsedBy},
+    server_log::ServerLog,
 };
 
 /// How long refusals like one just said are only counted.
@@ -119,7 +119,7 @@ impl Refused {
     /// The line said for this refusal, naming `client` as the token's last.
     fn line(&self, client: Option<&UsedBy>) -> String {
         let mut line = format!(
-            "rho mcp serve: refused {} {ENDPOINT}: {} {}",
+            "refused {} {ENDPOINT}: {} {}",
             self.method,
             self.kind.status.as_u16(),
             self.reason
@@ -160,7 +160,7 @@ impl Kind {
             None => self.status.as_u16().to_string(),
         };
         let mut line = format!(
-            "rho mcp serve: refused {counted} more {requests} with {status} in the last {} s",
+            "refused {counted} more {requests} with {status} in the last {} s",
             WINDOW.as_secs()
         );
         if let Some(Owner(token)) = &self.token {
@@ -213,10 +213,10 @@ impl Windows {
     }
 }
 
-/// Where lines go: stderr, but for tests.
+/// Where lines go: the server's log, but for tests.
 type Sink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Says the server's refusals on stderr: the first of each kind at once,
+/// Says the server's refusals in its log: the first of each kind at once,
 /// then how many more each [`WINDOW`].
 pub(super) struct Refusals {
     /// `<rho home>/mcp-serve`, which keeps `token-uses.json`.
@@ -226,11 +226,11 @@ pub(super) struct Refusals {
 }
 
 impl Refusals {
-    pub(super) fn new(dir: PathBuf) -> Self {
+    pub(super) fn new(log: ServerLog, dir: PathBuf) -> Self {
         Self {
             dir,
             windows: Arc::default(),
-            say: Arc::new(say_on_stderr),
+            say: Arc::new(move |line| log.warn(format_args!("{line}"))),
         }
     }
 
@@ -303,13 +303,6 @@ impl Refusals {
         });
         let _ = heard.await;
     }
-}
-
-/// Writes `line` to stderr. Unlike `eprintln!`, it does not panic once
-/// stderr is closed, which would cut short the connection the request came
-/// on.
-fn say_on_stderr(line: &str) {
-    let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
 fn lock(windows: &Mutex<Windows>) -> std::sync::MutexGuard<'_, Windows> {

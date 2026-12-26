@@ -2,12 +2,15 @@
 
 use serde_json::{json, Value};
 
-use super::ids::{AccountId, ChannelId, MessageId};
+use super::{
+    ids::{AccountId, ChannelId, MessageId},
+    owed::Sentence,
+};
 
 /// The longest message Discord takes, in characters.
 //
 // Counted in UTF-16 units here, which are never fewer.
-pub(super) const LONGEST: usize = 2_000;
+pub(crate) const LONGEST: usize = 2_000;
 
 /// The file that holds a longer one whole.
 pub(super) const FILE: &str = "answer.md";
@@ -56,10 +59,10 @@ impl Post {
         }
     }
 
-    /// One of Rho's own sentences.
-    pub(super) fn sentence(text: String, nonce: String) -> Self {
+    /// One of Rho's own sentences, the only way to post one.
+    pub(super) fn sentence(what: Sentence, nonce: String) -> Self {
         Self {
-            text,
+            text: what.to_string(),
             whole: None,
             mention: Vec::new(),
             nonce,

@@ -24,8 +24,13 @@ impl Fed {
 
     fn feed(&mut self, origin: &Origin, method: &str, params: Value) {
         let event = Event::new(method, params);
-        self.store
-            .event(&event, &self.session, origin, "marker", &mut None);
+        self.store.event(
+            &event,
+            &self.session,
+            &mut origin.clone(),
+            "marker",
+            &mut None,
+        );
     }
 }
 
@@ -260,4 +265,26 @@ fn a_redirect_without_its_beginning_keeps_its_headers() {
         (None, None, "second".to_owned()),
     ];
     assert_eq!(hops, expected);
+}
+
+// Covers: what a frame in a process of its own requests is told of with the
+// address the frame showed then, also after it moved on. Otherwise the agent
+// looks for a failure on a page the frame has left.
+// Owner: capture store
+#[test]
+fn a_request_names_the_page_its_frame_showed() {
+    let mut fed = Fed::new();
+    let mut origin = Origin::Frame(String::new());
+    let pages = ["http://frame.test/first", "http://frame.test/second"];
+    for (page, id) in pages.into_iter().zip(["1", "2"]) {
+        let frame = json!({ "frame": { "id": "tab", "loaderId": id, "url": page } });
+        let moved = ("Page.frameNavigated", frame);
+        for (method, params) in [moved, sent(id, "http://frame.test/api", None)] {
+            let event = Event::new(method, params);
+            fed.store
+                .event(&event, &fed.session, &mut origin, "marker", &mut None);
+        }
+    }
+    let named = [1, 2].map(|id| fed.store.request(RequestId(id)).unwrap().origin);
+    assert_eq!(named, pages.map(|page| Origin::Frame(page.to_owned())));
 }

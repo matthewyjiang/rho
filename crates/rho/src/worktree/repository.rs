@@ -66,6 +66,20 @@ pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, Worktree
         .map_err(|_| invalid(path, "git gives a checkout that does not hold it"))
 }
 
+/// Whether `folder`, canonical, is all of one repository's main checkout, which
+/// needs nothing outside it: a worktree of it has what is in `folder` and no
+/// more. Git says so, as a `.git` there can be no repository, or lead to
+/// another one. A submodule and a linked worktree are none.
+pub(crate) async fn is_whole_project(folder: &Path) -> bool {
+    let Ok(found) = checkout(folder).await else {
+        return false;
+    };
+    found.root == folder
+        && [&found.admin, &found.common]
+            .into_iter()
+            .all(|git_dir| git_dir.starts_with(folder))
+}
+
 pub(super) struct Repository {
     pub(super) root: PathBuf,
     pub(super) admin: PathBuf,
@@ -161,6 +175,12 @@ pub(crate) async fn for_restore(
 pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     canonical(Path::new(&succeeded(path, "rev-parse", args).await?))
+}
+
+/// The `.git` file that `admin`, git's record of a worktree, says is its.
+pub(super) fn dot_git_named_by(admin: &Path) -> Option<PathBuf> {
+    let named = crate::git::read_small(&admin.join("gitdir"))?;
+    Some(admin.join(named.trim_end_matches(['\r', '\n'])))
 }
 
 /// Whether the repository at `origin` lists a worktree at `path`, on disk

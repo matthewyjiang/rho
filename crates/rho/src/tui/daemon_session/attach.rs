@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, JobState, ModelRef, SessionAttachParams,
-    SessionChange, SessionId, SessionNewParams,
+    methods::SessionAttachQueried, ClientEnvironment, JobState, ModelRef, SessionAttachAnswer,
+    SessionAttachParams, SessionChange, SessionId, SessionNewParams,
 };
 use tokio::sync::mpsc;
 
@@ -88,8 +88,12 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
             setup: launch.setup.clone(),
         };
-        let mut response = match daemon.ask::<SessionAttach>(&params).await {
-            Ok(response) => response,
+        let SessionAttachAnswer {
+            mut response,
+            missing,
+            ..
+        } = match daemon.ask::<SessionAttachQueried>(&params.into()).await {
+            Ok(answer) => answer,
             Err(error) => {
                 daemon.unroute(&id);
                 return Err(anyhow::Error::new(error)
@@ -144,7 +148,7 @@ impl DaemonSession {
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
         let mut events = DaemonEvents::of(&id, &response.workspace);
-        let views = begin_replay(&mut events, &response, launch);
+        let views = begin_replay(&mut events, &response, missing, launch);
         let attachment = Attachment {
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),

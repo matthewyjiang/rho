@@ -3,10 +3,11 @@
 //! (`docs/mesh.md`).
 //!
 //! [`Links`] is how the rest of the daemon reaches a linked machine:
-//! [`Links::link`] answers a [`Client`] connected to that machine's
-//! daemon as a linked machine, whichever side dialed, or why there is none
-//! now ([`LinkUnavailable`]). The far daemon holds that client's calls to
-//! what it lets this machine do, as it holds any linked machine's.
+//! [`Links::link`] answers a [`Client`](rho_protocol::Client) connected to
+//! that machine's daemon as a linked machine, whichever side dialed, or why
+//! there is none now ([`LinkUnavailable`]). The far daemon holds that
+//! client's calls to what it lets this machine do, as it holds any linked
+//! machine's.
 //!
 //! How a link comes up and stays up:
 //! - For each finished link whose bridge this machine knows, a dial loop
@@ -24,8 +25,8 @@
 //!   same one. What still runs on the one given up finishes on it, and one
 //!   the other side gave up gives way to any (`supervisor/connection.rs`).
 //! - A live connection is pinged every [`PING_INTERVAL`], which times the
-//!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
-//!   again.
+//!   round trip; one silent for [`PING_TIMEOUT`](ping::PING_TIMEOUT) is
+//!   closed, and dialed again.
 //! - Once up, each side reports to the other what it lets it do
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), with whether it takes
 //!   the other's vouches for devices (`vouch.rs`), and again whenever
@@ -41,8 +42,9 @@
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, at once: their connection may last until
-//!   the machine sleeps. A new connection clears it, as does the machine
-//!   still answering on that one a while later (`away.rs`). How each
+//!   the machine sleeps. A new connection clears it, unless it reaches the
+//!   same daemon that said it is stopping, as does the machine still
+//!   answering on that one a while later (`away.rs`). How each
 //!   connection crosses the network is read from the overlay between the
 //!   two ([`paths`]).
 //!
@@ -60,9 +62,8 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshPing, MeshUnlinked},
-    BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkOpener,
-    LinkPath, LinkState, MeshPingParams, MeshUnlinkedParams,
+    methods::MeshUnlinked, BridgeUrl, ClientEnvironment, DaemonId, DaemonIdentity, LinkOpener,
+    LinkPath, LinkState, MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -81,6 +82,7 @@ use self::{
     connection::{carry, outlive, Signals, Stopped},
     down::Down,
     exchange::Grants,
+    ping::{answers, PING_INTERVAL},
 };
 use super::{
     dial::{self, DialFailed, Opened},
@@ -115,22 +117,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 // file credential store and 0.52 ms from the OS one, so a link the bridge
 // finished is dialed within 5 s at a cost of 0.01 % of one core at most.
 const STORE_POLL: Duration = Duration::from_secs(5);
-
-/// How often a live connection is pinged.
-//
-// The bridge's keepalive interval (`daemon_http::bridge::PING_INTERVAL`),
-// half the idle timeout common proxies default to.
-const PING_INTERVAL: Duration = Duration::from_secs(30);
-
-/// The longest a ping waits for its answer before its connection is taken
-/// for dead and dialed again.
-//
-// On a live but lossy link, silence is TCP's retransmission backoff: the
-// bridge measured 34.0 s of it at most over 4 flows at 3.1 % loss and a
-// 760 ms round trip (`daemon_http::bridge::IDLE_TIMEOUT`). 60 s rides that
-// out, and a machine that went to sleep shows unreachable within
-// PING_INTERVAL + PING_TIMEOUT, 90 s, of its last answer.
-const PING_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The least time the two stay connected after a dial that opened a
 /// connection, for it to count as one that worked, which starts the next
@@ -217,9 +203,17 @@ impl Peers {
             })
             .map(|peer| peer.identity.clone());
         match found {
-            None if self.loaded == 0 => Err(LinkUnavailable::NotReadYet),
+            None => self.read().map(|()| None),
             found => Ok(found),
         }
+    }
+
+    /// See [`Links::read`].
+    fn read(&self) -> Result<(), LinkUnavailable> {
+        if self.loaded == 0 {
+            return Err(LinkUnavailable::NotReadYet);
+        }
+        Ok(())
     }
 }
 
@@ -234,6 +228,9 @@ struct Peer {
     dialing: Option<AbortHandle>,
     /// Whether the two are connected; set only through [`Peer::set`].
     conn: Conn,
+    /// Its last goodbye, which outlasts the connection it came on, as it may
+    /// hold for the next ([`Away::holds_for`]).
+    goodbye: Option<Away>,
     /// Unix seconds when it last answered.
     last_seen: Option<u64>,
     /// How its connection last crossed the network, if the overlay said.
@@ -264,6 +261,8 @@ struct Live {
     opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     dialer: DaemonId,
+    /// The process of the other daemon it reaches.
+    pid: u32,
     since: u64,
     rtt_ms: Option<u64>,
     /// That it said it is going away: it shows asleep from then on, unless
@@ -384,9 +383,10 @@ impl Links {
     /// is its client, as a linked machine, or why there is none now,
     /// including for one that said it is going away while its connection
     /// lasts. One that ended fails each request with
-    /// [`ClientError::Closed`]; one another replaced lasts while the answer
-    /// here is held, within a limit ([`PeerLink`]). The next call here
-    /// answers the connection up by then, if any.
+    /// [`ClientError::Closed`](rho_protocol::ClientError::Closed); one
+    /// another replaced lasts while the answer here is held, within a limit
+    /// ([`PeerLink`]). The next call here answers the connection up by then,
+    /// if any.
     pub(crate) fn link(&self, machine: &DaemonId) -> Result<PeerLink, LinkUnavailable> {
         let peers = self.peers();
         let Some(peer) = peers.by_id.get(machine) else {
@@ -414,6 +414,11 @@ impl Links {
     /// two cannot pass for the other.
     pub(crate) fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
         self.peers().lookup(machine)
+    }
+
+    /// Whether this daemon has read its links, before which it keeps none.
+    pub(crate) fn read(&self) -> Result<(), LinkUnavailable> {
+        self.peers().read()
     }
 
     /// Every linked machine the supervisor keeps, by name.
@@ -494,15 +499,21 @@ impl Links {
     /// `peer`, unless one opened by a lower daemon id is up and not given
     /// up.
     pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: ReverseStream) {
+        let reached = Instant::now();
         let links = self.clone();
         tokio::spawn(async move {
-            if let Err(why) = links.reverse(&peer, stream).await {
+            if let Err(why) = links.reverse(&peer, stream, reached).await {
                 tracing::info!(machine = %peer.name, daemon = %peer.id, %why, "refused a linked machine's connection");
             }
         });
     }
 
-    async fn reverse(&self, peer: &DaemonIdentity, stream: ReverseStream) -> Result<(), String> {
+    async fn reverse(
+        &self,
+        peer: &DaemonIdentity,
+        stream: ReverseStream,
+        reached: Instant,
+    ) -> Result<(), String> {
         if !self.is_linked(&peer.id) {
             // The bridge may have finished the link since the last read.
             self.reload().await.map_err(|error| format!("{error:#}"))?;
@@ -510,7 +521,7 @@ impl Links {
                 return Err("it is not linked with this machine".to_owned());
             }
         }
-        let opened = dial::accept(stream, peer, self.0.budget)
+        let opened = dial::accept(stream, peer, reached, self.0.budget)
             .await
             .map_err(|failed| failed.to_string())?;
         self.install(&peer.id, opened);
@@ -687,12 +698,17 @@ impl Links {
     /// ([`replaces`]), which one the other daemon gave up never does. The
     /// one not kept lasts until neither daemon uses it ([`outlive`]), but
     /// one its own dialer replaced, having taken it for dead, ends at once.
+    /// The machine still shows stopped if its goodbye holds for `opened`
+    /// too ([`Away::holds_for`]). Of two of which it holds for one, the other
+    /// is kept, whoever dialed, as that reaches a daemon started since.
     fn install(&self, id: &DaemonId, opened: Opened) {
         let Opened {
             client,
             notifications,
             opened_by,
             dialer,
+            pid,
+            reached,
             mut halves,
             close,
         } = opened;
@@ -713,9 +729,21 @@ impl Links {
                 forgotten: peer.forgotten.clone(),
                 stop: self.0.stop.clone(),
             };
+            let away = peer.goodbye.filter(|away| away.holds_for(pid, reached));
             if let Conn::Live(existing) = &peer.conn {
-                if !existing.given_up && !replaces(&dialer, &existing.dialer) {
-                    tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one the lower id opened");
+                let stopping = existing.away.is_some_and(|away| away.is_stopping());
+                let stays = match (stopping, away.is_some()) {
+                    // The other reaches a daemon started since, which may have
+                    // this one as the link: closed, so it dials again.
+                    (false, true) => {
+                        signals.close.cancel();
+                        true
+                    }
+                    (true, false) => false,
+                    _ => !existing.given_up && !replaces(&dialer, &existing.dialer),
+                };
+                if stays {
+                    tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one up already");
                     drop(link);
                     // The other daemon may have it as the link still.
                     tokio::spawn(async move { outlive(halves, uses, &signals, &machine).await });
@@ -728,7 +756,12 @@ impl Links {
                 }
             }
             let now = unix_now();
-            tracing::info!(%machine, daemon = %id, ?opened_by, "linked machine online");
+            if let Some(away) = away {
+                tracing::info!(%machine, daemon = %id, ?opened_by, "a linked machine that is stopping had another connection open");
+                self.check_away(id, live_id, away, &client, &signals);
+            } else {
+                tracing::info!(%machine, daemon = %id, ?opened_by, "linked machine online");
+            }
             upkeep.spawn(report_grants(Arc::clone(&client), peer.report.subscribe()));
             upkeep.spawn({
                 let (outbox, id) = (self.0.outbox.clone(), id.clone());
@@ -741,9 +774,10 @@ impl Links {
                 link,
                 opened_by,
                 dialer,
+                pid,
                 since: now,
                 rtt_ms: None,
-                away: None,
+                away,
                 given_up: false,
                 signals: signals.clone(),
             }));
@@ -751,7 +785,9 @@ impl Links {
             (signals, machine)
         };
         self.0.read_paths.notify_one();
-        halves.asking.spawn(routes.serve(notifications));
+        halves
+            .asking
+            .spawn(routes.serve(notifications.with_session_event_envelopes()));
         upkeep.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }
@@ -844,40 +880,6 @@ impl Links {
         drop(peers);
         (self.0.gone)(identity, Unlinker::Peer);
     }
-
-    /// Pings `client`, connection `live_id` to `id`, every
-    /// [`PING_INTERVAL`], first at once, keeping the round trip; returns
-    /// once one goes unanswered ([`answers`]).
-    async fn ping(&self, id: &DaemonId, live_id: u64, client: &Client) {
-        loop {
-            let sent = Instant::now();
-            if !answers(client).await {
-                return;
-            }
-            let rtt_ms = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
-            if let Some(peer) = self.peers().by_id.get_mut(id) {
-                peer.last_seen = Some(unix_now());
-                if let Conn::Live(live) = &mut peer.conn {
-                    if live.id == live_id {
-                        live.rtt_ms = Some(rtt_ms);
-                    }
-                }
-            }
-            tokio::time::sleep(PING_INTERVAL).await;
-        }
-    }
-}
-
-/// Whether the daemon on `client` answers a ping within [`PING_TIMEOUT`].
-/// Any answer counts, as a daemon that doesn't know the ping still answers
-/// it.
-async fn answers(client: &Client) -> bool {
-    let answered = tokio::time::timeout(
-        PING_TIMEOUT,
-        client.request::<MeshPing>(&MeshPingParams::default()),
-    )
-    .await;
-    matches!(answered, Ok(Ok(_) | Err(ClientError::Rpc { .. })))
 }
 
 /// The linked machines owed notices: every one kept, but one whose bridge
@@ -915,6 +917,7 @@ impl Peer {
             dial: None,
             dialing: None,
             conn: Conn::Down(Down::Connecting),
+            goodbye: None,
             last_seen: None,
             path: None,
             up: watch::Sender::new(false),
@@ -945,6 +948,7 @@ mod connection;
 mod down;
 mod exchange;
 mod paths;
+mod ping;
 mod tell;
 mod unavailable;
 

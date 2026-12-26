@@ -88,7 +88,8 @@ applies to the next model request and saves the preference. `/codemode status`
 
 Codemode is not a permission level. Each nested call goes through the same
 [permission mode](/configuration/permissions), hooks, and approval session as a
-direct call. A call that needs approval pauses the script until you allow or deny
+direct call. [MCP and OpenAPI tools](/integrations/mcp#what-holds-these-tools)
+are held by less than Rho's own. A call that needs approval pauses the script until you allow or deny
 it, and approvals you already gave apply to nested calls too. Questions from a
 nested tool reach you through the parent `codemode` call. Cancelling the parent
 call cancels the nested call that is running.
@@ -140,7 +141,9 @@ spelling of an MCP tool name, such as T3 Code's `mcp__t3_code__task_status` for
 Each result is a native Starlark dictionary with three string keys. Use bracket
 indexing, not dot access:
 
-- `"is_error"`: `True` when the call failed. See
+- `"is_error"`: `True` when the call failed, or when its command
+  [still runs](/tools-workspace/background-processes#commands-that-take-long):
+  `"data"` then has a `"state"` of `"running"` and the `"process_id"`. See
   [Failed calls](#failed-calls).
 - `"content"`: the text the model would have seen from a direct call.
 - `"data"`: the tool's structured result, or `None` when the tool returns text only
@@ -183,6 +186,8 @@ the tool itself refuses, such as `sessions` for a workspace outside the session'
 scope. A script that ignores `"is_error"` therefore runs to its end, so check it
 before a call that depends on the last one. If it also prints and returns
 nothing, the model gets the names of the calls that failed and the first error.
+It is always told which commands
+[still run in the background](/tools-workspace/background-processes#commands-that-take-long).
 
 These stop the script instead:
 

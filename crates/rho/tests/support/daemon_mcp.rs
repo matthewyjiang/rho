@@ -41,6 +41,9 @@ mod answer;
 #[path = "daemon_mcp_caller.rs"]
 mod caller;
 
+#[path = "daemon_mcp_listen.rs"]
+mod listen;
+
 #[path = "daemon_mcp_native.rs"]
 mod native;
 
@@ -150,6 +153,30 @@ async fn stopped(host: &McpClient, session: &SessionId) -> Value {
 /// A bash command that blocks until `go` exists in its workspace, then
 /// prints the depth its session runs at.
 const BLOCKED: &str = "while [ ! -e go ]; do sleep 0.02; done; echo \"depth $RHO_SESSION_DEPTH\"";
+
+/// The daemon of `sandbox`, logging each time a prompt waits to try again.
+async fn daemon_logging_waits(sandbox: &Sandbox) -> (std::process::Child, rho_protocol::Client) {
+    let mut daemon = sandbox.rho("tool-call");
+    daemon.env(
+        "RHO_LOG",
+        "info,rho_coding_agent::app::session_control::prompt=debug",
+    );
+    sandbox.spawn_daemon(daemon, &[]).await
+}
+
+/// Waits until a prompt was refused as busy and waits to try again, in a
+/// daemon of [`daemon_logging_waits`].
+async fn waits_to_try_again(sandbox: &Sandbox) {
+    sandbox
+        .poll_until("the daemon to refuse the prompt once", async || {
+            sandbox
+                .isolated
+                .daemon_log()
+                .contains("waiting to send its message again")
+                .then_some(())
+        })
+        .await;
+}
 
 /// A session a person opens in `sandbox`'s workspace outside MCP, over
 /// `person`, a frontend's connection to its daemon, with its first turn

@@ -8,6 +8,7 @@ use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
+    bot_talk::Speaker,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     handoff_display,
     notifications::Notification,
@@ -15,7 +16,7 @@ use super::{
     settings_screen::SettingsUpdate,
     tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
-    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StatusSource, StreamKind, ToolEntry,
 };
 use crate::presentation::{
     compaction::compaction_call_id,
@@ -54,7 +55,15 @@ impl App {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
                 }
-                DaemonView::Sent(card) => {
+                DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
+                DaemonView::Said(said) if said.by == Speaker::Reaction => {
+                    self.insert_reaction(said);
+                }
+                DaemonView::Said(said) => {
+                    self.finish_streams();
+                    self.insert_entry(&Entry::Said(said));
+                }
+                DaemonView::LineCard(card) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::Tool(
                         ToolEntry::new(
@@ -256,6 +265,7 @@ impl App {
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
+                DaemonView::MissingHooks(missing) => self.show_missing_hooks(missing),
                 DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
@@ -285,6 +295,9 @@ impl App {
                 DaemonView::Background(update) => self.show_background_update(update, terminal),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
+                    if self.info.session.daemon.is_draft() {
+                        self.read_missing_hooks();
+                    }
                 }
                 DaemonView::SettingsLoaded(Err(error)) => {
                     self.show_daemon_settings(SettingsUpdate::Unreadable(error));
@@ -356,6 +369,7 @@ impl App {
                 // No turn shows busy to say it retries.
                 DaemonView::Retrying(_) => {}
                 DaemonView::Status(text) => self.set_status(text),
+                DaemonView::Reconnected(text) => self.set_reconnected_status(text),
                 // Held until the message under way ends: a
                 // notice such as a new title does not break into a reply.
                 DaemonView::Notice(text) => self.insert_entry(&Entry::Notice(text)),
@@ -450,7 +464,7 @@ impl App {
         self.daemon_compact_turn = Some(DaemonCompactTurn::default());
         if matches!(self.history.last(), Some(Entry::User(_))) {
             let index = self.history.len() - 1;
-            self.history.remove_entries(|transcript| {
+            self.history.change_entries(|transcript| {
                 transcript.pop();
                 Some(index)
             });
@@ -476,8 +490,11 @@ impl App {
         // A session not opened yet, or an older daemon, does not say what
         // runs the session.
         self.session_engine = Arc::default();
+        self.show_bot_talk(None);
         self.set_history_entries(Vec::new());
         self.hooks_refusal_shown = None;
+        // Told again after the rows, if they are still missing.
+        self.missing_hooks.clear();
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
@@ -505,7 +522,13 @@ impl App {
         }
         // After the turn's user row, which the daemon sent first.
         self.turn.set_current_turn_start(Some(self.history.len()));
-        self.set_status("running");
+        // A daemon that restarted may start a turn at once. Any other toast goes,
+        // as the turn may end what it says, such as that a message is queued.
+        if self.status_source == StatusSource::Reconnected {
+            self.set_background_status("running");
+        } else {
+            self.set_status("running");
+        }
         self.begin_provider_turn_ui();
         self.turn.set_activity_phase(ActivityPhase::Starting);
         self.turn.start_loading();
@@ -543,6 +566,9 @@ impl App {
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if !matches!(rest, Rest::Unfollowed) {
+            self.read_missing_hooks();
+        }
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;

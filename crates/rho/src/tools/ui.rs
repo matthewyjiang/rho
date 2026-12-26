@@ -17,24 +17,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::code_mode::ContextExposure;
+use super::request_secret::SessionSecretAsks;
 use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 use crate::session::tree::ShownSurface;
 
+mod answer_card;
+mod answers;
+mod carry;
 mod host;
 mod notation;
 mod reach;
 mod whole;
 
-#[cfg(test)]
-pub(crate) use host::express_prompt;
 pub(crate) use notation::notation_note;
 #[cfg(test)]
-pub(crate) use notation::notation_part;
+pub(crate) use notation::{notation, notation_part};
 
+pub(crate) use answer_card::answered_row;
+pub(crate) use answers::SurfaceAnswer;
 pub(crate) use host::{
     children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
     SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
+pub(crate) use reach::Components;
 pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";
@@ -202,6 +207,7 @@ impl Arguments {
 
 struct UiTool {
     surfaces: SurfaceHost,
+    asks: SessionSecretAsks,
     description: String,
     /// The longest result, in bytes, the caller keeps whole, if it has one.
     result_limit: Option<usize>,
@@ -232,7 +238,7 @@ impl Tool for UiTool {
             "required": [],
             "additionalProperties": false,
         });
-        if notation::is_split(self.result_limit) {
+        if notation::is_split(self.result_limit, self.asks) {
             input_schema["properties"]["part"] = json!({
                 "type": "integer",
                 "minimum": 1,
@@ -257,25 +263,20 @@ impl Tool for UiTool {
             let Arguments { request, wait } =
                 match Call::parse(&invocation.into_arguments()).map_err(invalid)? {
                     Call::Notation { part } => {
-                        return notation::notation_part(self.result_limit, part)
-                            .map(ToolOutput::text)
-                            .map_err(invalid);
+                        return notation::notation_part(
+                            &notation::notation(self.asks),
+                            self.result_limit,
+                            part,
+                        )
+                        .map(ToolOutput::text)
+                        .map_err(invalid);
                     }
                     Call::Show(arguments) => arguments,
                 };
-            let (content, waiting) = if wait {
-                let (content, waiting) = self
-                    .surfaces
-                    .show_waiting(call_id.as_str(), &request)
-                    .map_err(invalid)?;
-                (content, Some(waiting))
-            } else {
-                let content = self
-                    .surfaces
-                    .show(call_id.as_str(), &request)
-                    .map_err(invalid)?;
-                (content, None)
-            };
+            let (content, waiting) = self
+                .surfaces
+                .show_live(call_id.as_str(), &request, wait, self.asks)
+                .map_err(invalid)?;
             let count = self.surfaces.showed(&content.surface);
             let shown = Arc::new(ShownSurface {
                 call: call_id.to_string(),
@@ -361,6 +362,7 @@ impl UiBundle {
     /// results of at most `result_limit` bytes whole, if it has a limit.
     pub(super) fn new(
         surfaces: SurfaceHost,
+        asks: SessionSecretAsks,
         caller: ToolCaller,
         result_limit: Option<usize>,
     ) -> Self {
@@ -371,6 +373,7 @@ impl UiBundle {
         Self {
             tools: vec![Arc::new(UiTool {
                 surfaces,
+                asks,
                 description,
                 result_limit,
             })],

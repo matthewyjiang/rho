@@ -69,7 +69,7 @@ impl App {
         let history_len = self
             .history_static_len(width, settings)
             .saturating_add(live_history.lines.len());
-        self.reveal_surface_focus(&live_history, history_len, content_height, width);
+        self.reveal_surface_focus(&live_history, history_len, content_height, settings);
         let layout =
             self.build_screen_layout(area, history_len, &composer, request.as_ref(), chrome);
         FrameContext {

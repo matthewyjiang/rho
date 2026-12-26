@@ -16,8 +16,6 @@ const OWNER: AccountId = AccountId(1);
 const JOHN: AccountId = AccountId(2);
 const OTHER_BOT: AccountId = AccountId(3);
 const SESSION: &str = "session";
-const NOW: u64 = 1_000_000;
-const DAY: u64 = 24 * 60 * 60;
 
 fn bot() -> Discord {
     let server = Server {
@@ -36,7 +34,6 @@ fn bot() -> Discord {
     channel.talk = Some(Talk {
         session: SESSION.to_owned(),
         read: BTreeMap::new(),
-        renew: false,
     });
     Discord {
         application: ApplicationId(3),
@@ -51,20 +48,20 @@ fn bot() -> Discord {
 
 /// `asker` @s the bot, whose turn finishes with an answer. Returns whether
 /// there was a turn.
-fn turn(bot: &mut Discord, message: u64, asker: AccountId, now: u64) -> bool {
+fn turn(bot: &mut Discord, message: u64, asker: AccountId) -> bool {
     let at = At {
         message: MessageId(message),
         thread: None,
         asker,
     };
     assert!(bot.notice(CHANNEL, &at));
-    let Some(ask) = bot.next_ask(CHANNEL, now) else {
+    let Some(ask) = bot.next_ask(CHANNEL) else {
         return false;
     };
-    assert!(bot.take_ask(CHANNEL, &ask, SESSION, now));
+    assert!(bot.take_ask(CHANNEL, &ask, SESSION));
     let channel = bot.channels.get_mut(&CHANNEL).unwrap();
     channel.answered(|answered| *answered == ask);
-    channel.turn_was(CHANNEL, TurnWas::Finished);
+    channel.turn_was(CHANNEL, TurnWas::Finished, /*modes*/ None);
     true
 }
 
@@ -79,37 +76,15 @@ fn said(bot: &Discord) -> Vec<(u64, Sentence)> {
 #[test]
 fn bots_get_five_turns_until_a_person_writes_and_hear_so_once() {
     let mut bot = bot();
-    // Not in a row in time, and at any level.
-    let started = (101..108).map(|id| turn(&mut bot, id, OTHER_BOT, NOW + id * DAY));
+    let started = (101..108).map(|id| turn(&mut bot, id, OTHER_BOT));
     let started: Vec<_> = started.collect();
     assert_eq!(started, [true, true, true, true, true, false, false]);
     assert_eq!(said(&bot), [(106, Sentence::BotTurns)]);
     // A person's turn is one all the same.
-    assert!(turn(&mut bot, 108, JOHN, NOW));
-    assert!(!turn(&mut bot, 109, OTHER_BOT, NOW));
+    assert!(turn(&mut bot, 108, JOHN));
+    assert!(!turn(&mut bot, 109, OTHER_BOT));
     assert!(bot.person_wrote(CHANNEL));
-    assert!(turn(&mut bot, 110, OTHER_BOT, NOW));
-}
-
-// Covers: a channel that costs without end, or whose owner is kept out of it
-// Owner: pure unit
-#[test]
-fn a_channel_has_fifty_turns_a_day_and_its_owner_any() {
-    let mut bot = bot();
-    for id in 0..60 {
-        assert!(turn(&mut bot, 101 + id, OWNER, NOW));
-    }
-    for id in 0..50 {
-        assert!(turn(&mut bot, 201 + id, JOHN, NOW + id));
-    }
-    assert!(!turn(&mut bot, 301, JOHN, NOW + 60));
-    assert!(!turn(&mut bot, 302, JOHN, NOW + 61));
-    let until = NOW + DAY;
-    let another_day = true;
-    let told = (301, Sentence::Day { until, another_day });
-    assert_eq!(said(&bot), [told]);
-    assert!(turn(&mut bot, 303, OWNER, NOW + 62));
-    assert!(turn(&mut bot, 304, JOHN, until));
+    assert!(turn(&mut bot, 110, OTHER_BOT));
 }
 
 // Covers: an @ lost or answered twice when its asker, his level or the
@@ -117,7 +92,7 @@ fn a_channel_has_fifty_turns_a_day_and_its_owner_any() {
 // Owner: pure unit
 #[test]
 fn an_ask_is_taken_only_as_it_was_looked_at() {
-    let changes: [fn(&mut Discord); 4] = [
+    let changes: [fn(&mut Discord); 3] = [
         |bot| {
             let later = At {
                 message: MessageId(102),
@@ -127,8 +102,7 @@ fn an_ask_is_taken_only_as_it_was_looked_at() {
             bot.notice(CHANNEL, &later);
         },
         |bot| drop(channel(bot).accounts.remove(&JOHN)),
-        |bot| channel(bot).renew(),
-        |bot| channel(bot).talk = None,
+        |bot| channel(bot).end_talk(),
     ];
     for change in changes {
         let mut bot = bot();
@@ -138,14 +112,31 @@ fn an_ask_is_taken_only_as_it_was_looked_at() {
             asker: JOHN,
         };
         bot.notice(CHANNEL, &at);
-        let ask = bot.next_ask(CHANNEL, NOW).unwrap();
+        let ask = bot.next_ask(CHANNEL).unwrap();
         change(&mut bot);
         let before = bot.clone();
-        assert!(!bot.take_ask(CHANNEL, &ask, SESSION, NOW));
+        assert!(!bot.take_ask(CHANNEL, &ask, SESSION));
         assert_eq!(bot, before);
     }
 }
 
 fn channel(bot: &mut Discord) -> &mut Channel {
     bot.channels.get_mut(&CHANNEL).unwrap()
+}
+
+// Covers: a sentence Rho posts that is not told from what the bot's session
+// sent, and so never shows in the channel's talk
+// Owner: bot record (pure)
+#[test]
+fn every_sentence_of_rhos_is_known_as_one() {
+    // The error names every variant, also one that `ALL` lacks.
+    let error = serde_json::from_str::<Sentence>("\"\"").unwrap_err();
+    let error = error.to_string();
+    let (_, names) = error.split_once("expected one of ").unwrap();
+    let names: Vec<_> = names.split('`').skip(1).step_by(2).collect();
+    assert_eq!(names.len(), Sentence::ALL.len());
+    for name in names {
+        let sentence: Sentence = serde_json::from_value(name.into()).unwrap();
+        assert!(Sentence::is_one(&sentence.to_string()), "{name}");
+    }
 }

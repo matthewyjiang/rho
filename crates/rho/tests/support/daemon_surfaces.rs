@@ -333,6 +333,99 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
     );
 }
 
+// Covers: a password the user typed into a form must not be saved with the
+// row that says what they answered, nor sent to clients in it, live or in a
+// replay; only the model's own message, which the form's event names it in,
+// holds it
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answers_row_never_holds_a_password() {
+    const PASSWORD: &str = "hunter2";
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut follower, _) = follow(&sandbox, &session).await;
+    let form = json!({
+        "id": CALL,
+        "name": "ui",
+        "arguments": {
+            "express": r#"root = Column([user, password, go])
+user = TextField("User", $/login/user)
+password = TextField("Password", $/login/password, variant="shortText")
+go = Button(Text("Sign in"), action=Event("sign_in", {login: $/login}))"#,
+            "surface": "merge",
+        },
+    });
+    sandbox.prompt_tool_call(&client, &session, &form).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    drop(follower);
+    sandbox.wait_unloaded(&session, 1).await;
+    // Reopen a form saved before ui stopped accepting obscured fields.
+    let path = sandbox.session_dir(&session).unwrap().join("session.jsonl");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, saved.replace("shortText", "obscured")).unwrap();
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..drawing()
+    };
+    let (mut follower, _) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, setup).await;
+    follower.read_until(call_is(ToolStatus::Completed)).await;
+
+    let action = json!({
+        "version": "1.0",
+        "action": {
+            "name": "sign_in",
+            "surfaceId": "merge",
+            "sourceComponentId": "go",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "context": {"login": {"user": "ada", "password": PASSWORD}},
+        },
+    });
+    act(&client, &session, action).await;
+    follower.read_until(is_state(JobState::Running)).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    let (mut replayed, _) = follow(&sandbox, &session).await;
+    replayed.read_until(is_state(JobState::Completed)).await;
+
+    let cards = |follower: &Follower| -> Vec<(String, bool)> {
+        let events = follower.events.iter();
+        events
+            .filter_map(|(_, event)| match event {
+                SessionEvent::Card { title, .. } => {
+                    let sent = serde_json::to_string(event).unwrap();
+                    Some((title.clone(), sent.contains(PASSWORD)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut holders = Vec::new();
+    for record in sandbox.session_records(&session) {
+        strings_with(PASSWORD, &record, &mut holders);
+    }
+    let row = vec![("2 answers: ada, Password filled in".to_owned(), false)];
+    assert_eq!((cards(&follower), cards(&replayed)), (row.clone(), row));
+    assert!(
+        holders.len() == 1 && holders[0].starts_with("The user acted on surface"),
+        "{holders:?}"
+    );
+}
+
+/// Adds the strings in `value` that hold `text`.
+fn strings_with(text: &str, value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(string) if string.contains(text) => found.push(string.clone()),
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| strings_with(text, item, found)),
+        Value::Object(members) => members
+            .values()
+            .for_each(|member| strings_with(text, member, found)),
+        _ => {}
+    }
+}
+
 // Covers: a client that never asked for surfaces, as every client built
 // before them, must get a session whose model cannot show one
 // Owner: daemon session

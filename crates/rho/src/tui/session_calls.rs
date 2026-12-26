@@ -7,7 +7,7 @@
 //! looking at the session in another terminal, which then says it was seen.
 //! One TUI tells it: each claims the call first (`told_calls.rs`), and one
 //! whose terminal has the focus claims it without a word, as its count
-//! already shows it.
+//! already shows it. What its count leaves out it leaves to the others.
 //!
 //! A daemon that cannot be followed says nothing here; the TUI then
 //! notifies of its own session alone (`App::send_notification`).
@@ -116,11 +116,15 @@ impl SessionCalls {
         self.calling = calling;
     }
 
-    /// How many sessions but `open` call.
+    /// How many of the counted sessions but `open` call.
     pub(super) fn count_but(&self, open: Option<&str>) -> Option<CallCount> {
         let (mut need, mut failed, mut done) = (0, 0, 0);
-        let others = self.calling.iter().flatten();
-        for calling in others.filter(|calling| Some(calling.session.as_str()) != open) {
+        let counted = self
+            .calling
+            .iter()
+            .flatten()
+            .filter(|calling| calling.counted);
+        for calling in counted.filter(|calling| Some(calling.session.as_str()) != open) {
             match calling.call {
                 Call::NeedsYou { .. } => need += 1,
                 Call::Failed { .. } => failed += 1,
@@ -164,6 +168,11 @@ impl SessionCalls {
         let mut due = Vec::new();
         self.untold.retain(|call| {
             let (untold, _) = call;
+            let is_open = Some(untold.session.as_str()) == open;
+            // It shows it nowhere; another terminal may have it open.
+            if focused && !untold.counted && !is_open {
+                return false;
+            }
             if !is_due(call) && !due_asks.contains(&untold.session) {
                 return true;
             }
@@ -172,8 +181,7 @@ impl SessionCalls {
                 // How the open session's turns end is always told. Of another
                 // that still needs the person it is only claimed.
                 Call::Done { for_person, .. } => {
-                    Some(untold.session.as_str()) == open
-                        || (for_person && (focused || !asks.contains(&untold.session)))
+                    is_open || (for_person && (focused || !asks.contains(&untold.session)))
                 }
             };
             if news {

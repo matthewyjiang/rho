@@ -19,7 +19,8 @@
 //!   setting that trusts projects' hooks takes from it: turned off since,
 //!   or never set, as the app that opened the session may have its own
 //!   switch off by now. While never set, a session with hooks trust is not
-//!   opened at all if its project defines hooks.
+//!   opened at all if its project defines hooks, or may define a blocking
+//!   one in a file that is wrong.
 //! - Its grant is its last turn's, held to its job's limit.
 //! - It runs on the model its file keeps, or is not opened: the login may
 //!   lack that model's key, and nobody is there to see its conversation go
@@ -53,8 +54,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::{
     super::jobs::{JobRecord, SessionJob},
     engine::Engine,
+    grant::OpenWith,
     mode_cap::{refuse_closed_above, within_cap, Unoffered},
-    open::{config_for_saved, OpenWith, OpenedSession},
+    open::{config_for_saved, OpenedSession},
+    open_count::CountedOpen,
     open_failed,
     reopen::FirstTurn,
     writing, LoadedSession, SessionLimit, Sessions,
@@ -64,6 +67,7 @@ use crate::{
     caller_context::{CallerContext, ModeCap},
     permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
+    worktree::Allowed,
 };
 
 /// What a session's job keeps of its last opening, to open it again with no
@@ -92,8 +96,8 @@ pub(in crate::app::daemon_host) enum NotUnattended {
     /// Its client asked for no turns the daemon starts.
     #[error("this session takes no turns that Rho starts")]
     TakesNoTurns,
-    /// It trusted its project's hooks, the project defines some, and nobody
-    /// chose whether Rho trusts them.
+    /// It trusted its project's hooks, the project defines some, or may, and
+    /// nobody chose whether Rho trusts them.
     #[error(
         "Rho can't open this session by itself: \"Trust projects' hooks\" was never set, on or off"
     )]
@@ -227,6 +231,7 @@ impl SavedOpening {
 
     /// This opening, in `workspace`, under `setting`. While nobody chose, a
     /// session that trusted hooks opens only where its project defines none,
+    /// not even one that may block tools but is wrong,
     /// and without the trust, so a hooks file that appears later does not
     /// run. A folder that is gone, as a worktree the reopen adds back, may
     /// define some.
@@ -236,7 +241,7 @@ impl SavedOpening {
         workspace: &Path,
     ) -> Result<Self, NotUnattended> {
         let may_define_hooks =
-            || !workspace.is_dir() || crate::hooks::project_defines_hooks(workspace);
+            || !workspace.is_dir() || crate::hooks::project_may_have_hooks(workspace);
         let mut opening = self.clone();
         match setting {
             Some(true) => {}
@@ -251,6 +256,12 @@ impl SavedOpening {
     /// Whether the session trusted its project's hooks.
     pub(super) fn trusts_hooks(&self) -> bool {
         self.project_trust.hooks.is_trusted()
+    }
+
+    /// Who lets git start what its repository names, for a worktree of the
+    /// session that rho adds back while it trusts hooks as `trust` says.
+    pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
+        Allowed::to_session(trust, Some(self.permission_mode.0))
     }
 
     /// The session runs in `mode` now; whether that is news.
@@ -286,6 +297,14 @@ impl SavedOpening {
             session_secret_asks: self.session_secret_asks,
             ..SessionSetup::default()
         }
+    }
+}
+
+impl Sessions {
+    /// The mode session `id` is in, while it is loaded here.
+    pub(super) fn loaded_mode(&self, id: &SessionId) -> Option<PermissionMode> {
+        let session = self.loaded().get(id).cloned()?;
+        Some(mode_of(&session.feed.options()))
     }
 }
 
@@ -398,6 +417,7 @@ impl Sessions {
         if let Some(session) = self.loaded().get(id) {
             return Ok(Arc::clone(session));
         }
+        let open = self.begin_open();
         // Before the lock: a login shell that hangs must not hold up a
         // client that opens the session.
         let login = self.login.environment().await;
@@ -406,7 +426,7 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(session);
         }
-        self.open_unattended(id, &login)
+        self.open_unattended(&open, id, &login)
             .await
             .map_err(|NotOpened { error, quiet }| {
                 if !quiet && cannot_open(&error) {
@@ -490,6 +510,7 @@ impl Sessions {
     /// reopen lock held.
     async fn open_unattended(
         &self,
+        open: &CountedOpen<'_>,
         id: &SessionId,
         login: &ClientEnvironment,
     ) -> Result<Arc<LoadedSession>, NotOpened> {
@@ -514,7 +535,13 @@ impl Sessions {
             None => saved.open_with(login, job.grant.clone(), had)?,
         };
         let opened = self
-            .reopen(id, &with, FirstTurn::Daemon, Some(saved.permission_mode))
+            .reopen(
+                open,
+                id,
+                &with,
+                FirstTurn::Daemon,
+                Some(saved.permission_mode),
+            )
             .await?;
         Ok(opened)
     }

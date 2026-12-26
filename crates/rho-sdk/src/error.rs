@@ -217,6 +217,7 @@ pub struct ProviderError {
     retry_after: Option<Duration>,
     /// Status of the HTTP response the failure came with.
     http_status: Option<u16>,
+    empty_response: bool,
 }
 
 impl ProviderError {
@@ -232,6 +233,23 @@ impl ProviderError {
             diagnostic: None,
             retry_after: None,
             http_status: None,
+            empty_response: false,
+        }
+    }
+
+    /// The model ended its answer without text or a tool call. Provider
+    /// adapters report every such answer with this, so that a run whose host
+    /// allows it ([`crate::BoundaryInputRequest::respond_or_end`]) can end there.
+    /// Elsewhere it is retried as a temporary failure.
+    pub fn empty_response(diagnostic: impl Into<String>) -> Self {
+        Self {
+            empty_response: true,
+            ..Self::new(
+                ProviderErrorKind::InvalidResponse,
+                "provider returned a temporary invalid response",
+                Retryability::Retryable,
+            )
+            .with_diagnostic(diagnostic)
         }
     }
 
@@ -284,6 +302,11 @@ impl ProviderError {
         self.retryability == Retryability::Retryable
     }
 
+    /// Whether this is an [`Self::empty_response`].
+    pub fn is_empty_response(&self) -> bool {
+        self.empty_response
+    }
+
     pub fn interrupted(message: impl Into<String>) -> Self {
         Self::new(
             ProviderErrorKind::Interrupted,
@@ -303,6 +326,7 @@ impl fmt::Debug for ProviderError {
             .field("diagnostic_available", &self.diagnostic.is_some())
             .field("retry_after", &self.retry_after)
             .field("http_status", &self.http_status)
+            .field("empty_response", &self.empty_response)
             .finish()
     }
 }

@@ -9,7 +9,7 @@
 //! session the daemon ended for good, as one deleted, says that and is not
 //! attached again.
 
-use rho_protocol::DetachReason;
+use rho_protocol::{DetachReason, SessionAttachAnswer};
 use rho_sdk::CancellationToken;
 
 use super::{
@@ -211,7 +211,10 @@ impl DaemonSession {
     }
 
     fn take_back(&mut self, reattached: Reattached) -> Back {
-        let Reattached { response, relinked } = reattached;
+        let Reattached { answer, relinked } = reattached;
+        let SessionAttachAnswer {
+            response, missing, ..
+        } = answer;
         let mut views = Vec::new();
         let mut came_back = CameBack::AsItWas;
         let mut not_kept = None;
@@ -234,7 +237,7 @@ impl DaemonSession {
             self.settings_changes = settings_changes;
             views.push(settings_loaded(settings));
             let status = format!("reconnected to rho daemon {}", link.daemon().version);
-            views.push(DaemonView::Status(if session == attachment.id {
+            views.push(DaemonView::Reconnected(if session == attachment.id {
                 status
             } else {
                 // It had saved nothing the restarted daemon could reopen.
@@ -272,6 +275,7 @@ impl DaemonSession {
         views.extend(begin_replay(
             &mut attachment.events,
             &response,
+            missing,
             /*launch*/ None,
         ));
         // After the replay, which clears the transcript.

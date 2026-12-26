@@ -3,8 +3,15 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::surface::tree::{
-    Align, ChoiceOption, Failure, Focusable, Justify, RowItem, SurfaceTree, Target,
+use crate::tui::{
+    feed_image::{FeedImage, DEFAULT_IMAGE_HEIGHT},
+    surface::{
+        pictures::{Picture, ShownPictures},
+        tree::{
+            Align, ChoiceOption, Failure, Focusable, Justify, MediaKind, PictureSize, RowItem,
+            SurfaceTree, Target,
+        },
+    },
 };
 
 fn row(nodes: Vec<Node>) -> Node {
@@ -66,17 +73,38 @@ fn checkbox(label: &str) -> Node {
     }
 }
 
+/// Two options, drawn as chips.
+fn chips() -> Node {
+    Node::Choices {
+        label: String::new(),
+        options: [("File", true), ("Keyring", false)]
+            .map(|(label, selected)| ChoiceOption {
+                label: label.to_owned(),
+                selected,
+                focus: None,
+            })
+            .into(),
+        multiple: false,
+        chips: true,
+        failures: Vec::new(),
+    }
+}
+
 fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
         stands_for: Box::default(),
+        pictures: None,
+        searches: Vec::new(),
         tree: Arc::new(SurfaceTree {
             root,
             field_checks: Default::default(),
             focusables,
+            lists: Vec::new(),
         }),
         keyboard: Keyboard::Away { reachable: false },
     };
-    surface_lines(&view, width)
+    surface_layout(&view, width, DEFAULT_IMAGE_HEIGHT)
+        .lines
         .into_iter()
         .map(|line| {
             line.spans
@@ -313,19 +341,6 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
         },
         failures: Vec::new(),
     };
-    let picker = || Node::Choices {
-        label: String::new(),
-        options: [("File", true), ("Keyring", false)]
-            .map(|(label, selected)| ChoiceOption {
-                label: label.to_owned(),
-                selected,
-                focus: None,
-            })
-            .into(),
-        multiple: false,
-        chips: true,
-        failures: Vec::new(),
-    };
     let item = |title: &str, icon: Option<&str>, actions: Vec<Node>| Node::Collapsible {
         focus: 0,
         title: title.to_owned(),
@@ -356,7 +371,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 vec![text("**3** left"), button("Open")],
             ),
             item("Release", /*icon*/ None, vec![button("View")]),
-            item("Backend?", Some("help"), vec![picker()]),
+            item("Backend?", Some("help"), vec![chips()]),
             item("Renew the key", /*icon*/ None, vec![checkbox("Done")]),
             item(
                 "Access?",
@@ -533,6 +548,175 @@ fn wrapped_field_preserves_the_caret() {
     }
 }
 
+fn image(size: PictureSize) -> Node {
+    Node::Media {
+        kind: MediaKind::Image(Some(size)),
+        description: "What it shows".into(),
+        url: "shot.png".into(),
+    }
+}
+
+// Covers: a picture's cells must follow every step of the layout, or it is
+// drawn over the text and frame around it, and must be free before the file
+// is read, or the rows below jump when it arrives.
+// Owner: pure layout. A PTY has no pixels to check.
+#[test]
+fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
+    let picker = ratatui_image::picker::Picker::halfblocks();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4, 4)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let ready = FeedImage::decode(png.get_ref())
+        .unwrap()
+        .to_feed_image(&picker);
+    let item = |content: Node| Node::Collapsible {
+        focus: 0,
+        title: "Merge?".into(),
+        icon: None,
+        actions: Vec::new(),
+        content: Some(Box::new(content)),
+    };
+    let modal = |content: Node| Node::Modal {
+        focus: 0,
+        label: "Details".into(),
+        content: Some(Box::new(content)),
+    };
+    let cases = [
+        ("large", image(PictureSize::Large), 80, vec![(1..17, 4..60)]),
+        (
+            "under text in an item",
+            column(vec![item(column(vec![
+                text("Which one?"),
+                image(PictureSize::Large),
+            ]))]),
+            80,
+            vec![(4..20, 4..60)],
+        ),
+        (
+            "in an item with choices beside its title",
+            column(vec![Node::Collapsible {
+                focus: 0,
+                title: "Which one?".into(),
+                icon: None,
+                actions: vec![chips()],
+                content: Some(Box::new(image(PictureSize::Large))),
+            }]),
+            80,
+            vec![(2..18, 4..60)],
+        ),
+        (
+            "two share a row",
+            row(vec![image(PictureSize::Large), image(PictureSize::Large)]),
+            80,
+            vec![(1..11, 4..39), (1..11, 41..76)],
+        ),
+        (
+            "small, beside text",
+            row(vec![text("Ada"), image(PictureSize::Small)]),
+            80,
+            vec![(1..5, 9..22)],
+        ),
+        (
+            "small, before text that needs the rest of the row",
+            row(vec![
+                image(PictureSize::Small),
+                text(&"word ".repeat(20)),
+                image(PictureSize::Small),
+            ]),
+            80,
+            vec![(1..5, 4..17), (1..5, 63..76)],
+        ),
+        (
+            "small ones share a row that is a cell too narrow",
+            row(vec![image(PictureSize::Small); 5]),
+            80,
+            vec![
+                (1..5, 4..17),
+                (1..5, 19..32),
+                (1..5, 34..47),
+                (1..5, 49..62),
+                (1..5, 64..76),
+            ],
+        ),
+        (
+            "at the bottom of its row",
+            Node::Row {
+                items: [text("a\n\nb\n\nc\n\nd"), image(PictureSize::Small)]
+                    .map(|node| RowItem { node, weight: None })
+                    .into(),
+                justify: Justify::Start,
+                align: Align::End,
+            },
+            80,
+            vec![(3..7, 7..20)],
+        ),
+        (
+            "in a card's dialog",
+            column(vec![Node::Card(Box::new(modal(image(
+                PictureSize::Medium,
+            ))))]),
+            80,
+            vec![(3..11, 5..31)],
+        ),
+        (
+            "narrow",
+            image(PictureSize::Header),
+            24,
+            vec![(1..9, 4..20)],
+        ),
+    ];
+    for (name, root, width, expected) in cases {
+        let draw = |picture: Picture| {
+            let view = SurfaceView {
+                stands_for: Box::default(),
+                pictures: Some(Box::new(ShownPictures {
+                    cell: (10, 20),
+                    pictures: vec![("shot.png".into(), picture)],
+                })),
+                searches: Vec::new(),
+                tree: Arc::new(SurfaceTree {
+                    root: root.clone(),
+                    field_checks: Default::default(),
+                    focusables: Vec::new(),
+                    lists: Vec::new(),
+                }),
+                keyboard: Keyboard::Away { reachable: false },
+            };
+            surface_layout(&view, width, DEFAULT_IMAGE_HEIGHT)
+        };
+        let block = draw(Picture::Ready(ready.clone()));
+        let places: Vec<_> = block
+            .pictures
+            .iter()
+            .map(|picture| (picture.rows.clone(), picture.columns.clone()))
+            .collect();
+        assert_eq!(places, expected, "{name}");
+        // The rows of `block` with the cells of the pictures left out.
+        let around = |block: &Block| -> Vec<String> {
+            let mut around: Vec<Vec<char>> = block
+                .lines
+                .iter()
+                .map(|line| line.to_string().chars().collect())
+                .collect();
+            for (rows, columns) in &places {
+                for row in &mut around[rows.clone()] {
+                    row[columns.clone()].fill('#');
+                }
+            }
+            around.into_iter().map(String::from_iter).collect()
+        };
+        assert_eq!(around(&draw(Picture::Reading)), around(&block), "{name}");
+        for (rows, columns) in &places {
+            for line in &block.lines[rows.clone()] {
+                let line = line.to_string();
+                let mut cells = line.chars().skip(columns.start).take(columns.len());
+                assert!(cells.all(|cell| cell == ' '), "{name}: {line}");
+            }
+        }
+    }
+}
+
 // Covers: a modal inside a card has just one gutter cell. A second cell of
 // indentation must not push the last character through the right border.
 // Owner: pure layout
@@ -540,7 +724,7 @@ fn wrapped_field_preserves_the_caret() {
 fn nested_modal_preserves_a_full_width_url() {
     let url = "https://example.org/map";
     let child = Node::Media {
-        kind: MediaKind::Image,
+        kind: MediaKind::Image(Some(PictureSize::Large)),
         description: String::new(),
         url: url.into(),
     };

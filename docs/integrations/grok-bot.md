@@ -235,7 +235,7 @@ Picking up a session I started
   sent again: tell me now. If it returns `watch_error`, the watch was not
   saved and the webhook may never fire: tell me, and follow the session
   with `wait` until it is done. Otherwise the webhook brings the news.
-- Call `steer`, `prompt`, `cancel`, or `answer` on it only when I asked for
+- Call `prompt`, `cancel`, or `answer` on it only when I asked for
   that.
 
 When "Rho session updates" runs, the JSON body has `server` (the machine),
@@ -284,7 +284,7 @@ The Bot can take over a session you opened yourself, on any machine, as long as 
 
 - `list` with `opened_by: "person"` shows your sessions, each with its `workspace`, `state`, and `title`. `hide_idle: true` leaves out the ones in state `idle`, which also hides an older session you reopened and have not prompted since.
 - `read` shows what a session did. `watch` with `webhook: "grok"` has the hub tell the routine when it settles or needs you; `wait` follows it without a webhook.
-- `steer` adds to its running turn, `cancel` stops it, and `prompt` starts its next turn.
+- `prompt` starts its next turn or joins the running one, and `cancel` stops it.
 - `answer` answers a question it waits on with the choice you told the Bot ([Questions and approvals](#approvals-stay-with-you)).
 
 A session you opened and a session the Bot started look the same to these tools. `opened_by` is how the Bot tells them apart. It sorts sessions by how they opened, not by who was at the keyboard: `person` is every session that was not opened through an MCP server or an agent's `sessions` tool, so one that an agent in your own session starts from its shell with `rho run --detach` is listed as `person` too. See [Sessions you opened yourself](/mcp-server#sessions-you-opened-yourself).

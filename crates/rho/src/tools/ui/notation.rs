@@ -2,6 +2,23 @@
 //! it: whole, or in parts where the agent's runtime keeps less of a result.
 
 use super::host::express_prompt;
+use crate::tools::request_secret::SessionSecretAsks;
+
+pub(super) fn secret_guidance(asks: SessionSecretAsks) -> String {
+    let instead = match asks {
+        SessionSecretAsks::Available => "Use `request_secret` instead.",
+        SessionSecretAsks::Unavailable => "Ask the user to set it up outside the conversation.",
+    };
+    format!(
+        "Obscured fields are not allowed. Never ask for a password, token or key in any \
+         surface field, even an ordinary one. Submitted values go to the model and are saved \
+         in the session file. {instead}"
+    )
+}
+
+pub(crate) fn notation(asks: SessionSecretAsks) -> String {
+    format!("{}\n\n{}", secret_guidance(asks), express_prompt())
+}
 
 /// How an agent of another runtime reads the notation, for the tool's
 /// description and the agent's instructions (`prompt/agent_session.rs`),
@@ -16,14 +33,18 @@ pub(crate) fn notation_note(tool: &str) -> String {
 
 /// Whether the notation takes more than one result of at most `limit`
 /// bytes; `None` is no limit.
-pub(super) fn is_split(limit: Option<usize>) -> bool {
-    limit.is_some_and(|limit| express_prompt().len() > limit)
+pub(super) fn is_split(limit: Option<usize>, asks: SessionSecretAsks) -> bool {
+    limit.is_some_and(|limit| notation(asks).len() > limit)
 }
 
 /// Part `part`, from 1, of the notation in results of at most `limit`
 /// bytes. Each but the last ends by saying how to get the next.
-pub(crate) fn notation_part(limit: Option<usize>, part: usize) -> Result<String, String> {
-    let parts = split(express_prompt(), limit);
+pub(crate) fn notation_part(
+    text: &str,
+    limit: Option<usize>,
+    part: usize,
+) -> Result<String, String> {
+    let parts = split(text, limit);
     let count = parts.len();
     let text = part
         .checked_sub(1)

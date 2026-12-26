@@ -115,6 +115,8 @@ mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
+mod server_answers;
+mod server_backlog;
 mod server_bot;
 mod server_browser;
 mod server_calls;
@@ -167,7 +169,7 @@ pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
-pub use forward::{ConfigWatch, JobWatch, ModelWatch};
+pub use forward::{BuiltJobs, ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
 pub use host_streams::{HostStreamClosed, HostStreamWriter, StreamPacing, TryWriteError};
 pub use jsonrpc::{

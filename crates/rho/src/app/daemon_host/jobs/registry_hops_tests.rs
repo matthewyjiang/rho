@@ -8,35 +8,42 @@ use crate::app::{
     mesh::addressed::Addressed,
 };
 
-/// One of the three sessions a case's steps name.
+/// One of the sessions a case's steps name: `Lead` started A and C, and
+/// `Top` started `Lead`; nobody here started B.
 #[derive(Clone, Copy, Debug)]
 enum Side {
     A,
     B,
     C,
+    Lead,
+    Top,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Step {
     /// The first sends the second a hop.
     Hop(Side, Side),
-    /// A person prompts this session.
+    /// A person writes to this session.
     Person(Side),
+    /// The first session writes to the second.
+    Wrote(Side, Side),
     /// The daemon ends, and the next one starts over its records.
     Restart,
 }
 
 // Covers: each conversation's hops, kept on the job of the session that sent
 // them: a conversation between two of the daemon's sessions counts both
-// sides, a person's prompt to either side starts that conversation over and no
-// other, and a restart keeps the count. A miss lets two sessions ping-pong
-// past the budget by taking turns, or after a restart, or refuses a pair a
-// person just spoke to.
+// sides, a message to either side from a person, or from the session that
+// started that side, starts that side's conversations over and no other, one
+// from a session further up or from a peer starts none over, and a restart
+// keeps the count. A miss lets two sessions ping-pong past the budget by
+// taking turns, or after a restart, or refuses a pair a person or their
+// lead just wrote to.
 // Owner: daemon job registry, the peer conversation budget.
 #[test]
-fn a_conversations_hops_are_kept_until_a_person_prompts_either_side() {
-    use Side::{A, B, C};
-    use Step::{Hop, Person, Restart};
+fn a_conversations_hops_are_kept_until_a_person_or_a_starter_writes_to_a_side() {
+    use Side::{Lead, Top, A, B, C};
+    use Step::{Hop, Person, Restart, Wrote};
     // The steps, then the hops between A and B, and A and C.
     let cases = [
         (
@@ -55,6 +62,27 @@ fn a_conversations_hops_are_kept_until_a_person_prompts_either_side() {
             [0, 0],
         ),
         (
+            "a side's starter writing to it starts all of its over",
+            vec![Hop(A, B), Hop(B, A), Hop(A, C), Wrote(Lead, A)],
+            [0, 0],
+        ),
+        (
+            "the starter of the other side starts only that side's over",
+            vec![Hop(A, B), Hop(A, C), Hop(C, A), Wrote(Lead, C)],
+            [1, 0],
+        ),
+        (
+            "a session further up, a peer, and one that started neither start none over",
+            vec![
+                Hop(A, B),
+                Hop(A, C),
+                Wrote(Top, A),
+                Wrote(B, A),
+                Wrote(Lead, B),
+            ],
+            [1, 1],
+        ),
+        (
             "a restart keeps the count",
             vec![Hop(A, B), Hop(B, A), Hop(A, C), Restart],
             [2, 1],
@@ -64,10 +92,13 @@ fn a_conversations_hops_are_kept_until_a_person_prompts_either_side() {
     for (name, steps, expected) in cases {
         let home = TempDir::new().unwrap();
         let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
-        let sessions = [(); 3].map(|()| rho_sdk::SessionId::new());
-        let jobs = sessions.clone().map(|session| {
+        let sessions = [(); 5].map(|()| rho_sdk::SessionId::new());
+        let mut jobs = sessions.clone().map(|session| {
             JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session)
         });
+        for (started, starter) in [(A, Lead), (C, Lead), (Lead, Top)] {
+            jobs[started as usize].parent = Some(jobs[starter as usize].id.clone());
+        }
         let ids = jobs.clone().map(|job| job.id);
         let mut registry = open();
         for job in jobs {
@@ -82,7 +113,11 @@ fn a_conversations_hops_are_kept_until_a_person_prompts_either_side() {
                 Hop(from, to) => registry.count_hop(side(from).0, &side(to).1),
                 Person(prompted) => {
                     let (job, session) = side(prompted);
-                    registry.person_prompted(job, &session);
+                    registry.person_wrote(job, &session);
+                }
+                Wrote(from, to) => {
+                    let (job, session) = side(to);
+                    registry.session_wrote(job, &session, &side(from).1);
                 }
                 Restart => {
                     drop(registry);

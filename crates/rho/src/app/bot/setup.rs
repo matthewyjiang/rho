@@ -21,7 +21,7 @@ use super::{
 use crate::credential_store::read_off_workers;
 
 /// The credential-store account that holds the bot's token.
-const TOKEN: &str = "discord:bot-token";
+pub(super) const TOKEN: &str = "discord:bot-token";
 
 /// The id `text` names.
 pub(crate) fn id<T: FromStr>(text: &str) -> Result<T, Refused> {
@@ -60,12 +60,13 @@ impl Bots {
     /// Adds a bot that lives in Rho alone.
     pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
         let bot = Bot::new(name_of_bot(name)?, known(face)?);
-        self.change(|record, _| match &record.bot {
-            Some(bot) => Err(Refused::AnotherBot(bot.name.clone())),
-            None => {
-                record.bot = Some(bot);
-                Ok(())
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            if let Some(bot) = &record.bot {
+                return Err(Refused::AnotherBot(bot.name.clone()));
             }
+            record.bot = Some(bot);
+            Ok(())
         })?;
         Ok(self.shown())
     }
@@ -90,8 +91,8 @@ impl Bots {
     /// replaces its token, and keeps its channels. A machine without a bot
     /// gets one, called what it is on Discord.
     pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
-        let _signing = self.0.signing.lock().await;
-        self.readable()?;
+        let _signing = self.signing().await?;
+        self.change(|record, live| record.refuse_while_removing(live))?;
         let token = token.expose().trim();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(Refused::NotAToken);
@@ -155,26 +156,6 @@ impl Bots {
             discord.ok_or(Refused::NotOnDiscord)?.is_of(owner);
             Ok(())
         })
-    }
-
-    /// Removes the bot, and returns the session its private chat had. Its
-    /// token goes first, so none outlives it.
-    pub(crate) async fn remove(&self) -> Result<Option<String>, Refused> {
-        let _signing = self.0.signing.lock().await;
-        self.readable()?;
-        let on_discord = self.state().record.discord().is_ok();
-        let credentials = Arc::clone(&self.0.credentials);
-        let deleted = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
-        // One that isn't on Discord has none, and goes without the store.
-        if let Err(error) = deleted.and_then(|deleted| deleted).map(drop) {
-            if on_discord {
-                return Err(Refused::NotSaved(error.to_string()));
-            }
-        }
-        let removed = self.change(|record, _| record.bot.take().ok_or(Refused::NoBot))?;
-        self.state().live = Live::default();
-        self.0.signed_in.notify_one();
-        Ok(removed.chat)
     }
 
     /// Asks Discord as the bot, with the token read from the credential
@@ -241,10 +222,13 @@ impl Bots {
             noticed => noticed?,
         };
         let folder = self.folder(channel);
-        std::fs::create_dir_all(&folder)
-            .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
-        self.change(|record, _| {
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
             let discord = record.discord_mut()?;
+            // Under the record's lock: made before, a removal could begin in
+            // between and leave it behind.
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
             discord.channels.entry(channel).or_insert_with(|| {
                 let server = Server {
                     id: server,
@@ -256,18 +240,6 @@ impl Bots {
             Ok(())
         })?;
         self.0.behind.notify_one();
-        Ok(())
-    }
-
-    /// Removes `channel`, with the @s that wait there.
-    pub(crate) fn remove_channel(&self, channel: ChannelId) -> Result<(), Refused> {
-        self.change(|record, _| {
-            let discord = record.discord_mut()?;
-            discord.channels.remove(&channel).ok_or(Refused::NotAdded)
-        })?;
-        let live = &mut self.state().live;
-        live.reading.remove(&channel);
-        live.unreadable.remove(&channel);
         Ok(())
     }
 
@@ -382,8 +354,8 @@ impl Bots {
                 }
                 Level::Ask | Level::Work => {
                     channel.accounts.insert(account, user);
-                    if now == Level::None {
-                        channel.renew();
+                    if level < Level::Work {
+                        channel.withdraw_work(account);
                     }
                 }
             }

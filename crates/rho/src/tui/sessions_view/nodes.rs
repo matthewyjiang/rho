@@ -14,11 +14,14 @@ use rho_protocol::{
 };
 
 use super::Scope;
-use crate::tui::{
-    agent_rail::ChildTarget,
-    daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
-    pull_request_set::{found_in_repos, is_open, name_in},
-    session_states::{is_child, newest_jobs, state_of, SessionState},
+use crate::{
+    app::bot::asked_by_bot,
+    tui::{
+        agent_rail::ChildTarget,
+        daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
+        pull_request_set::{found_in_repos, is_open, name_in},
+        session_states::{is_child, is_listed, newest_jobs, state_of, SessionState},
+    },
 };
 
 /// What the daemon last said, before it is joined.
@@ -40,6 +43,9 @@ pub(super) struct Node {
     pub(super) key: String,
     /// The session itself; `None` for a run.
     pub(super) session: Option<SessionId>,
+    /// Whether it is the private chat of this machine's bot, whose name and
+    /// end are the bot's: it is opened and answered here, no more.
+    pub(super) bot_chat: bool,
     /// What Enter opens; `None` for a run of no session the daemon knows.
     pub(super) opens: Option<ChildTarget>,
     /// The key of the entry that started it, when that is listed.
@@ -78,6 +84,11 @@ pub(super) struct Node {
 }
 
 impl Node {
+    /// Whether it is renamed, stopped, written to and deleted from the list.
+    pub(super) fn is_managed(&self) -> bool {
+        self.session.is_some() && !self.bot_chat
+    }
+
     /// Whether it asks something that has to be answered first, unlike what
     /// waits on its surfaces.
     pub(super) fn asks(&self) -> bool {
@@ -149,9 +160,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
         // out, as `rho run`'s, is listed while the daemon has it loaded.
         let shows = match (&job.kind, &job.session) {
             (JobKind::Session, Some(session)) => {
-                // `rho bot chat` opens the bot's chat, which no list has.
                 (job.live.is_some() || job.state.in_progress())
-                    && !crate::app::bot::is_saved_chat(session.as_str(), &job.workspace)
                     && jobs
                         .by_session
                         .get(session)
@@ -164,7 +173,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             nodes.push(node(sources, &jobs, Entry::Job(job), None));
         }
     }
-    nodes.retain(|node| sources.scope.holds(node));
+    nodes.retain(|node| sources.scope.holds(node) && is_listed(node.bot_chat, node.state));
     let keys: HashSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
     for node in &mut nodes {
         // A starter that is not listed, such as a deleted one, is none.
@@ -230,6 +239,9 @@ fn node(
         .map(|saved| saved.summary.cwd.clone())
         .or_else(|| job.map(|job| job.workspace.clone()))
         .unwrap_or_default();
+    let bot_chat = session
+        .as_ref()
+        .is_some_and(|session| crate::app::bot::is_saved_chat(session.as_str(), &path));
     let project = job.map_or(path.as_path(), JobSummary::project);
     let updated = saved.map_or(0, |saved| saved.summary.updated_at);
     let since = match job {
@@ -258,7 +270,9 @@ fn node(
                 .as_ref()?
                 .inputs
                 .iter()
-                .find(|ask| ask.for_person())?;
+                .filter(|request| request.for_person())
+                // What the bot asks can wait for days, and a turn can't.
+                .min_by_key(|request| asked_by_bot(&request.ask).is_some())?;
             Some((job.session.clone()?, request.clone()))
         }),
         waiting: job.and_then(|job| Some(job.waiting?.count)),
@@ -271,6 +285,7 @@ fn node(
         search: String::new(),
         key,
         session,
+        bot_chat,
         opens,
         parent,
         path,

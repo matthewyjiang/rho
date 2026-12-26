@@ -13,6 +13,7 @@ fn calling(session: &str, call: Call) -> Calling {
     Calling {
         session: SessionId::new(session),
         name: session.to_owned(),
+        counted: true,
         call,
         newest_at_ms: None,
     }
@@ -30,6 +31,13 @@ fn board(session: &str, newest_at_ms: u64) -> Calling {
 fn beside(newest_at_ms: u64, calling: Calling) -> Calling {
     Calling {
         newest_at_ms: Some(newest_at_ms),
+        ..calling
+    }
+}
+
+fn uncounted(calling: Calling) -> Calling {
+    Calling {
+        counted: false,
         ..calling
     }
 }
@@ -68,8 +76,9 @@ fn woken(session: &str) -> Calling {
     )
 }
 
-// Covers: the count names the strongest reason alone and leaves the open
-// session out, while the title's counts every session that asks.
+// Covers: the count names the strongest reason alone and leaves out the open
+// session and one that is not counted, while the title's
+// counts every session that asks.
 // Owner: session calls (pure)
 #[test]
 fn counts_the_strongest_reason() {
@@ -96,6 +105,11 @@ fn counts_the_strongest_reason() {
             2,
         ),
         (vec![asks("open", &[1])], None, 1),
+        (
+            vec![uncounted(failed("chat")), done("a", 1)],
+            Some(CallCount::Done(1)),
+            0,
+        ),
     ];
     for (now, count, need_you) in cases {
         let mut calls = SessionCalls::default();
@@ -126,7 +140,7 @@ fn tells_each_new_call_once_while_it_stands() {
         Duration,
         Vec<Calling>,
     );
-    let cases: [Case; 21] = [
+    let cases: [Case; 23] = [
         (
             "stood before",
             vec![vec![asks("a", &[1])]],
@@ -161,6 +175,23 @@ fn tells_each_new_call_once_while_it_stands() {
             true,
             Duration::ZERO,
             vec![asks("a", &[1])],
+        ),
+        (
+            "uncounted, so claimed focused only where it is open",
+            vec![
+                vec![],
+                vec![uncounted(done("chat", 1)), uncounted(done("open", 1))],
+            ],
+            true,
+            Duration::ZERO,
+            vec![uncounted(done("open", 1))],
+        ),
+        (
+            "uncounted, in an unfocused terminal",
+            vec![vec![], vec![uncounted(done("chat", 1))]],
+            false,
+            late,
+            vec![uncounted(done("chat", 1))],
         ),
         (
             "answered, or seen, meanwhile",

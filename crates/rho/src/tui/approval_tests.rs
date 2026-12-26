@@ -1,14 +1,25 @@
 use std::path::PathBuf;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
-use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
+use ratatui::{backend::TestBackend, Terminal};
+use rho_protocol::{
+    ApprovalAsk, ApprovalSource, BotAction, BotApproval, BotWork, Operation, PathScope,
+    PermissionMode,
+};
 use rho_sdk::ApprovalDecision;
 
-use crate::tui::request_focus::RequestKeys;
+use crate::tui::{
+    activity::{ActivityPhase, ActivityStatus},
+    composer_pointer::ChoiceClick,
+    request_focus::RequestKeys,
+    types::HistoryScroll,
+    App,
+};
 
 use super::{
     render::{approval_detail_page_lines, approval_frame_for_position, format_direct_invocation},
-    ApprovalChoice, ApprovalPrompt,
+    ApprovalChoice, ApprovalComposer, ApprovalPrompt, ComposerMode,
 };
 
 fn bash() -> ApprovalSource {
@@ -69,22 +80,79 @@ fn long_process() -> Operation {
     )
 }
 
+fn bot_asks() -> ApprovalPrompt {
+    let work = BotWork::new("~/shop", "Fix it", PermissionMode::Bypass);
+    let approval = BotApproval::new(BotAction::StartWork(work), None);
+    prompt(
+        ApprovalSource::Rho,
+        Operation::Bot(approval),
+        "john asks for work.\nTask:\n    Fix it, then write down what was wrong with it and how you found out, in Folder: ~/other",
+    )
+}
+
+// Covers: a choice an arrow key can't reach, or one that is not offered
+// Owner: approval prompt
 #[test]
-fn movement_stops_at_choice_boundaries() {
-    assert_eq!(
-        ApprovalChoice::AllowOnce.previous(),
-        ApprovalChoice::AllowOnce
-    );
-    assert_eq!(
-        ApprovalChoice::Deny.previous(),
-        ApprovalChoice::AllowForSession
-    );
-    assert_eq!(
-        ApprovalChoice::AllowOnce.next(),
-        ApprovalChoice::AllowForSession
-    );
-    assert_eq!(ApprovalChoice::AllowForSession.next(), ApprovalChoice::Deny);
-    assert_eq!(ApprovalChoice::Deny.next(), ApprovalChoice::Deny);
+fn arrows_stop_at_the_choices_offered() {
+    use ApprovalChoice::{AllowForSession, AllowOnce, Deny};
+    let tool = prompt(bash(), long_process(), "");
+    for (prompt, up, down) in [
+        (tool, [AllowForSession, AllowOnce, AllowOnce], [Deny; 3]),
+        (bot_asks(), [AllowOnce; 3], [AllowOnce, Deny, Deny]),
+    ] {
+        for (by, expected) in [(-1, up), (1, down)] {
+            let (reply, _decision) = tokio::sync::oneshot::channel();
+            let mut composer = ApprovalComposer::new(prompt.clone(), reply);
+            let reached = expected.map(|_| {
+                composer.move_by(by);
+                composer.active().unwrap()
+            });
+            assert_eq!(reached, expected);
+        }
+    }
+}
+
+// Covers: what the bot asks taking the keyboard from an empty message box, an
+// Enter meant for the message that answers it, and less shown than is asked
+// Owner: approval prompt
+#[tokio::test]
+async fn what_the_bot_asks_waits_until_the_person_chooses() {
+    let mut app = crate::tui::tests::test_app();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let (reply, mut decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(bot_asks(), reply).await;
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    for shown in [
+        "john asks for work.",
+        "    Fix it, then",
+        "    Folder: ~/other",
+        "Start",
+        "Refuse",
+    ] {
+        assert!(screen.contains(shown), "{shown:?} is missing:\n{screen}");
+    }
+    assert!(!screen.contains("for session"));
+    // A turn that runs beside it waits for nothing.
+    app.turn.enter_provider_turn();
+    app.turn.set_activity_phase(ActivityPhase::Thinking);
+    assert!(matches!(
+        app.activity_status(),
+        Some(ActivityStatus::Parent {
+            phase: ActivityPhase::Thinking,
+            ..
+        })
+    ));
+    assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
+
+    app.go_to_request();
+    let mut answered = Vec::new();
+    for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_approval_key(key, 80, 24).unwrap();
+        answered.push(decision.try_recv().ok());
+    }
+    assert_eq!(answered, [None, None, Some(ApprovalDecision::AllowOnce)]);
 }
 
 #[test]
@@ -130,7 +198,7 @@ fn every_rendered_line_respects_narrow_width() {
             write_path("src/a-very-long-directory/main.rs"),
             "a long reason that must wrap",
         ),
-        ApprovalChoice::AllowForSession,
+        Some(ApprovalChoice::AllowForSession),
         0,
         width,
         14,
@@ -153,7 +221,7 @@ fn detail_window_starts_at_head_and_grows_with_viewport() {
         line_text(
             &approval_frame_for_position(
                 &prompt(bash(), long_process(), reason),
-                ApprovalChoice::Deny,
+                Some(ApprovalChoice::Deny),
                 0,
                 width,
                 viewport_height,
@@ -275,7 +343,7 @@ fn detail_paging_reaches_command_suffix_and_meta() {
         line_text(
             &approval_frame_for_position(
                 &prompt(bash(), long_process(), ""),
-                ApprovalChoice::Deny,
+                Some(ApprovalChoice::Deny),
                 offset,
                 width,
                 viewport_height,
@@ -323,6 +391,100 @@ fn detail_paging_reaches_command_suffix_and_meta() {
         end.iter().any(|line| line.contains("↑ earlier")),
         "clamped end window on a short viewport should still offer paging back"
     );
+}
+
+// Covers: work that is allowed before the screen has shown its task to the end,
+// also with keys faster than the screen; a refusal that has to wait for it; the
+// history taking the keys that page through the task
+// Owner: approval prompt
+#[tokio::test]
+async fn work_starts_only_once_its_task_was_shown_to_the_end() {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut asked = bot_asks();
+    let task: Vec<_> = (0..60).map(|line| format!("    step {line}")).collect();
+    asked.details.primary.extend(task);
+    let mut screen = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut press = |app: &mut App, key: KeyEvent| {
+        assert!(!app.handle_history_key(key, &mut screen).unwrap());
+        let height = app.request_viewport_height(80, 24);
+        app.handle_approval_key(key, 80, height).unwrap();
+    };
+
+    let mut app = crate::tui::tests::test_app();
+    let (reply, mut decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(asked.clone(), reply).await;
+    let mut shown = String::new();
+    let mut frame = |app: &mut App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        shown += &terminal.backend().to_string();
+        shown.contains("step 59")
+    };
+    assert!(!frame(&mut app));
+    app.go_to_request();
+    press(&mut app, KeyCode::Down.into());
+    // Each round shows at least one new line of the 60.
+    let is_shown = (0..60).any(|_| {
+        press(&mut app, KeyCode::Enter.into());
+        assert_eq!(decision.try_recv().ok(), None);
+        press(&mut app, KeyCode::PageDown.into());
+        press(
+            &mut app,
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::SHIFT),
+        );
+        frame(&mut app)
+    });
+    assert!(is_shown);
+    for line in 0..60 {
+        assert!(shown.contains(&format!("step {line} ")), "step {line}");
+    }
+    press(&mut app, KeyCode::Enter.into());
+    assert_eq!(decision.try_recv().ok(), Some(ApprovalDecision::AllowOnce));
+
+    let (reply, mut decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(asked, reply).await;
+    app.go_to_request();
+    app.click_approval_choice(ApprovalChoice::AllowOnce, ChoiceClick::Double);
+    assert_eq!(decision.try_recv().ok(), None);
+    app.click_approval_choice(ApprovalChoice::Deny, ChoiceClick::Double);
+    assert!(decision.try_recv().is_ok());
+}
+
+// Covers: a jump in the history that answers an approval, or that does nothing
+// during a turn; one bound to a key of the approval, named as if it worked
+// Owner: approval prompt
+#[tokio::test]
+async fn jumps_leave_the_approval_and_its_own_keys_alone() {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut jump_with = |binding: &str, is_during_turn: bool| {
+        let binding: crate::keybindings::KeyBinding = binding.parse().unwrap();
+        let mut app = crate::tui::tests::test_app();
+        app.info.runtime.keybindings.jump_to_bottom = binding.clone();
+        let (reply, mut decision) = tokio::sync::oneshot::channel();
+        let composer = ApprovalComposer::new(bot_asks(), reply);
+        app.input_ui.set_composer(ComposerMode::Approval(composer));
+        // More than a page, so that paging doesn't reach the end.
+        app.insert_entry(&crate::tui::Entry::Notice("line\n".repeat(100)));
+        app.history.scroll_chrome_mut().restore(HistoryScroll::Top);
+        let chip = app.jump_to_bottom_text(80, app.jump_chip_state());
+
+        // Between turns the history is asked first.
+        let key = binding.key();
+        if is_during_turn || !app.handle_history_key(key, &mut terminal).unwrap() {
+            assert!(app.handle_approval_key_on(key, &mut terminal).unwrap());
+        }
+        let is_at_end = app.history.scroll() == HistoryScroll::Bottom;
+        (chip, is_at_end, decision.try_recv().is_ok())
+    };
+    for is_during_turn in [false, true] {
+        for binding in ["ctrl+end", "ctrl+enter", "shift+pagedown"] {
+            let chip = format!("↓ approval needed  {binding}");
+            assert_eq!(jump_with(binding, is_during_turn), (chip, true, false));
+        }
+        for own in ["pagedown", "enter"] {
+            let (chip, is_at_end, _) = jump_with(own, is_during_turn);
+            assert_eq!((chip.as_str(), is_at_end), ("↓ approval needed", false));
+        }
+    }
 }
 
 #[test]

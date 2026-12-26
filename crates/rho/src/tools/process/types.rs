@@ -159,6 +159,10 @@ pub struct Snapshot {
     pub chunks: Vec<Chunk>,
     pub exit_code: Option<i32>,
     pub terminal_detail: Option<String>,
+    /// A line for the agent above the output, once the process ended. A
+    /// script's data doesn't have it.
+    #[serde(skip)]
+    pub(crate) note: Option<String>,
 }
 pub(super) fn terminal(s: State) -> bool {
     matches!(
@@ -177,6 +181,18 @@ pub(crate) struct HostProcessView {
     /// Seconds since the most recent output chunk. None when the process has
     /// produced no output yet, and None for terminal-state rows.
     pub(crate) quiet_seconds: Option<u64>,
+}
+
+/// A process the manager still keeps, as the daemon records it.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptProcess {
+    pub(crate) started: std::time::Instant,
+    pub(crate) role: ProcessRole,
+    /// The saved conversation has its end.
+    pub(crate) told: bool,
+    /// Someone asked for its stop, rather than its session's shutdown.
+    pub(crate) stop_asked: bool,
+    pub(crate) summary: LiveProcessSummary,
 }
 
 /// Host-side view of one live process for UI rails. Not a tool action.

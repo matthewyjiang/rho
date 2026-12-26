@@ -47,15 +47,17 @@ use super::{
     started_sessions::SharedChoice,
     subagent_links::linked_subagents,
     tree::SavedTree,
+    turn_anchor::Anchor,
     PromptScope, SessionRuntime,
 };
 use crate::{
     added_dirs::AddedDirs,
     app::{
-        active_prompt::ActivePrompt, starter_report::StarterReport,
+        active_prompt::ActivePrompt, lost_work::ReadEnds, starter_report::StarterReport,
         subagent_manager::SubagentManager,
     },
     config::Config,
+    display_transcript::{DisplayRow, DisplayTranscript},
     session::{
         settled_turn::{SettledTurn, TurnEnd, TurnMark, TurnSave, UserRow},
         tree::{DisplayMarks, NodeId},
@@ -282,6 +284,11 @@ impl SessionRuntime {
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
             report: self.starter_report().cloned(),
+            read_ends: ReadEnds {
+                processes: self.built.tools.processes().cloned(),
+                subagents: self.built.tools.subagents().cloned(),
+                lost: self.lost_work().cloned(),
+            },
             display: Mutex::new(display),
         }));
         self.built
@@ -341,6 +348,7 @@ impl SessionRuntime {
             stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
         store.lock_display().mark_written(pending);
+        store.read_ends.notices_saved();
         Ok(())
     }
 
@@ -363,6 +371,9 @@ impl SessionRuntime {
         };
         let settled = prompt.settle(end);
         self.persist_turn(checkpoint, settled, Some(outcome.text()))?;
+        // Not for a turn cut off: a script it interrupted loses the answers
+        // its calls got.
+        checkpoint.0.read_ends.conversation_saved();
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -449,6 +460,17 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.save_state_with(&[])
+    }
+
+    /// Saves `row`, which the person is shown between turns, also as the
+    /// first of a new session. No model reads it.
+    pub(crate) fn save_row(&mut self, row: DisplayRow) -> anyhow::Result<()> {
+        self.stored()?;
+        self.save_state_with(&[DisplayTranscript(vec![row]).display_message()])
+    }
+
+    fn save_state_with(&mut self, shown: &[Message]) -> anyhow::Result<()> {
         self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
@@ -456,7 +478,7 @@ impl SessionRuntime {
         self.built.session.advance_revision()?;
         self.started_sessions
             .commit(self.durable_snapshot(), |snapshot| {
-                stored.save_snapshot(snapshot, &[])
+                stored.save_snapshot(snapshot, shown)
             })
     }
 }
@@ -496,6 +518,7 @@ impl DurableState {
         let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
+        let snapshot = super::ran_on::decorate(auth, snapshot);
         settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),
             auth,
@@ -566,20 +589,6 @@ enum Rollback {
     Never,
 }
 
-/// The text of `message`, if it is a model reply that calls no tool, which
-/// its turn ends on unless something makes the turn go on.
-fn ending_reply(message: &Message) -> Option<String> {
-    message
-        .completed_assistant_content()?
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(Some(text.as_str())),
-            ContentBlock::ToolCall(_) => Some(None),
-            ContentBlock::Image(_) => None,
-        })
-        .collect()
-}
-
 struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
@@ -597,6 +606,8 @@ struct CheckpointStore {
     /// starter. The run saves each model reply as it is complete, before
     /// anything makes the turn go on past it.
     report: Option<StarterReport>,
+    /// The ends of the session's work that the saves settle.
+    read_ends: ReadEnds,
     /// Never held while a save writes: the run's pump and whoever steers the
     /// turn take it on async workers. So only the turn's order keeps its
     /// saves one at a time, and two at once would write the same rows.
@@ -613,8 +624,8 @@ impl CheckpointStore {
     /// Saves `snapshot` to the session file.
     fn save_now(&self, snapshot: SessionSnapshot) -> anyhow::Result<()> {
         if let Some(report) = &self.report {
-            if let Some(reply) = snapshot.history().last().and_then(ending_reply) {
-                report.replied(&reply);
+            if let Some(last) = snapshot.history().last() {
+                report.saved(last);
             }
         }
         let snapshot = self.state.decorate(snapshot);
@@ -627,6 +638,8 @@ impl CheckpointStore {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
             self.lock_display().mark_written(pending);
+            // No call runs during a save, so it has every answer.
+            self.read_ends.conversation_saved();
         }
         Ok(())
     }
@@ -673,9 +686,9 @@ impl SessionStore for CheckpointStore {
 /// everything the run appends. Display shows the user's message as sent in
 /// its place, then the appended rows as they are, except that background
 /// results show the rows recorded for them.
-/// A compaction can rewrite history before or during the turn, so once the
-/// anchor no longer holds, appended rows are lost and the turn falls back to
-/// its recorded results and final reply.
+/// A compaction can rewrite history before or during the turn. The unwritten
+/// rows then follow the last written one, if it kept that; else they are lost
+/// and the turn falls back to its recorded results and final reply.
 #[derive(Debug)]
 struct TurnDisplay {
     /// Where in the turn its next save is.
@@ -687,6 +700,8 @@ struct TurnDisplay {
     /// What the turn's rows follow in history.
     anchor: Anchor,
     followed: Followed,
+    /// The row of history the unwritten ones follow, once there is one.
+    last: Option<Message>,
     /// Background results applied and not yet written: the model's copy
     /// and the row shown for it, in the order the run applied them.
     applied: VecDeque<(Message, Message)>,
@@ -710,30 +725,6 @@ struct Steered {
     origin: Option<MessageOrigin>,
 }
 
-/// What a turn's rows follow in history, which tells whether history still
-/// extends the turn.
-#[derive(Debug)]
-enum Anchor {
-    /// The turn's input `message` at `at`: the model's copy of the user's
-    /// message, or the last row of the history a continuation continues.
-    Input { message: Message, at: usize },
-    /// Nothing: a continuation of an empty conversation, whose rows begin
-    /// history. `first` is the first of them once a save wrote it.
-    Empty { first: Option<Message> },
-}
-
-impl Anchor {
-    /// Where the turn's rows begin in `history`; `None` once history no
-    /// longer extends the turn.
-    fn rows_start(&self, history: &[Message]) -> Option<usize> {
-        match self {
-            Self::Input { message, at } => (history.get(*at) == Some(message)).then_some(at + 1),
-            Self::Empty { first: None } => Some(0),
-            Self::Empty { first: Some(first) } => (history.first() == Some(first)).then_some(0),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Followed {
     /// History extends this turn; this many of its rows are written,
@@ -747,8 +738,8 @@ enum Followed {
 /// Which save is writing the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SaveScope {
-    /// A step checkpoint mid-run. A background result the pump has not
-    /// recorded yet may still get its row, so the save stops before it.
+    /// A step checkpoint mid-run. A background result or steer not recorded
+    /// yet may still get its row, so the save stops before it.
     Step,
     /// The turn is over: write everything, including inputs that never got
     /// a recorded row.
@@ -770,6 +761,8 @@ struct PendingRows {
     /// The first of the turn's rows in history, once it has one, for an
     /// [`Anchor::Empty`] turn that has yet to hold to it.
     first: Option<Message>,
+    /// The last row of history written, if the save writes any.
+    last: Option<Message>,
 }
 
 impl TurnDisplay {
@@ -783,6 +776,7 @@ impl TurnDisplay {
             next_save: TurnSave::Start,
             unsaved_user: Some(user),
             user_origin,
+            last: Some(input.clone()),
             anchor: Anchor::Input {
                 message: input,
                 at: history_start,
@@ -826,6 +820,7 @@ impl TurnDisplay {
                 outputs_recorded: self.outputs.recorded(),
                 followed: Followed::Lost,
                 first: None,
+                last: None,
             };
         };
         // History's first row is the turn's own once it has one.
@@ -842,6 +837,7 @@ impl TurnDisplay {
                     row.semantic(),
                     SemanticMessage::User(_) | SemanticMessage::BoundaryInput(_)
                 )
+                && !self.steered.iter().any(|steered| steered.model == *row)
             {
                 // Its display row may not be recorded yet; a later save
                 // writes it.
@@ -878,6 +874,7 @@ impl TurnDisplay {
                 counted,
             },
             first,
+            last: appended[..taken].last().cloned(),
         }
     }
 
@@ -889,6 +886,10 @@ impl TurnDisplay {
             next_save: TurnSave::Start,
             unsaved_user: None,
             user_origin: None,
+            last: match &anchor {
+                Anchor::Input { message, .. } => Some(message.clone()),
+                Anchor::Empty { .. } => None,
+            },
             anchor,
             followed: Followed::Tracking {
                 written: 0,
@@ -918,6 +919,7 @@ impl TurnDisplay {
         if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {
             *first = Some(row);
         }
+        self.last = pending.last.or_else(|| self.last.take());
     }
 
     /// Where this turn's input sits in `history` when everything after it is
@@ -951,8 +953,15 @@ impl TurnDisplay {
         let Followed::Tracking { written, counted } = self.followed else {
             return None;
         };
-        let rows = history.get(self.anchor.rows_start(history)? + written..)?;
-        Some((rows, written, counted))
+        let expected = self.anchor.rows_start(history).map(|start| start + written);
+        let start = match &self.last {
+            None => expected?,
+            Some(last) => expected
+                .filter(|start| history.get(start - 1) == Some(last))
+                .or_else(|| Some(history.iter().rposition(|row| row == last)? + 1))
+                .or(expected)?,
+        };
+        Some((history.get(start..)?, written, counted))
     }
 }
 

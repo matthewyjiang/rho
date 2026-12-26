@@ -27,8 +27,11 @@ use crate::{
     session_environment::SessionEnvironment,
 };
 
+mod answer;
 mod control;
+mod linked;
 
+pub(crate) use answer::listed;
 pub(crate) use control::queue_in_agent_budget;
 pub(super) use control::{ended_trigger_target, trigger_target};
 
@@ -134,6 +137,13 @@ impl Action {
     fn parse(mut arguments: serde_json::Value) -> serde_json::Result<Self> {
         if let Some(fields) = arguments.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
+            // Only `all` means something on another machine, so a search that
+            // names one needn't say it.
+            if fields.contains_key("machine")
+                && fields.get("action").and_then(serde_json::Value::as_str) == Some("search")
+            {
+                fields.entry("scope").or_insert_with(|| "all".into());
+            }
         }
         if let Some(call) = control::Call::parse(&arguments) {
             return Ok(Self::Control(call));
@@ -280,6 +290,11 @@ impl Tool for Sessions {
         }
     }
 
+    /// The control actions' data: the history actions answer with text alone.
+    fn output_schema(&self) -> Option<serde_json::Value> {
+        Some(answer::schema())
+    }
+
     fn security(&self) -> ToolSecurity {
         ToolSecurity::built_in([CapabilityKind::Read, CapabilityKind::SessionControl])
     }
@@ -305,6 +320,9 @@ impl Tool for Sessions {
             {
                 Action::Index(request) => match self.reach {
                     Reach::All => request,
+                    Reach::Own if linked::names_machine(&request) => {
+                        return Err(invalid(OWN_ONLY.to_owned()))
+                    }
                     Reach::Own => request.in_scope(Scope::Current),
                 },
                 Action::Recall(request) => {
@@ -320,9 +338,7 @@ impl Tool for Sessions {
                     return Ok(self.prepare_recall(recall, request));
                 }
                 Action::Control(_) if self.reach == Reach::Own => {
-                    return Err(invalid(
-                        "This session reaches only its own conversation: search, read with an anchor, or recall.".to_owned(),
-                    ));
+                    return Err(invalid(OWN_ONLY.to_owned()));
                 }
                 Action::Control(mut call) => {
                     call.handoff = handoff;
@@ -356,40 +372,54 @@ impl Tool for Sessions {
                 .clone()
                 .map_err(|message| ToolError::new(ToolErrorKind::Execution, message))?;
             let current = self.current()?;
+            let (place, request) = linked::place(request, &root, workspace.root(), || {
+                control::caller(
+                    rho_protocol::SessionId::new(current.as_str()),
+                    &self.environment,
+                    crate::app::session_control::Limits::NONE,
+                )
+            })?;
             let capabilities = [CapabilityRequest::read_path(
                 root.clone(),
                 PathScope::UnrestrictedFilesystem,
                 CapabilitySource::built_in_tool("sessions"),
             )];
-            let access = ToolResourceAccess::exclusive(ToolResource::directory_tree(&root));
+            let access = place
+                .is_here()
+                .then(|| ToolResourceAccess::exclusive(ToolResource::directory_tree(&root)));
             let max_output_bytes = self.max_output_bytes;
             Ok(PreparedToolInvocation::resource_aware(
-                [access],
+                access,
                 capabilities,
                 metadata(),
                 move |context| {
                     Box::pin(async move {
                         let cancellation = context.cancellation().clone();
-                        tokio::task::spawn_blocking(move || {
-                            crate::session::search::execute(
-                                &root,
-                                Caller {
-                                    id: &current,
-                                    cwd: workspace.root(),
-                                    added_dirs: workspace.granted_roots(),
-                                },
-                                request,
-                                max_output_bytes,
-                                crate::app::row_locations,
-                                &cancellation,
-                            )
+                        let token = cancellation.clone();
+                        let here = async move |request, budget| {
+                            tokio::task::spawn_blocking(move || {
+                                crate::session::search::execute(
+                                    &root,
+                                    Caller {
+                                        id: &current,
+                                        cwd: workspace.root(),
+                                        added_dirs: workspace.granted_roots(),
+                                    },
+                                    request,
+                                    budget,
+                                    crate::app::row_locations,
+                                    &token,
+                                )
+                                .map_err(execution_error)
+                            })
+                            .await
+                            .map_err(|error| {
+                                ToolError::new(ToolErrorKind::Execution, error.to_string())
+                            })?
+                        };
+                        linked::run(place, request, max_output_bytes, here, &cancellation)
+                            .await
                             .map(ToolOutput::text)
-                            .map_err(execution_error)
-                        })
-                        .await
-                        .map_err(|error| {
-                            ToolError::new(ToolErrorKind::Execution, error.to_string())
-                        })?
                     })
                 },
             ))
@@ -454,8 +484,12 @@ impl Sessions {
     }
 }
 
+/// Refuses a session that reaches only its own conversation another's.
+const OWN_ONLY: &str =
+    "This session reaches only its own conversation: search, read with an anchor, or recall.";
+
 /// What the history actions do.
-const HISTORY_SEARCH: &str = "History: `search` finds literal terms (all must match, stemmed, not regex) in earlier sessions of your repos, leaving out subagent and workflow sessions; `scope` is `repo` by default, `worktree`, `all`, or `current` for this conversation's own earlier turns. `read` expands a result's `anchor` under the same `scope`; page with `next_start` or `next_anchor`.";
+const HISTORY_SEARCH: &str = "History: `search` finds literal terms (all must match, stemmed, not regex) in earlier sessions of your repos, leaving out subagent and workflow sessions; `scope` is `repo` by default, `worktree`, `all`, or `current` for this conversation's own earlier turns. `machine` searches a linked machine instead, or `\"*\"` this one and every linked one, always over `all`; `read` takes such a hit's `session` as it is. `read` expands a result's `anchor`, one of this conversation's with `scope` `current`; page with `next_start` or `next_anchor`.";
 
 /// What recall does, where the tool offers it.
 const RECALL: &str =
@@ -469,6 +503,7 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
     let mut schema = history_schema(recall);
     if let Some(properties) = schema["properties"].as_object_mut() {
         properties.remove("scope");
+        properties.remove("machine");
         properties.remove("refresh");
     }
     rho_sdk::model::ToolSpec {
@@ -479,10 +514,10 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
 }
 
 /// What the control actions do, where the daemon hosts sessions.
-const CONTROL: &str = "\nControl, through a running rho daemon: `list` sessions; `new` starts one in a workspace (absolute path; a `lead` gets its own folder without one) with a first prompt, optionally as an `agent`, `model` or `runtime`, and returns its id; `prompt` starts its next turn; `steer` adds input to a running turn; `cancel` stops the turn; `wait` waits for it to settle or need input and returns its state and final answer; `read` without an anchor pages its transcript; `answer` answers or declines a question it asked, from `wait`'s inputs or your notification. `new` and `list` take a linked `machine` by name (`\"*\"` lists every machine); its sessions are `<machine>:<id>`, which every action takes, and a bare id is this machine's. The session reads your prompt as from this session, so don't label it. It runs one level deeper and may queue for the agent budget. Its approvals wait for a person. Answer only what your instructions settle.";
+const CONTROL: &str = "\nControl, through a running rho daemon: `list` sessions (a `worktree`'s `path` is its `workspace` unless named); `new` starts one in a workspace (absolute path; a `lead` gets its own folder without one) with a first prompt, optionally as an `agent`, `model` or `runtime`, and returns its id; `prompt` starts its next turn or joins the running one, and says which; `cancel` stops the turn; `wait` waits for it to settle or need input and returns its state and final answer; `read` without an anchor pages its transcript; `answer` answers or declines a question it asked, from `wait`'s inputs or your notification. `new` and `list` take a linked `machine` by name (`\"*\"` lists every machine); its sessions are `<machine>:<id>`, which every action takes, and a bare id is this machine's. The session reads your prompt as from this session, so don't label it. It runs one level deeper and may queue for the agent budget. Its approvals wait for a person. Answer only what your instructions settle.";
 
 /// What a session the daemon tells of its turns learns of it.
-const TOLD: &str = "\nrho tells you in a [session notification] when a turn you started ends or asks a question, so end your turn instead of calling `wait`. A session that reports to its starter tells you only when it reports or stops, so a prompt you send it meanwhile tells you nothing. A question you leave unanswered when your turn ends goes up to the session that started you if you report to one, else to the person.";
+const TOLD: &str = "\nrho tells you in a [session notification] when a turn you started ends or asks a question, or one you joined ends, so end your turn instead of calling `wait`. A session that reports to its starter tells you only when it reports or stops, so a prompt you send it meanwhile tells you nothing. A question you leave unanswered when your turn ends goes up to the session that started you if you report to one, else to the person.";
 
 /// The tool's arguments: every action's, flat, as models fill them in;
 /// recall's only where the tool reads elided results from `recall`.
@@ -508,7 +543,8 @@ fn history_schema(recall: Option<&RecallStore>) -> serde_json::Value {
             "action":{"type":"string","enum":actions},
             "refresh":{"type":"boolean","description":"Rescan session files changed outside rho"},
             "query":{"type":"string","description":"Literal search terms; required for search"},
-            "scope":{"type":"string","enum":["repo","worktree","all","current"],"description":"Default repo. Reads use their search's scope"},
+            "scope":{"type":"string","enum":["repo","worktree","all","current"],"description":"Default repo, for reads all"},
+            "machine":{"type":"string","description":"For search: a linked machine's name, or `*` for this one and every linked one"},
             "since":{"type":"string","description":"For search: only messages from this date on, `YYYY-MM-DD` or RFC 3339"},
             "until":{"type":"string","description":"For search: only messages up to this date"},
             "limit":{"type":"integer","minimum":1,"description":"Search results; default 5"},

@@ -9,7 +9,8 @@ use rho_protocol::{
     TriggerTarget, TriggerTime,
 };
 
-use super::limits::LimitReached;
+use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
+use crate::control_chars::{escape_controls, LineBreaks};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.
@@ -50,6 +51,23 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
     }
 }
 
+/// When `trigger` runs, and which it is: `Every hour, as trigger ci-main`.
+pub(crate) fn as_trigger(trigger: &Trigger) -> String {
+    let time = when(trigger.when.as_ref());
+    format!("{time}, as trigger {}", trigger.name)
+}
+
+/// [`as_trigger`] with the prompt, for a request that has no other place for
+/// it: `Every hour, as trigger ci-main: "Look at CI."` An agent wrote the
+/// prompt, so it comes last, quoted and escaped: nothing in it passes for
+/// Rho's own words.
+pub(crate) fn in_full(trigger: &Trigger) -> String {
+    // Not `{:?}`, which also escapes parts of letters and of emoji.
+    let prompt = trigger.prompt.replace('\\', r"\\").replace('"', r#"\""#);
+    let prompt = escape_controls(&prompt, LineBreaks::Escape);
+    format!("{}: \"{prompt}\"", as_trigger(trigger))
+}
+
 fn every(seconds: u64) -> String {
     for (unit, name) in [(24 * 60 * 60, "day"), (60 * 60, "hour"), (60, "minute")] {
         if seconds == unit {
@@ -85,26 +103,36 @@ pub(crate) enum Standing<'a> {
     Running,
     /// A run waits for its busy session.
     Waiting,
-    /// The last turn in its last run's session failed.
+    /// The last turn in its last run's session failed, or a stop of Rho cut
+    /// it off.
     Failed,
     Paused,
-    /// Until this unix second.
-    LimitReached(u64),
+    LimitReached {
+        limit: u32,
+        /// The unix second it lasts until.
+        until: u64,
+    },
     Ready,
 }
 
 impl<'a> Standing<'a> {
     pub(crate) fn of(listed: &'a ListedTrigger) -> Self {
         let last = listed.last_run.as_ref().map(|run| run.state);
+        let cut_off = last == Some(JobState::Interrupted) && last_run_failed(listed);
         match &listed.held {
             _ if last == Some(JobState::WaitingForInput) => Self::NeedsYou,
             Some(TriggerHold::CheckFailed { message }) => Self::CheckFailed(message),
             Some(TriggerHold::NotOpened { message }) => Self::NotOpened(message),
             _ if last.is_some_and(JobState::in_progress) => Self::Running,
             Some(TriggerHold::Waiting) => Self::Waiting,
-            _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) => Self::Failed,
+            _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) || cut_off => {
+                Self::Failed
+            }
             _ if listed.trigger.paused => Self::Paused,
-            Some(TriggerHold::Limit { until }) => Self::LimitReached(*until),
+            Some(TriggerHold::Limit { until }) => Self::LimitReached {
+                limit: runs_a_day(&listed.trigger),
+                until: *until,
+            },
             None | Some(_) => Self::Ready,
         }
     }
@@ -118,7 +146,7 @@ impl<'a> Standing<'a> {
             Self::Waiting => "Waiting",
             Self::Failed => "Turn failed",
             Self::Paused => "Paused",
-            Self::LimitReached(_) => "Limit reached",
+            Self::LimitReached { .. } => "Limit reached",
             Self::Ready => "Ready",
         }
     }
@@ -127,9 +155,9 @@ impl<'a> Standing<'a> {
     pub(crate) fn why<Z: TimeZone>(self, now: u64, zone: &Z) -> Option<String> {
         match self {
             Self::CheckFailed(message) | Self::NotOpened(message) => Some(message.to_owned()),
-            Self::LimitReached(until) => Some(format!(
+            Self::LimitReached { limit, until } => Some(format!(
                 "{}; it may run again from {}",
-                LimitReached::Runs { until },
+                LimitReached::Runs { limit, until },
                 clock(until, now, zone)
             )),
             Self::NeedsYou
@@ -142,8 +170,23 @@ impl<'a> Standing<'a> {
     }
 }
 
-/// When a trigger runs next and did last, where, and whose agent added it.
-/// What a narrow list may cut comes last.
+/// Whether the turn of its last run is the one that failed last.
+fn last_run_failed(listed: &ListedTrigger) -> bool {
+    match (&listed.last_run, &listed.last_failure) {
+        (Some(last), Some(failure)) => last.at == failure.at,
+        _ => false,
+    }
+}
+
+/// `up to 200 a day`; `None` for the normal limit.
+fn daily_limit(trigger: &Trigger) -> Option<String> {
+    let limit = runs_a_day(trigger);
+    (limit != RUNS_A_DAY).then(|| format!("up to {limit} a day"))
+}
+
+/// When a trigger runs next and did last, when an earlier run failed, its own
+/// limit, where, and whose agent added it. What a narrow list may cut comes
+/// last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
         TriggerTarget::Session { session } => format!("session {}", short(session)),
@@ -159,25 +202,39 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .last_run
         .as_ref()
         .map(|run| format!("last {}", ran_at(run.at, run.due, now, zone)));
+    let failed = listed
+        .last_failure
+        .as_ref()
+        // Unless its standing says so.
+        .filter(|_| !(last_run_failed(listed) && Standing::of(listed) == Standing::Failed))
+        .map(|failure| format!("failed {}", clock(failure.at, now, zone)));
     let added_by = listed
         .added_by
         .as_ref()
         .map(|session| format!("added by session {}", short(session)));
-    [next, last, Some(place), added_by]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        next,
+        last,
+        failed,
+        daily_limit(&listed.trigger),
+        Some(place),
+        added_by,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn short(session: &SessionId) -> String {
     session.as_str().chars().take(8).collect()
 }
 
-/// `Added trigger ci-main · Every hour`.
+/// `Added trigger ci-main · Every hour`, and its own limit if it has one.
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    format!("Added trigger {} · {time}{paused}", trigger.name)
+    let limit = daily_limit(trigger).map_or_else(String::new, |limit| format!(" · {limit}"));
+    format!("Added trigger {} · {time}{limit}{paused}", trigger.name)
 }
 
 /// That `trigger` was added, with what its new check `printed`.

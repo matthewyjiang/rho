@@ -10,26 +10,48 @@ use std::collections::{HashMap, HashSet};
 use rho_a2ui::{ChildList, Component, Property, Surface};
 use serde_json::Value;
 
-/// The ids of the components the root of `surface` reaches, its own too.
-pub(super) fn reached(surface: &Surface) -> HashSet<&str> {
-    let by_id: HashMap<&str, &Component> = surface
-        .components()
-        .iter()
-        .map(|component| (component.id(), component))
-        .collect();
-    let mut reached = HashSet::new();
-    let mut pending = vec!["root"];
-    while let Some(id) = pending.pop() {
-        let Some(component) = by_id.get(id) else {
-            continue;
-        };
-        if reached.insert(id) {
-            for property in component.properties().values() {
-                push_children(property, &mut pending);
+/// A surface's components by id, to follow what they are made of.
+pub(crate) struct Components<'a>(HashMap<&'a str, &'a Component>);
+
+impl<'a> Components<'a> {
+    pub(crate) fn of(surface: &'a Surface) -> Self {
+        let components = surface.components().iter();
+        Self(
+            components
+                .map(|component| (component.id(), component))
+                .collect(),
+        )
+    }
+
+    /// The catalog name of the component `id`.
+    pub(crate) fn kind(&self, id: &str) -> Option<&'a str> {
+        self.0.get(id).map(|component| component.kind())
+    }
+
+    /// The ids of the components `from` reach, their own too.
+    pub(crate) fn reached<'s>(&self, from: impl IntoIterator<Item = &'s str>) -> HashSet<&'a str>
+    where
+        'a: 's,
+    {
+        let mut reached = HashSet::new();
+        let mut pending: Vec<&'s str> = from.into_iter().collect();
+        while let Some(id) = pending.pop() {
+            let Some(component) = self.0.get(id) else {
+                continue;
+            };
+            if reached.insert(component.id()) {
+                for property in component.properties().values() {
+                    push_children(property, &mut pending);
+                }
             }
         }
+        reached
     }
-    reached
+}
+
+/// The ids of the components the root of `surface` reaches, its own too.
+pub(super) fn reached(surface: &Surface) -> HashSet<&str> {
+    Components::of(surface).reached(["root"])
 }
 
 /// What a call took off a surface that was as `before` and is as `after`: the
@@ -65,7 +87,9 @@ pub(super) fn misplaced(
 ) -> Option<String> {
     let had = before.map(reached).unwrap_or_default();
     let has = reached(after);
-    let defined = defined(messages);
+    let defined: HashSet<_> = definitions(messages)
+        .filter_map(|component| component.get("id")?.as_str())
+        .collect();
     after.components().iter().map(Component::id).find_map(|id| {
         match (defined.contains(id), has.contains(id)) {
             (true, false) => Some(format!("Component '{id}' is not reachable from 'root'")),
@@ -78,8 +102,8 @@ pub(super) fn misplaced(
     })
 }
 
-/// The ids of the components `messages` define.
-fn defined(messages: &[Value]) -> HashSet<&str> {
+/// The components `messages` define.
+pub(super) fn definitions(messages: &[Value]) -> impl Iterator<Item = &Value> {
     messages
         .iter()
         .flat_map(|message| {
@@ -88,8 +112,6 @@ fn defined(messages: &[Value]) -> HashSet<&str> {
                 .filter_map(|kind| message.get(kind)?.get("components")?.as_array())
         })
         .flatten()
-        .filter_map(|component| component.get("id")?.as_str())
-        .collect()
 }
 
 /// Adds the ids of the children `property` names.

@@ -59,6 +59,11 @@ pub(super) fn migrate_index_with_hook(
             "unsupported session index schema {version} (maximum supported: {INDEX_SCHEMA_VERSION})"
         );
     }
+    let is_new: bool = transaction.query_row(
+        "select not exists(select 1 from sqlite_schema)",
+        [],
+        |row| row.get(0),
+    )?;
     if version > 0 {
         validate_legacy_index_columns(&transaction)?;
     }
@@ -131,6 +136,7 @@ pub(super) fn migrate_index_with_hook(
     transaction.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
     before_commit(&transaction)?;
     crate::session::search_journal::install(&transaction)?;
+    crate::session::clearing::install(&transaction, is_new)?;
     transaction.commit()?;
     Ok(())
 }

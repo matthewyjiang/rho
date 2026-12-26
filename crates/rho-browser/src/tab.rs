@@ -8,26 +8,33 @@
 //!
 //! One that is neither, because something it asked for never answers, may
 //! still be readable: [`early`] says when a wait for it ends all the same, its
-//! loading left to go on. [`Tab::take_still_loading`] then says what for.
+//! loading left to go on. A page may also send the tab on to another, and
+//! [`journey`] says when a wait goes along. [`Tab::take_unfinished`] says what
+//! the wait left open.
 
-use crate::capture::UnderWay;
+use crate::capture::{TabCapture, UnderWay};
 use crate::cdp::emulation::SetDeviceMetricsOverride;
 use crate::cdp::page::{
-    self, DialogKind, FrameStartedLoading, FrameStoppedLoading, GetFrameTree, GetNavigationHistory,
-    HandleJavaScriptDialog, JavascriptDialogOpening, LifecycleEvent, NavigateToHistoryEntry,
-    NavigatedWithinDocument, SetLifecycleEventsEnabled, StopLoading,
+    self, DialogKind, FrameStartedLoading, FrameStartedNavigating, GetFrameTree,
+    GetNavigationHistory, HandleJavaScriptDialog, JavascriptDialogOpening, NavigateToHistoryEntry,
+    SetLifecycleEventsEnabled, StopLoading,
 };
-use crate::cdp::target::{CloseTarget, CreateTarget, GetTargetInfo, TargetInfo};
-use crate::cdp::{BrowserContextId, FrameId, TargetId};
-use crate::{CdpError, Connection, Event, EventStream, PageSession, StreamEnd};
+use crate::cdp::runtime::Evaluate;
+use crate::cdp::target::{
+    CloseTarget, CreateTarget, GetTargetInfo, InspectorTargetCrashed, TargetInfo,
+};
+use crate::cdp::{BrowserContextId, EventKind, FrameId, TargetId};
+use crate::{CdpError, Connection, EventStream, PageSession, StreamEnd};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 mod early;
+mod journey;
 mod still_loading;
 
+use journey::{Ended, First, Goal, Journey, Stage};
 use still_loading::Noted;
-pub use still_loading::StillLoading;
+pub use still_loading::{StillLoading, Unfinished};
 
 /// A tab's size in CSS pixels, whatever the browser's window size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +60,15 @@ pub enum LoadError {
     /// `net::ERR_NAME_NOT_RESOLVED`. The tab shows Chrome's error page.
     #[error("the page failed to load: {0}")]
     Failed(String),
+    /// The page at `from` sent the tab on to `to`, which did not load, so the
+    /// tab shows an error page.
+    #[error("{from} went on to {to}, which did not load")]
+    NextFailed {
+        from: String,
+        to: String,
+        /// Such as `net::ERR_BLOCKED_BY_CLIENT`, if the tab is captured.
+        reason: Option<String>,
+    },
     /// The address is a download, which the browser saves or refuses as its
     /// context says. The tab stays on the page it showed.
     #[error("the address is a download, not a page")]
@@ -66,6 +82,9 @@ pub enum LoadError {
     /// to.
     #[error("there is no page to go {} to in this tab's history", direction(*.0))]
     NoHistory(Step),
+    /// The page's process died. [`PageSession::crash`] says how.
+    #[error("the page's process died while it loaded")]
+    Crashed,
     /// The tab closed, or the browser exited, while the page loaded.
     #[error("the tab closed while the page loaded")]
     Closed,
@@ -88,8 +107,8 @@ pub struct Tab {
     /// Dialogs the page opened, and the tab answered, since the last
     /// [`Tab::take_dialogs`].
     dialogs: Arc<Mutex<Dialogs>>,
-    /// What the page still waited for when the latest wait for one ended.
-    still_loading: Arc<Mutex<Option<StillLoading>>>,
+    /// What the latest wait for a page left open.
+    unfinished: Arc<Mutex<Option<Unfinished>>>,
 }
 
 /// How many answered dialogs a tab keeps until they are taken; it counts
@@ -179,7 +198,7 @@ impl Tab {
             page,
             frame,
             dialogs,
-            still_loading: Arc::default(),
+            unfinished: Arc::default(),
         })
     }
 
@@ -198,11 +217,7 @@ impl Tab {
     /// that frame and its own session, or `None` if capture does not cover
     /// the tab, so that there may be some.
     pub(crate) fn isolated_frames(&self) -> Option<Vec<(FrameId, PageSession)>> {
-        self.connection
-            .capture_cell()
-            .get()
-            .and_then(|capture| capture.tab(self.page.target_id()))
-            .map(|capture| capture.isolated_frames())
+        self.capture().map(|capture| capture.isolated_frames())
     }
 
     /// The tab's main frame.
@@ -211,11 +226,23 @@ impl Tab {
     }
 
     /// Loads `url` and waits until the page is ready, or can be read while it
-    /// [goes on loading](Tab::take_still_loading), for at most `limit`
+    /// [goes on loading](Tab::take_unfinished), for at most `limit`
     /// in all: `Page.navigate` itself answers only once the server does. A
     /// move within the current document, such as to an anchor, is ready at
-    /// once.
+    /// once. A page that is ready is left to go on wherever it leads.
     pub async fn load(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
+        self.load_for(Goal::FirstReady, url, limit).await
+    }
+
+    /// As [`Tab::load`], but if a page that is ready sends the tab on to
+    /// another, the wait is for that one, within the same `limit`. If that is
+    /// still loading by then, it is stopped, so that the page before can be
+    /// read; a refresh that is only due goes ahead.
+    pub async fn load_and_follow(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
+        self.load_for(Goal::Last, url, limit).await
+    }
+
+    async fn load_for(&self, goal: Goal, url: &str, limit: Duration) -> Result<(), LoadError> {
         let noted = Noted::default();
         self.within(limit, &noted, async {
             let events = self.page.events();
@@ -232,24 +259,36 @@ impl Tab {
                 return Err(LoadError::Failed(error));
             }
             match navigated.loader_id {
-                Some(loader) => self
-                    .settle(events, Ready::of(loader), &noted)
-                    .await
-                    .map(drop),
-                None => Ok(()),
+                Some(loader) => {
+                    let journey = self.journey(First::Loader(loader), goal);
+                    self.settle(events, journey, &noted).await
+                }
+                None => Ok(Effect::Navigated),
             }
         })
         .await
+        .map(drop)
     }
 
     /// Takes `step` and waits until the page it lands on is ready, for at
     /// most `limit` in all.
     pub async fn go(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
-        let noted = Noted::default();
-        self.within(limit, &noted, self.step(step, &noted)).await
+        self.go_for(Goal::FirstReady, step, limit).await
     }
 
-    async fn step(&self, step: Step, noted: &Noted) -> Result<(), LoadError> {
+    /// As [`Tab::go`], but follows the page as [`Tab::load_and_follow`] does.
+    pub async fn go_and_follow(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
+        self.go_for(Goal::Last, step, limit).await
+    }
+
+    async fn go_for(&self, goal: Goal, step: Step, limit: Duration) -> Result<(), LoadError> {
+        let noted = Noted::default();
+        self.within(limit, &noted, self.step(goal, step, &noted))
+            .await
+            .map(drop)
+    }
+
+    async fn step(&self, goal: Goal, step: Step, noted: &Noted) -> Result<Effect, LoadError> {
         let events = self.page.events();
         match step {
             Step::Reload => {
@@ -269,101 +308,216 @@ impl Tab {
                     .await?;
             }
         }
-        self.settle(events, Ready::next_document(), noted)
+        self.settle(events, self.journey(First::NextDocument, goal), noted)
             .await
-            .map(drop)
     }
 
-    /// `load`, or [`LoadError::TimedOut`] once `limit` passes. A load
-    /// that times out, or whose caller gives up on it, is stopped: a
-    /// navigation still waiting for its server holds up the page's other
-    /// commands.
-    async fn within<T>(
+    fn journey(&self, first: First, goal: Goal) -> Journey {
+        Journey::new(self.frame.clone(), first, goal)
+    }
+
+    /// `load`, or [`LoadError::TimedOut`] once `limit` passes, unless the tab
+    /// then shows a page to return. A load that is not done by then, or whose
+    /// caller gives up on it, is stopped: a navigation still waiting for its
+    /// server holds up the page's other commands. A page that is ready, with no
+    /// other on its way, is left alone.
+    async fn within(
         &self,
         limit: Duration,
         noted: &Noted,
-        load: impl std::future::Future<Output = Result<T, LoadError>>,
-    ) -> Result<T, LoadError> {
-        let mut unfinished = StopOnDrop(Some(self.page.clone()));
+        load: impl std::future::Future<Output = Result<Effect, LoadError>>,
+    ) -> Result<Effect, LoadError> {
+        let mut unfinished = StopOnDrop {
+            page: Some(self.page.clone()),
+            noted,
+        };
         let loaded = tokio::time::timeout(limit, load).await;
-        let page = unfinished.0.take().expect("set above");
-        self.set_still_loading(noted.take());
+        let page = unfinished.page.take().expect("set above");
+        let left = noted.take();
+        self.set_unfinished(left.unfinished);
         match loaded {
             Ok(loaded) => loaded,
             Err(_) => {
-                stop_loading(&page).await;
-                Err(LoadError::TimedOut(limit))
+                if !left.is_at_rest {
+                    stop_loading(&page).await;
+                }
+                left.at_limit.unwrap_or(Err(LoadError::TimedOut(limit)))
             }
         }
     }
 
-    /// Waits on `events` until `ready` is reached, or for a started
-    /// navigation, until it stops with no new document. Ends early on a page
-    /// that is still loading but can be read.
+    /// Waits on `events` until the tab arrives where `journey` leads. Ends
+    /// early on a page that is still loading but can be read.
     async fn settle(
         &self,
         mut events: EventStream,
-        mut ready: Ready,
+        mut journey: Journey,
         noted: &Noted,
     ) -> Result<Effect, LoadError> {
-        let loader = loop {
-            if let Some(loader) = ready.loader() {
-                break loader.to_owned();
-            }
-            if let Some(effect) = self.next(&mut events, &mut ready).await? {
-                return Ok(effect);
-            }
-        };
-        let readable = still_loading::readable(self, &loader, noted);
-        tokio::pin!(readable);
         loop {
-            tokio::select! {
-                biased;
-                ended = self.next(&mut events, &mut ready) => {
-                    if let Some(effect) = ended? {
-                        noted.set(None);
-                        return Ok(effect);
-                    }
+            let stage = journey.stage();
+            let ended = self.leg(&stage, &mut events, &mut journey, noted).await?;
+            match ended {
+                None => {}
+                Some(Ended::Arrived) => return Ok(Effect::Navigated),
+                Some(Ended::Stopped) => return Ok(Effect::Stopped),
+                Some(Ended::NextFailed { from, to, loader }) => {
+                    noted.fail(LoadError::NextFailed {
+                        from: from.clone(),
+                        to: to.clone(),
+                        reason: None,
+                    });
+                    // The capture hears why on a session of its own, so maybe
+                    // later.
+                    let reason = self.failed(&loader, |_| true);
+                    let reason = tokio::time::timeout(ANSWER_LIMIT, reason).await.ok();
+                    return Err(LoadError::NextFailed { from, to, reason });
                 }
-                () = &mut readable => return Ok(Effect::Navigated),
             }
         }
     }
 
-    /// How the wait for `ready` ends at the next of `events`, if it does.
-    async fn next(
+    /// Waits while `journey` is at `stage`, and says how the wait ended, if it
+    /// did.
+    async fn leg(
         &self,
+        stage: &Stage,
         events: &mut EventStream,
-        ready: &mut Ready,
-    ) -> Result<Option<Effect>, LoadError> {
-        match events.recv().await {
-            Ok(event) => Ok(ready.ends(&event, &self.frame)),
-            // The page sent thousands of events since the load began, so it is
-            // well under way; waiting longer could only end at the limit.
-            Err(StreamEnd::Lagged) => Ok(Some(Effect::Navigated)),
-            Err(StreamEnd::Closed) => Err(LoadError::Closed),
+        journey: &mut Journey,
+        noted: &Noted,
+    ) -> Result<Option<Ended>, LoadError> {
+        let meanwhile = self.meanwhile(stage, noted);
+        tokio::pin!(meanwhile);
+        // How `stage` ended without an event, once it has. Events the browser
+        // sent before that still count.
+        let mut over = None;
+        loop {
+            let event = match over {
+                None => tokio::select! {
+                    biased;
+                    event = events.recv() => event,
+                    ended = &mut meanwhile => {
+                        over = Some(ended);
+                        continue;
+                    }
+                },
+                Some(ref mut ended) => match events.queued() {
+                    Ok(Some(event)) => Ok(event),
+                    Ok(None) => {
+                        let ended = ended.take();
+                        if ended.is_none() {
+                            journey.gave_up();
+                        }
+                        return Ok(ended);
+                    }
+                    Err(end) => Err(end),
+                },
+            };
+            let ended = match event {
+                // The browser gives up any navigation with it.
+                Ok(event) if event.method == InspectorTargetCrashed::METHOD => {
+                    return Err(LoadError::Crashed);
+                }
+                Ok(event) => journey.take(&event),
+                // The page sent thousands of events since the load began, so it
+                // is well under way; waiting longer could only end at the limit.
+                Err(StreamEnd::Lagged) => Some(Ended::Arrived),
+                Err(StreamEnd::Closed) => return Err(LoadError::Closed),
+            };
+            if ended.is_some() {
+                noted.leave(None);
+            }
+            if ended.is_some() || journey.stage() != *stage {
+                return Ok(ended);
+            }
         }
+    }
+
+    /// Resolves once `stage` ends without an event that says so: with how the
+    /// wait ends then, or `None` if a navigation came to nothing. Notes what it
+    /// leaves open.
+    async fn meanwhile(&self, stage: &Stage, noted: &Noted) -> Option<Ended> {
+        noted.start(stage);
+        match stage {
+            Stage::Loading { loader } => {
+                still_loading::readable(self, loader, noted).await;
+                Some(Ended::Arrived)
+            }
+            Stage::Ready { loader } => {
+                still_loading::last_look(self, loader, noted).await;
+                Some(Ended::Arrived)
+            }
+            Stage::Stopped => {
+                self.round_trip().await;
+                Some(Ended::Stopped)
+            }
+            Stage::Coming {
+                loader: Some(loader),
+                ..
+            } => {
+                self.failed(loader, |reason| reason == "net::ERR_ABORTED")
+                    .await;
+                None
+            }
+            Stage::Coming { loader: None, .. } | Stage::Refresh { .. } => {
+                std::future::pending().await
+            }
+        }
+    }
+
+    /// Resolves once the capture of the tab, if there is one, has seen the
+    /// document of `loader` fail for a reason that `is_it` takes. Chrome sends
+    /// the tab no event for a navigation that came to nothing while the page
+    /// still loads something, such as a frame.
+    async fn failed(&self, loader: &str, is_it: impl Fn(&str) -> bool) -> String {
+        loop {
+            let failure = self
+                .capture()
+                .and_then(|capture| capture.document_failure(loader));
+            match failure {
+                Some(reason) if is_it(&reason) => return reason,
+                _ => tokio::time::sleep(still_loading::BETWEEN).await,
+            }
+        }
+    }
+
+    /// Returns once the page has answered, so that the browser has said what
+    /// happened before, or after [`ANSWER_LIMIT`].
+    async fn round_trip(&self) {
+        let nothing = Evaluate {
+            expression: "0".to_owned(),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        };
+        // A page that is gone has said all it will.
+        let _ = tokio::time::timeout(ANSWER_LIMIT, self.page.call(&nothing)).await;
+    }
+
+    fn capture(&self) -> Option<TabCapture> {
+        let capture = self.connection.capture_cell().get()?;
+        capture.tab(self.page.target_id())
     }
 
     /// What the page waits for, if the tab is captured.
     fn under_way(&self) -> Option<UnderWay> {
-        let capture = self.connection.capture_cell().get()?;
-        Some(capture.tab(self.page.target_id())?.under_way())
+        Some(self.capture()?.under_way())
     }
 
-    fn set_still_loading(&self, to: Option<StillLoading>) {
+    fn set_unfinished(&self, to: Option<Unfinished>) {
         *self
-            .still_loading
+            .unfinished
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = to;
     }
 
-    /// What the page still waited for when the latest wait for one ended, by
-    /// [`Tab::load`], [`Tab::go`] or [`Watch::settle`]: early, as it could be
-    /// read, or at its limit. `None` if the page was ready, or sent events
-    /// faster than they were read, if none was waited for, or on a second call.
-    pub fn take_still_loading(&self) -> Option<StillLoading> {
-        self.still_loading
+    /// What the latest wait for a page, such as by [`Tab::load`] or
+    /// [`Watch::settle`], left open. `None` if nothing, as far as could be
+    /// seen, or if the page sent events faster than they were read, if none was
+    /// waited for, or on a second call.
+    pub fn take_unfinished(&self) -> Option<Unfinished> {
+        self.unfinished
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
@@ -373,7 +527,7 @@ impl Tab {
     /// on a link. Call it before sending the input, then wait with
     /// [`Watch::settle`].
     pub fn watch(&self) -> Watch {
-        self.set_still_loading(None);
+        self.set_unfinished(None);
         Watch {
             events: self.page.events(),
             tab: self.clone(),
@@ -432,7 +586,7 @@ pub enum Effect {
     /// that becomes a download does, so the page stayed where it was.
     Stopped,
     /// The tab navigated, within its document or to a new one, which is
-    /// ready to read, if maybe [still loading](Tab::take_still_loading).
+    /// ready to read, if maybe [still loading](Tab::take_unfinished).
     Navigated,
 }
 
@@ -448,7 +602,7 @@ impl Watch {
     /// `drawn` resolves, which the caller makes resolve once the page has
     /// drawn a frame or two since the input, unless the tab starts a
     /// navigation first. Then it waits until the page it leads to is ready,
-    /// as [`Tab::load`] does, for at most `limit`. A navigation that ends
+    /// as [`Tab::load_and_follow`] does, for at most `limit`. A navigation that ends
     /// with no new document, such as one that became a download, leaves the
     /// page where it was.
     ///
@@ -461,6 +615,8 @@ impl Watch {
         limit: Duration,
     ) -> Result<Effect, LoadError> {
         let frame = self.tab.frame.clone();
+        // It says which navigation has started just before that one has.
+        let mut journey = self.tab.journey(First::Started, Goal::Last);
         tokio::pin!(drawn);
         loop {
             tokio::select! {
@@ -473,6 +629,8 @@ impl Watch {
                             if started.frame_id == frame {
                                 break;
                             }
+                        } else if event.parse::<FrameStartedNavigating>().is_some() {
+                            journey.take(&event);
                         }
                     }
                     // Thousands of events since the input: whatever it set
@@ -485,97 +643,14 @@ impl Watch {
         }
         let tab = self.tab;
         let noted = Noted::default();
-        tab.within(
-            limit,
-            &noted,
-            tab.settle(self.events, Ready::started(), &noted),
-        )
-        .await
+        tab.within(limit, &noted, tab.settle(self.events, journey, &noted))
+            .await
     }
 }
 
-/// The lifecycle events at which a page is ready to read.
-const READY_AT: [&str; 2] = ["load", "networkAlmostIdle"];
-
-/// Which document a wait is for, and what it has seen of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Ready {
-    /// The document of this loader, from a navigation that named it.
-    Loader(String),
-    /// Whatever the frame does next: a new document, whose loader its
-    /// `init` event names, or a move within the current one.
-    NextDocument { loader: Option<String> },
-    /// As [`Ready::NextDocument`], for a navigation the frame has started,
-    /// which may yet stop with no new document, as a download does.
-    Started { loader: Option<String> },
-}
-
-impl Ready {
-    pub(crate) fn of(loader: String) -> Self {
-        Self::Loader(loader)
-    }
-
-    pub(crate) fn next_document() -> Self {
-        Self::NextDocument { loader: None }
-    }
-
-    pub(crate) fn started() -> Self {
-        Self::Started { loader: None }
-    }
-
-    /// The loader of the document this waits for, once that has begun.
-    fn loader(&self) -> Option<&str> {
-        match self {
-            Self::Loader(loader) => Some(loader),
-            Self::NextDocument { loader } | Self::Started { loader } => loader.as_deref(),
-        }
-    }
-
-    /// How the wait ends at `event`, if it does: at the page being ready,
-    /// or, for a started navigation, at `frame` stopping loading before a
-    /// new document began. A back, forward or reload may stop loading the
-    /// document it leaves first, so it waits on.
-    pub(crate) fn ends(&mut self, event: &Event, frame: &FrameId) -> Option<Effect> {
-        if self.reached(event, frame) {
-            return Some(Effect::Navigated);
-        }
-        let stopped = matches!(self, Self::Started { loader: None })
-            && event
-                .parse::<FrameStoppedLoading>()
-                .and_then(Result::ok)
-                .is_some_and(|stopped| stopped.frame_id == *frame);
-        stopped.then_some(Effect::Stopped)
-    }
-
-    /// Whether `event` makes `frame`'s page ready. Events of other frames,
-    /// and of the document the frame is leaving, do not.
-    fn reached(&mut self, event: &Event, frame: &FrameId) -> bool {
-        if let Some(Ok(moved)) = event.parse::<NavigatedWithinDocument>() {
-            return moved.frame_id == *frame && self.loader().is_none();
-        }
-        let Some(Ok(step)) = event.parse::<LifecycleEvent>() else {
-            return false;
-        };
-        if step.frame_id != *frame {
-            return false;
-        }
-        match self {
-            Self::Loader(loader)
-            | Self::NextDocument {
-                loader: Some(loader),
-            }
-            | Self::Started {
-                loader: Some(loader),
-            } => *loader == step.loader_id && READY_AT.contains(&step.name.as_str()),
-            Self::NextDocument { loader } | Self::Started { loader } => {
-                if step.name == "init" {
-                    *loader = Some(step.loader_id);
-                }
-                false
-            }
-        }
-    }
-}
+/// How long a page that is ready has to answer before the wait for it ends. One
+/// whose scripts keep it busy for longer would not answer a read either.
+const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 
 /// How long stopping a load may take. `Page.stopLoading` answered within
 /// 2 ms while a navigation waited on a silent server; a page too busy to
@@ -587,12 +662,16 @@ async fn stop_loading(page: &PageSession) {
 }
 
 /// Stops the page's load when dropped holding it, as when the caller of
-/// [`Tab::load`] gives up before the load ends.
-struct StopOnDrop(Option<PageSession>);
+/// [`Tab::load`] gives up before the load ends, unless the wait has noted that
+/// there is nothing to stop.
+struct StopOnDrop<'a> {
+    page: Option<PageSession>,
+    noted: &'a Noted,
+}
 
-impl Drop for StopOnDrop {
+impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
-        let Some(page) = self.0.take() else {
+        let Some(page) = self.page.take().filter(|_| !self.noted.is_at_rest()) else {
             return;
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -633,7 +712,3 @@ fn answer_dialogs(page: PageSession, dialogs: Arc<Mutex<Dialogs>>) {
         }
     });
 }
-
-#[cfg(test)]
-#[path = "tab_tests.rs"]
-mod tests;

@@ -138,6 +138,8 @@ Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 
+Don't use a form for passwords, tokens or keys. Rho refuses new `TextField` components with `variant="obscured"`, including in updates. Older forms still work, but the bullets only hide what you type on screen. See [Secrets](#secrets).
+
 The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic and Rho catalogs and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
 
 | Argument | Meaning |
@@ -147,6 +149,8 @@ The `ui` tool lets the model show the user a small interface in the transcript, 
 | `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session. |
 
 One call shows or updates one surface, called directly or from a [`codemode`](/tools-workspace/codemode) script, which can show several. A component that an update leaves out of the tree under `root` is removed, and the result's `removed` names it, without the ones inside it, unless the call waits. What the user typed or opened elsewhere on the surface stays. To put it back, an update has to define it again with its parts; naming it alone is an error. A component the call itself defines but leaves out is the call's error. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
+
+The transcript says what you answered, on one line: `Which token store? File`, or `4 answers: File, UTC, Merge, Keep` for several, and for several actions that reach the model together. Open the row to read each question with its answer. The question is the title of the `Collapsible` around the control, or else the control's label. A control with no value is left out, and a value the agent filled in counts once you send it. A password field shows only that it was filled in; the model still gets its value when the button sends it. The row keeps these words when the agent changes or removes the item later. An action that a waiting call returns is that call's result and gets no row.
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
@@ -166,7 +170,7 @@ A question left on a surface after the turn ended would be easy to miss, so the 
 
 The terminal UI centers a surface in the transcript under the card of the `ui` call that showed it. The rounded frame fills the available width up to 80 columns. The key hints line up with its left edge. The frame takes the accent color while the surface has the keyboard.
 
-The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
+The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated; a [long list](#long-lists) shows part of its rows at a time.
 
 A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
 
@@ -177,22 +181,32 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
-| `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
+| `Esc` | Return the keyboard to the composer, or clear a [search](#long-lists) first. During a turn, a second `Esc` aborts the turn as usual |
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
-What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. Passwords are never kept. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
+What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. The terminal skips obscured fields when saving drafts. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
 After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Choices, checkboxes and other input among a `Collapsible`'s actions lock too when the button's event names their values in its context or message: they turn dim until that item changes or the turn ends. `sendDataModel` alone locks none, since it sends every value with every button. In a list whose rows come from data, when the agent changes any row, the choices of all rows unlock. If you go to another session and come back during that turn, a sent choice is open again and shows what the agent last set there. An item you had not answered stays open. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
+
+#### Long lists
+
+A vertical `List` of 20 rows or more gets a search above its rows, with their number. The agent writes the same `List` as for a short one, and dividers between rows don't count. Below the search, the list shows about ten lines of rows and follows the keyboard; `↑ 12 more` and `↓ 60 more` count the rows outside.
+
+- Typing on the search shows the rows that contain every word you type, in any order and in upper or lower case. It covers texts, titles, button labels, tab titles and media descriptions, and closed content too. A row can therefore match by a word in its closed details; it stays closed.
+- `Tab`, `Down` or `Enter` goes on to the first match. `Esc` on the search clears it, and a second `Esc` leaves the surface.
+- A hidden row keeps what you opened or answered in it. The search is never sent to the agent, and it stays while the agent updates the surface.
+
+A list gets no search if any of its rows holds an input, such as a `ChoicePicker`, a `CheckBox` or a `TextField`, even in closed content: the search could hide a question that is still open. Such a list shows all its rows.
 
 The terminal draws these components:
 
 | Component | Drawn as |
 | --- | --- |
 | `Text` | Markdown, as in an assistant reply. Headings are bold. Captions use quieter text |
-| `Row`, `Column`, `List` | Rows and horizontal lists put children side by side and stack them if they get too narrow. A row uses `justify` for spacing and `align` for vertical alignment. Children with `weight` share the remaining width. Columns and vertical lists use `align` horizontally and leave a blank line between groups |
+| `Row`, `Column`, `List` | Rows and horizontal lists put children side by side and stack them if they get too narrow. A row uses `justify` for spacing and `align` for vertical alignment. Children with `weight` share the remaining width. Columns and vertical lists use `align` horizontally and leave a blank line between groups. A vertical `List` of 20 rows or more has a [search](#long-lists) |
 | `Card` | A card at the root uses the surface frame. Cards inside the surface have a dim border, with no further border around cards nested inside them. A line of bold text that opens a card is its title |
 | `Button` | `[ Label ]`, and `[[Label]]` in the accent color for a primary button. A borderless button is its label underlined. Only the button the keyboard is on is filled |
 | `CheckBox` | `■ label` when checked, `□ label` when not |
@@ -220,6 +234,8 @@ A daemon session's agent can link pull requests to its session and have the daem
 `watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
+
+Never enter a secret on a [surface](#surfaces), even if the field shows bullets. Submitted values reach the model and are saved in the session file. Use the masked `request_secret` prompt instead. If your session doesn't offer it, set up the secret outside the conversation.
 
 When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. A secret has at least 8 characters, since every occurrence of a shorter one in tool output would be masked too. The agent learns only whether you gave it, and an answer that arrives after the turn that asked ended is refused.
 

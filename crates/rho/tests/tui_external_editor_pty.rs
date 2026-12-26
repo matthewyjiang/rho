@@ -4,14 +4,14 @@
 
 use std::path::PathBuf;
 
-use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+use rho_tui_pty::{
+    write_program, IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout,
+};
 
 const ALTERNATE_SCREEN_ENTER: &[u8] = b"\x1b[?1049h";
 
 #[test]
 fn composer_round_trips_through_interactive_external_editor() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = IsolatedHome::new().unwrap();
     let editor_dir = tempfile::Builder::new()
         .prefix("rho editor test ")
@@ -20,7 +20,7 @@ fn composer_round_trips_through_interactive_external_editor() {
     let editor = editor_dir.path().join("interactive editor");
     let terminal_state = editor_dir.path().join("terminal state");
     let original_draft = editor_dir.path().join("original draft");
-    std::fs::write(
+    write_program(
         &editor,
         r#"#!/bin/sh
 stty -a > "$1"
@@ -29,9 +29,7 @@ printf 'EXTERNAL_EDITOR_READY\n'
 IFS= read -r replacement
 printf '%s\n' "$replacement" > "$3"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
 
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
     let editor_command = format!(
@@ -137,12 +135,9 @@ printf '%s\n' "$replacement" > "$3"
 
 #[test]
 fn external_editor_errors_preserve_the_composer() {
-    use std::os::unix::fs::PermissionsExt;
-
     let editor_dir = tempfile::tempdir().unwrap();
     let failing_editor = editor_dir.path().join("failing-editor");
-    std::fs::write(&failing_editor, "#!/bin/sh\nexit 7\n").unwrap();
-    std::fs::set_permissions(&failing_editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write_program(&failing_editor, "#!/bin/sh\nexit 7\n");
     let cases = [
         ("unset", None, "EDITOR is not set"),
         ("empty", Some(String::new()), "EDITOR is not set"),
@@ -198,12 +193,10 @@ fn external_editor_errors_preserve_the_composer() {
 
 #[test]
 fn editor_job_control_signals_do_not_interrupt_rho() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = IsolatedHome::new().unwrap();
     let editor_dir = tempfile::tempdir().unwrap();
     let editor = editor_dir.path().join("interruptible-editor");
-    std::fs::write(
+    write_program(
         &editor,
         r#"#!/bin/sh
 trap 'exit 130' INT
@@ -215,9 +208,7 @@ printf 'INTERRUPTIBLE_EDITOR_READY\n'
 # so a short nap keeps each trap prompt.
 while :; do sleep 0.05; done
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,
@@ -292,21 +283,17 @@ while :; do sleep 0.05; done
 
 #[test]
 fn external_editor_works_during_an_active_turn() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = IsolatedHome::new().unwrap();
     let editor_dir = tempfile::tempdir().unwrap();
     let editor = editor_dir.path().join("running-turn-editor");
-    std::fs::write(
+    write_program(
         &editor,
         r#"#!/bin/sh
 printf 'RUNNING_EDITOR_READY\n'
 IFS= read -r replacement
 printf '%s\n' "$replacement" > "$1"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
 
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
     let plan = RhoLaunchPlan::matrix(
@@ -390,15 +377,13 @@ fn minimal_mode_keeps_what_each_editor_run_printed() {
 /// Runs an editor twice that prints lines, waits for `input`, and reads only
 /// its first byte.
 fn assert_minimal_mode_keeps_printed_lines(input: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     const HANDOFF: &str = "Opening editor…";
     let home = IsolatedHome::new().unwrap();
     let editor_dir = tempfile::tempdir().unwrap();
     let editor = editor_dir.path().join("printing-editor");
     // A short run then a long one: a reply left over from the first run
     // names a row far above the second's last line.
-    std::fs::write(
+    write_program(
         &editor,
         r#"#!/bin/sh
 dir=$(dirname "$0")
@@ -416,9 +401,7 @@ dd bs=1 count=1 >/dev/null 2>&1
 stty "$saved"
 echo "$run run" > "$1"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -156,6 +156,49 @@ fn a_session_has_one_state() {
     }
 }
 
+fn no_bot(_: &SessionId, _: &Path) -> bool {
+    false
+}
+
+// Covers: the bot's sessions are counted only while they need the person, as
+// any other always is; and how a turn ends in a channel calls the person only
+// if it was theirs, while the private chat's end always does.
+// Owner: session states (pure)
+#[test]
+fn the_bots_sessions_are_counted_only_while_they_ask() {
+    let cases = [
+        ("done", job("s", JobState::Completed), false),
+        ("failed", job("s", JobState::Failed), false),
+        ("needs you", asking("s", None, &[(1, None)]), true),
+        ("surface", waiting(job("s", JobState::Running)), true),
+    ];
+    for (case, job, asks) in cases {
+        let in_state = |id: &str, by, channel: Option<&str>| JobSummary {
+            id: JobId::new(id),
+            session: Some(SessionId::new(id)),
+            prompted_by: Some(by),
+            bot_channel: channel.map(str::to_owned),
+            ..job.clone()
+        };
+        let jobs = [
+            in_state("other", PromptedBy::Person, None),
+            in_state("chat", PromptedBy::Person, None),
+            in_state("channel", PromptedBy::Agent, Some("7")),
+            in_state("channel, own turn", PromptedBy::Person, Some("7")),
+        ];
+        let open = SessionId::new("channel");
+        let calls = calling(&jobs, Some(&open), |session, _| session.as_str() == "chat");
+        let counted: Vec<_> = calls
+            .iter()
+            .map(|call| (call.session.as_str(), call.counted))
+            .collect();
+        let mut expected = vec![("other", true), ("chat", asks)];
+        expected.extend(asks.then_some(("channel", true)));
+        expected.push(("channel, own turn", asks));
+        assert_eq!(counted, expected, "{case}");
+    }
+}
+
 // Covers: a session is counted once, by its newest job; and a child's
 // turn end is its starter's to read, but its ask is the person's. What waits
 // on a session's surfaces does not hide that its turn finished.
@@ -189,6 +232,7 @@ fn the_sessions_that_call_the_person() {
     let child_board = Calling {
         session: SessionId::new("child-board"),
         name: "parcel".into(),
+        counted: true,
         call: Call::NeedsYou {
             requests: vec![],
             wait: UserWait::Questionnaire,
@@ -213,6 +257,7 @@ fn the_sessions_that_call_the_person() {
         Calling {
             session: SessionId::new("child-asks"),
             name: "Fix login".into(),
+            counted: true,
             call: Call::NeedsYou {
                 requests: vec![3, 7],
                 wait: UserWait::Questionnaire,
@@ -222,6 +267,7 @@ fn the_sessions_that_call_the_person() {
         Calling {
             session: SessionId::new("woken"),
             name: "parcel".into(),
+            counted: true,
             call: Call::Done {
                 ended_at_ms: 5,
                 for_person: false,
@@ -229,10 +275,10 @@ fn the_sessions_that_call_the_person() {
             newest_at_ms: None,
         },
     ];
-    assert_eq!(calling(&jobs, /*open*/ None), expected);
+    assert_eq!(calling(&jobs, /*open*/ None, no_bot), expected);
     // The person who opened a child hears how its turns end.
     let open = SessionId::new("child-failed");
-    let with_open: Vec<_> = calling(&jobs, Some(&open))
+    let with_open: Vec<_> = calling(&jobs, Some(&open), no_bot)
         .into_iter()
         .filter(|calling| !expected.contains(calling))
         .collect();
@@ -241,6 +287,7 @@ fn the_sessions_that_call_the_person() {
         [Calling {
             session: open,
             name: "parcel".into(),
+            counted: true,
             call: Call::Failed { ended_at_ms: 5 },
             newest_at_ms: None,
         }]

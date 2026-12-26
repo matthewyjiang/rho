@@ -115,16 +115,12 @@ impl Machine {
         std::fs::create_dir_all(&bin).unwrap();
         for (program, body) in STAND_INS {
             let path = bin.join(program);
-            std::fs::write(
+            rho_tui_pty::write_program(
                 &path,
-                format!(
+                &format!(
                     "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"{program} $*\" >>\"$here/calls.log\"\n{body}\n"
                 ),
-            )
-            .unwrap();
-            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-            std::fs::set_permissions(&path, permissions).unwrap();
+            );
         }
         let mut daemon = sandbox.rho("fixed");
         daemon
