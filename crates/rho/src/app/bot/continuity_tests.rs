@@ -2,6 +2,7 @@ use pretty_assertions::assert_eq;
 
 use super::{
     super::{
+        discord::gateway::Event,
         record::Level,
         test_support::{ask, Fake, CHANNEL, JOHN, OWNER},
         Part,
@@ -42,6 +43,18 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
         assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
         assert!(bots.take_exchanges(&chat).is_none());
         bots.delivered(CHANNEL, &talk, &ask, "posted");
+        if offset == 4 {
+            for next in [id + 1, id + 2] {
+                bots.hear(fake.at(next, OWNER, CHANNEL));
+                bots.read_ask(
+                    CHANNEL,
+                    &super::super::test_support::ask(next, None, OWNER, Level::Work),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            }
+        }
         let request = bots.take_exchanges(&chat);
         assert_eq!(request.is_some(), offset == 4);
         bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
@@ -53,7 +66,11 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
 // Owner: bot exchange lifetime
 #[tokio::test]
 async fn only_one_current_chat_can_take_a_still_linked_exchange() {
-    for removed in [false, true] {
+    for (event, expected) in [
+        (Some(Event::ServerGone(ServerId(51))), 1),
+        (Some(Event::ServerChanged(ServerId(50))), 0),
+        (None, 0),
+    ] {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let chat = SessionId::from_string("chat").unwrap();
@@ -62,7 +79,9 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
         assert!(bots
             .take_exchanges(&SessionId::from_string("wrong").unwrap())
             .is_none());
-        if removed {
+        if let Some(event) = event {
+            bots.hear(event);
+        } else {
             fake.remove(&bots, Part::Channel(CHANNEL)).await;
             bots.add_channel(CHANNEL).await.unwrap();
             bots.set_session(CHANNEL, "channel").unwrap();
@@ -75,6 +94,6 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
                 .flatten()
                 .count()
         });
-        assert_eq!(received, usize::from(!removed));
+        assert_eq!(received, expected);
     }
 }

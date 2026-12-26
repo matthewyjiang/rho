@@ -1,7 +1,7 @@
 //! A short handoff from Discord to the next private prompt. Only a post
 //! delivered in the turn answering the original @ completes an exchange.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use rho_sdk::{model::Message, SessionId};
 use serde_json::json;
@@ -68,6 +68,36 @@ impl Exchange {
 }
 
 impl Recent {
+    // Bound questions awaiting their first post independently so failed or
+    // still running turns never evict an answer the owner has already seen.
+    fn trim(&mut self) {
+        let (mut waiting, mut answered) = (0, 0);
+        let mut drop = Vec::new();
+        for (id, exchange) in self.0.iter().rev() {
+            let count = if exchange.question.is_some() && exchange.replies.is_empty() {
+                &mut waiting
+            } else {
+                &mut answered
+            };
+            *count += 1;
+            if *count > EXCHANGES {
+                drop.push(*id);
+            }
+        }
+        for id in drop {
+            self.0.remove(&id);
+        }
+    }
+
+    pub(super) fn forget_place(&mut self, place: ChannelId) {
+        self.0
+            .retain(|_, e| e.channel != place && e.ask.thread != Some(place));
+    }
+
+    pub(super) fn forget_server(&mut self, server: ServerId) {
+        self.0.retain(|_, e| e.server != server);
+    }
+
     pub(super) fn retain_linked(&mut self, record: &Record) {
         self.0
             .retain(|id, exchange| fresh(*id) && exchange.linked(record));
@@ -75,6 +105,27 @@ impl Recent {
 }
 
 impl Bots {
+    pub(super) async fn expire_exchanges(&self) {
+        loop {
+            let next = {
+                let mut state = self.state();
+                let recent = &mut state.live.recent.0;
+                recent.retain(|id, _| fresh(*id));
+                recent.keys().next().map(|id| id.at_ms() + MAX_AGE_MS)
+            };
+            let changed = self.0.question_read.notified();
+            if let Some(at) = next {
+                let ms = (at - chrono::Utc::now().timestamp_millis()).max(0);
+                tokio::select! {
+                    () = changed => {},
+                    () = tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())) => {},
+                }
+            } else {
+                changed.await;
+            }
+        }
+    }
+
     pub(super) fn read_question(&self, channel: ChannelId, ask: &Ask, message: &wire::Message) {
         let mut state = self.state();
         let State { record, live } = &mut *state;
@@ -86,6 +137,8 @@ impl Bots {
         };
         let Some(talk) = &added.talk else { return };
         if !live.can_read(channel)
+            || live.changed.contains(&added.server.id)
+            || live.refreshing == Some(added.server.id)
             || !live.servers.contains_key(&added.server.id)
             || ask.asker != discord.owner.id
             || ask.asker != message.author.id
@@ -111,9 +164,8 @@ impl Bots {
             question: Some(excerpt(&message.content)),
             replies: Vec::new(),
         });
-        if recent.len() > EXCHANGES {
-            recent.pop_first();
-        }
+        live.recent.trim();
+        self.0.question_read.notify_one();
     }
 
     pub(super) fn delivered(&self, channel: ChannelId, session: &SessionId, ask: &Ask, text: &str) {
@@ -141,6 +193,7 @@ impl Bots {
             if !exchange.replies.contains(&reply) && exchange.replies.len() < super::session::POSTS
             {
                 exchange.replies.push(reply);
+                live.recent.trim();
             }
         }
     }
@@ -155,6 +208,8 @@ impl Bots {
         let mut excerpts = Vec::new();
         for exchange in live.recent.0.values_mut() {
             if exchange.replies.is_empty()
+                || live.changed.contains(&exchange.server)
+                || live.refreshing == Some(exchange.server)
                 || !live.servers.contains_key(&exchange.server)
                 || live.unreadable.contains_key(&exchange.channel)
                 || exchange
