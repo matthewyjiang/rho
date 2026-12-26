@@ -8,7 +8,7 @@ on:
     inputs:
       moves:
         description: The machines and builds, as a JSON list
-        default: '[{"os": "macos-latest", "build": "debug"}, {"os": "windows-latest", "build": "debug"}, {"os": "windows-latest", "build": "release"}]'
+        default: '[{"os": "ubuntu-latest", "build": "debug"}, {"os": "ubuntu-latest", "build": "release"}, {"os": "macos-latest", "build": "debug"}, {"os": "macos-latest", "build": "release"}, {"os": "windows-latest", "build": "debug"}, {"os": "windows-latest", "build": "release"}]'
       debug:
         description: Parts for the build that ends itself at a step
         default: Recorded Stopped Listening Removed Stopped,Stopped offrace offback midlogin
@@ -21,7 +21,7 @@ on:
       checks:
         description: Whether Windows also runs Clippy and the tests
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read

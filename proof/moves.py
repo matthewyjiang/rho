@@ -241,8 +241,10 @@ def shared_environment(on):
 def remove(m):
     if WINDOWS:
         sh("schtasks", "/end", "/tn", m.task), sh("schtasks", "/delete", "/f", "/tn", m.task)
-        if m is bridge and os.path.exists(DEFINITION):
-            os.remove(DEFINITION)
+        # What is left of it would read as a service a person disabled.
+        definition = os.path.join(os.path.dirname(DEFINITION), m.task.split("\\")[-1] + ".xml")
+        if os.path.exists(definition):
+            os.remove(definition)
     elif MAC:
         m.bootout()
         until(lambda: m._print() is None, 10)
