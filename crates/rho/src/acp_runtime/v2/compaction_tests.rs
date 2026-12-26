@@ -440,7 +440,11 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
     let first = run(dir.path(), cut_short, Some((1, Act::Cancel))).await;
     // An agent with no turn to play refuses its prompt.
     let refused = run(dir.path(), V2Script::default(), None).await;
-    let command = run_prompt(PromptKind::Command, dir.path(), answers(), None).await;
+    let compact = V2Script {
+        turns: vec![vec![V2Step::Running, done("b"), done("b"), idle()]],
+        ..V2Script::default()
+    };
+    let command = run_prompt(PromptKind::Command, dir.path(), compact, None).await;
     let second = run(dir.path(), answers(), None).await;
     let third = run(dir.path(), answers(), None).await;
 
@@ -462,7 +466,7 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
             Ran {
                 state: RunState::Ok,
                 prompts: prompts(&["task"]),
-                shown: (0, 0),
+                shown: (1, 0),
                 owed: true,
             },
             Ran {

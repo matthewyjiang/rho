@@ -27,6 +27,8 @@ pub(crate) struct AfterCompaction {
     owed: PathBuf,
     /// Says whether the run sent the message it last made.
     sent: Option<DeliveryReceipt>,
+    /// A command must finish without a reminder, even if it compacts.
+    pub(crate) defer_to_next_run: bool,
 }
 
 impl AfterCompaction {
@@ -36,6 +38,7 @@ impl AfterCompaction {
             text,
             owed,
             sent: None,
+            defer_to_next_run: false,
         }
     }
 

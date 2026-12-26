@@ -63,9 +63,7 @@ pub(super) fn instruct(
     }
     let path = artifacts.join(INSTRUCTIONS_FILE);
     let in_prompt = artifacts.join(IN_PROMPT_FILE);
-    // Nothing goes ahead of a command of the agent's. One that compacts may
-    // still hear changed instructions after it, and again with the next
-    // message, which costs only tokens.
+    // A command leaves changed instructions for the next ordinary message.
     let carries = launch.overrides_mut().prompt_kind == PromptKind::Message;
     let (sends, again) = match (resumed, launch.resumes()) {
         (ResumedInstructions::Refreshed, _) => (false, false),

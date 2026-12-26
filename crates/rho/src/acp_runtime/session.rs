@@ -97,6 +97,9 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 /// it would carry stays with the overrides, undelivered.
 fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
     if request.overrides.prompt_kind == PromptKind::Command {
+        if let Some(after) = &mut request.overrides.after_compaction {
+            after.defer_to_next_run = true;
+        }
         return SentPrompt {
             prompt: request.prompt.clone(),
             carried: Vec::new(),

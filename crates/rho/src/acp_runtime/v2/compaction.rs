@@ -115,7 +115,7 @@ impl<'a> Compactions<'a> {
         }
         if let Some(after) = &self.after {
             after.owe();
-            self.due = !self.rereading;
+            self.due = !self.rereading && !after.defer_to_next_run;
         }
         Some(AgentEvent::Notice(COMPACTED.into()))
     }
