@@ -552,13 +552,18 @@ def part_offrace():
 
 def part_offback():
     """`service off` in the middle of a move, with no daemon: it gives the address back, and says so."""
-    begin("offback"), ends_after("Stopped"), update()
+    # launchd starts it again at once the first time, which is over between two looks, and after 10 s the second.
+    begin("offback"), ends_after(*["Stopped"] * (2 if MAC else 1)), update()
     if WINDOWS:
         # The task starts rho again within a minute.
         got, _ = until(lambda: moves().get(B) == "both" and not pid_on(BRIDGE) or None, 420)
         remove(one)
+    elif MAC:
+        ended = os.path.join(STATE, "replaced-services", "end-after")
+        got, _ = until(lambda: moves().get(B) == "both" and os.path.getsize(ended) == 0 and not pid_on(BRIDGE) or None, 420)
+        remove(one)
     else:
-        # launchd starts it again at once: it then waits for the lock that the move held.
+        # systemd starts it again after a second: it then waits for the lock that the move held.
         import fcntl
         got, _ = until(lambda: moves().get(B) == "both" or None, 420)
         with open(os.path.join(STATE, "replaced-services", "moves.lock"), "a") as lock:
@@ -572,6 +577,29 @@ def part_offback():
     check("the bridge serves on its own", until(lambda: alone(bridge, BRIDGE), 60)[0], bridge.shown())
     check("no move is left", moves() == {}, moves())
     gaps("given back")
+
+
+def part_busy():
+    """The service manager fails for a while as rho turns its service on. macOS, where that was seen."""
+    stubs, busy = os.path.join(LOGS, "stubs"), os.path.join(LOGS, "busy")
+    os.makedirs(stubs, exist_ok=True)
+    with open(os.path.join(stubs, "launchctl"), "w") as file:
+        file.write(f'#!/bin/sh\nif [ -e "{busy}" ] && [ "$1" = bootstrap ]; then case "$*" in *{TEST}*) echo "Bootstrap failed: 5: Input/output error" >&2; exit 5;; esac; fi\nexec /bin/launchctl "$@"\n')
+    os.chmod(os.path.join(stubs, "launchctl"), 0o755)
+    path, os.environ["PATH"] = os.environ["PATH"], stubs + ":" + os.environ["PATH"]
+    begin("busy")
+    open(busy, "w").close()
+    update()
+
+    def failed():
+        with open(os.path.join(RHO_HOME, "logs", "daemon.log"), encoding="utf-8") as log:
+            return sum("could not change the rho service" in line for line in log)
+    check("rho could not turn its service on", until(failed, 200)[0])
+    check("both serve on their own", alone(bridge, BRIDGE) and alone(mcp, MCP) and box["phone"].back() and mcp_answers() is True)
+    os.remove(busy)
+    print("     the service manager works again; rho tries again within 10 minutes")
+    wait_moved(limit=960), all_moved(), gaps("with the failure")
+    os.environ["PATH"] = path
 
 
 def part_remove():
@@ -695,7 +723,7 @@ def run(part):
     section("rho's log, warnings")
     print(warnings())
     print(f"RESULT {part}: {'FAILED: ' + '; '.join(bad) if failed else 'ok'}", flush=True)
-    results[part] = not failed
+    results[part] = not failed and results.get(part, True)
     bad.clear(), box.clear()
 
 
