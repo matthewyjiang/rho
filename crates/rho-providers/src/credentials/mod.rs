@@ -25,6 +25,8 @@ mod file_windows;
 #[cfg(any(test, debug_assertions))]
 mod memory;
 mod os;
+mod renewal;
+use renewal::{gate, RenewalGate, StoreKey};
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
@@ -170,6 +172,22 @@ pub type CredentialResult<T> = Result<T, CredentialError>;
 /// entries. Backend access, permission, serialization, or availability failures
 /// should be reported as `CredentialError` values instead of panicking.
 pub trait CredentialStore: Send + Sync {
+    /// The process-local lock for renewing `account`, and the store to read and
+    /// write under it if the choice of backend can change. `None` means `self`.
+    /// Hold the lock from the fresh read through the conditional save. It carries
+    /// no credentials; each waiter must read its own store again.
+    ///
+    /// The default coordinates users of this instance. Stores with multiple
+    /// handles must share the lock across handles to the same backing account.
+    /// Decorators must forward this and preserve their write behavior when
+    /// returning a pinned backend.
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        Ok(gate(
+            StoreKey::Instance(std::ptr::from_ref(self).cast::<()>().addr()),
+            account,
+        ))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>>;
 
     /// Environment variable `name` of the party these credentials belong
@@ -451,7 +469,7 @@ pub(crate) fn save_refreshed_tokens<T: RefreshableTokens>(
     // Another process may have signed out or in since this one cached it.
     OsCredentialStore::forget_cached_secret(account);
     let stored = store
-        .get_secret(account)?
+        .get_secret_fresh(account)?
         .and_then(|stored| serde_json::from_str::<T>(&stored).ok());
     if stored.as_ref().map(RefreshableTokens::sign_in) != Some(replacing.sign_in()) {
         return Ok(());
