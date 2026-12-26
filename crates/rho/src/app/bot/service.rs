@@ -273,6 +273,7 @@ pub(super) struct LiveServer {
     pub(super) name: String,
     /// The bot's own role there.
     pub(super) role: Option<RoleId>,
+    pub(super) avatars: super::backlog::MemberAvatars,
 }
 
 /// How the messages of a channel are read: from its history once, then as

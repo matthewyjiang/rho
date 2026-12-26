@@ -3,6 +3,8 @@
 //! each is one JSON object on a line, which says who wrote it, in a fence that
 //! outgrows any in it. Only what is outside of the fence is Rho's.
 
+use std::{collections::BTreeMap, sync::Arc};
+
 use chrono::{DateTime, Local, SecondsFormat};
 use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::Serialize;
@@ -99,7 +101,7 @@ impl File {
 
 /// What was written before an @, as far as it fits.
 pub(super) struct Backlog {
-    server: ServerId,
+    avatars: MemberAvatars,
     /// The newest first, for the model and for people. Those see what the
     /// bot's session sent where it did, so here only what Rho itself said.
     lines: Vec<(String, Option<DiscordMessage>)>,
@@ -124,12 +126,12 @@ impl Backlog {
         api: &Api,
         span: &Span,
         me: AccountId,
-        server: ServerId,
+        avatars: MemberAvatars,
         already: usize,
     ) -> Result<Self, ApiError> {
         let mut backlog = Self {
             bytes: already,
-            server,
+            avatars,
             lines: Vec::new(),
             left_out: false,
         };
@@ -171,7 +173,7 @@ impl Backlog {
         self.bytes += written.len();
         let to_show = message.author.id != me || Sentence::is_one(&message.content);
         self.lines
-            .push((written, to_show.then(|| shown(message, self.server))));
+            .push((written, to_show.then(|| shown(message, &self.avatars))));
         true
     }
 
@@ -249,7 +251,7 @@ impl Asked {
         api: &Api,
         message: &Message,
         me: AccountId,
-        server: ServerId,
+        avatars: &MemberAvatars,
         in_thread: bool,
     ) -> Self {
         let line = Line::new(message, me);
@@ -258,7 +260,7 @@ impl Asked {
             asker: message.author.id,
             name: cleaned(&message.author.username),
             in_thread,
-            shown: shown(message, server),
+            shown: shown(message, avatars),
             line,
         }
     }
@@ -269,8 +271,39 @@ impl Asked {
     }
 }
 
+/// Discord includes the member on gateway events but can omit it when
+/// the turn rereads the message. Keep one backlog's worth per live server.
+#[derive(Clone)]
+pub(super) struct MemberAvatars {
+    server: ServerId,
+    heard: Arc<BTreeMap<(MessageId, AccountId), String>>,
+}
+
+impl MemberAvatars {
+    pub(super) fn new(server: ServerId) -> Self {
+        Self {
+            server,
+            heard: Arc::default(),
+        }
+    }
+
+    pub(super) fn remember(&mut self, message: &Message) {
+        let Some(hash) = &message.member_avatar else {
+            return;
+        };
+        if message.webhook_id.is_some() {
+            return;
+        }
+        let heard = Arc::make_mut(&mut self.heard);
+        heard.insert((message.id, message.author.id), hash.clone());
+        if heard.len() > PAGE * PAGES {
+            heard.pop_first();
+        }
+    }
+}
+
 /// `message` as people see it on Discord, as far as it is text.
-fn shown(message: &Message, server: ServerId) -> DiscordMessage {
+fn shown(message: &Message, avatars: &MemberAvatars) -> DiscordMessage {
     let mut text = message.content.clone();
     for someone in &message.mentions {
         let name = format!("@{}", cleaned(&someone.username));
@@ -290,8 +323,13 @@ fn shown(message: &Message, server: ServerId) -> DiscordMessage {
             .avatar
             .as_ref()
             .map(|hash| format!("https://cdn.discordapp.com/avatars/{user}/{hash}.png"));
+        let server = avatars.server;
         if server.0 != 0 {
-            shown.member_avatar_url = message.member_avatar.as_ref().map(|hash| {
+            let hash = message
+                .member_avatar
+                .as_ref()
+                .or_else(|| avatars.heard.get(&(message.id, user)));
+            shown.member_avatar_url = hash.map(|hash| {
                 format!(
                     "https://cdn.discordapp.com/guilds/{server}/users/{user}/avatars/{hash}.png"
                 )

@@ -154,6 +154,7 @@ impl Bots {
                 let known = LiveServer {
                     name: cleaned(name),
                     role: server.role_of(discord.account),
+                    avatars: super::backlog::MemberAvatars::new(*id),
                 };
                 live.servers.insert(*id, known);
                 live.learn(&server.threads);
@@ -339,6 +340,11 @@ impl State {
         let Ok(discord) = record.discord_mut() else {
             return false;
         };
+        if let Some(added) = discord.channels.get(&channel) {
+            if let Some(server) = live.servers.get_mut(&added.server.id) {
+                server.avatars.remember(&message);
+            }
+        }
         let changed = by_person(&message) && discord.person_wrote(channel);
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
