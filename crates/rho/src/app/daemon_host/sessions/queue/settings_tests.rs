@@ -78,6 +78,34 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
     }
 }
 
+// Covers: a configure request arriving before reopen strands a saved queue.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_setting_rejected_before_reopen_does_not_hold_saved_messages() {
+    use crate::app::daemon_host::sessions::test_sessions::{isolated_delete_home, sessions_folder};
+
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let root = sessions_folder(&home);
+    let state = TempDir::new().unwrap();
+    let (sessions, session) = answered(&root, &state).await;
+    session
+        .queue_message(&message("waiting", Owner::Person))
+        .unwrap();
+    sessions.loaded().remove(&session.id);
+    let error = sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: plan(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), Some(ErrorCode::SessionNotLoaded));
+    assert!(session.queue.runs_on());
+    let _ = root.keep();
+}
+
 // Covers: a setting that waits is saved with the messages, whichever came
 // first, until it applied; without a message nothing is kept, and a plan's
 // approval drops the mode chosen before it.

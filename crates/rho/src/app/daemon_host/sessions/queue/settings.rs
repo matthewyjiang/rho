@@ -263,7 +263,12 @@ impl Sessions {
         setting: &Arc<SessionChange>,
         error: Option<&RpcError>,
     ) {
-        if error.is_some_and(|error| error.error_code() == Some(ErrorCode::DaemonStopping)) {
+        // SessionNotLoaded is returned before the change joins the queue.
+        // A client racing reopen must not hold messages saved for restart.
+        if matches!(
+            error.and_then(RpcError::error_code),
+            Some(ErrorCode::DaemonStopping | ErrorCode::SessionNotLoaded)
+        ) {
             return;
         }
         let problem = error.map(|error| format!("a setting did not apply: {}", error.message));
