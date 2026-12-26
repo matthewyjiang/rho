@@ -13,8 +13,8 @@ use crate::app::self_questions::QuestionId;
 use rho_protocol::SessionId;
 use serde::{Deserialize, Serialize};
 
-/// How many messages to its lead a channel keeps, so that ones the lead never
-/// replies to don't pile up.
+/// How many messages without a reply a channel keeps, so that ones the lead
+/// never replies to don't pile up.
 pub(super) const MOST_HANDED: usize = 20;
 
 /// A message the channel's lead has, until whoever asked for it heard the
@@ -30,17 +30,20 @@ pub(super) struct Handed {
 }
 
 impl Channel {
-    pub(super) fn hand(&mut self, handed: Handed) {
-        if self.handed.len() >= MOST_HANDED {
-            if let Some(oldest) = self.handed.iter().position(|it| it.reply.is_none()) {
+    /// The lead got one more message, so the oldest without a reply may go.
+    pub(super) fn keep_newest_handed(&mut self) {
+        let open = |handed: &Handed| handed.reply.is_none();
+        if self.handed.iter().filter(|it| open(it)).count() > MOST_HANDED {
+            if let Some(oldest) = self.handed.iter().position(open) {
                 self.handed.remove(oldest);
             }
         }
-        self.handed.push(handed);
     }
 
-    pub(super) fn take_back(&mut self, id: &QuestionId) {
-        self.handed.retain(|handed| handed.id != *id);
+    /// Takes message `id` to the lead off. `false` if it is gone.
+    pub(super) fn take_handed(&mut self, id: &QuestionId) -> bool {
+        let found = self.handed.iter().position(|handed| handed.id == *id);
+        found.map(|at| self.handed.remove(at)).is_some()
     }
 }
 

@@ -316,12 +316,12 @@ impl Channel {
 
     /// Takes what `over` tells of off the channel. `false` if it is gone.
     fn take_over(&mut self, over: &OverWork) -> bool {
-        let before = self.works.len() + self.handed.len();
-        match &over.handed {
-            Some(id) => self.take_back(id),
-            None => self.works.retain(|it| it.session != over.session),
+        if let Some(id) = &over.handed {
+            return self.take_handed(id);
         }
-        self.works.len() + self.handed.len() < before
+        let of = |started: &Started| started.session == over.session;
+        let found = self.works.iter().position(of);
+        found.map(|at| self.works.remove(at)).is_some()
     }
 
     pub(super) fn finish_requests(&mut self, ask: &Ask, answered: bool, modes: Option<Modes>) {
@@ -749,11 +749,8 @@ impl Bots {
                 .channels
                 .get(&channel)
                 .into_iter()
-                .flat_map(|added| {
-                    let handed = added.handed.iter().map(|handed| &handed.ask);
-                    added.works.iter().map(|it| &it.ask).chain(handed)
-                })
-                .map(|ask| ask.asker)
+                .flat_map(|added| &added.works)
+                .map(|started| started.ask.asker)
                 .filter(|asker| discord.level(channel, *asker) > Level::None)
                 .collect();
             let Some(added) = discord.channels.get_mut(&channel) else {
@@ -852,10 +849,9 @@ impl Bots {
         let told = self.change(|record, _| {
             let mut channels = record.discord_mut()?.channels.values_mut();
             if let Some(channel) = channels.find_map(|it| it.take_over(over).then_some(it)) {
-                channel.to_say.push(Say {
-                    of_lead: over.handed.is_some(),
-                    ..Say::new(over.ask.clone(), over.sentence())
-                });
+                let say =
+                    Say::instead_of_telling(over.ask.clone(), over.sentence(), /*after*/ None);
+                channel.to_say.push(say);
             }
             Ok(())
         });

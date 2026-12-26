@@ -69,6 +69,18 @@ impl Say {
             of_lead: false,
         }
     }
+
+    /// Stands in for a turn that was to tell how what `ask` wanted ended.
+    pub(super) fn instead_of_telling(ask: Ask, what: Sentence, after: Option<MessageId>) -> Self {
+        // Of work, Rho says that it is over or stopped.
+        let of_lead = what == Sentence::NotAnswered;
+        Self {
+            ask,
+            what,
+            after,
+            of_lead,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,11 +228,8 @@ impl Channel {
             if owed {
                 // First, as what else Rho says below the @ would pass for the
                 // turn's words.
-                let say = Say {
-                    after,
-                    ..Say::new(ask, what)
-                };
-                self.to_say.insert(0, say);
+                self.to_say
+                    .insert(0, Say::instead_of_telling(ask, what, after));
             }
             return;
         }

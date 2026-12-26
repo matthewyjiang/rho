@@ -43,6 +43,8 @@ pub(super) use control::{ended_trigger_target, trigger_target};
 pub(crate) enum Route {
     History(HistoryAction),
     Control(crate::app::session_control::Action),
+    /// The built-in lead replies to what a bot sent it from a channel.
+    Reply,
 }
 
 /// A call that reads saved history.
@@ -68,6 +70,7 @@ impl Route {
             .is_some_and(|anchor| !anchor.is_null());
         Some(match name {
             "quiet_handoff" => Self::Control(Control::Prompt),
+            reply::ACTION => Self::Reply,
             "search" => Self::History(HistoryAction::Search),
             "recall" => Self::History(HistoryAction::Recall),
             "read" if anchored => Self::History(HistoryAction::Read),
@@ -92,7 +95,7 @@ impl Route {
                 | Control::Wait
                 | Control::Answer,
             ) => Some(rho_protocol::SessionCall::Named),
-            Self::Control(Control::List) | Self::History(_) => None,
+            Self::Control(Control::List) | Self::History(_) | Self::Reply => None,
         }
     }
 }
@@ -307,6 +310,9 @@ impl Tool for Sessions {
         if let Some(call) = control::Call::parse(arguments) {
             return call.start_metadata();
         }
+        if Route::of(arguments) == Some(Route::Reply) {
+            return reply::metadata();
+        }
         metadata()
     }
 
@@ -319,7 +325,7 @@ impl Tool for Sessions {
             let invalid = |error: String| ToolError::new(ToolErrorKind::InvalidArguments, error);
             let handoff = (invocation.arguments()["action"] == "quiet_handoff")
                 .then(|| invocation.id().as_str().to_owned());
-            if invocation.arguments()["action"] == reply::ACTION {
+            if Route::of(invocation.arguments()) == Some(Route::Reply) {
                 if let Some(bots) = self.lead_replies() {
                     let lead = rho_protocol::SessionId::new(self.current()?);
                     return reply::prepare(bots.clone(), lead, invocation.arguments());

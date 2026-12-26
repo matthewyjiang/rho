@@ -11,6 +11,10 @@ use crate::app::bot::BotRegistry;
 
 pub(super) const ACTION: &str = "reply";
 
+pub(super) fn metadata() -> ToolMetadata {
+    ToolMetadata::new().operation(OperationKind::Other("channel reply".into()))
+}
+
 pub(super) fn extend_schema(schema: &mut Value) {
     let properties = &mut schema["properties"];
     let action = &mut properties["action"];
@@ -23,11 +27,11 @@ pub(super) fn extend_schema(schema: &mut Value) {
     properties["text"] = json!({"type": "string", "description": "For reply: the result, or why there is none. Only what may be public"});
 }
 
-pub(super) fn prepare(
+pub(super) fn prepare<'a>(
     bots: BotRegistry,
     lead: SessionId,
     arguments: &Value,
-) -> Result<PreparedToolInvocation<'static>, ToolError> {
+) -> Result<PreparedToolInvocation<'a>, ToolError> {
     let named = |name: &str| {
         let value = arguments[name].as_str().map(str::trim);
         let value = value.filter(|value| !value.is_empty()).map(str::to_owned);
@@ -37,12 +41,11 @@ pub(super) fn prepare(
         })
     };
     let (id, text) = (named("reply_to")?, named("text")?);
-    let metadata = ToolMetadata::new().operation(OperationKind::Other("channel reply".into()));
     // It changes only the bot's record, as the channel's own tools do.
     Ok(PreparedToolInvocation::resource_aware(
         [],
         [],
-        metadata,
+        metadata(),
         move |_| {
             Box::pin(async move {
                 bots.lead_replied(&lead, &id, &text)

@@ -198,14 +198,14 @@ async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
     assert!(claim.queued().unwrap());
     fake.require_work_approval(&bots, /*required*/ true);
     fake.require_work_approval(&bots, /*required*/ false);
-    assert!(claim.sending().is_err());
+    assert!(claim.sending(/*has_reply*/ true).is_err());
     assert!(bots.requests(/*waiting*/ false).is_empty());
     Box::pin(fake.propose(&bots, 203, "three")).await;
     let id = bots.requests(/*waiting*/ false).remove(0).0;
     let claim = bots
         .claim_request(&id, /*waiting*/ false, bots.chat().unwrap())
         .unwrap();
-    assert!(claim.sending().unwrap().contains("three"));
+    assert!(claim.sending(/*has_reply*/ true).unwrap().contains("three"));
     let reopened = fake.bots();
     reopened.no_turn_runs();
     fake.connect(&reopened);
@@ -266,10 +266,10 @@ async fn with_lead(fake: &Fake) -> Bots {
 }
 
 /// Sends the lead what waits for it, and returns the request's id.
-fn delivered(bots: &Bots, has_reply: bool) -> String {
-    let id = bots.requests(/*waiting*/ false).remove(0).0;
+fn delivered(bots: &Bots, waiting: bool, has_reply: bool) -> String {
+    let id = bots.requests(waiting).remove(0).0;
     let chat = bots.chat().unwrap();
-    let claim = bots.claim_request(&id, /*waiting*/ false, chat).unwrap();
+    let claim = bots.claim_request(&id, waiting, chat).unwrap();
     claim.sending(has_reply).unwrap();
     assert!(claim.finish(Ended::Allowed).unwrap());
     id.as_str().to_owned()
@@ -277,7 +277,8 @@ fn delivered(bots: &Bots, has_reply: bool) -> String {
 
 // Covers: a reply taken from another session than the designated lead, for a
 // request that an earlier Rho said has none, that the lead was told no way to
-// reply to, or whose channel, lead or asker changed; or refused after a restart
+// reply to, or whose channel, lead or asker changed; or refused after a restart,
+// or where the owner was shown that a reply comes back
 // Owner: bot record
 #[tokio::test]
 async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
@@ -286,6 +287,7 @@ async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
         Restarted,
         AnotherSession,
         ReadyBefore,
+        WaitingBefore,
         HasNoReply,
         LeadChanged,
         AskerGone,
@@ -294,6 +296,7 @@ async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
         But::Restarted,
         But::AnotherSession,
         But::ReadyBefore,
+        But::WaitingBefore,
         But::HasNoReply,
         But::LeadChanged,
         But::AskerGone,
@@ -301,16 +304,20 @@ async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
         let fake = Fake::start().await;
         let bots = with_lead(&fake).await;
         Box::pin(fake.propose(&bots, 201, "check")).await;
-        if but == But::ReadyBefore {
+        if matches!(but, But::ReadyBefore | But::WaitingBefore) {
             let mut saved: Value =
                 serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
             let channel = &mut saved["bot"]["discord"]["channels"][CHANNEL.to_string()];
             let request = channel["pending"][0].as_object_mut().unwrap();
             request.remove("returns").unwrap();
+            if but == But::WaitingBefore {
+                request["state"] = json!("Waiting");
+            }
             std::fs::write(fake.file(), serde_json::to_vec(&saved).unwrap()).unwrap();
         }
         let bots = fake.bots();
-        let id = delivered(&bots, but != But::HasNoReply);
+        let waiting = but == But::WaitingBefore;
+        let id = delivered(&bots, waiting, /*has_reply*/ but != But::HasNoReply);
         let lead = SessionId::new("lead");
         match but {
             But::LeadChanged => {
@@ -318,7 +325,11 @@ async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
                 bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
             }
             But::AskerGone => bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap(),
-            But::Restarted | But::AnotherSession | But::ReadyBefore | But::HasNoReply => {}
+            But::Restarted
+            | But::AnotherSession
+            | But::ReadyBefore
+            | But::WaitingBefore
+            | But::HasNoReply => {}
         }
         let from = match but {
             But::AnotherSession => SessionId::new("another"),
@@ -330,7 +341,8 @@ async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
         fake.connect(&bots);
         let counted = bots.lead_replied(&from, &id, "On Monday.").unwrap();
 
-        assert_eq!(counted, but == But::Restarted, "{but:?}");
+        let may = matches!(but, But::Restarted | But::WaitingBefore);
+        assert_eq!(counted, may, "{but:?}");
         let over = bots.next_over(CHANNEL).unwrap();
         assert_eq!(over.is_some(), counted, "{but:?}");
     }
@@ -345,9 +357,11 @@ async fn a_channel_keeps_its_newest_requests_and_every_reply() {
     let bots = with_lead(&fake).await;
     let lead = SessionId::new("lead");
     let mut ids = Vec::new();
-    for id in (0..=MOST_HANDED).map(|n| 201 + 10 * n as u64) {
+    for id in (0..=MOST_HANDED + 1).map(|n| 201 + 10 * n as u64) {
         Box::pin(fake.propose(&bots, id, "check")).await;
-        ids.push(delivered(&bots, /*has_reply*/ true));
+        ids.push(delivered(
+            &bots, /*waiting*/ false, /*has_reply*/ true,
+        ));
         if ids.len() == 1 {
             assert!(bots.lead_replied(&lead, &ids[0], "First.").unwrap());
         }
@@ -356,9 +370,8 @@ async fn a_channel_keeps_its_newest_requests_and_every_reply() {
     // The first had its reply, so the second went.
     assert!(!bots.lead_replied(&lead, &ids[1], "Second.").unwrap());
     assert!(bots.lead_replied(&lead, &ids[2], "Third.").unwrap());
-    assert!(bots
-        .lead_replied(&lead, &ids[MOST_HANDED], "Last.")
-        .unwrap());
+    let last = ids.last().unwrap();
+    assert!(bots.lead_replied(&lead, last, "Last.").unwrap());
     let kept: Vec<_> = {
         let state = bots.state();
         let channel = &state.record.discord().unwrap().channels[&CHANNEL];
@@ -368,20 +381,29 @@ async fn a_channel_keeps_its_newest_requests_and_every_reply() {
     assert_eq!(kept, ["First.", "Third.", "Last."]);
 }
 
-// Covers: a lead's reply that no turn could tell of lost without a word, as Rho
-// had already posted below the message that asked
+// Covers: a lead's reply lost without a word, as Rho had already posted below
+// the message that asked, when no turn could tell of it, or one said nothing
+// where the bot can't read what stands there
 // Owner: bot record and Discord outbox
 #[tokio::test]
-async fn a_reply_that_no_turn_can_tell_of_is_not_lost_in_silence() {
-    let fake = Fake::start().await;
-    let bots = with_lead(&fake).await;
-    Box::pin(fake.propose(&bots, 201, "check")).await;
-    let id = delivered(&bots, /*has_reply*/ true);
-    bots.say_owed(CHANNEL).await.unwrap();
-    let lead = SessionId::new("lead");
-    assert!(bots.lead_replied(&lead, &id, "On Monday.").unwrap());
-    let over = bots.next_over(CHANNEL).unwrap().unwrap();
-    bots.cannot_tell(&over);
-    bots.say_owed(CHANNEL).await.unwrap();
-    assert_eq!(fake.said(), ["Message delivered.", "Couldn't answer."]);
+async fn a_reply_that_no_turn_tells_of_is_not_lost_in_silence() {
+    for a_turn_starts in [false, true] {
+        let fake = Fake::start().await;
+        let bots = with_lead(&fake).await;
+        Box::pin(fake.propose(&bots, 201, "check")).await;
+        let id = delivered(&bots, /*waiting*/ false, /*has_reply*/ true);
+        bots.say_owed(CHANNEL).await.unwrap();
+        let lead = SessionId::new("lead");
+        assert!(bots.lead_replied(&lead, &id, "On Monday.").unwrap());
+        let over = bots.next_over(CHANNEL).unwrap().unwrap();
+        if a_turn_starts {
+            let session = bots.session_of(CHANNEL).unwrap().unwrap();
+            assert!(bots.take_over_work(CHANNEL, &over, &session).unwrap());
+            bots.turn_was(CHANNEL, TurnWas::CutShort);
+        } else {
+            bots.cannot_tell(&over);
+        }
+        bots.say_owed(CHANNEL).await.unwrap();
+        assert_eq!(fake.said(), ["Message delivered.", "Couldn't answer."]);
+    }
 }

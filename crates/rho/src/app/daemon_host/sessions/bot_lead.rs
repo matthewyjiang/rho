@@ -42,8 +42,10 @@ impl LoadedSession {
         if self.bot.is_some() || !runtime.is_some_and(|runtime| runtime.builtin_lead()) {
             return Err(not_lead());
         }
-        let peers = runtime.and_then(|runtime| runtime.peer_sessions());
-        Ok(peers.is_some_and(|inbox| inbox.bots.is_some()))
+        Ok(runtime.is_some_and(|runtime| {
+            let replies = runtime.peer_sessions().and_then(|it| it.bots.as_ref());
+            replies.is_some() && runtime.tools().contains(crate::session::search::TOOL_NAME)
+        }))
     }
 }
 

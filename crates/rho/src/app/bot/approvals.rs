@@ -552,7 +552,7 @@ impl Deciding<'_> {
             let is_new = item.state != queued;
             item.moves_to(queued);
             // It got busy again as the message was about to go out.
-            channel.take_back(&id);
+            channel.take_handed(&id);
             if is_new {
                 channel.say(ask, Sentence::Queued);
             }
@@ -594,9 +594,7 @@ impl Deciding<'_> {
                  or change access. {result} Task (JSON string):\n{task}"
             ));
             // Before the turn starts, which may reply at once.
-            if let Some(handed) = handed {
-                channel.hand(handed);
-            }
+            channel.handed.extend(handed);
             Ok(())
         })?;
         prompt.ok_or(Refused::NotAsked)
@@ -605,8 +603,9 @@ impl Deciding<'_> {
     pub(crate) fn finish(&self, end: Ended) -> Result<bool, Refused> {
         self.update(/*session*/ None, |channel, at| {
             let item = channel.pending.remove(at);
-            if end != Ended::Allowed {
-                channel.take_back(&item.id);
+            match end {
+                Ended::Allowed => channel.keep_newest_handed(),
+                Ended::Refused | Ended::Closed(_) => drop(channel.take_handed(&item.id)),
             }
             let what = match end {
                 Ended::Allowed => Sentence::Delivered,
