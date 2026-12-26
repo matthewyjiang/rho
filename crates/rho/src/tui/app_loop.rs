@@ -141,6 +141,7 @@ impl App {
             needs_redraw |= self.update_activity_panels(terminal)?;
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
+            needs_redraw |= self.show_returned_prompts();
             if needs_redraw {
                 self.paint(terminal)?;
                 needs_redraw = false;

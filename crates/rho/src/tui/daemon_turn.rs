@@ -141,7 +141,15 @@ impl App {
         paste_segments: Vec<PasteSegment>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if let Err(error) = self.request_daemon_turn(&turn, &media).await {
+        // Else what is typed until the answer would land in a refused prompt.
+        let mut terminal_session = self.terminal_session.take();
+        let request = self.request_daemon_turn(&turn, &media);
+        let answer = match &mut terminal_session {
+            Some(session) => session.hold_input_during(request).await,
+            None => request.await,
+        };
+        self.terminal_session = terminal_session;
+        if let Err(error) = answer {
             // Why the prompt found no attachment, such as a failed reattach
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
@@ -171,7 +179,9 @@ impl App {
                     "could not send the prompt: {error:#}"
                 ))),
             }
-            self.give_back_turn(turn, media, paste_segments);
+            self.drafts
+                .returning
+                .push(drafts::unsent(&turn.display, &paste_segments, &media));
             return Ok(());
         }
         if !turn.history.is_empty() {
@@ -268,6 +278,7 @@ impl App {
         while self.daemon_turn_runs() && !self.should_quit {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
+            needs_redraw |= self.show_returned_prompts();
             needs_redraw |= self.poll_surface_pictures();
             needs_redraw |= self.finish_completed_inline_shells().await?;
             needs_redraw |= self.poll_command_refresh(terminal).await?;

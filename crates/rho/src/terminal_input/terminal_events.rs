@@ -1,6 +1,6 @@
 #[cfg(not(windows))]
 use std::time::Duration;
-use std::{collections::VecDeque, io};
+use std::{collections::VecDeque, future::Future, io};
 
 use crossterm::event::{Event, EventStream};
 #[cfg(windows)]
@@ -31,6 +31,8 @@ mod parser;
 mod windows_records;
 
 pub(crate) struct TerminalEvents {
+    /// Events [`Self::hold_during`] took, which [`Self::next`] returns first.
+    held: VecDeque<io::Result<Event>>,
     /// Input read before the stream started, which goes first.
     read_ahead: VecDeque<io::Result<Event>>,
     #[cfg(not(windows))]
@@ -55,6 +57,7 @@ impl TerminalEvents {
     /// Continues after `read_ahead`, input that was read without this reader.
     pub(crate) fn after(read_ahead: VecDeque<io::Result<Event>>) -> Self {
         Self {
+            held: VecDeque::new(),
             read_ahead,
             #[cfg(not(windows))]
             stream: wake_gated::WakeGated::new(EventStream::new()),
@@ -68,13 +71,46 @@ impl TerminalEvents {
     /// Stops reading and returns what is left of the input it began with.
     /// Callers suspend right after handling a key or click other than Esc,
     /// when `lost_paste` holds nothing.
-    pub(crate) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
-        self.read_ahead
+    pub(crate) fn into_read_ahead(mut self) -> VecDeque<io::Result<Event>> {
+        self.held.append(&mut self.read_ahead);
+        self.held
+    }
+
+    /// Runs `work`, and reads input meanwhile, so what was typed before it
+    /// ended is known then: [`Self::has_held`] until [`Self::next`] returned
+    /// it all.
+    pub(crate) async fn hold_during<T>(&mut self, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                // Input that is already there came before the end.
+                biased;
+                event = self.read_next() => {
+                    let failed = event.is_err();
+                    self.held.push_back(event);
+                    if failed {
+                        return work.await;
+                    }
+                }
+                done = &mut work => return done,
+            }
+        }
+    }
+
+    pub(crate) fn has_held(&self) -> bool {
+        !self.held.is_empty()
     }
 
     /// The next event. Dropping the future loses no input.
-    #[cfg(not(windows))]
     pub(crate) async fn next(&mut self) -> io::Result<Event> {
+        match self.held.pop_front() {
+            Some(event) => event,
+            None => self.read_next().await,
+        }
+    }
+
+    #[cfg(not(windows))]
+    async fn read_next(&mut self) -> io::Result<Event> {
         loop {
             if let Some(event) = self.lost_paste.pop() {
                 return Ok(event);
@@ -94,7 +130,7 @@ impl TerminalEvents {
     }
 
     #[cfg(windows)]
-    pub(crate) async fn next(&mut self) -> io::Result<Event> {
+    async fn read_next(&mut self) -> io::Result<Event> {
         self.read().await
     }
 

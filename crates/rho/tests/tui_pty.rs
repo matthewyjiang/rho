@@ -27,6 +27,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_refused_prompt.rs"]
+mod refused_prompt;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
 #[path = "support/seen_state.rs"]
