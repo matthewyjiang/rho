@@ -886,9 +886,25 @@ fn summarize_session_file_with_tree(
     path: &Path,
     fallback_cwd: &Path,
 ) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
+    // Before the read: after an append during it, the record then looks older
+    // than the file and is read again, instead of passing for current.
+    let stats = session_file_stats(path);
     let tree = super::tree::SessionTree::load(path)?;
-    let record = tree.summary_record(path, fallback_cwd)?;
+    #[cfg(test)]
+    AFTER_READ.with(|hook| {
+        if let Some(hook) = hook.take() {
+            hook();
+        }
+    });
+    let record = tree.summary_record_at(path, fallback_cwd, stats)?;
     Ok((record, tree))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once, after this thread's next read of a transcript for its record.
+    pub(super) static AFTER_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Collapses id-prefix matches to at most one, erroring on an ambiguous prefix.

@@ -9,7 +9,7 @@ use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 use super::super::persistence::{
-    session_dir_in_root, session_file_stats, workspace_key, SessionStore,
+    session_dir_in_root, session_file_stats, workspace_key, SessionStore, AFTER_READ,
 };
 use super::super::{
     SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary, SessionTarget,
@@ -952,6 +952,58 @@ fn list_all_sessions_drops_absent_workspace_row_for_live_path() {
         )
         .unwrap();
     assert_eq!(stale_count, 0);
+}
+
+// Covers: an append that lands while a list or a lookup reads the transcript,
+// and that no row write follows, shows in the next list. A session without a
+// row is listed at once, as it was read.
+// Owner: session index.
+#[test]
+fn an_append_during_a_read_shows_in_the_next_list() {
+    type Read = fn(&Path, &Path, &Path);
+    let list: Read = |root, cwd, _| drop(list_workspace_sessions(root, cwd).unwrap());
+    let lookup: Read = |root, cwd, path| super::sync_session_file(root, cwd, path).unwrap();
+    for (reader, read) in [("list", list), ("lookup", lookup)] {
+        for has_row in [false, true] {
+            let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+            let (root, cwd) = (root.path(), cwd.path());
+            let write = |prompt| write_test_session(root, cwd, "grows", 10, prompt);
+            let shown = |connection: &Connection| {
+                connection
+                    .query_row("select last_user_message from sessions", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap()
+            };
+            let index = open_index(root).unwrap();
+            if has_row {
+                write("first");
+                sync_workspace(root, cwd).unwrap();
+            }
+            let path = write("second one");
+            let during = {
+                let (cwd, path) = (cwd.to_owned(), path.clone());
+                move || {
+                    let grown = session_transcript_contents(&cwd, "grows", 10, "third, longer");
+                    fs::write(&path, grown).unwrap();
+                }
+            };
+            AFTER_READ.set(Some(Box::new(during)));
+
+            read(root, cwd, &path);
+            assert!(AFTER_READ.take().is_none(), "{reader} read the file");
+            let first = shown(&index.lock().unwrap());
+            let listed = list_workspace_sessions(root, cwd).unwrap();
+
+            let expected = if has_row { "first" } else { "second one" };
+            assert_eq!(first, expected, "{reader}, has a row: {has_row}");
+            assert_eq!(
+                listed[0].last_user_message.as_deref(),
+                Some("third, longer"),
+                "{reader}, has a row: {has_row}"
+            );
+        }
+    }
 }
 
 fn write_test_session(
