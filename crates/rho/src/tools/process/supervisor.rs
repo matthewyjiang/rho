@@ -12,11 +12,11 @@ use tokio::{
     sync::mpsc,
 };
 
-/// How long a stopped process's output may take to end after the process: as
+/// How long the output of a process rho ended may take to end after the process: as
 /// long as the process itself had.
 const DRAIN_GRACE: Duration = super::STOP_GRACE;
 
-/// Why the output of a stopped process may go on without being read.
+/// Why the output of a process rho ended may go on without being read.
 const OUTPUT_LEFT_OPEN: &str = "stopped reading its output, which was still open: something it started may have left its process group and still run";
 
 /// Forwards `r`'s output in reads, each cut where its UTF-8 is whole: a
@@ -81,7 +81,7 @@ pub(super) async fn supervise(
     tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
     tokio::spawn(reader(Stream::Stderr, stderr, tx));
     let mut final_state = State::Exited;
-    // When to stop reading output that doesn't end, once a stop was asked.
+    // When to stop reading output that doesn't end, once rho ended it.
     let mut give_up: Option<tokio::time::Instant> = None;
     // A `pending` deadline makes the timeout arm inert when no timeout is set,
     // so both modes share one select loop.
@@ -111,6 +111,7 @@ pub(super) async fn supervise(
             _ = &mut deadline => {
                 final_state = State::TimedOut;
                 let _ = tree.terminate(&mut child, Duration::ZERO).await;
+                give_up = Some(tokio::time::Instant::now() + DRAIN_GRACE);
                 break;
             }
             status = child.wait() => {
@@ -124,6 +125,7 @@ pub(super) async fn supervise(
             }
         }
     }
+    rec.lock().unwrap().exited_at = Some(Instant::now());
     // The process has ended, and so has its tree: only output is left. A
     // descendant that left the tree can hold the pipes open for good, so a
     // stop, before or during this, bounds it. How the process ended stays.
@@ -139,9 +141,9 @@ pub(super) async fn supervise(
                 let Some((stream, bytes)) = output else { break };
                 push(&rec, stream, bytes, &limits);
             }
-            Some(grace) = stop.recv() => {
-                let at = tokio::time::Instant::now() + grace;
-                give_up = Some(give_up.map_or(at, |earlier| earlier.min(at)));
+            // Its grace was for the process, which has ended.
+            Some(_) = stop.recv() => {
+                give_up.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
             }
             () = given_up => {
                 rec.lock().unwrap().detail = Some(OUTPUT_LEFT_OPEN.into());
