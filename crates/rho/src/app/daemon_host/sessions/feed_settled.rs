@@ -6,7 +6,7 @@ use rho_protocol::SessionActivity;
 use super::Feed;
 
 impl Feed {
-    pub(super) fn is_closed(&self) -> bool {
+    pub(in super::super) fn is_closed(&self) -> bool {
         self.state().closed.is_some()
     }
 
