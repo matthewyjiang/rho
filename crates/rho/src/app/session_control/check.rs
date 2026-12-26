@@ -302,7 +302,7 @@ fn repository_at(
     let path = Path::new(named);
     if crate::paths::names_another_computer(path) {
         return Err(ControlError::Invalid(format!(
-            "{named} names another computer; name a repository on the session's"
+            "{named} names another computer; name a repository on the session's machine"
         )));
     }
     if !path.is_absolute() {

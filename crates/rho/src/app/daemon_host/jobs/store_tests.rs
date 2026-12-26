@@ -59,6 +59,56 @@ fn records_round_trip_and_rewrites_replace_them() {
     assert_eq!(sorted(store.load().unwrap()), sorted(vec![failed, running]));
 }
 
+// Covers: reopening a 3.35 session and saving it again must not lose the
+// repositories in its instructions, invent one outside its workspace or
+// overwrite an explicit mapping from a newer daemon.
+// Owner: daemon job store.
+#[test]
+fn a_folder_keeps_its_original_repositories_across_upgrade() {
+    use crate::worktree::Placed;
+
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let origin = home.path().join("projects");
+    let mut job = record(JobState::Idle);
+    job.worktree = Some(rho_protocol::SessionWorktree {
+        branch: "rho/worker".into(),
+        path: job.workspace.clone(),
+        origin: origin.clone(),
+    });
+    let path = store.path_of(&job.id);
+    let mut saved = serde_json::to_value(&job).unwrap();
+    saved["worktree_repos"] = serde_json::json!([
+        "api",
+        "src/web",
+        "",
+        ".",
+        "../other",
+        "src/../other",
+        "a/b/c",
+        home.path()
+    ]);
+    fs::write(&path, saved.to_string()).unwrap();
+    let loaded = store.load().unwrap().remove(0);
+    store.write(&loaded).unwrap();
+    let expected = ["api", "src/web"].map(|place| Placed {
+        repository: origin.join(place),
+        place: place.into(),
+    });
+    assert_eq!(
+        store.load().unwrap().remove(0).worktrees_of,
+        expected.to_vec()
+    );
+
+    let outside = Placed {
+        repository: home.path().join("other/api"),
+        place: "api".into(),
+    };
+    saved["worktrees_of"] = serde_json::json!([outside]);
+    fs::write(path, saved.to_string()).unwrap();
+    assert_eq!(store.load().unwrap().remove(0).worktrees_of, vec![outside]);
+}
+
 // Covers: files that are not a record named for its own id (not JSON, not a
 // record, named for another job) are skipped without hiding the valid
 // records, and files that are not record files at all (an interrupted

@@ -104,7 +104,27 @@ enum UnreadableRecord {
 /// for its own id, so the file a transition rewrites is the one it was
 /// loaded from.
 fn read_record(path: &Path, stem: &str) -> Result<JobRecord, UnreadableRecord> {
-    let record: JobRecord = serde_json::from_slice(&fs::read(path)?)?;
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        #[serde(flatten)]
+        record: JobRecord,
+        #[serde(default)]
+        worktree_repos: Vec<PathBuf>,
+    }
+    let Stored {
+        mut record,
+        worktree_repos,
+    } = serde_json::from_slice(&fs::read(path)?)?;
+    if let (Some(worktree), []) = (&record.worktree, record.worktrees_of.as_slice()) {
+        record.worktrees_of = worktree_repos
+            .into_iter()
+            .filter(|place| legacy_place(place))
+            .map(|place| crate::worktree::Placed {
+                repository: worktree.origin.join(&place),
+                place,
+            })
+            .collect();
+    }
     if record.id.as_str() != stem {
         return Err(UnreadableRecord::Misnamed {
             name: stem.to_owned(),
@@ -112,6 +132,18 @@ fn read_record(path: &Path, stem: &str) -> Result<JobRecord, UnreadableRecord> {
         });
     }
     Ok(record)
+}
+
+/// Rho 3.35 recorded each worktree at its original place, one or two
+/// folders below the workspace. Nothing else can name an original there.
+fn legacy_place(place: &Path) -> bool {
+    use std::path::Component::Normal;
+
+    let mut parts = place.components();
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(Normal(_)), None | Some(Normal(_)), None)
+    )
 }
 
 #[cfg(test)]
