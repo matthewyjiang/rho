@@ -413,6 +413,7 @@ pub use crate::methods::McpServerChange;
 pub use crate::methods::McpServerEntry;
 pub use crate::methods::McpServerSeen;
 pub use crate::methods::McpServerSource;
+pub use crate::methods::McpToolInfo;
 pub use crate::methods::McpTransport;
 pub use crate::methods::MeshAcceptVouchedParams;
 pub use crate::methods::MeshAcceptVouchedResponse;

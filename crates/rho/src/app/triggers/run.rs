@@ -45,6 +45,11 @@ pub(super) struct Pending {
     /// no longer once its session could not be opened, until the next try.
     #[serde(default = "yes")]
     pub(super) counted: bool,
+    /// When the last run that joined it was due, which it counts from; `None`
+    /// for one started by hand, which counts from when it is counted. Not
+    /// [`Self::due`], or a run held for days would count for none of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counts_from: Option<u64>,
     /// How often in a row its session could not be opened.
     #[serde(default, skip_serializing_if = "is_zero")]
     failures: u32,
@@ -101,6 +106,7 @@ impl Pending {
             session: None,
             tries: 0,
             counted: false,
+            counts_from: due,
             failures: 0,
             waits_until: 0,
             opening: None,
@@ -108,10 +114,25 @@ impl Pending {
         }
     }
 
-    /// Another run joins this one. While a turn has this one, a run without
-    /// text is no news: the prompt is about to be read.
-    pub(super) fn join(&mut self, text: &str) {
+    /// Another run, due at `due`, joins this one. While a turn has this one, a
+    /// run without text is no news: the prompt is about to be read.
+    pub(super) fn join(&mut self, text: &str, due: Option<u64>) {
+        if !self.is_unheard() {
+            self.counts_from = None;
+        }
+        self.add(text, due);
+        self.start_again();
+    }
+
+    /// What another run, due at `due`, brings waits with this one, which
+    /// starts no sooner for it.
+    pub(super) fn add(&mut self, text: &str, due: Option<u64>) {
         self.text.push_str(text);
+        self.counts_from = due.or(self.counts_from);
+    }
+
+    /// It waits for a session again, if it was held.
+    pub(super) fn start_again(&mut self) {
         if self.is_held() {
             if self.place == Place::GivenUp {
                 self.tries = 0;
@@ -119,6 +140,11 @@ impl Pending {
             self.counted = false;
             self.place = Place::Waiting;
         }
+    }
+
+    /// The time its trigger's limit counts it from, counted at `now`.
+    pub(super) fn counts_from(&self, now: u64) -> u64 {
+        self.counts_from.unwrap_or(now)
     }
 
     /// Whether nothing happens with it by itself, until another run starts
@@ -133,13 +159,20 @@ impl Pending {
     /// The unix second its next try waits for, if that is after `now`.
     pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
         // One further off was set by a clock since set back.
-        let waits = (1..=LONGEST_WAIT).contains(&self.waits_until.checked_sub(now)?);
+        let waits = (1..=self.wait()).contains(&self.waits_until.checked_sub(now)?);
         (self.is_held() && waits).then_some(self.waits_until)
     }
 
     /// Whether its next try waits as long as one ever does.
     pub(super) fn waits_longest(&self, now: u64) -> bool {
         self.waits_until(now) == Some(now + LONGEST_WAIT)
+    }
+
+    /// The seconds from its last failed try to the next, twice as long each
+    /// time.
+    fn wait(&self) -> u64 {
+        let doublings = self.failures.saturating_sub(1).min(6);
+        (SHORTEST_EVERY << doublings).min(LONGEST_WAIT)
     }
 
     /// Whether its session could not be opened, so that it is tried again.
@@ -207,7 +240,7 @@ impl Pending {
 
     /// What came of opening its session, whose turn may have taken the run
     /// before this was heard. One that failed no longer counts, and its next
-    /// try waits, twice as long each time.
+    /// try waits.
     pub(super) fn opened(&mut self, opened: Opened, now: u64) {
         self.tries = self.tries.saturating_sub(1);
         let place = match opened {
@@ -222,9 +255,8 @@ impl Pending {
         self.opening = None;
         if self.place == Place::Opening {
             if let Place::Failed(_) = place {
-                let wait = SHORTEST_EVERY.saturating_mul(1 << self.failures.min(6));
-                self.waits_until = now + wait.min(LONGEST_WAIT);
                 self.failures += 1;
+                self.waits_until = now + self.wait();
             }
             self.place = place;
         }
@@ -265,7 +297,8 @@ impl Pending {
             }
             Place::Opened => self.place = Place::Waiting,
             Place::Taken { ref mut left, .. } => *left = true,
-            Place::Waiting | Place::Failed(_) | Place::Left | Place::GivenUp => {}
+            Place::Failed(_) => self.end_wait(),
+            Place::Waiting | Place::Left | Place::GivenUp => {}
         }
     }
 
@@ -295,7 +328,10 @@ impl Pending {
             return Some(self);
         };
         let rest = self.text.split_off(bytes);
-        (!rest.is_empty()).then(|| Self::new(rest, None))
+        (!rest.is_empty()).then(|| Self {
+            counts_from: self.counts_from,
+            ..Self::new(rest, None)
+        })
     }
 }
 

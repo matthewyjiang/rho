@@ -344,12 +344,21 @@ fn replace_value(old: &mut Value, new: Value) {
     *old.decor_mut() = decor;
 }
 
-/// Equal values compare equal however they are quoted or spaced.
+/// Equal values compare equal however they are quoted, spaced or commented,
+/// also inside arrays and inline tables.
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::String(a), Value::String(b)) => a.value() == b.value(),
         (Value::Integer(a), Value::Integer(b)) => a.value() == b.value(),
         (Value::Boolean(a), Value::Boolean(b)) => a.value() == b.value(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+        }
+        (Value::InlineTable(a), Value::InlineTable(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_value(a, b)))
+        }
         _ => shown(a) == shown(b),
     }
 }

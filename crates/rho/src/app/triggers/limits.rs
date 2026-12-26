@@ -47,7 +47,9 @@ pub(super) fn runs_a_day(trigger: &Trigger) -> u32 {
     trigger.daily_limit.unwrap_or(RUNS_A_DAY)
 }
 
-/// When a trigger ran in the last 24 hours, in unix seconds.
+/// When the runs of a trigger in the last 24 hours were due, or started for
+/// one run by hand, in unix seconds. Not when a late one ran, which would
+/// still hold the next one that is on time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct RecentRuns(Vec<u64>);
@@ -67,9 +69,9 @@ impl RecentRuns {
         }
     }
 
-    /// Counts a run at `now`.
-    pub(super) fn record(&mut self, now: u64) {
-        self.0 = self.recent(now).chain([now]).collect();
+    /// Counts a run that was due `at`, seen at `now`.
+    pub(super) fn record(&mut self, at: u64, now: u64) {
+        self.0 = self.recent(now).chain([at]).collect();
     }
 
     /// The run counted last doesn't count.

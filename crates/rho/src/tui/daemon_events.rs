@@ -194,9 +194,17 @@ pub(super) enum DaemonView {
     /// What runs the session's turns, and what it cannot do.
     Engine(SessionEngine),
     /// On-demand inventory response; ignored if the person closed the picker.
-    McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
+    McpInventory(Result<Box<super::mcp_marks::McpServers>, String>),
+    /// A change of an MCP server's marks ended: why it was not saved, if it
+    /// was not, and the servers read after it.
+    McpMarked {
+        /// Counts the mark as unsaved until this is dropped.
+        unsaved: super::daemon_requests::Unanswered,
+        refused: Option<String>,
+        servers: Result<Box<super::mcp_marks::McpServers>, String>,
+    },
     /// What `/mcp reload` did, with the inventory afterwards.
-    McpReloaded(Result<Box<rho_protocol::SessionMcpReloadResponse>, String>),
+    McpReloaded(Result<super::mcp_marks::McpReloaded, String>),
     /// The session's MCP servers stopped connecting, so a held prompt may
     /// go.
     ToolSourcesLoaded,

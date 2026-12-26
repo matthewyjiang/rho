@@ -4,10 +4,7 @@ use pretty_assertions::assert_eq;
 
 use std::path::Path;
 
-use rho_protocol::{
-    McpSecretKind, McpSecretSlot, SessionMcpInventory, SessionMcpInventoryAnswer, SessionMcpMode,
-    SessionMcpStatus,
-};
+use rho_protocol::{McpSecretKind, McpSecretSlot, SessionMcpMode, SessionMcpStatus};
 
 use super::{
     McpLoadMode, McpServerReport, McpServerStatus, McpSessionReport, McpSessionSummary,
@@ -17,12 +14,6 @@ use crate::tools::mcp::config::{
     McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
 };
 use crate::{app::session_mcp::session_mcp_inventory, tools::mcp::McpCatalog};
-
-/// `answer` as a client that reads only [`SessionMcpInventory`] gets it,
-/// as rho's TUI does.
-fn as_read_by_client(answer: SessionMcpInventoryAnswer) -> SessionMcpInventory {
-    serde_json::from_value(serde_json::to_value(answer).unwrap()).unwrap()
-}
 
 fn stdio_server(enabled: bool) -> McpServerConfig {
     McpServerConfig {
@@ -91,14 +82,11 @@ fn inventory_summary_matches_the_session_report() {
         ],
     };
     let summary = report.summary();
-    let mut inventory = as_read_by_client(session_mcp_inventory(
-        &report,
-        &McpCatalog::default(),
-        Path::new("config.toml"),
-    ));
+    let mut inventory =
+        session_mcp_inventory(&report, &McpCatalog::default(), Path::new("config.toml"));
     assert_eq!(McpSessionSummary::of_inventory(&inventory), Some(summary));
 
-    inventory.servers[0].status = SessionMcpStatus::Unknown;
+    inventory.servers[0].server.status = SessionMcpStatus::Unknown;
     assert_eq!(
         McpSessionSummary::of_inventory(&inventory),
         Some(McpSessionSummary {

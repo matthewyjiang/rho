@@ -429,6 +429,20 @@ impl Session {
         self.with_session_tree(|tree| Ok(tree.newest_node_metadata(key).map(str::to_owned)))
     }
 
+    /// Reads the active branch for recovery without opening the session for writing.
+    pub(crate) fn display_by_id(
+        cwd: &std::path::Path,
+        id: &str,
+        after: Option<std::time::SystemTime>,
+    ) -> anyhow::Result<Option<Vec<super::tree::ProjectedMessage>>> {
+        let path = super::resolve_saved(cwd, id)?.path;
+        let modified = std::fs::metadata(&path)?.modified()?;
+        if after.is_some_and(|after| modified < after) {
+            return Ok(None);
+        }
+        super::loaded_history::active_display_from_tree(&SessionTree::load(&path)?).map(Some)
+    }
+
     /// Reads the exact local session's starter without taking its lease.
     pub(crate) fn started_by_id(cwd: &std::path::Path, id: &str) -> anyhow::Result<Option<String>> {
         super::agent_identity::read_started_by(&super::resolve_saved(cwd, id)?.path)
