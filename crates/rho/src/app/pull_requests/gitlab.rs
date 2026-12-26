@@ -11,13 +11,13 @@ use futures_util::future::BoxFuture;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rho_protocol::{
     methods::{
-        ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, GhAccount, GhAuth, ListedForge,
-        PullRequestActionKind, PullRequestId,
+        ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, GhAccount, GhAuth, HostPath,
+        ListedForge, PullRequestActionKind, PullRequestId,
     },
     ErrorCode, RpcError,
 };
 use serde::Deserialize;
-use tokio::time::{timeout, timeout_at};
+use tokio::time::timeout_at;
 
 use super::{
     forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
@@ -140,9 +140,7 @@ impl Forge for GitLabForge {
                 .environment_finding(|env| program(env).is_some())
                 .await;
             let api = GitLab::new(env)?;
-            timeout(DEADLINE, read::read(&api, plan))
-                .await
-                .map_err(|_| timed_out())?
+            read::read(&api, plan).await
         })
     }
     fn signed_in<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, Result<bool, ReadError>> {
@@ -187,7 +185,17 @@ impl MachineForge for GitLabForge {
         source: ForgeSource,
     ) -> BoxFuture<'a, ListedForge> {
         Box::pin(async move {
-            let listed = |state| ListedForge::new(host, "GitLab", ForgeKind::Glab, source, state);
+            let listed = |state| {
+                ListedForge::new(
+                    host,
+                    "GitLab",
+                    ForgeKind::Adapter {
+                        program: HostPath::new("glab"),
+                    },
+                    source,
+                    state,
+                )
+            };
             let Ok(api) = GitLab::new(listing.environment.clone()) else {
                 return listed(ForgeState::Missing);
             };

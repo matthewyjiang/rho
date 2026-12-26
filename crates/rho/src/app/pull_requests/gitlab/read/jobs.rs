@@ -13,11 +13,11 @@ pub(super) async fn checks(api: &GitLab, mr: &MergeRequest) -> (Vec<CheckRun>, u
     };
     // GitLab excludes retried jobs by default. Don't follow pagination on every poll.
     let path = format!("projects/{project}/pipelines/{id}/jobs?per_page={PAGE}");
-    let Ok(Some((jobs, next))) = api.get_page::<Job>(&path).await else {
+    let Ok(Some(page)) = api.get_page::<Job>(&path).await else {
         // A failed read isn't evidence of a pass or a new failure.
         return (Vec::new(), 1);
     };
-    job_checks(head, aggregate, jobs, next)
+    job_checks(head, aggregate, page.rows, page.next)
 }
 
 #[derive(Deserialize)]
@@ -87,7 +87,7 @@ fn job_checks(
         CheckStatus::Failed | CheckStatus::Cancelled => checks
             .iter()
             .any(|check| matches!(check.status, CheckStatus::Failed | CheckStatus::Cancelled)),
-        CheckStatus::Passed | CheckStatus::Neutral | CheckStatus::Skipped => true,
+        CheckStatus::Passed | CheckStatus::Neutral | CheckStatus::Skipped => total != 0,
     };
     if !represented {
         checks.push(aggregate);

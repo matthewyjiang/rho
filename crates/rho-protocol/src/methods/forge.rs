@@ -182,9 +182,7 @@ pub enum ForgeKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found_by: Option<GhFoundBy>,
     },
-    /// GitLab's CLI, run by the daemon. It cannot sign GitHub fetches.
-    Glab,
-    /// A program someone wrote to connect another forge.
+    /// A program connecting another forge, built in or configured by the user.
     Adapter {
         /// The program, or its name as the config gives it when it was not
         /// found; never its arguments.

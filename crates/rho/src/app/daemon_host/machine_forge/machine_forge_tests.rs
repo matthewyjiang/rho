@@ -417,7 +417,9 @@ fn missing_gitlab() -> ListedForge {
     ListedForge::new(
         "gitlab.com",
         "GitLab",
-        ForgeKind::Glab,
+        ForgeKind::Adapter {
+            program: HostPath::new("glab"),
+        },
         ForgeSource::BuiltIn,
         ForgeState::Missing,
     )
@@ -562,7 +564,7 @@ case "$1 $2" in
 "--of=out status") echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 *describe) echo '{{"protocol":1,"name":"Gitea","verbs":["status"],"actions":["comment"]}}' ;;
 *status) echo '{{"version":"0.1","accounts":[{{"login":"ana"}},{{"login":"ben","active":false,"error":"Expired."}}]}}' ;;
-*act) cat > '{}'; echo '{{}}' ;;
+*act) /bin/cat > '{}'; echo '{{}}' ;;
 esac
 "#,
             dir.path().join("acted").display()
@@ -572,7 +574,7 @@ esac
     let machine = with_config(
         machine_in(&[
             ("HOME", dir.path().to_str().unwrap()),
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", dir.path().to_str().unwrap()),
         ]),
         &format!(
             r#"

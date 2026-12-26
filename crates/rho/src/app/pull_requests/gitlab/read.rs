@@ -1,134 +1,20 @@
 //! GitLab's project-scoped merge requests. Only the single-MR endpoint
 //! includes the head pipeline, so share that read across all three lookups.
 
+mod batch;
 mod discussions;
 mod jobs;
 
 use rho_protocol::methods::PullRequestActionKind;
-use std::collections::HashMap;
-
 use serde::Deserialize;
 
 use super::super::model::{
-    Batch, BranchId, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, Mergeable, PrDetail, PrId,
-    PrState, PrSummary, Review, Rollup,
+    ChangeKey, CheckRun, CheckStatus, Found, Mergeable, PrDetail, PrId, PrState, PrSummary, Review,
+    Rollup,
 };
-use super::{encode, project, GitLab, ReadError, ACTIONS};
+use super::{GitLab, ReadError, ACTIONS};
 
-pub(super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Batch, ReadError> {
-    let mut batch = Batch::default();
-    let mut requests: HashMap<PrId, Vec<&BranchId>> = HashMap::new();
-    for pr in plan.links.iter().chain(&plan.details) {
-        requests.entry(pr.clone()).or_default();
-    }
-    let mut projects: HashMap<_, Vec<_>> = HashMap::new();
-    for branch in &plan.branches {
-        projects.entry(&branch.repo).or_default().push(branch);
-    }
-    for (repo, branches) in projects {
-        let path = match project(repo) {
-            Ok(path) => path,
-            Err(error) => {
-                batch.missing.push((repo.clone(), error.to_string()));
-                continue;
-            }
-        };
-        let info = match api.get::<Project>(&path).await {
-            Ok(Some(info)) => info,
-            Ok(None) => {
-                batch.missing.push((
-                    repo.clone(),
-                    "GitLab project not found or inaccessible.".into(),
-                ));
-                continue;
-            }
-            Err(error @ (ReadError::SignedOut(_) | ReadError::NotInstalled(_))) => {
-                return Err(error)
-            }
-            Err(error) => {
-                batch.failed_branches.extend(
-                    branches
-                        .into_iter()
-                        .map(|branch| (branch.clone(), error.clone())),
-                );
-                continue;
-            }
-        };
-        for branch in branches {
-            let Some(name) = branch
-                .head
-                .branch()
-                .filter(|name| Some(*name) != info.default_branch.as_deref())
-            else {
-                batch.branches.push((branch.clone(), Found::None));
-                continue;
-            };
-            let query = format!("{path}/merge_requests?scope=all&state=all&source_branch={}&order_by=created_at&sort=desc&per_page={PAGE}", encode(name));
-            match api.get::<Vec<Candidate>>(&query).await {
-                Ok(Some(rows)) => match pick(rows, info.id) {
-                    Ok(number) => requests
-                        .entry(PrId {
-                            repo: repo.clone(),
-                            number,
-                        })
-                        .or_default()
-                        .push(branch),
-                    Err(found) => batch.branches.push((branch.clone(), found)),
-                },
-                Ok(None) => batch.failed_branches.push((
-                    branch.clone(),
-                    ReadError::Failed("GitLab could not list merge requests.".into()),
-                )),
-                Err(error) => batch.failed_branches.push((branch.clone(), error)),
-            }
-        }
-        batch
-            .default_branches
-            .push((repo.clone(), info.default_branch));
-    }
-    for (pr, branches) in requests {
-        let path = match project(&pr.repo) {
-            Ok(project) => format!("{project}/merge_requests/{}", pr.number),
-            Err(error) => {
-                batch.failed_prs.push((pr, error));
-                continue;
-            }
-        };
-        let mr = match api.get::<MergeRequest>(&path).await {
-            Ok(mr) => mr,
-            Err(error @ (ReadError::SignedOut(_) | ReadError::NotInstalled(_))) => {
-                return Err(error)
-            }
-            Err(error) => {
-                for branch in branches {
-                    batch.failed_branches.push((branch.clone(), error.clone()));
-                }
-                batch.failed_prs.push((pr, error));
-                continue;
-            }
-        };
-        let found = mr
-            .as_ref()
-            .map_or(Found::None, |mr| Found::Pr(Box::new(mr.summary(&pr))));
-        for branch in branches {
-            batch.branches.push((branch.clone(), found.clone()));
-        }
-        if plan.links.contains(&pr) {
-            batch.links.push((pr.clone(), found.clone()));
-        }
-        if plan.details.contains(&pr) {
-            if let (Some(mr), Found::Pr(summary)) = (mr, found) {
-                match mr.detail(api, &path, *summary).await {
-                    Ok(detail) => batch.details.push((pr, Some(detail))),
-                    Err(error) => batch.failed_prs.push((pr, error)),
-                }
-            } else {
-                batch.details.push((pr, None));
-            }
-        }
-    }
-    Ok(batch)
-}
+pub(super) use batch::read;
 
 // GitLab's maximum page size. Read only the newest page of MRs or notes.
 const PAGE: usize = 100;
@@ -280,6 +166,7 @@ impl MergeRequest {
         api: &GitLab,
         path: &str,
         summary: PrSummary,
+        viewer: String,
     ) -> Result<PrDetail, ReadError> {
         let methods = async {
             if summary.state == PrState::Open && summary.mergeable == Some(Mergeable::Yes) {
@@ -328,7 +215,7 @@ impl MergeRequest {
             threads,
             older_threads,
             merge_methods,
-            viewer: None,
+            viewer: Some(viewer),
             merged_by: self.merge_user.map(|user| user.username),
             merge_commit: self.merge_commit_sha,
             actions,

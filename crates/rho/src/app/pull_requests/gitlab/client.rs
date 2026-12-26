@@ -10,6 +10,12 @@ use serde::de::DeserializeOwned;
 use std::{ffi::OsStr, path::PathBuf};
 use tokio::process::Command;
 
+pub(super) struct Page<T> {
+    pub(super) rows: Vec<T>,
+    pub(super) next: Option<u32>,
+    pub(super) bytes: usize,
+}
+
 pub(super) struct GitLab {
     program: PathBuf,
     environment: ClientEnvironment,
@@ -102,10 +108,16 @@ impl GitLab {
     pub(super) async fn get_page<T: DeserializeOwned>(
         &self,
         path: &str,
-    ) -> Result<Option<(Vec<T>, Option<u32>)>, ReadError> {
+    ) -> Result<Option<Page<T>>, ReadError> {
         self.request("GET", path, None)
             .await?
-            .map(|response| Ok((response.json()?, response.next)))
+            .map(|response| {
+                Ok(Page {
+                    rows: response.json()?,
+                    next: response.next,
+                    bytes: response.body.len(),
+                })
+            })
             .transpose()
     }
 

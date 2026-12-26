@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use super::super::super::adapter::run::ANSWER_MAX_BYTES;
 use super::super::super::model::{Post, Thread, ThreadSide, ThreadState};
 use super::{seconds, GitLab, MergeRequest, ReadError, User, PAGE};
 
@@ -25,15 +26,21 @@ pub(super) async fn read(
     }
     let mut discussions = Vec::new();
     let mut page = 1u32;
+    let mut bytes = 0;
     loop {
         let query = format!("{path}/discussions?per_page={PAGE}&page={page}");
-        let (rows, next) = api.get_page::<Discussion>(&query).await?.ok_or_else(|| {
+        let answer = api.get_page::<Discussion>(&query).await?.ok_or_else(|| {
             ReadError::Failed("GitLab could not read merge request discussions. Check access to the merge request.".into())
         })?;
-        discussions.extend(rows);
+        // The entire discussion history travels in one detail response.
+        bytes += answer.bytes;
+        if bytes > ANSWER_MAX_BYTES {
+            return Err(ReadError::Failed(format!("GitLab discussions need at least {bytes} bytes, above the {ANSWER_MAX_BYTES} byte limit. Open the merge request in GitLab.")));
+        }
+        discussions.extend(answer.rows);
         // GitLab filters unreadable notes *after* pagination, so even a short
         // page can have successors. Never publish a partial watch baseline.
-        let Some(next) = next else { break };
+        let Some(next) = answer.next else { break };
         if page.checked_add(1) != Some(next) {
             return Err(ReadError::Failed(
                 "GitLab returned inconsistent discussion pages. Refresh the merge request.".into(),

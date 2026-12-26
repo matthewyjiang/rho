@@ -85,3 +85,13 @@ fn green_jobs_do_not_pass_a_pipeline_with_an_unlisted_bridge() {
         assert_eq!(checks[0].status, expected);
     }
 }
+
+// Covers: a parent with only child pipelines needs a passing check to wake its watch.
+// Owner: GitLab jobs to watch checks.
+#[test]
+fn a_successful_child_only_pipeline_passes_when_the_job_list_is_complete() {
+    let (checks, total) = page("success", Vec::new(), None);
+    assert_eq!(total, 1);
+    assert_eq!(checks[0].status, CheckStatus::Passed);
+    assert_eq!(page("success", Vec::new(), Some(2)), (Vec::new(), 1));
+}
