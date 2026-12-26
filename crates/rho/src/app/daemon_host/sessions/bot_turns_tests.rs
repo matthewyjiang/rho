@@ -501,8 +501,6 @@ async fn a_channels_session_never_has_an_mcp_tool() {
             auth = "none"
             [providers.custom.fake]
             base_url = "http://127.0.0.1:9/v1"
-            [web_search]
-            mode = "off"
             [mcp.servers.named]
             transport = "stdio"
             command = "no-such-server"
