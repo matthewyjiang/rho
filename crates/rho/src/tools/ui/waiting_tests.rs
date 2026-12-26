@@ -101,6 +101,87 @@ region = Collapsible("To the EU", region_ok)"#,
     assert_eq!((marks_dropped, titles(&told)), (1, vec![all[0].to_owned()]));
 }
 
+// Covers: a shared Send must answer only the parts it brings an answer for,
+// not an empty one nor two that show one field, and must hold them until a
+// turn took it, though the surface dropped the controls meanwhile
+// Owner: surface host
+#[test]
+fn shared_send_keeps_the_answers_it_took() {
+    let (host, told) = followed();
+    show(
+        &host,
+        "call-1",
+        r#"$/rows = [{title: "Store"}, {title: "Log"}, {title: "Deploy"}]
+root = Column([list, left, right, send])
+list = List(_template($/rows, row))
+row = Collapsible($title, field, waits=true)
+field = TextField("Answer", $reply)
+left = Collapsible("Left", shared, waits=true)
+right = Collapsible("Right", shared, waits=true)
+shared = TextField("Which?", $/which)
+send = Button(Text("Send"), action=Event("send", {rows: $/rows, which: $/which}))"#,
+    );
+    let action = json!({"action": {
+        "sourceComponentId": "send", "name": "send",
+        "context": {"rows": [{"reply":"file"}, {"reply":""}, {"reply":"yes"}], "which":"x"}
+    }});
+    host.act("board", &action, /*data_model*/ None).unwrap();
+    let sent = titles(&told);
+    show(
+        &host,
+        "call-2",
+        r#"row = Collapsible($title, Text("Pending"), waits=true)"#,
+    );
+    host.turn_ended();
+    let pending = titles(&told);
+    host.take_actions();
+    host.turn_ended();
+
+    assert_eq!(
+        [sent, pending],
+        [(); 2].map(|()| ["Log", "Left", "Right"].map(str::to_owned).to_vec())
+    );
+    assert_eq!(titles(&told), ["Store", "Log", "Deploy", "Left", "Right"]);
+}
+
+// Covers: a button that is an answer itself, or sends only what no marked
+// part holds, must answer the part it stands in, and in a list that of its
+// own row; a text of two fields must not answer a part that may be empty
+// Owner: surface host
+#[test]
+fn a_button_answers_its_own_part_and_a_text_of_two_fields_none() {
+    let express = r#"$/rows = [{id: "a", title: "A"}, {id: "b", title: "B"}]
+root = Column([list, plan, note, x, y, both])
+list = List(_template($/rows, row))
+row = Collapsible($title, say, actions=[yes, no], waits=true)
+say = TextField("Note", $note)
+yes = Button(Text("Yes"), action=Event("yes", {id: $id, note: $note}))
+no = Button(Text("No"), action=Event("no", {id: $id, note: $note}))
+plan = Collapsible("Plan", Text("Go on?"), actions=[ok], waits=true)
+ok = Button(Text("OK"), action=Event("ok", {note: $/note}))
+note = TextField("Note", $/note)
+x = Collapsible("X", x_field, waits=true)
+x_field = TextField("X", $/x)
+y = Collapsible("Y", y_field, waits=true)
+y_field = TextField("Y", $/y)
+both = Button(Text("Both"), action=Event("both", {said: formatString("${/x} ${/y}")}))"#;
+    let cases = [
+        ("yes", json!({"id": "b", "note": "fine"}), "A Plan X Y"),
+        ("no", json!({"id": "b", "note": ""}), "A Plan X Y"),
+        ("ok", json!({"note": "soon"}), "A B X Y"),
+        ("both", json!({"said": "one "}), "A B Plan X Y"),
+    ];
+    for (button, context, left) in cases {
+        let (host, told) = followed();
+        show(&host, "call-1", express);
+        let action = json!({"action": {
+            "sourceComponentId": button, "name": button, "context": context,
+        }});
+        host.act("board", &action, /*data_model*/ None).unwrap();
+        assert_eq!(titles(&told).join(" "), left, "{button}");
+    }
+}
+
 // Covers: an item must keep its identity when its part is written again,
 // and each row a template draws is one of its own, or a list of questions
 // counts as one
