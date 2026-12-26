@@ -125,8 +125,8 @@ fn text(said: &str) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(vec![said]))
 }
 
-// Covers: a private follow-up loses the delivered options, or the next
-// request sees them again through history or a repeated cue.
+// Covers: a queued chat turn consumes the private follow-up meant for the
+// next direct owner prompt, or a later request sees the same cue again.
 // Owner: daemon bot turn
 #[tokio::test]
 async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
@@ -160,18 +160,36 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
     chat.bot = Some(bots.session_in(BotPlace::Chat, &chat.id));
     let session = insert(&sessions, chat);
     fake.owner_exchange(&bots).await;
+    let mut queued = message("queued", Owner::Person);
+    let live = Arc::get_mut(&mut queued).unwrap();
+    let with = OpenWith::of_open(&session, CallerContext::ROOT);
+    live.answers = true;
+    live.brought = Some(super::super::queue::Brought {
+        environment: with.environment,
+        hooks: with.hooks,
+    });
+    assert!(!live.has_nobody_there());
+    let direct = live.asker(&session, None);
+    assert!(matches!(direct, Asker::Owner));
+    let bytes = serde_json::to_vec(live).unwrap();
+    let recovered: super::super::queue::Message = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(recovered.asker(&session, None), Asker::Other));
+    session.queue_message(&queued).unwrap();
+    session.run_what_waits();
+    until(
+        || !session.queue.holds_any() && session.turn().active.is_none(),
+        "the queued chat turn did not finish",
+    )
+    .await;
     for (asker, question) in [
-        (Asker::Other, "background"),
-        (Asker::Owner, "what about the second one?"),
+        (direct, "what about the second one?"),
         (Asker::Owner, "thanks"),
     ] {
-        if matches!(asker, Asker::Owner) {
-            // A queued follow-up was cancelled before its model request.
-            drop(UnsentContext::take(
-                &session,
-                PromptContext::of("queued-only"),
-            ));
-        }
+        // A queued follow-up was cancelled before its model request.
+        drop(UnsentContext::take(
+            &session,
+            PromptContext::of("queued-only"),
+        ));
         let with = OpenWith::of_open(&session, CallerContext::ROOT);
         let by = Some(PromptedBy::Person);
         let message = message(question, Owner::Person);
